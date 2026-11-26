@@ -1,0 +1,14 @@
+{
+  "label": "browser_like",
+  "process_name": "chrome.exe",
+  "window_rect": [0, 0, 1200, 800],
+  "uia": [
+    {"name": null, "control_type": "TabControl", "rect": [0, 0, 1200, 40], "is_enabled": true, "is_offscreen": false},
+    {"name": null, "control_type": "ToolBarControl", "rect": [0, 40, 1200, 80], "is_enabled": true, "is_offscreen": false},
+    {"name": null, "control_type": "EditControl", "rect": [80, 45, 900, 75], "is_enabled": true, "is_offscreen": false},
+    {"name": null, "control_type": "DocumentControl", "rect": [0, 80, 1200, 800], "is_enabled": true, "is_offscreen": false}
+  ],
+  "ocr": [
+    {"role": "text", "name": "New tab", "bbox": [10, 8, 90, 32], "confidence": 0.9, "coordinate_space": "screen_physical", "interactions": []}
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "label": "unknown_chat_like",
+  "process_name": "brave.exe",
+  "window_rect": [0, 0, 1000, 700],
+  "uia": [
+    {"name": null, "control_type": "EditControl", "rect": [40, 620, 820, 680], "is_enabled": true, "is_offscreen": false},
+    {"name": null, "control_type": "ButtonControl", "rect": [840, 630, 920, 670], "is_enabled": true, "is_offscreen": false, "invoke_supported": true},
+    {"name": null, "control_type": "DocumentControl", "rect": [40, 60, 960, 600], "is_enabled": true, "is_offscreen": false},
+    {"name": null, "control_type": "ListControl", "rect": [40, 60, 220, 600], "is_enabled": true, "is_offscreen": false}
+  ],
+  "ocr": [
+    {"role": "text", "name": "Ask anything", "bbox": [50, 630, 220, 660], "confidence": 0.89, "coordinate_space": "screen_physical", "interactions": []},
+    {"role": "text", "name": "Perplexity", "bbox": [40, 10, 160, 40], "confidence": 0.93, "coordinate_space": "screen_physical", "interactions": []}
+  ]
+}

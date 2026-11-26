@@ -1,0 +1,15 @@
+{
+  "id": "explorer",
+  "category": "Explorador de arquivos",
+  "instances": ["Explorer"],
+  "expected_elements": [
+    {"kind": "Tree", "role": "folders", "required": true},
+    {"kind": "List", "role": "files", "required": true},
+    {"kind": "Toolbar", "role": "ribbon", "required": false}
+  ],
+  "workflow": ["browse", "select", "open"],
+  "possible_actions": ["CLICK", "SELECT", "OPEN"],
+  "ocr_tokens": ["this pc", "quick access", "documents", "downloads"],
+  "process_hints": ["explorer"],
+  "locate_strategies": ["UIA"]
+}

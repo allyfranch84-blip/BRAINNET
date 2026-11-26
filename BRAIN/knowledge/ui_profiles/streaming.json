@@ -1,0 +1,17 @@
+{
+  "id": "streaming",
+  "category": "Streaming",
+  "instances": ["YouTube", "Netflix", "Prime", "Twitch"],
+  "expected_elements": [
+    {"kind": "Textbox", "role": "search", "required": false},
+    {"kind": "Image", "role": "thumbnail", "required": false},
+    {"kind": "VideoPlayer", "role": "player", "required": false},
+    {"kind": "Button", "role": "play", "required": true},
+    {"kind": "Timeline", "role": "playback", "required": false}
+  ],
+  "workflow": ["search", "thumbnail", "video", "player", "timeline"],
+  "possible_actions": ["CLICK", "TYPE", "SCROLL"],
+  "ocr_tokens": ["play", "subscribe", "watch", "youtube", "netflix", "prime", "twitch"],
+  "process_hints": ["chrome", "msedge", "brave", "firefox", "spotify"],
+  "locate_strategies": ["UIA", "OCR", "VISION"]
+}

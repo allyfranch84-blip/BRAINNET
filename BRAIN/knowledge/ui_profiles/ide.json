@@ -1,0 +1,16 @@
+{
+  "id": "ide",
+  "category": "IDE",
+  "instances": ["Cursor", "VSCode", "PyCharm"],
+  "expected_elements": [
+    {"kind": "Tree", "role": "explorer", "required": false},
+    {"kind": "Document", "role": "editor", "required": true},
+    {"kind": "Panel", "role": "terminal", "required": false},
+    {"kind": "Tab", "role": "problems", "required": false}
+  ],
+  "workflow": ["explorer", "editor", "terminal", "problems", "git"],
+  "possible_actions": ["TYPE", "CLICK", "SELECT"],
+  "ocr_tokens": ["explorer", "terminal", "problems", "git", "cursor", "visual studio code", "pycharm"],
+  "process_hints": ["cursor", "code", "pycharm", "idea64", "devenv"],
+  "locate_strategies": ["UIA", "DOM"]
+}

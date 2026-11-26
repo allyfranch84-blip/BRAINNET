@@ -1,0 +1,17 @@
+{
+  "id": "chat_ai",
+  "category": "Chat IA",
+  "instances": ["ChatGPT", "Claude", "DeepSeek", "Gemini", "Copilot"],
+  "expected_elements": [
+    {"kind": "Textbox", "role": "prompt", "required": true},
+    {"kind": "Button", "role": "send", "required": true},
+    {"kind": "Document", "role": "response", "required": false},
+    {"kind": "List", "role": "history", "required": false},
+    {"kind": "Panel", "role": "sidebar", "required": false}
+  ],
+  "workflow": ["prompt", "generating", "response", "copy", "continue"],
+  "possible_actions": ["TYPE", "CLICK"],
+  "ocr_tokens": ["send", "message", "ask", "chat", "prompt", "assistant", "chatgpt", "claude", "gemini", "deepseek", "copilot"],
+  "process_hints": ["chrome", "msedge", "brave", "firefox", "msedgewebview2"],
+  "locate_strategies": ["UIA", "DOM", "OCR"]
+}

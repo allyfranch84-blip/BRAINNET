@@ -1,0 +1,16 @@
+{
+  "label": "chatgpt_like",
+  "process_name": "chrome.exe",
+  "window_rect": [0, 0, 1200, 800],
+  "uia": [
+    {"name": null, "control_type": "EditControl", "rect": [80, 720, 1000, 780], "is_enabled": true, "is_offscreen": false, "invoke_supported": false},
+    {"name": null, "control_type": "ButtonControl", "rect": [1020, 730, 1100, 770], "is_enabled": true, "is_offscreen": false, "invoke_supported": true},
+    {"name": null, "control_type": "DocumentControl", "rect": [280, 80, 1100, 700], "is_enabled": true, "is_offscreen": false},
+    {"name": null, "control_type": "ListControl", "rect": [0, 80, 260, 780], "is_enabled": true, "is_offscreen": false},
+    {"name": null, "control_type": "PaneControl", "rect": [0, 80, 260, 780], "is_enabled": true, "is_offscreen": false}
+  ],
+  "ocr": [
+    {"role": "text", "name": "Message ChatGPT", "bbox": [90, 730, 400, 760], "confidence": 0.9, "coordinate_space": "screen_physical", "interactions": []},
+    {"role": "text", "name": "Send", "bbox": [1030, 735, 1090, 765], "confidence": 0.88, "coordinate_space": "screen_physical", "interactions": []}
+  ]
+}

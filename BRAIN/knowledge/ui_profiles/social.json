@@ -1,0 +1,16 @@
+{
+  "id": "social",
+  "category": "Rede social",
+  "instances": ["Twitter", "Instagram", "Facebook", "LinkedIn", "Reddit"],
+  "expected_elements": [
+    {"kind": "Textbox", "role": "compose", "required": false},
+    {"kind": "List", "role": "feed", "required": true},
+    {"kind": "Button", "role": "post", "required": false},
+    {"kind": "Image", "role": "media", "required": false}
+  ],
+  "workflow": ["feed", "compose", "post", "thread"],
+  "possible_actions": ["CLICK", "TYPE", "SCROLL"],
+  "ocr_tokens": ["post", "follow", "like", "retweet", "comment", "twitter", "instagram", "facebook", "linkedin", "reddit"],
+  "process_hints": ["chrome", "msedge", "brave", "firefox"],
+  "locate_strategies": ["UIA", "DOM", "OCR"]
+}

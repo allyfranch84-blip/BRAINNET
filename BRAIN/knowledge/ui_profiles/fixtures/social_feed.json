@@ -1,0 +1,15 @@
+{
+  "label": "social_feed_like",
+  "process_name": "msedge.exe",
+  "window_rect": [0, 0, 1100, 800],
+  "uia": [
+    {"name": null, "control_type": "ListControl", "rect": [300, 80, 800, 780], "is_enabled": true, "is_offscreen": false},
+    {"name": null, "control_type": "EditControl", "rect": [320, 20, 780, 70], "is_enabled": true, "is_offscreen": false},
+    {"name": null, "control_type": "ButtonControl", "rect": [790, 25, 860, 65], "is_enabled": true, "is_offscreen": false, "invoke_supported": true},
+    {"name": null, "control_type": "ImageControl", "rect": [320, 120, 780, 400], "is_enabled": true, "is_offscreen": false}
+  ],
+  "ocr": [
+    {"role": "text", "name": "Post", "bbox": [795, 30, 850, 58], "confidence": 0.9, "coordinate_space": "screen_physical", "interactions": ["CLICK"]},
+    {"role": "text", "name": "Follow", "bbox": [820, 140, 880, 165], "confidence": 0.86, "coordinate_space": "screen_physical", "interactions": []}
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "label": "cursor_ide_like",
+  "process_name": "Cursor.exe",
+  "window_rect": [0, 0, 1600, 900],
+  "uia": [
+    {"name": null, "control_type": "TreeControl", "rect": [0, 40, 280, 860], "is_enabled": true, "is_offscreen": false},
+    {"name": null, "control_type": "DocumentControl", "rect": [280, 40, 1280, 700], "is_enabled": true, "is_offscreen": false},
+    {"name": null, "control_type": "EditControl", "rect": [280, 710, 1280, 880], "is_enabled": true, "is_offscreen": false},
+    {"name": null, "control_type": "TabControl", "rect": [1280, 40, 1600, 880], "is_enabled": true, "is_offscreen": false},
+    {"name": null, "control_type": "PaneControl", "rect": [280, 710, 1280, 880], "is_enabled": true, "is_offscreen": false}
+  ],
+  "ocr": [
+    {"role": "text", "name": "Explorer", "bbox": [10, 44, 120, 70], "confidence": 0.9, "coordinate_space": "screen_physical", "interactions": []},
+    {"role": "text", "name": "Terminal", "bbox": [290, 714, 380, 740], "confidence": 0.91, "coordinate_space": "screen_physical", "interactions": []},
+    {"role": "text", "name": "Problems", "bbox": [1290, 50, 1400, 74], "confidence": 0.87, "coordinate_space": "screen_physical", "interactions": []}
+  ]
+}

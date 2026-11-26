@@ -1,0 +1,13 @@
+{
+  "label": "explorer_like",
+  "process_name": "explorer.exe",
+  "window_rect": [0, 0, 1100, 700],
+  "uia": [
+    {"name": null, "control_type": "TreeControl", "rect": [0, 40, 280, 700], "is_enabled": true, "is_offscreen": false},
+    {"name": null, "control_type": "ListControl", "rect": [280, 40, 1100, 700], "is_enabled": true, "is_offscreen": false},
+    {"name": null, "control_type": "ToolBarControl", "rect": [0, 0, 1100, 40], "is_enabled": true, "is_offscreen": false}
+  ],
+  "ocr": [
+    {"role": "text", "name": "Quick access", "bbox": [10, 50, 140, 74], "confidence": 0.88, "coordinate_space": "screen_physical", "interactions": []}
+  ]
+}

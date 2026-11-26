@@ -76,12 +76,14 @@ def _control_type(row):
     return value if isinstance(value, str) and value in CONTROL_TYPES else "Unknown"
 
 
-def scan_explicit_window(hwnd, pid, *, scanner, provider_available, inspector=None, clock=time.perf_counter):
+def scan_explicit_window(hwnd, pid, *, scanner, provider_available, inspector=None,
+                         clock=time.perf_counter, keep_rows=False):
     """One bounded, explicitly selected read. Never returns UIA names or raw controls.
 
     Empty lists are ambiguous in the existing PerceptionEye API, so never claim
     OBSERVED on an empty response. The process/window lifetime is checked on both
     sides of the UIA call. This only validates an observation, not an action.
+    keep_rows is for in-process fusion only; callers must not put names in chat.
     """
     started_at = clock()
     result = {"status": "TARGET_INVALID", "hwnd": hwnd, "pid": pid,
@@ -137,6 +139,8 @@ def scan_explicit_window(hwnd, pid, *, scanner, provider_available, inspector=No
         rect = item.get("rect")
         safe_rect = list(rect) if _valid_rect(rect) else None
         result["examples"].append({"control_type": _control_type(item), "rect": safe_rect})
+    if keep_rows is True:
+        result["rows"] = rows
     return done("OBSERVED")
 
 

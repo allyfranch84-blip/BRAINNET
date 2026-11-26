@@ -1,0 +1,135 @@
+"""Read-only world model of an interface: type, objects, affordances, possible actions.
+
+Does not click, type, focus, or persist Kernel state. Explicit HWND/PID only.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+import json
+
+from attention_anchor import AttentionRegistry
+from ui_interface_learning import learn_from_world
+from ui_knowledge_graph import annotate_category_relations, build_knowledge_graph
+from ui_scene_graph import build_scene_graph
+from ui_semantic_memory import recall_instance
+from ui_site_profile import load_profiles
+from ui_vision_classifier import classify_graph
+from uia_chat_readonly import scan_explicit_window
+
+
+def _ocr_names(ocr) -> tuple:
+    names = []
+    for row in ocr or ():
+        name = row.get('name') if isinstance(row, dict) else None
+        if name:
+            names.append(str(name))
+    return tuple(names)
+
+
+def interpret_ui_world(*, app, frame, uia=(), dom=(), ocr=(), visual=(), profiles=None,
+                       memory_dir=None, learn_dir=None) -> dict:
+    scene = build_scene_graph(app=app, frame=frame, uia=uia, dom=dom, ocr=ocr, visual=visual)
+    graph = build_knowledge_graph(scene)
+    classification = classify_graph(graph, profiles=profiles or load_profiles(), ocr_tokens=_ocr_names(ocr))
+    annotate_category_relations(graph, classification.get('category'))
+    registry = AttentionRegistry()
+    hwnd, pid = app.get('hwnd'), app.get('pid')
+    registry.attach(hwnd=hwnd, pid=pid, element_id=graph.root.node_id, tracked_object='Window',
+                    bbox=graph.root.bbox, observation_id=scene.observation_id, state={'role': 'window'})
+    for node in graph.flatten():
+        if node is graph.root:
+            continue
+        if node.kind.value in ('Textbox', 'Button', 'Document', 'Tree', 'Timeline', 'VideoPlayer'):
+            registry.attach(hwnd=hwnd, pid=pid, element_id=node.node_id, tracked_object=node.kind.value,
+                            bbox=node.bbox, observation_id=scene.observation_id,
+                            state={'role': node.role, **node.object_state})
+    remembered = None
+    if memory_dir and classification.get('instance') and classification['instance'] != 'UNKNOWN':
+        remembered = recall_instance(Path(memory_dir), classification['instance'])
+    learned = None
+    if learn_dir is not None:
+        learned = learn_from_world(
+            {'status': classification.get('status'), 'category': classification.get('category'),
+             'instance': classification.get('instance'), 'generalized': classification.get('generalized'),
+             'match_score': classification.get('match_score'), 'support': classification.get('support'),
+             'workflow': classification.get('workflow'), 'possible_actions': classification.get('possible_actions'),
+             'important_elements': classification.get('important_elements'), 'kinds': classification.get('kinds')},
+            Path(learn_dir))
+    tree = graph.to_dict(include_names=False)
+    anchors = [a.to_dict() for a in registry.all()]
+    return {
+        'status': classification.get('status', 'INCONCLUSIVE'),
+        'observation_id': scene.observation_id,
+        'category': classification.get('category'),
+        'instance': classification.get('instance'),
+        'generalized': classification.get('generalized', False),
+        'evidence_status': classification.get('evidence_status'),
+        'match_score': classification.get('match_score'),
+        'support': classification.get('support'),
+        'probability': None,
+        'important_elements': classification.get('important_elements') or [],
+        'possible_actions': classification.get('possible_actions') or [],
+        'workflow': classification.get('workflow') or [],
+        'kinds': classification.get('kinds') or graph.kinds(),
+        'graph': tree,
+        'relations': tree.get('relations') or [],
+        'physical_cursor': registry.physical.to_dict(),
+        'attention_anchors': anchors,
+        'virtual_cursors': anchors,
+        'remembered': remembered,
+        'learned': learned,
+        'action_authorized': False,
+        'execution_authorized': False,
+        'reason': classification.get('reason'),
+    }
+
+
+def world_chat_reply(result: dict) -> str:
+    status = result.get('status')
+    if status != 'OBSERVED':
+        return (f"UI WORLD {status}: HWND {result.get('hwnd')}, PID {result.get('pid')}; "
+                f"{result.get('reason') or 'sem categoria estrutural'}. "
+                f"Nenhuma ação autorizada.")
+    kinds = ', '.join(f"{k} ({n})" for k, n in sorted((result.get('kinds') or {}).items()))
+    elements = ', '.join(sorted({e.get('kind') for e in result.get('important_elements') or [] if e.get('kind')}))
+    actions = ', '.join(result.get('possible_actions') or []) or 'nenhuma comprovada'
+    instance = result.get('instance') or 'UNKNOWN'
+    generalized = ' generalizado' if result.get('generalized') else ''
+    support = result.get('support')
+    support_txt = f'; suporte estrutural {support}' if support is not None else ''
+    learned = result.get('learned') or {}
+    learn_txt = f"; aprendizagem {learned.get('status')}" if learned.get('status') else ''
+    return (f"UI WORLD OBSERVED: HWND {result.get('hwnd')}, PID {result.get('pid')}; "
+            f"categoria {result.get('category')} ({instance}{generalized}){support_txt}; "
+            f"elementos {elements or 'não destacados'}; tipos {kinds}; "
+            f"ações possíveis (não autorizadas): {actions}; "
+            f"{len(result.get('attention_anchors') or result.get('virtual_cursors') or [])} âncoras de atenção; "
+            f"cursor físico único não movido. Somente leitura{learn_txt}.")
+
+
+def observe_explicit_window_world(hwnd, pid, *, scanner, provider_available, inspector=None,
+                                  process_name=None, ocr=(), visual=(), profiles=None,
+                                  memory_dir=None, learn_dir=None):
+    scan = scan_explicit_window(hwnd, pid, scanner=scanner, provider_available=provider_available,
+                                inspector=inspector, keep_rows=True)
+    rows = scan.pop('rows', None)
+    result = {**scan, 'action_authorized': False, 'execution_authorized': False}
+    if scan.get('status') != 'OBSERVED' or not isinstance(rows, list):
+        result['reply'] = world_chat_reply({**result, 'status': scan.get('status'),
+                                            'reason': scan.get('reason')})
+        return result
+    world = interpret_ui_world(
+        app={'hwnd': hwnd, 'pid': pid, 'process_name': process_name},
+        frame={'coordinate_space': 'screen_physical', 'window_rect': None,
+               'registration_id': 'explicit'},
+        uia=rows, ocr=ocr, visual=visual, profiles=profiles, memory_dir=memory_dir,
+        learn_dir=learn_dir,
+    )
+    merged = {**result, **world, 'hwnd': hwnd, 'pid': pid, 'control_count': scan.get('control_count'),
+              'types': scan.get('types'), 'elapsed_ms': scan.get('elapsed_ms')}
+    merged['reply'] = world_chat_reply(merged)
+    return merged
+
+
+def load_fixture(path: Path) -> dict:
+    return json.loads(Path(path).read_text(encoding='utf-8'))

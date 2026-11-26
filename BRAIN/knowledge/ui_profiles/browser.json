@@ -1,0 +1,16 @@
+{
+  "id": "browser",
+  "category": "Navegador",
+  "instances": ["Chrome", "Edge", "Brave", "Firefox"],
+  "expected_elements": [
+    {"kind": "Tab", "role": "tabs", "required": true},
+    {"kind": "Textbox", "role": "address", "required": false},
+    {"kind": "Toolbar", "role": "chrome", "required": false},
+    {"kind": "Document", "role": "page", "required": false}
+  ],
+  "workflow": ["navigate", "tab", "page", "back"],
+  "possible_actions": ["TYPE", "CLICK", "SELECT"],
+  "ocr_tokens": ["new tab", "search", "address", "chrome", "brave", "edge", "firefox"],
+  "process_hints": ["chrome", "msedge", "brave", "firefox"],
+  "locate_strategies": ["UIA", "DOM"]
+}

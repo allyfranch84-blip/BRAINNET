@@ -32,6 +32,7 @@ class PlaywrightBrowserAdapter(BrowserPort):
             launch_args = {
                 "user_data_dir": str(self.user_data_dir),
                 "headless": self.headless,
+                "viewport": {"width": 1280, "height": 800}, # <-- ADICIONE ESTA LINHA
                 "args": ["--disable-blink-features=AutomationControlled"]
             }
 

@@ -796,6 +796,30 @@ class BrainnetBridge:
                 return {'reply':chat_reply(result), 'logs':[], **result}
             except Exception as exc:
                 return {'reply':f'UIA indisponível ({type(exc).__name__}).', 'logs':[], 'status':'UNAVAILABLE'}
+        if normalized == '/uia world' or normalized.startswith('/uia world '):
+            target = re.fullmatch(r'/uia world\s+([0-9]+)\s+([0-9]+)', normalized)
+            if target is None:
+                return {'reply':'Indique uma janela externa: /uia world <HWND> <PID>. Não usamos automaticamente a janela em foco.',
+                        'logs':[], 'status':'TARGET_REQUIRED'}
+            eye = getattr(self._kernel, 'eye', None)
+            if not callable(getattr(eye, 'scan_uia_properties', None)):
+                return {'reply':'UIA indisponível: percepção não conectada.', 'logs':[], 'status':'UNAVAILABLE'}
+            try:
+                from perception_eye import HAS_UIA_NATIVE
+                from ui_world_model import observe_explicit_window_world
+                hwnd, pid = int(target.group(1)), int(target.group(2))
+                process_name = None
+                try:
+                    import psutil
+                    process_name = psutil.Process(pid).name()
+                except Exception:
+                    process_name = None
+                result = observe_explicit_window_world(
+                    hwnd, pid, scanner=eye.scan_uia_properties,
+                    provider_available=HAS_UIA_NATIVE, process_name=process_name)
+                return {'logs': [], **result}
+            except Exception as exc:
+                return {'reply':f'UIA world indisponível ({type(exc).__name__}).', 'logs':[], 'status':'UNAVAILABLE'}
         return None
 
     def _project_or_code_map(self, text: str):
@@ -1214,7 +1238,7 @@ class BrainnetBridge:
                 return self._execute_semantic_motor(prompt_raw)
             finally:
                 self._semantic_sequence_lock.release()
-        if getattr(self._kernel, 'minimal_mode', False) and not (p_norm.startswith('/uia scan') or parse_supervised_mouse_move(prompt_raw)):
+        if getattr(self._kernel, 'minimal_mode', False) and not (p_norm.startswith('/uia scan') or p_norm.startswith('/uia world') or parse_supervised_mouse_move(prompt_raw)):
             return {'reply': 'Capacidade indisponível no perfil mínimo experimental.', 'logs': [], 'status': 'UNAVAILABLE'}
         manual = self._manual_capability_command(prompt_raw, p_norm)
         if manual is not None:

@@ -1,141 +1,92 @@
 # =============================================================================
-# council/playwright_chat.py — Adaptador Universal com LocatorStrategy
+# council/playwright_chat.py — Agente Cognitivo Baseado em Affordances
 # =============================================================================
 
 import asyncio
 import logging
 import time
-from dataclasses import dataclass
-from typing import Optional, List
-
+from typing import Optional
 from .ports import ChatPort, ChatTurn
 from .playwright_browser import PlaywrightBrowserAdapter
-from .locator import LocatorTarget
+from .playwright_perception import PlaywrightPerception
+from .cursor_manager import CursorManager
 
-logger = logging.getLogger("Council.WebChat")
-
-@dataclass
-class SiteProfile:
-    name: str
-    url: str
-    textarea: LocatorTarget
-    send_button: LocatorTarget
-    response_area: LocatorTarget
-
-# PERFIS DE SITES (Fáceis de dar manutenção)
-CHATGPT_PROFILE = SiteProfile(
-    name="ChatGPT",
-    url="https://chatgpt.com",
-    textarea=LocatorTarget(
-        name="caixa de texto", 
-        css="#prompt-textarea", 
-        role="textbox", 
-        placeholder="Message ChatGPT"
-    ),
-    send_button=LocatorTarget(
-        name="botão enviar", 
-        css='button[data-testid="send-button"]', 
-        aria_label="Send"
-    ),
-    response_area=LocatorTarget(
-        name="resposta", 
-        css='[data-message-author-role="assistant"]', 
-        role="article"
-    )
-)
-
-DEEPSEEK_PROFILE = SiteProfile(
-    name="DeepSeek",
-    url="https://chat.deepseek.com",
-    textarea=LocatorTarget(name="input", css="textarea#chat-input", placeholder="Send a message"),
-    send_button=LocatorTarget(name="botão", css='div[role="button"]', aria_label="Send"),
-    response_area=LocatorTarget(name="resposta", css=".ds-markdown", role="article")
-)
+logger = logging.getLogger("Council.CognitiveChat")
 
 class WebConversationProvider(ChatPort):
-    def __init__(self, profile: SiteProfile, browser: PlaywrightBrowserAdapter):
-        self.profile = profile
+    def __init__(self, name: str, url: str, browser: PlaywrightBrowserAdapter):
+        self.name = name
+        self.url = url
         self.browser = browser
         self.is_open = False
         self.last_response = ""
+        
+        # Cria um cursor exclusivo para este chat
+        self.cursor_manager = CursorManager()
+        self.my_cursor = self.cursor_manager.create_cursor(f"cursor_{self.name}", "browser_window")
 
     async def _ensure_open(self):
         if not self.is_open:
-            await self.browser.open(self.profile.url)
+            await self.browser.open(self.url)
             self.is_open = True
-            
-            # Auto-detecção de Login
-            print(f"\nVerificando login no {self.profile.name}...")
-            is_logged_in = False
-            for _ in range(10):
-                if await self.browser.find(self.profile.textarea, timeout=2000):
-                    is_logged_in = True
-                    break
-                await asyncio.sleep(1)
-                
-            if is_logged_in:
-                print("✅ Login detectado!")
-            else:
-                print(f"\n⚠️ ATENÇÃO: Faça o login no {self.profile.name} e aperte ENTER no terminal.")
-                input("Pressione ENTER para continuar...")
 
     async def send_prompt(self, prompt: str) -> None:
         await self._ensure_open()
+        perception = PlaywrightPerception(self.browser.page)
         
-        # 1. Achar Caixa de Texto
-        textarea = await self.browser.find(self.profile.textarea)
-        if not textarea:
-            raise RuntimeError(f"Caixa de texto não encontrada no {self.profile.name}")
+        # 1. PERCEBER (O que tem na tela?)
+        scene = await perception.perceive()
+        
+        # 2. IDENTIFICAR (Onde está a caixa de texto?)
+        textbox = scene.find_object("textbox", role="prompt")
+        if not textbox:
+            textbox = scene.find_object("textbox") # Fallback para qualquer textbox
 
+        if not textbox:
+            raise RuntimeError(f"Não encontrei a caixa de texto no {self.name}.")
+
+        # 3. FOCAR CURSOR VIRTUAL
+        self.cursor_manager.focus_object(self.my_cursor.cursor_id, textbox)
+        logger.info(f"[{self.name}] Cursor focado no objeto '{textbox.id}'")
+
+        # 4. AGIR (Digitar)
+        textarea = self.browser.page.locator('textarea, [role="textbox"]').first
         await textarea.fill(prompt)
         
-        # 2. Estratégia de Envio (Cascata)
-        logger.info("Tentando enviar mensagem...")
+        # 5. ENVIAR
+        logger.info(f"[{self.name}] Enviando mensagem...")
+        send_btn = scene.find_object("button", role="send")
         
-        # Prioridade 1: Botão Enviar (via LocatorStrategy)
-        btn = await self.browser.find(self.profile.send_button, timeout=3000)
-        if btn:
+        if send_btn:
+            btn = self.browser.page.locator('button').nth(int(send_btn.id.split('_')[1]))
             await btn.click()
-            logger.info("Enviado via botão.")
-            return
-
-        # Prioridade 2: Mouse Virtual (Bounding Box da Textarea)
-        logger.info("Botão não encontrado. Calculando posição por Visão...")
-        box = await textarea.bounding_box()
-        if box:
-            btn_x = box["x"] + box["width"] - 25
-            btn_y = box["y"] + (box["height"] / 2)
+        elif textbox.bbox:
+            # Fallback Geométrico
+            btn_x = textbox.bbox["x"] + textbox.bbox["width"] - 20
+            btn_y = textbox.bbox["y"] + (textbox.bbox["height"] / 2)
             await self.browser.click_at(btn_x, btn_y)
-            logger.info("Enviado via mouse virtual.")
-            return
-            
-        # Prioridade 3: Enter (Fallback Final)
-        logger.warning("Visão falhou. Usando ENTER.")
-        await self.browser.page.keyboard.press("Enter")
-
-    async def _get_last_response_text(self) -> str:
-        """Lê a última resposta usando LocatorStrategy."""
-        element = await self.browser.find(self.profile.response_area, timeout=2000)
-        if element:
-            try:
-                return await element.inner_text()
-            except:
-                pass
-        return ""
+        else:
+            await self.browser.page.keyboard.press("Enter")
 
     async def wait_generation(self, timeout: float = 180.0) -> bool:
-        """Usa Estabilidade de Texto (Text Polling)."""
-        logger.info("Aguardando resposta (Estabilidade de Texto)...")
+        """Aguarda usando Estabilidade de Texto no Modelo Mental."""
+        perception = PlaywrightPerception(self.browser.page)
         start_time = time.time()
         last_text = ""
         stable_count = 0
         
+        logger.info("Aguardando resposta (Estabilidade de Texto)...")
+        
         while (time.time() - start_time) < timeout:
-            current_text = await self._get_last_response_text()
+            scene = await perception.perceive()
+            
+            # Pega a última mensagem do modelo mental
+            latest_msg = scene.get_latest_message()
+            current_text = latest_msg.text if latest_msg else ""
             
             if current_text and current_text == last_text:
                 stable_count += 1
-                if stable_count >= 4: # 4 * 0.5s = 2 segundos estável
+                if stable_count >= 4: # 2 segundos estável
                     logger.info("Resposta estabilizada.")
                     self.last_response = current_text
                     return True
@@ -150,9 +101,7 @@ class WebConversationProvider(ChatPort):
         return False
 
     async def read_response(self) -> ChatTurn:
-        if not self.last_response:
-            self.last_response = await self._get_last_response_text()
-        return ChatTurn(role="assistant", content=self.last_response, model=self.profile.name)
+        return ChatTurn(role="assistant", content=self.last_response, model=self.name)
 
     def extract_code(self, turn: ChatTurn) -> list[dict[str, str]]:
         import re
@@ -164,11 +113,11 @@ class WebConversationProvider(ChatPort):
 
     def detect_error(self, turn: ChatTurn) -> Optional[str]:
         if "usage limit" in turn.content.lower() or "too many requests" in turn.content.lower():
-            return "Rate limit atingido no " + self.profile.name
+            return "Rate limit atingido no " + self.name
         return None
 
     async def new_chat(self) -> None:
-        await self.browser.open(self.profile.url)
+        await self.browser.open(self.url)
         self.last_response = ""
 
     async def continue_chat(self, chat_id: str) -> None:
