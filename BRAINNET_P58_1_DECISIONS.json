@@ -1,0 +1,28 @@
+[
+  {
+    "state_before": "duas raízes Git independentes",
+    "file": "AGENTS.md",
+    "functional_category": "governança e fonte de verdade",
+    "dependencies": ["instruções de trabalho do Codex"],
+    "justification": "a documentação raiz ainda apontava a cópia interna como cópia versionada principal",
+    "action_proposed": "declarar A:\\BRAINNET como raiz oficial e registrar arquivamento pendente",
+    "action_executed": "texto atualizado sem alterar regras de proteção",
+    "result_expected": "novas tarefas distinguem raiz operacional da cópia histórica",
+    "result_observed": "diff limitado ao bloco de diretórios",
+    "tests": ["git diff --check", "git status"],
+    "rollback": "reverter apenas o commit P58.1"
+  },
+  {
+    "state_before": "cópia interna com histórico, worktrees e arquivos exclusivos",
+    "file": "A:\\BRAINNET\\BRAINNET",
+    "functional_category": "repositório histórico",
+    "dependencies": ["AGENTS.md", "docs/BRAINNET_CONTINUIDADE.md", "launchers históricos"],
+    "justification": "36 caminhos divergem e há worktrees não rastreados",
+    "action_proposed": "bundle, manifestos e teste de restauração em D: antes de arquivar",
+    "action_executed": "nenhuma movimentação; plano somente",
+    "result_expected": "recuperação integral verificável",
+    "result_observed": "pendente de aprovação",
+    "tests": ["git status", "git worktree list", "comparação SHA-256"],
+    "rollback": "não aplicável antes da cópia"
+  }
+]

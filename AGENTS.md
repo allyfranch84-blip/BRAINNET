@@ -2,7 +2,8 @@
 
 ## Diretórios e fontes de verdade
 - Projeto executado pelo usuário: `A:\BRAINNET`.
-- Cópia versionada: `A:\BRAINNET\BRAINNET`; não presumir que editar uma cópia altera a outra.
+- Raiz oficial versionada e operacional: `A:\BRAINNET`.
+- `A:\BRAINNET\BRAINNET` é uma cópia Git histórica independente; não presumir que editar uma cópia altera a outra. Seu arquivamento permanece pendente de aprovação.
 - Kernel: `BRAIN/BRAINNET.py`; GUI real: `INTERFACE DE USUARIO/BRAINDET IU/project/src/components/MasterShell_(1).jsx` (não `project/project`).
 - Nunca sincronizar árvores inteiras nem sobrescrever arquivos operacionais sem inventário, backup e aprovação específica.
 
