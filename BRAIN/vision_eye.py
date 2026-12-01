@@ -193,6 +193,21 @@ class RealVisionEngine:
             sct_img = sct.grab(bbox)
             return Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
 
+    def capture_screen_region(self, rect: Tuple[int, int, int, int]) -> Image.Image:
+        """Captura somente o retângulo físico solicitado, sem gravar em disco."""
+        left, top, right, bottom = rect
+        if not all(type(v) is int for v in rect) or right <= left or bottom <= top:
+            raise ValueError('ROI_INVALID')
+        with mss.mss() as sct:
+            bounds = sct.monitors[0]
+            if (left < bounds['left'] or top < bounds['top'] or
+                right > bounds['left'] + bounds['width'] or
+                bottom > bounds['top'] + bounds['height']):
+                raise ValueError('ROI_OUTSIDE_DESKTOP')
+            frame = sct.grab({'left': left, 'top': top,
+                              'width': right - left, 'height': bottom - top})
+        return Image.frombytes('RGB', frame.size, frame.bgra, 'raw', 'BGRX')
+
     def calcular_hash_roi(self, img_pil: Image.Image) -> str:
         """[Masked ROI Hash] Gera dHash perceptual da região em <1ms para verificar cliques sem GPU."""
         gray = img_pil.convert("L").resize((9, 8), Image.Resampling.LANCZOS)

@@ -76,8 +76,13 @@ class VisualAttentionManager:
             if self.allow_capture and vision is not None and due and (roi is not None or window_changed):
                 self._last_capture=now
                 try:
-                    img,_,_=vision.capture_ui_observation(self.kernel.context_engine);captured=True
-                    marker=self._image_hash(img,roi)
+                    direct = roi is not None and callable(getattr(vision, 'capture_screen_region', None))
+                    if direct:
+                        img = vision.capture_screen_region(roi)
+                    else:
+                        img,_,_=vision.capture_ui_observation(self.kernel.context_engine)
+                    captured=True
+                    marker=self._image_hash(img, None if direct else roi)
                     visual_changed=self._last_focus_hash is not None and marker!=self._last_focus_hash
                     self._last_focus_hash=marker
                     self._region_persistence=self._region_persistence+1 if marker==self._last_region and visual_changed is False else 1
@@ -85,7 +90,7 @@ class VisualAttentionManager:
                     self._last_region=marker
                     if self.enable_ocr:
                         try:
-                            regions=vision.extrair_texto_e_coordenadas(img.crop(roi) if roi else img)
+                            regions=vision.extrair_texto_e_coordenadas(img if direct or roi is None else img.crop(roi))
                             ocr_status='available' if regions else 'empty'
                         except Exception:ocr_status='unavailable';degraded.append('ocr_unavailable')
                 except Exception:degraded.append('capture_unavailable')
@@ -94,7 +99,9 @@ class VisualAttentionManager:
                 'focused_process':str(ctx.get('process_name','unknown')),'hwnd':hwnd,'pid':pid,
                 'window_changed':window_changed,'uia_changed':control_changed,'uia_focus_changed':focus_changed,
                 'uia_available':uia_available,'visual_changed':visual_changed,'region_persistent':region_persistent,
-                'capture_performed':captured,'ocr_status':ocr_status,'degraded':degraded,'scanned_at':time.time()}
+                'capture_performed':captured,'capture_pixels':img.width*img.height if captured else 0,
+                'capture_mode':'direct_roi' if captured and roi is not None and callable(getattr(vision,'capture_screen_region',None)) else 'full_or_window' if captured else 'none',
+                'ocr_status':ocr_status,'degraded':degraded,'scanned_at':time.time()}
             return dict(self._last_summary)
     def observe(self, *, roi=None): return self._scan_peripheral(roi=roi)
     def escalate_visual(self, image, *, authorized=False):
