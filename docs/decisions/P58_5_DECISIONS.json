@@ -1,0 +1,22 @@
+[
+  {
+    "state_before": "expectativa de 81 testes versus 21 executados",
+    "category": "test-integrity",
+    "action_executed": "comparação com 01fbd74 e execução focalizada/ampliada",
+    "result_observed": "176 arquivos de teste preservados; 21 PASS; seleção ampliada TIMEOUT",
+    "objective_verified": false,
+    "reverted": false,
+    "evidence": ["git ls-tree", "pytest focalizado", "pytest ampliado"],
+    "rollback": "não aplicável"
+  },
+  {
+    "state_before": "módulos com importação dinâmica e ciclo causal",
+    "category": "dependency-analysis",
+    "action_executed": "scan estático de importlib, subprocessos, registros e AST",
+    "result_observed": "pontos dinâmicos catalogados; nenhum módulo movido",
+    "objective_verified": true,
+    "reverted": false,
+    "evidence": ["BRAIN_DEPENDENCY_GRAPH.json", "rg dynamic loaders"],
+    "rollback": "reverter documentação"
+  }
+]
