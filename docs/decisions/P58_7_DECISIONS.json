@@ -1,0 +1,22 @@
+[
+  {
+    "state_before": "teste híbrido travava ao criar asyncio.run",
+    "category": "test-infrastructure",
+    "action_executed": "faulthandler e subprocesso isolado",
+    "result_observed": "socketpair/accept bloqueado no loop Windows; ambiente bloqueado",
+    "objective_verified": true,
+    "reverted": false,
+    "generalization": "requer ambiente aprovado com loopback para testes Proactor",
+    "rollback": "não alterar política global do Kernel"
+  },
+  {
+    "state_before": "teste em BRAIN dependia de cwd para imports",
+    "category": "test-organization",
+    "action_executed": "pytest.ini pythonpath=BRAIN, conftest de subprocessos, git mv de um teste",
+    "result_observed": "7/7 PASS após movimentação; 13 arquivos P54.6D PASS",
+    "objective_verified": true,
+    "reverted": false,
+    "generalization": "renames de testes podem ser seguros quando o path é centralizado",
+    "rollback": "reverter commit e restaurar BRAIN/test_p54_archive_research.py"
+  }
+]
