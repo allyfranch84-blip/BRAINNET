@@ -1,3 +1,4 @@
+
 const BRIDGE_URL = "http://127.0.0.1:9876";
 let pollingActive = false;
 
@@ -44,7 +45,7 @@ function domInspectorAndActuator(payload) {
     const action = payload.video_action || "toggle"; // play, pause, toggle
     const video = document.querySelector("video");
     const playBtn = document.querySelector(".ytp-play-button, button[aria-label*='Play' i], button[aria-label*='Pause' i], button[aria-label*='Reproduzir' i], button[aria-label*='Pausar' i]");
-    
+
     let hitbox = null;
     if (playBtn) hitbox = calcHitbox(playBtn);
     else if (video) hitbox = calcHitbox(video);
@@ -271,3 +272,46 @@ async function startLongPoll() {
 }
 
 startLongPoll();
+
+// ==========================================
+// PONTE BRAINNET (BCP) - Adicionado no final
+// ==========================================
+let bcp_socket = null;
+
+function connectToBrainnet() {
+    bcp_socket = new WebSocket('ws://localhost:8765/browser_extension_1');
+
+    bcp_socket.onopen = () => {
+        console.log("🔗 [BCP Bridge] Conectado ao Kernel da Brainnet.");
+    };
+
+    bcp_socket.onmessage = (event) => {
+        const envelope = JSON.parse(event.data);
+
+        // Repassa as ações da Brainnet para a aba ativa
+        if (envelope.type === "ACTION_REQUEST") {
+            chrome.tabs.query({active: true, currentWindow: true}, (tabs) => {
+                if (tabs[0]) {
+                    chrome.tabs.sendMessage(tabs[0].id, envelope);
+                }
+            });
+        }
+    };
+
+    bcp_socket.onclose = () => {
+        console.log("🔌 [BCP Bridge] Desconectado. Tentando reconectar em 5s...");
+        setTimeout(connectToBrainnet, 5000);
+    };
+}
+
+// Inicia a ponte
+connectToBrainnet();
+
+// Escuta as mensagens do content.js e repassa para o Python
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message.type === "SEND_TO_BRAINNET" && bcp_socket && bcp_socket.readyState === WebSocket.OPEN) {
+        bcp_socket.send(JSON.stringify(message.envelope));
+        sendResponse({status: "sent"});
+    }
+    return true;
+});

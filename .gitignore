@@ -135,4 +135,43 @@ BRAIN/development_logs/*
 /BRAIN/V9_8_A2_4_WINFORMS_FIX_REPORT.md
 /BRAIN/V9_8_Q1_2_ASYNC_ROOT_CAUSE_REPORT.md
 /BRAIN/V9_8_Q1_3_LOOPBACK_DIAGNOSIS_REPORT.md
+/BRAIN/distill_data_generator_72b.py
 **/.bolt/prompt
+# Arquivos locais
+inventario.txt
+inventario.csv
+status_completo.txt
+tatus --untracked-files=all
+
+# Worktrees temporárias
+_worktrees/
+
+# Scripts locais
+BRAINNET_P48_atualizar.py
+BRAINNET_P49_atualizar.py
+
+# Cache
+__pycache__/
+*.pyc
+
+# Perfis locais de navegador podem conter cookies, tokens de confiança e cache.
+/BRAIN/profiles/
+
+# Estado de execução da ponte de missões, nunca código-fonte.
+/DATA/communication/*
+!/DATA/communication/inbox/
+!/DATA/communication/outbox/
+!/DATA/communication/archive/
+!/DATA/communication/workspaces/
+/DATA/communication/inbox/*
+!/DATA/communication/inbox/.gitkeep
+/DATA/communication/outbox/*
+!/DATA/communication/outbox/.gitkeep
+/DATA/communication/archive/*
+!/DATA/communication/archive/.gitkeep
+/DATA/communication/workspaces/*
+!/DATA/communication/workspaces/.gitkeep
+
+# Registros locais de sincronização e cópias de recuperação.
+/.sync_logs/
+/.sync_backups/

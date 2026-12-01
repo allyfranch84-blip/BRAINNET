@@ -1,19 +1,21 @@
 {
   "manifest_version": 3,
-  "name": "BRAINNET v7 - Deep DOM & Hitbox Bridge",
-  "version": "7.0.0",
-  "description": "Ponte neural de leitura semântica, links ordinais e caixas de colisão exatas para a BRAINNET.",
+  "name": "Brainnet Bridge",
+  "version": "1.0",
   "permissions": [
-    "tabs",
     "activeTab",
     "scripting",
+    "tabs",
     "alarms"
   ],
-  "host_permissions": [
-    "<all_urls>",
-    "http://127.0.0.1:9876/*"
-  ],
+  "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js"
-  }
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://*.deepseek.com/*", "*://*.chatgpt.com/*"],
+      "js": ["bcp_content.js"]
+    }
+  ]
 }
