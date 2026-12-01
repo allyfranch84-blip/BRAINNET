@@ -3,6 +3,7 @@ from collections import OrderedDict
 import hashlib
 import logging
 import math
+import secrets
 import threading
 import time
 import unicodedata
@@ -12,7 +13,8 @@ logger=logging.getLogger('BRAINNET_VisionAttention')
 class VisualAttentionManager:
     def __init__(self, kernel, refresh_interval=30.0, *, min_capture_interval=30.0, min_observation_interval=1.0,
                  enable_ocr=False, include_sensitive=False, allow_capture=True, clock=time.monotonic,
-                 max_remembered_regions=64, region_memory_ttl=120.0):
+                 max_remembered_regions=64, region_memory_ttl=120.0,
+                 ocr_cache_capacity=64, ocr_cache_ttl=30.0):
         if refresh_interval<=0 or min_capture_interval<=0 or min_observation_interval<=0: raise ValueError('intervals must be positive')
         self.kernel=kernel;self.refresh_interval=float(refresh_interval);self.min_capture_interval=float(min_capture_interval)
         self.enable_ocr=enable_ocr;self.include_sensitive=include_sensitive;self.clock=clock
@@ -29,6 +31,15 @@ class VisualAttentionManager:
         self.region_memory_ttl=float(region_memory_ttl)
         # Session-only history: no images, OCR strings or coordinates sent to a model.
         self._region_memory=OrderedDict()
+        if type(ocr_cache_capacity) is not int or not 0 <= ocr_cache_capacity <= 256:
+            raise ValueError('invalid OCR cache capacity')
+        if not math.isfinite(ocr_cache_ttl) or ocr_cache_ttl <= 0:
+            raise ValueError('invalid OCR cache ttl')
+        self.ocr_cache_capacity=ocr_cache_capacity
+        self.ocr_cache_ttl=float(ocr_cache_ttl)
+        self._ocr_cache=OrderedDict()
+        self._ocr_cache_secret=secrets.token_bytes(32)
+        self._ocr_cache_provider=None
         self._running=False;self._thread=None;self._lock=threading.Lock();self._stop_event=threading.Event()
     def start(self):
         if self._running:return
@@ -182,10 +193,16 @@ class VisualAttentionManager:
                 'remembered_region_count':len(self._region_memory)}
             return dict(self._last_summary)
     def observe(self, *, roi=None): return self._scan_peripheral(roi=roi)
+    def clear_ocr_cache(self):
+        """Forget active-search results without altering spatial memory."""
+        with self._lock:
+            self._ocr_cache.clear()
+            self._ocr_cache_provider=None
+
     def search_text_foveal(self, *, app, kind, text, spatial_memory=None,
                            authorized=False, max_regions=8, max_pixels=307200,
                            tile_size=(320, 120), deadline_seconds=2.0,
-                           min_confidence=0.75, process_started=None):
+                           min_confidence=0.75, process_started=None, reuse_ocr=True):
         """Bounded, explicit OCR search. A matching label is not a verified control.
 
         The passive cadence is not a restriction on this explicitly authorized
@@ -232,10 +249,11 @@ class VisualAttentionManager:
             except Exception:
                 return None
         started = self.clock()
-        pixels = calls = examined = 0
+        pixels = calls = examined = cache_hits = ocr_pixels = 0
         def result(status, **extra):
             return {'status':status, 'kind':kind.value, 'regions_examined':examined,
-                    'capture_pixels':pixels, 'ocr_calls':calls, 'llm_calls':0, 'vlm_calls':0,
+                    'capture_pixels':pixels, 'ocr_calls':calls, 'ocr_pixels':ocr_pixels,
+                    'ocr_cache_hits':cache_hits, 'llm_calls':0, 'vlm_calls':0,
                     'elapsed_ms':round((self.clock()-started)*1000, 2),
                     'action_authorized':False, 'requires_revalidation':True, **extra}
         with self._lock:
@@ -245,6 +263,15 @@ class VisualAttentionManager:
             vision = getattr(self.kernel, 'vision', None)
             if not callable(getattr(vision, 'capture_screen_region', None)) or not callable(getattr(vision, 'extrair_texto_e_coordenadas', None)):
                 return result('UNAVAILABLE')
+            if self._ocr_cache_provider is not vision:
+                self._ocr_cache.clear()
+                self._ocr_cache_provider=vision
+            now=self.clock()
+            for key, entry in list(self._ocr_cache.items()):
+                if now-entry[0] >= self.ocr_cache_ttl:
+                    del self._ocr_cache[key]
+            cache_enabled=reuse_ocr is True and self.ocr_cache_capacity > 0
+            query_digest=hashlib.blake2b(target.encode('utf-8'), key=self._ocr_cache_secret, digest_size=16).digest()
             left, top, right, bottom = rect
             def candidates():
                 if spatial_memory is not None:
@@ -279,25 +306,60 @@ class VisualAttentionManager:
                         return result('TARGET_CHANGED')
                     if self.clock()-started >= deadline_seconds:
                         return result('BUDGET_EXHAUSTED')
-                    calls+=1
-                    rows=vision.extrair_texto_e_coordenadas(image)
+                    cache_key=None
+                    cached=None
+                    if cache_enabled:
+                        # Exact RGB pixels, never the coarse 32x32 attention hash.
+                        digest=hashlib.blake2b(image.convert('RGB').tobytes(),
+                                               key=self._ocr_cache_secret, digest_size=32).digest()
+                        cache_key=(hwnd,pid,birth,rect,roi,kind.value,query_digest,min_confidence,digest)
+                        cached=self._ocr_cache.get(cache_key)
+                        if cached is not None and self.clock()-cached[0] >= self.ocr_cache_ttl:
+                            del self._ocr_cache[cache_key]
+                            cached=None
+                    if self.clock()-started >= deadline_seconds:
+                        return result('BUDGET_EXHAUSTED')
+                    if cached is not None:
+                        cache_hits+=1
+                        self._ocr_cache.move_to_end(cache_key)
+                        matches=list(cached[1])
+                    else:
+                        calls+=1
+                        ocr_pixels+=area
+                        rows=vision.extrair_texto_e_coordenadas(image)
+                        if not isinstance(rows, (list, tuple)):
+                            return result('UNAVAILABLE')
+                        matches=[]
+                        valid=True
+                        for row in rows:
+                            try:
+                                a,b,w,h=(row[k] for k in ('x','y','w','h'))
+                                confidence=row['confianca']
+                                if (not all(type(n) is int for n in (a,b,w,h)) or not 0 <= a < a+w <= image.width
+                                        or not 0 <= b < b+h <= image.height or type(confidence) not in (int,float)
+                                        or not 0 <= confidence <= 1 or not isinstance(row['texto'], str)):
+                                    valid=False
+                                    continue
+                                if min_confidence <= confidence and normalized(row['texto']) == target:
+                                    matches.append((x+a,y+b,x+a+w,y+b+h))
+                            except (KeyError, TypeError, AttributeError, IndexError):
+                                valid=False
+                        if not valid:
+                            return result('INCONCLUSIVE')
                 except Exception:
                     return result('UNAVAILABLE')
                 if context() != rect:
                     return result('TARGET_CHANGED')
                 if self.clock()-started >= deadline_seconds:
                     return result('BUDGET_EXHAUSTED')
-                matches=[]
-                for row in rows or ():
-                    try:
-                        a,b,w,h=(row[k] for k in ('x','y','w','h'))
-                        confidence=row['confianca']
-                        if (all(type(n) is int for n in (a,b,w,h)) and 0 <= a < a+w <= image.width
-                                and 0 <= b < b+h <= image.height and min_confidence <= confidence <= 1
-                                and normalized(row['texto']) == target):
-                            matches.append((x+a,y+b,x+a+w,y+b+h))
-                    except (KeyError, TypeError, AttributeError):
-                        continue
+                if cache_key is not None and cached is None:
+                    # Only derived match geometry; no OCR strings or image buffers.
+                    # Bound each entry, including ambiguous detections.
+                    if len(matches) <= 16:
+                        self._ocr_cache[cache_key]=(self.clock(),tuple(matches))
+                        self._ocr_cache.move_to_end(cache_key)
+                        while len(self._ocr_cache)>self.ocr_cache_capacity:
+                            self._ocr_cache.popitem(last=False)
                 if len(matches)>1:
                     return result('AMBIGUOUS')
                 if matches:
