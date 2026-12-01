@@ -55,5 +55,33 @@ class OrganizerTests(unittest.TestCase):
             self.assertTrue(CognitiveFileOrganizer(root).inventory(cancel=stopped)['interrupted'])
 
 
+    def test_incomplete_inventory_cannot_propose_or_apply(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'trace.log').write_text('log', encoding='utf-8')
+            organizer = CognitiveFileOrganizer(root)
+            inventory = organizer.inventory()
+            inventory['interrupted'] = True
+            plan = organizer.plan(inventory)
+            self.assertEqual(plan['status'], 'INCOMPLETE_INVENTORY')
+            self.assertEqual(plan['proposals'], [])
+            with self.assertRaises(ValueError):
+                organizer.apply(plan, root / 'journal.json', authorized=True)
+            self.assertTrue((root / 'trace.log').exists())
+
+    def test_cache_excluded_and_hash_budget_revalidated(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'trace.log').write_text('log', encoding='utf-8')
+            cache = root / 'cache.json'
+            organizer = CognitiveFileOrganizer(root, cache_file=cache)
+            self.assertTrue(organizer.inventory()['files'][0]['identity'])
+            second = CognitiveFileOrganizer(root, cache_file=cache).inventory(max_hash_bytes=0)
+            self.assertEqual(len(second['files']), 1)
+            self.assertIsNone(second['files'][0]['identity'])
+            cache.write_text('{broken', encoding='utf-8')
+            self.assertEqual(len(CognitiveFileOrganizer(root, cache_file=cache).inventory()['files']), 1)
+
+
 if __name__ == '__main__':
     unittest.main()

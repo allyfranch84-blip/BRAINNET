@@ -71,11 +71,15 @@ class CognitiveFileOrganizer:
         self.root = Path(root).resolve(strict=True)
         self.cache: dict[str, dict] = {}
         self.exclude = PROTECTED | (exclude or set())
-        self.cache_file = Path(cache_file) if cache_file else None
+        self.cache_file = Path(cache_file).resolve() if cache_file else None
         if self.cache_file and self.cache_file.is_file():
-            data = json.loads(self.cache_file.read_text(encoding='utf-8'))
-            if data.get('root') == str(self.root):
-                self.cache = data.get('entries', {})
+            try:
+                data = json.loads(self.cache_file.read_text(encoding='utf-8'))
+                if data.get('root') == str(self.root) and data.get('schema') == 2:
+                    self.cache = data.get('entries', {})
+            except (OSError, ValueError, AttributeError):
+                # A damaged optimization cache must not block a read-only audit.
+                self.cache = {}
 
     def inventory(self, *, deadline_seconds: float | None = None,
                   cancel: threading.Event | None = None, max_hash_bytes: int = 2_000_000) -> dict:
@@ -94,6 +98,8 @@ class CognitiveFileOrganizer:
                     break
                 path = base / name
                 rel = path.relative_to(self.root).as_posix()
+                if self.cache_file and path in {self.cache_file, self.cache_file.with_name(self.cache_file.name + '.tmp')}:
+                    continue
                 if path.is_symlink() or any(part in self.exclude for part in path.relative_to(self.root).parts):
                     continue
                 try:
@@ -102,13 +108,17 @@ class CognitiveFileOrganizer:
                     records.append({'path': rel, 'category': 'unavailable', 'risk': 'high'})
                     continue
                 category, evidence, confidence = _category(path)
-                fingerprint = (stat.st_size, stat.st_mtime_ns)
+                fingerprint = (stat.st_size, stat.st_mtime_ns, max_hash_bytes)
                 prior = self.cache.get(rel)
                 if prior and tuple(prior['fingerprint']) == fingerprint:
                     item = dict(prior['item'])
                     reused += 1
                 else:
-                    digest = None if category == 'private_or_persistent' or stat.st_size > max_hash_bytes else _hash(path)
+                    try:
+                        digest = None if category == 'private_or_persistent' or stat.st_size > max_hash_bytes else _hash(path)
+                    except OSError:
+                        records.append({'path': rel, 'category': 'unavailable', 'risk': 'high'})
+                        continue
                     imports = []
                     dynamic = False
                     if category in {'python_code', 'test'} and path.suffix.lower() == '.py':
@@ -132,7 +142,7 @@ class CognitiveFileOrganizer:
         if self.cache_file:
             self.cache_file.parent.mkdir(parents=True, exist_ok=True)
             temporary = self.cache_file.with_name(self.cache_file.name + '.tmp')
-            temporary.write_text(json.dumps({'root': str(self.root), 'entries': self.cache}), encoding='utf-8')
+            temporary.write_text(json.dumps({'schema': 2, 'root': str(self.root), 'entries': self.cache}), encoding='utf-8')
             temporary.replace(self.cache_file)
         return {'root': str(self.root), 'files': records, 'dependencies': graph,
                 'duplicates': [paths for paths in hashes.values() if len(paths) > 1],
@@ -143,6 +153,9 @@ class CognitiveFileOrganizer:
         # Propostas apenas de arquivos gerados isolados: código e relatórios podem
         # ter referências textuais, imports e caminhos dinâmicos desconhecidos.
         proposals = []
+        if inventory.get('root') != str(self.root) or inventory.get('interrupted', True):
+            return {'root': str(self.root), 'mode': 'dry-run', 'proposals': proposals,
+                    'status': 'INCOMPLETE_INVENTORY', 'complete': False}
         for item in inventory['files']:
             if item['category'] != 'generated' or item['risk'] != 'low' or not item.get('identity'):
                 continue
@@ -156,11 +169,14 @@ class CognitiveFileOrganizer:
                               'reason': 'artefato transitório na raiz', 'dependencies': [],
                               'confidence': item['confidence'], 'risk': 'medium',
                               'validation': 'hash antes e depois', 'rollback': 'retornar ao caminho original'})
-        return {'root': str(self.root), 'mode': 'dry-run', 'proposals': proposals}
+        return {'root': str(self.root), 'mode': 'dry-run', 'proposals': proposals,
+                'status': 'PROPOSED', 'complete': True}
 
     def apply(self, plan: dict, journal: str | Path, *, authorized: bool = False) -> dict:
         if not authorized or plan.get('root') != str(self.root):
             raise PermissionError('AUTHORIZATION_REQUIRED')
+        if plan.get('complete') is not True:
+            raise ValueError('INCOMPLETE_PLAN')
         journal_path = Path(journal).resolve(strict=False)
         if not _inside(self.root, journal_path) or journal_path.exists():
             raise ValueError('INVALID_JOURNAL')

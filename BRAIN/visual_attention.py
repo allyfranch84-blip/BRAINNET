@@ -16,6 +16,7 @@ class VisualAttentionManager:
         self.min_observation_interval=float(min_observation_interval);self._last_scan=None
         self._last_summary=None;self._last_focus_hash=None;self._last_capture=None;self._last_window=None
         self._last_controls=None;self._last_uia_focus=None;self._last_region=None;self._region_persistence=0
+        self._last_region_key=None
         self._running=False;self._thread=None;self._lock=threading.Lock();self._stop_event=threading.Event()
     def start(self):
         if self._running:return
@@ -40,10 +41,19 @@ class VisualAttentionManager:
         img,_,_=self.kernel.vision.capture_ui_observation(self.kernel.context_engine)
         return self._image_hash(img)
     def _scan_peripheral(self, *, roi=None):
+        if roi is not None:
+            roi = tuple(roi)
+            if len(roi) != 4 or any(type(n) is not int for n in roi) or roi[2] <= roi[0] or roi[3] <= roi[1]:
+                raise ValueError('invalid ROI')
         with self._lock:
             now=self.clock(); degraded=[]
             if self._last_scan is not None and now-self._last_scan<self.min_observation_interval:
-                return {**self._last_summary, 'rate_limited':True}
+                return {**self._last_summary, 'rate_limited':True,
+                        'observation_fresh':False, 'requested_roi':roi, 'observed_roi':None,
+                        'capture_performed':False, 'capture_pixels':0, 'capture_mode':'none',
+                        'visual_changed':False, 'region_persistent':False,
+                        'window_changed':False, 'uia_changed':False, 'uia_focus_changed':False,
+                        'ocr_status':'not_observed'}
             self._last_scan=now
             try:ctx=self.kernel.context_engine.capture_foreground_context() or {}
             except Exception:ctx={};degraded.append('foreground_unavailable')
@@ -51,7 +61,7 @@ class VisualAttentionManager:
             window_changed=self._last_window is not None and window!=self._last_window
             self._last_window=window
             if window_changed:
-                self._last_controls=None;self._last_uia_focus=None;self._last_focus_hash=None;self._last_region=None;self._region_persistence=0
+                self._last_controls=None;self._last_uia_focus=None;self._last_focus_hash=None;self._last_region=None;self._region_persistence=0;self._last_region_key=None
             control_changed=False;focus_changed=False;uia_available=False
             eye=getattr(self.kernel,'eye',None)
             if eye is not None and hwnd:
@@ -69,7 +79,8 @@ class VisualAttentionManager:
                         focus_changed=self._last_uia_focus is not None and marker!=self._last_uia_focus;self._last_uia_focus=marker
                 except Exception:degraded.append('uia_unavailable')
             else:degraded.append('uia_unavailable')
-            visual_changed=False;captured=False;ocr_status='disabled';region_persistent=False
+            visual_changed=False;captured=False;ocr_status='not_observed' if self.enable_ocr else 'disabled';region_persistent=False
+            observed_roi=None;capture_mode='none';capture_pixels=0
             vision=getattr(self.kernel,'vision',None)
             # Only inspect pixels for a task ROI or newly focused window, and never exceed rate cap.
             due=self._last_capture is None or now-self._last_capture>=self.min_capture_interval
@@ -79,28 +90,41 @@ class VisualAttentionManager:
                     direct = roi is not None and callable(getattr(vision, 'capture_screen_region', None))
                     if direct:
                         img = vision.capture_screen_region(roi)
+                        crop = None
                     else:
-                        img,_,_=vision.capture_ui_observation(self.kernel.context_engine)
+                        img,rect,_=vision.capture_ui_observation(self.kernel.context_engine)
+                        crop = roi
+                        if roi is not None and rect is not None:
+                            crop = (roi[0]-rect[0], roi[1]-rect[1], roi[2]-rect[0], roi[3]-rect[1])
                     captured=True
-                    marker=self._image_hash(img, None if direct else roi)
-                    visual_changed=self._last_focus_hash is not None and marker!=self._last_focus_hash
-                    self._last_focus_hash=marker
-                    self._region_persistence=self._region_persistence+1 if marker==self._last_region and visual_changed is False else 1
+                    capture_pixels=img.width*img.height
+                    capture_mode='direct_roi' if direct else 'full_or_window'
+                    marker=self._image_hash(img, crop)
+                    if direct and img.size != (roi[2]-roi[0], roi[3]-roi[1]):
+                        raise ValueError('ROI_SIZE_MISMATCH')
+                    # Only compare consecutive observations of the same window, region and geometry.
+                    key=(window, tuple(ctx.get('window_rect') or ()), roi, capture_mode, img.size)
+                    comparable=key==self._last_region_key and self._last_focus_hash is not None
+                    visual_changed=comparable and marker!=self._last_focus_hash
+                    self._region_persistence=self._region_persistence+1 if comparable and marker==self._last_region else 1
                     region_persistent=roi is not None and self._region_persistence>=2
-                    self._last_region=marker
+                    self._last_region_key=key;self._last_focus_hash=marker;self._last_region=marker
+                    observed_roi=roi
                     if self.enable_ocr:
                         try:
-                            regions=vision.extrair_texto_e_coordenadas(img if direct or roi is None else img.crop(roi))
+                            regions=vision.extrair_texto_e_coordenadas(img if crop is None else img.crop(crop))
                             ocr_status='available' if regions else 'empty'
                         except Exception:ocr_status='unavailable';degraded.append('ocr_unavailable')
-                except Exception:degraded.append('capture_unavailable')
+                except Exception:
+                    degraded.append('capture_unavailable')
+                    self._last_region_key=None;self._last_focus_hash=None;self._region_persistence=0
             elif self.allow_capture and vision is None:degraded.append('visual_capture_unavailable')
             self._last_summary={'focused_window':str(ctx.get('title',''))[:80] if self.include_sensitive else '',
                 'focused_process':str(ctx.get('process_name','unknown')),'hwnd':hwnd,'pid':pid,
                 'window_changed':window_changed,'uia_changed':control_changed,'uia_focus_changed':focus_changed,
                 'uia_available':uia_available,'visual_changed':visual_changed,'region_persistent':region_persistent,
-                'capture_performed':captured,'capture_pixels':img.width*img.height if captured else 0,
-                'capture_mode':'direct_roi' if captured and roi is not None and callable(getattr(vision,'capture_screen_region',None)) else 'full_or_window' if captured else 'none',
+                'capture_performed':captured,'capture_pixels':capture_pixels,
+                'capture_mode':capture_mode,'observation_fresh':True,'requested_roi':roi,'observed_roi':observed_roi,
                 'ocr_status':ocr_status,'degraded':degraded,'scanned_at':time.time()}
             return dict(self._last_summary)
     def observe(self, *, roi=None): return self._scan_peripheral(roi=roi)
