@@ -1,5 +1,6 @@
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 
 from brain_self.cognitive_file_organizer import CognitiveFileOrganizer
@@ -39,6 +40,19 @@ class OrganizerTests(unittest.TestCase):
             plan['proposals'][0]['target'] = '../escape.log'
             with self.assertRaises(ValueError):
                 organizer.apply(plan, root / 'journal.json', authorized=True)
+
+    def test_persistent_cache_and_cancel(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'module.py').write_text('import os\n', encoding='utf-8')
+            cache = root / 'cache.json'
+            first = CognitiveFileOrganizer(root, cache_file=cache).inventory()
+            self.assertEqual(len(first['files']), 1)
+            second = CognitiveFileOrganizer(root, cache_file=cache).inventory()
+            self.assertGreaterEqual(second['reused'], 1)
+            stopped = threading.Event()
+            stopped.set()
+            self.assertTrue(CognitiveFileOrganizer(root).inventory(cancel=stopped)['interrupted'])
 
 
 if __name__ == '__main__':

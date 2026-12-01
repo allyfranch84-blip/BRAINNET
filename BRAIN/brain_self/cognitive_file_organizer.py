@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import time
 import uuid
+import threading
 
 PROTECTED = {'.git', 'node_modules', '.venv', 'venv', '_worktrees', 'profiles', 'models',
              'BRAINNET', '.sync_logs', '.pytest_cache', '__pycache__', 'dist', 'build',
@@ -66,23 +67,34 @@ def _category(path: Path) -> tuple[str, str, float]:
 
 
 class CognitiveFileOrganizer:
-    def __init__(self, root: str | Path):
+    def __init__(self, root: str | Path, *, exclude: set[str] | None = None, cache_file: str | Path | None = None):
         self.root = Path(root).resolve(strict=True)
         self.cache: dict[str, dict] = {}
+        self.exclude = PROTECTED | (exclude or set())
+        self.cache_file = Path(cache_file) if cache_file else None
+        if self.cache_file and self.cache_file.is_file():
+            data = json.loads(self.cache_file.read_text(encoding='utf-8'))
+            if data.get('root') == str(self.root):
+                self.cache = data.get('entries', {})
 
-    def inventory(self) -> dict:
+    def inventory(self, *, deadline_seconds: float | None = None,
+                  cancel: threading.Event | None = None, max_hash_bytes: int = 2_000_000) -> dict:
         started = time.perf_counter()
         records = []
         graph = {}
         hashes = {}
         reused = 0
+        interrupted = False
         for directory, dirs, files in os.walk(self.root, followlinks=False):
             base = Path(directory)
-            dirs[:] = sorted(d for d in dirs if d not in PROTECTED and not (base / d).is_symlink() and not os.path.isjunction(base / d))
+            dirs[:] = sorted(d for d in dirs if d not in self.exclude and not (base / d).is_symlink() and not os.path.isjunction(base / d))
             for name in sorted(files):
+                if (cancel and cancel.is_set()) or (deadline_seconds is not None and time.perf_counter() - started >= deadline_seconds):
+                    interrupted = True
+                    break
                 path = base / name
                 rel = path.relative_to(self.root).as_posix()
-                if path.is_symlink() or any(part in PROTECTED for part in path.relative_to(self.root).parts):
+                if path.is_symlink() or any(part in self.exclude for part in path.relative_to(self.root).parts):
                     continue
                 try:
                     stat = path.stat()
@@ -92,11 +104,11 @@ class CognitiveFileOrganizer:
                 category, evidence, confidence = _category(path)
                 fingerprint = (stat.st_size, stat.st_mtime_ns)
                 prior = self.cache.get(rel)
-                if prior and prior['fingerprint'] == fingerprint:
+                if prior and tuple(prior['fingerprint']) == fingerprint:
                     item = dict(prior['item'])
                     reused += 1
                 else:
-                    digest = None if category == 'private_or_persistent' else _hash(path)
+                    digest = None if category == 'private_or_persistent' or stat.st_size > max_hash_bytes else _hash(path)
                     imports = []
                     dynamic = False
                     if category in {'python_code', 'test'} and path.suffix.lower() == '.py':
@@ -115,16 +127,24 @@ class CognitiveFileOrganizer:
                 graph[rel] = item.get('imports', [])
                 if item.get('identity'):
                     hashes.setdefault(item['identity'], []).append(rel)
+            if interrupted:
+                break
+        if self.cache_file:
+            self.cache_file.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.cache_file.with_name(self.cache_file.name + '.tmp')
+            temporary.write_text(json.dumps({'root': str(self.root), 'entries': self.cache}), encoding='utf-8')
+            temporary.replace(self.cache_file)
         return {'root': str(self.root), 'files': records, 'dependencies': graph,
                 'duplicates': [paths for paths in hashes.values() if len(paths) > 1],
-                'reused': reused, 'elapsed_ms': round((time.perf_counter() - started) * 1000, 2), 'llm_calls': 0}
+                'reused': reused, 'interrupted': interrupted,
+                'elapsed_ms': round((time.perf_counter() - started) * 1000, 2), 'llm_calls': 0}
 
     def plan(self, inventory: dict) -> dict:
         # Propostas apenas de arquivos gerados isolados: código e relatórios podem
         # ter referências textuais, imports e caminhos dinâmicos desconhecidos.
         proposals = []
         for item in inventory['files']:
-            if item['category'] != 'generated' or item['risk'] != 'low':
+            if item['category'] != 'generated' or item['risk'] != 'low' or not item.get('identity'):
                 continue
             source = item['path']
             if '/' in source:
