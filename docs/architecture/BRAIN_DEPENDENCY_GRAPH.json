@@ -1,0 +1,10 @@
+{
+  "generated_from": "BRAIN/*.py",
+  "modules": 345,
+  "static_edges": 767,
+  "kernel_entrypoint": "BRAINNET.py",
+  "kernel_direct_dependencies": ["conversation_router", "intent_grounding", "cognitive_context", "perception_eye", "uia_chat_readonly", "actuator_bridge", "execution_authority", "inference_backend", "hmem_engine", "pdag_engine", "rem_sleep_engine"],
+  "cycles_confirmed": [["causal_trajectory", "concept_cortex", "causal_trajectory"]],
+  "evidence": ["AST imports", "BRAINNET.py imports", "startup scripts", "dynamic import text scan"],
+  "limitations": ["dynamic imports and plugin loading require runtime tracing", "no module relocation performed"]
+}

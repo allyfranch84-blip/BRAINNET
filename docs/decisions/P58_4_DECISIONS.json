@@ -1,0 +1,24 @@
+[
+  {
+    "state_before": "módulos Python planos e fortemente acoplados",
+    "category": "dependency-analysis",
+    "action_proposed": "mover auxiliares de baixo risco em lotes",
+    "action_executed": "somente grafo AST e classificação; nenhum módulo movido",
+    "result_observed": "345 módulos, 767 arestas, ciclo causal_trajectory/concept_cortex",
+    "objective_verified": true,
+    "reverted": false,
+    "tests": ["P54.6D baseline: 21 passed", "UIA baseline", "Vite build"],
+    "rollback": "reverter commit documental"
+  },
+  {
+    "state_before": "expectativa histórica de 81 testes P54.6D",
+    "category": "baseline",
+    "action_proposed": "reproduzir a suíte disponível",
+    "action_executed": "executados quatro arquivos P54.6D presentes",
+    "result_observed": "21 passed; 81 não localizados",
+    "objective_verified": false,
+    "reverted": false,
+    "tests": ["pytest focalizado"],
+    "rollback": "não aplicável"
+  }
+]
