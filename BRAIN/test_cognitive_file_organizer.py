@@ -1,0 +1,45 @@
+from pathlib import Path
+import tempfile
+import unittest
+
+from brain_self.cognitive_file_organizer import CognitiveFileOrganizer
+
+
+class OrganizerTests(unittest.TestCase):
+    def test_inventory_cache_and_rollback(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'notes.md').write_text('documento', encoding='utf-8')
+            (root / 'module.py').write_text('import os\n', encoding='utf-8')
+            (root / 'trace.log').write_text('log', encoding='utf-8')
+            organizer = CognitiveFileOrganizer(root)
+            first = organizer.inventory()
+            self.assertEqual(len(first['files']), 3)
+            self.assertEqual(organizer.inventory()['reused'], 3)
+            plan = organizer.plan(first)
+            self.assertEqual(len(plan['proposals']), 1)
+            with self.assertRaises(PermissionError):
+                organizer.apply(plan, root / 'journal.json')
+            applied = organizer.apply(plan, root / 'journal.json', authorized=True)
+            self.assertEqual(applied['events'][0]['state'], 'verified')
+            self.assertTrue((root / 'generated' / 'trace.log').exists())
+            organizer.rollback(root / 'journal.json')
+            self.assertTrue((root / 'trace.log').exists())
+
+    def test_collision_and_traversal(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'trace.log').write_text('log', encoding='utf-8')
+            organizer = CognitiveFileOrganizer(root)
+            plan = organizer.plan(organizer.inventory())
+            (root / 'generated').mkdir()
+            (root / 'generated' / 'trace.log').write_text('occupied', encoding='utf-8')
+            with self.assertRaises(ValueError):
+                organizer.apply(plan, root / 'journal.json', authorized=True)
+            plan['proposals'][0]['target'] = '../escape.log'
+            with self.assertRaises(ValueError):
+                organizer.apply(plan, root / 'journal.json', authorized=True)
+
+
+if __name__ == '__main__':
+    unittest.main()
