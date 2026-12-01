@@ -1,0 +1,28 @@
+[
+  {
+    "state_before": "raiz oficial e repositório interno independentes, com worktrees registrados",
+    "file": "A:\\BRAINNET\\BRAINNET",
+    "functional_category": "histórico Git e revisão UIA",
+    "dependencies": ["c51e8d1", "8fc5510", "docs/BRAINNET_CONTINUIDADE.md", "worktrees"],
+    "justification": "36 caminhos diferem da raiz oficial e existem arquivos locais não rastreados",
+    "action_proposed": "arquivar após bundle, manifestos e restauração verificável",
+    "action_executed": "auditoria e bundles no D:; nenhuma movimentação",
+    "result_expected": "histórico e arquivos exclusivos recuperáveis",
+    "result_observed": "root.bundle e inner.bundle passaram git bundle verify",
+    "tests": ["git status", "git worktree list", "comparação SHA-256", "git bundle verify"],
+    "rollback": "restaurar o bundle e a cópia arquivada em diretório independente"
+  },
+  {
+    "state_before": "documentação da raiz citava a cópia interna como fonte versionada",
+    "file": "AGENTS.md",
+    "functional_category": "governança",
+    "dependencies": ["instruções de manutenção"],
+    "justification": "evitar novas alterações na árvore errada",
+    "action_proposed": "usar A:\\BRAINNET como raiz oficial",
+    "action_executed": "já aplicado no commit P58.1 anterior",
+    "result_expected": "edições futuras direcionadas à raiz correta",
+    "result_observed": "branch oficial permanece intacta além dos commits P58",
+    "tests": ["git status", "rg de referências"],
+    "rollback": "reverter commit documental específico"
+  }
+]
