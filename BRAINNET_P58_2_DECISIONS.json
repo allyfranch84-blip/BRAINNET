@@ -1,0 +1,26 @@
+[
+  {
+    "state_before": "bundles P58.1 e duas raízes Git independentes",
+    "file": "D:\\BRAINNET_BACKUPS\\P58_2_20261201_2005",
+    "category": "preservation",
+    "dependencies": ["root.bundle", "inner.bundle", "git bundle verify"],
+    "justification": "validar recuperação antes de qualquer consolidação",
+    "action": "restore_and_archive_copy",
+    "consequence": "cópias restauradas e árvore interna arquivada sem tocar na origem",
+    "evidence": ["git fsck", "restore_root", "restore_inner", "archive_copy.log"],
+    "tests": ["bundle verify", "restore checkout"],
+    "rollback": "remover somente a cópia de backup após nova autorização"
+  },
+  {
+    "state_before": "relatórios soltos na raiz",
+    "file": "docs/reports/README.md",
+    "category": "documentation",
+    "dependencies": ["relatórios históricos", "referências cruzadas"],
+    "justification": "organizar logicamente sem quebrar caminhos existentes",
+    "action": "create_index_only",
+    "consequence": "índice por categoria criado; arquivos históricos preservados",
+    "evidence": "arquivo criado e commit local",
+    "tests": ["git diff --check"],
+    "rollback": "reverter commit documental"
+  }
+]
