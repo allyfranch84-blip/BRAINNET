@@ -5,6 +5,7 @@ import logging
 import math
 import threading
 import time
+import unicodedata
 
 logger=logging.getLogger('BRAINNET_VisionAttention')
 
@@ -181,6 +182,129 @@ class VisualAttentionManager:
                 'remembered_region_count':len(self._region_memory)}
             return dict(self._last_summary)
     def observe(self, *, roi=None): return self._scan_peripheral(roi=roi)
+    def search_text_foveal(self, *, app, kind, text, spatial_memory=None,
+                           authorized=False, max_regions=8, max_pixels=307200,
+                           tile_size=(320, 120), deadline_seconds=2.0,
+                           min_confidence=0.75, process_started=None):
+        """Bounded, explicit OCR search. A matching label is not a verified control.
+
+        The passive cadence is not a restriction on this explicitly authorized
+        active task. No UIA, DOM, full-window fallback, or model inference.
+        The supplied process_started(pid) adapter is injectable for tests.
+        """
+        if authorized is not True or not self.allow_capture:
+            raise PermissionError('EXPLICIT_CAPTURE_AUTHORIZATION_REQUIRED')
+        from ui_ontology import UIKind
+        kind = UIKind(kind)
+        def normalized(value):
+            return ' '.join(''.join(c for c in unicodedata.normalize('NFKD', value.casefold())
+                                    if not unicodedata.combining(c)).split())
+        if not isinstance(text, str) or not normalized(text):
+            raise ValueError('invalid search text')
+        target = normalized(text)
+        if (type(max_regions) is not int or not 1 <= max_regions <= 64
+                or type(max_pixels) is not int or not 1 <= max_pixels <= 4000000
+                or not math.isfinite(deadline_seconds) or not 0 < deadline_seconds <= 30
+                or not math.isfinite(min_confidence) or not 0 <= min_confidence <= 1
+                or not isinstance(tile_size, (tuple, list)) or len(tile_size) != 2
+                or any(type(n) is not int or n <= 0 for n in tile_size)):
+            raise ValueError('invalid search budget')
+        tw, th = tile_size
+        if tw > 640 or th > 360:
+            raise ValueError('tile too large')
+        hwnd, pid, birth = (app.get(k) for k in ('hwnd', 'pid', 'process_started'))
+        if (type(hwnd) is not int or hwnd <= 0 or type(pid) is not int or pid <= 0
+                or type(birth) not in (float, int) or not math.isfinite(birth) or birth <= 0):
+            raise ValueError('explicit process identity required')
+        if process_started is None:
+            def process_started(pid):
+                import psutil
+                return psutil.Process(pid).create_time()
+        def context():
+            try:
+                ctx = self.kernel.context_engine.capture_foreground_context()
+                rect = tuple(ctx.get('window_rect') or ())
+                if (ctx.get('hwnd'), ctx.get('pid')) != (hwnd, pid) or process_started(pid) != birth:
+                    return None
+                if len(rect) != 4 or any(type(n) is not int for n in rect) or rect[2] <= rect[0] or rect[3] <= rect[1]:
+                    return None
+                return rect
+            except Exception:
+                return None
+        started = self.clock()
+        pixels = calls = examined = 0
+        def result(status, **extra):
+            return {'status':status, 'kind':kind.value, 'regions_examined':examined,
+                    'capture_pixels':pixels, 'ocr_calls':calls, 'llm_calls':0, 'vlm_calls':0,
+                    'elapsed_ms':round((self.clock()-started)*1000, 2),
+                    'action_authorized':False, 'requires_revalidation':True, **extra}
+        with self._lock:
+            rect = context()
+            if rect is None:
+                return result('TARGET_CHANGED')
+            vision = getattr(self.kernel, 'vision', None)
+            if not callable(getattr(vision, 'capture_screen_region', None)) or not callable(getattr(vision, 'extrair_texto_e_coordenadas', None)):
+                return result('UNAVAILABLE')
+            left, top, right, bottom = rect
+            def candidates():
+                if spatial_memory is not None:
+                    for hint in spatial_memory.recall(app=app, kind=kind, window_rect=rect):
+                        a,b,c,d = hint['search_roi']
+                        # Start at remembered geometry, bounded to one tile.
+                        x=max(left, min(right-min(tw,right-left), (a+c-tw)//2))
+                        y=max(top, min(bottom-min(th,bottom-top), (b+d-th)//2))
+                        yield (x,y,min(right,x+tw),min(bottom,y+th)), 'memory'
+                for y in range(top,bottom,th):
+                    for x in range(left,right,tw):
+                        yield (x,y,min(right,x+tw),min(bottom,y+th)), 'grid'
+            seen=set()
+            for roi, origin in candidates():
+                if roi in seen:
+                    continue
+                seen.add(roi)
+                x,y,r,b=roi
+                area=(r-x)*(b-y)
+                if examined >= max_regions or pixels+area > max_pixels or self.clock()-started >= deadline_seconds:
+                    return result('BUDGET_EXHAUSTED')
+                if context() != rect:
+                    return result('TARGET_CHANGED')
+                try:
+                    self._last_capture=self.clock()
+                    image=vision.capture_screen_region(roi)
+                    examined+=1
+                    pixels+=image.width*image.height
+                    if image.size != (r-x,b-y):
+                        return result('INCONCLUSIVE')
+                    if context() != rect:
+                        return result('TARGET_CHANGED')
+                    if self.clock()-started >= deadline_seconds:
+                        return result('BUDGET_EXHAUSTED')
+                    calls+=1
+                    rows=vision.extrair_texto_e_coordenadas(image)
+                except Exception:
+                    return result('UNAVAILABLE')
+                if context() != rect:
+                    return result('TARGET_CHANGED')
+                if self.clock()-started >= deadline_seconds:
+                    return result('BUDGET_EXHAUSTED')
+                matches=[]
+                for row in rows or ():
+                    try:
+                        a,b,w,h=(row[k] for k in ('x','y','w','h'))
+                        confidence=row['confianca']
+                        if (all(type(n) is int for n in (a,b,w,h)) and 0 <= a < a+w <= image.width
+                                and 0 <= b < b+h <= image.height and min_confidence <= confidence <= 1
+                                and normalized(row['texto']) == target):
+                            matches.append((x+a,y+b,x+a+w,y+b+h))
+                    except (KeyError, TypeError, AttributeError):
+                        continue
+                if len(matches)>1:
+                    return result('AMBIGUOUS')
+                if matches:
+                    return result('TEXT_CANDIDATE', bbox=matches[0], search_roi=roi, origin=origin,
+                                  uniqueness_scope='searched_tile_only', concept_verified=False)
+            return result('NOT_FOUND_IN_SEARCHED_REGIONS')
+
     def escalate_visual(self, image, *, authorized=False):
         if authorized is not True:raise PermissionError('explicit escalation required')
         return self.kernel.vision.descrever_elemento_visual(image)
