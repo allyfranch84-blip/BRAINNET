@@ -52,3 +52,11 @@ def test_natural_visual_route_bypasses_motor_and_model():
     bridge._read_visible_content=Mock(return_value={'status':'OBSERVED_SAMPLE','reply':'ok'})
     assert bridge._send_command_impl('O que está escrito no monitor 1?')['status']=='OBSERVED_SAMPLE'
     bridge._read_visible_content.assert_called_once_with(number=1)
+
+
+def test_existing_monitor_question_now_requests_visible_content():
+    from test_v97r22_production import make_bridge
+    bridge=make_bridge()
+    bridge._read_visible_content=Mock(return_value={'status':'OBSERVED_SAMPLE','reply':'ok'})
+    assert bridge._send_command_impl('o que está no monitor 1?')['status']=='OBSERVED_SAMPLE'
+    bridge._read_visible_content.assert_called_once_with(number=1)

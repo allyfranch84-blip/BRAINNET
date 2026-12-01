@@ -681,6 +681,8 @@ class BrainnetBridge:
             from conversation_policy import conversation_seconds
             if classify_message(text)=='CONVERSATION':
                 task_deadline=conversation_seconds(effective)
+        if re.match(r'^/vis[aã]o (?:monitor|janela)\b',text.strip(),re.I):
+            task_deadline=max(task_deadline,45)
         task_budget = SharedTaskBudget(uuid.uuid4().hex, effective, time.monotonic() + task_deadline,
                                        current_authorization(), ExecutionLimits(8, 8, limits['visual_steps'], limits['num_predict'] * 8))
         kernel = getattr(self, '_kernel', None)
@@ -949,6 +951,8 @@ class BrainnetBridge:
         if number is not None:
             rect=monitor_rect(snapshot,number)
             label=f'DISPLAY{number}'
+            from perceptual_present import describe_monitor
+            inventory=describe_monitor(snapshot,number)['reply']
             def valid():
                 return monitor_rect(present.snapshot(),number)==rect
         else:
@@ -991,7 +995,10 @@ class BrainnetBridge:
                 deadline_seconds=max(.001,min(20,budget.deadline_monotonic-time.monotonic())),authorized=True)
         except Exception as exc:
             return {'status':'UNAVAILABLE','reply':f'Leitura visual indisponível ({type(exc).__name__}).','logs':[],'dispatched':False}
-        return {'status':result['status'],'reply':format_readout(label,result),'visual_sample':result,
+        reply=format_readout(label,result)
+        if number is not None:
+            reply+='\n\n## Inventário geométrico (não é inspeção de conteúdo)\n\n'+inventory.replace('Conteúdo visual e oclusão não inspecionados.','Oclusão e associação do texto às janelas não verificadas.')
+        return {'status':result['status'],'reply':reply,'visual_sample':result,
                 'logs':[],'dispatched':False}
 
     def _foveal_readonly_command(self, text):
@@ -1046,7 +1053,7 @@ class BrainnetBridge:
             return {**describe_focus(present.snapshot() if present is not None else {}), 'logs':[]}
         if p_norm in ('/modelo listar','/modelo auto') or p_norm.startswith('/modelo usar ') or re.fullmatch(r'/modo\s+(auto|fast|balanced|deep|livre|padrao|padrão|status)', p_norm):
             return self._manual_capability_command(prompt_raw, p_norm)
-        visual_monitor = re.fullmatch(r'(?:/visao monitor|o que esta escrito no monitor|o que estou vendo no monitor) ([0-9]{1,2})',focus_query)
+        visual_monitor = re.fullmatch(r'(?:/visao monitor|o que esta escrito no monitor|o que estou vendo no monitor|o que esta no monitor|oque esta no monitor) ([0-9]{1,2})',focus_query)
         if visual_monitor:
             return self._read_visible_content(number=int(visual_monitor[1]))
         visual_window = re.fullmatch(r'(?:/visao janela|leia a janela (?:do|da|de)) ([a-z0-9_.-]{1,80})',focus_query)

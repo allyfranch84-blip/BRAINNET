@@ -1108,7 +1108,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
           {dropNotice}
         </p>
       )}
-      <header className="bn-chat-header"><div><h2 className="text-xl font-medium">Conversa</h2><small>{conversationStatus?.model || "Modelo não confirmado"} · {effortMode || "Modo não confirmado"}</small></div><div className="bn-chat-header-actions">{latestResearch&&<button type="button" className="bn-source-toggle" aria-expanded={showSources} onClick={()=>setShowSources(v=>!v)}>Fontes da pesquisa</button>}<CopyButton text={historyText} label="Copiar chat inteiro"/><details><summary aria-label="Menu do chat">☰ Menu</summary><div className="bn-chat-pop"><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><button type="button" disabled={pending} onClick={()=>onSend("/modelo listar")}>Modelos disponíveis</button></div></details></div></header>
+      <header className="bn-chat-header"><div><h2 className="text-xl font-medium">Conversa</h2><small>{conversationStatus?.automatic ? "Modelo automático" : conversationStatus?.model || "Modelo não confirmado"} · {effortMode || "Modo não confirmado"}</small></div><div className="bn-chat-header-actions">{latestResearch&&<button type="button" className="bn-source-toggle" aria-expanded={showSources} onClick={()=>setShowSources(v=>!v)}>Fontes da pesquisa</button>}<CopyButton text={historyText} label="Copiar chat inteiro"/><details><summary aria-label="Menu do chat">☰ Menu</summary><div className="bn-chat-pop"><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><button type="button" disabled={pending} onClick={()=>onSend("/modelo listar")}>Modelos disponíveis</button></div></details></div></header>
       {showSources&&latestResearch&&<section className="bn-research-pane"><header><strong>Última pesquisa desta conversa</strong><button type="button" aria-label="Fechar fontes" onClick={()=>setShowSources(false)}>×</button></header><RichText text={latestResearch.text} kernel={kernel}/></section>}
       <div className="bn-chat-messages no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
         {visibleCount < messages.length && <button type="button" onClick={() => setVisibleCount(count => count + 100)} className="self-center text-xs" style={{color:'var(--cyan)'}}>Mostrar mensagens anteriores ({messages.length - visibleCount})</button>}
@@ -2204,7 +2204,10 @@ export default function MasterShell() {
   const openChatTab=async id=>{if(await archive.open(id))navigate("chat");};
   const closeChatTab=async id=>{
     const last=archive.openIds.length===1&&archive.openIds[0]===id;
-    if(await archive.close(id)&&last&&view==="chat")navigate("home");
+    // Leave the chat view before removing the last tab, otherwise its
+    // auto-open effect can recreate the tab while the close is pending.
+    if(last&&view==="chat")navigate("home");
+    if(!await archive.close(id)&&last&&view==="chat")navigate("chat");
   };
   useEffect(()=>{
     if(view==="chat"&&archive.id&&!archive.busy&&!archive.openIds.includes(archive.id))archive.open(archive.id);

@@ -1,0 +1,2 @@
+# P54.6D-C — ajustes de integração
+A pergunta natural "o que está no monitor N?" agora usa a nova leitura regional e acrescenta o inventário geométrico; não atribui texto a janelas. /monitor N continua disponível para diagnóstico puramente geométrico. Prazo de tarefa explícita /visao de pelo menos 45 s; OCR continua limitado. Cabeçalho identifica seleção automática de modelo; fechamento da última aba sai da conversa antes de remover a aba. Um teste de rota adicional. Revisão estática, execução local pendente.
