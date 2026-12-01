@@ -899,6 +899,31 @@ class BrainnetBridge:
             return None
         return {'logs': [], 'dispatched': False, **outcome}
 
+    def _readonly_research(self, question):
+        """Use bounded source text, no browser, model invention or actuator."""
+        from adaptive_resource_controller import current_task_budget
+        from research_sources import research_term, wikipedia_extracts, format_research
+        term = research_term(question)
+        if not 1 <= len(term) <= 300:
+            return {'status':'TARGET_REQUIRED','reply':'Use /pesquise <assunto de até 300 caracteres>.','logs':[],'dispatched':False}
+        budget = current_task_budget.get()
+        if budget is None:
+            return {'status':'UNAVAILABLE','reply':'Contexto de tarefa indisponível.','logs':[],'dispatched':False}
+        operation = budget.begin_tool('wikipedia_extracts')
+        confirmed = False
+        try:
+            rows = wikipedia_extracts(term,timeout=max(.001,min(10,budget.deadline_monotonic-time.monotonic())))
+            confirmed = True
+            budget.check_active()
+        except (OSError, ValueError, TypeError, AttributeError):
+            return {'status':'SOURCE_UNAVAILABLE','reply':'Não foi possível recuperar os artigos da Wikipédia. Nenhuma verificação factual foi concluída.','logs':[],'dispatched':False}
+        finally:
+            budget.finish_inference(operation,confirmed=confirmed)
+        if not rows:
+            return {'status':'EMPTY','reply':'Nenhum trecho encontrado. Reformule o assunto; não vou inventar uma resposta pesquisada.','logs':[],'dispatched':False}
+        return {'status':'SOURCES_FOUND','reply':format_research(rows[:2]),'sources':rows[:2],
+                'goal_verified':False,'logs':[],'dispatched':False}
+
     def _foveal_readonly_command(self, text):
         """Explicit HWND/PID and text. Three seconds to focus the chosen window."""
         from adaptive_resource_controller import current_task_budget
@@ -953,6 +978,19 @@ class BrainnetBridge:
             return self._manual_capability_command(prompt_raw, p_norm)
         if p_norm == '/fovea' or p_norm.startswith('/fovea '):
             return self._foveal_readonly_command(prompt_raw)
+        if p_norm in ('/pesquisa auto ligar','/pesquisa auto desligar','/pesquisa auto status'):
+            cfg = _load_app_config()
+            if p_norm != '/pesquisa auto status':
+                cfg['research_auto'] = p_norm.endswith('ligar') and not p_norm.endswith('desligar')
+                _save_app_config(cfg)
+                if _load_app_config().get('research_auto') != cfg['research_auto']:
+                    return {'status':'UNAVAILABLE','reply':'Não foi possível salvar a configuração.','logs':[]}
+            enabled = _load_app_config().get('research_auto') is True
+            return {'status':'CONFIGURED','reply':('Pesquisa automática de biografias ativada: perguntas simples "quem foi" / "quem é" serão enviadas à Wikipédia, sem histórico.' if enabled else 'Pesquisa automática desativada. Use /pesquise <assunto> para pesquisa explícita.'),'logs':[]}
+        if not re.match(r'^/pesquisa\s+wikip[eé]dia(?:\s|$)',prompt_raw,re.I):
+            research_match = re.fullmatch(r'/(?:pesquisa|pesquisar|pesquise|busque|buscar|search)(?:\s+(.+))?',prompt_raw,re.I)
+            if research_match:
+                return self._readonly_research(research_match[1] or '')
         if getattr(getattr(self, '_kernel', None), 'minimal_mode', False) and os.getenv('BRAINNET_MOTOR_SEMANTIC') == '1':
             choice_reply = self._application_choice_turn(prompt_raw)
             if choice_reply is not None:
@@ -1266,6 +1304,10 @@ class BrainnetBridge:
                 }
 
             if route == 'CONVERSATION':
+                if (_load_app_config().get('research_auto') is True
+                        and re.fullmatch(r'quem (?:foi|é|era) [\wÀ-ÿ .-]{2,90}\??',prompt_raw,re.I)
+                        and not note_context(self)):
+                    return self._readonly_research(prompt_raw)
                 from inference_backend import InferenceError
                 try:
                     prompt = conversation_prompt(
@@ -3173,13 +3215,29 @@ class BrainnetBridge:
 
     def workspace_chat_list(self):
         import workspace_chat_archive as archive
-        try:return {"ok":True,"chats":archive.listing()}
+        try:return {"ok":True,"chats":archive.listing(),"folders":archive.folders()}
         except Exception as exc:return {"ok":False,"error":str(exc)[:300]}
 
     def workspace_chat_save(self, chat_id, messages):
         import workspace_chat_archive as archive
         try:return archive.save(chat_id,messages)
         except Exception as exc:return {"ok":False,"error":str(exc)[:300]}
+
+    def workspace_chat_manage(self, action, *args):
+        import workspace_chat_archive as archive
+        operations={'folder':archive.create_folder,'move':archive.move,
+                    'delete':archive.delete,'fork':archive.fork}
+        try:
+            with self._kernel._runtime_task_lock:
+                if self._kernel._runtime_tasks:
+                    return {"ok":False,"error":"Há uma tarefa ativa."}
+                if action not in operations:
+                    return {"ok":False,"error":"Operação desconhecida."}
+                if action=='delete' and args and args[0]==getattr(self,'_active_workspace_chat',None):
+                    return {"ok":False,"error":"Troque de conversa antes de remover."}
+                return operations[action](*args)
+        except Exception as exc:
+            return {"ok":False,"error":str(exc)[:300]}
 
     def workspace_chat_activate(self, chat_id):
         import workspace_chat_archive as archive

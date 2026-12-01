@@ -4,7 +4,7 @@ import {Mic,MicOff,ChevronDown,Plus} from "lucide-react";
 
 const newId=()=>crypto.randomUUID().replaceAll("-","");
 export function useChatArchive(kernel,messages,setMessages,pending,executionRef,makeWelcome){
-  const [id,setId]=useState(null),[rows,setRows]=useState([]),[error,setError]=useState(""),[busy,setBusy]=useState(true);
+  const [id,setId]=useState(null),[rows,setRows]=useState([]),[folders,setFolders]=useState([]),[error,setError]=useState(""),[busy,setBusy]=useState(true);
   const ready=useRef(false), active=useRef(null), queue=useRef(Promise.resolve());
   const last=useRef(messages);last.current=messages;
   const persist=useCallback((key,data)=>{
@@ -19,7 +19,7 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
   const refresh=useCallback(async()=>{
     const r=await kernel.call("workspace_chat_list");
     if(r?.ok!==true)throw Error(r?.error||"Arquivo indisponível");
-    setRows(r.chats);
+    setRows(r.chats);setFolders(r.folders||[]);
     return r.chats;
   },[kernel.call]);
   const activate=useCallback(async(key)=>{
@@ -56,16 +56,45 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
     }catch(e){setError(String(e.message||e));ready.current=true;}
     finally{setBusy(false);}
   },[persist,activate,refresh,pending,busy,executionRef]);
-  return {id,rows,error,busy,ready,open,create:()=>open(newId())};
+  const manage=useCallback(async(action,...args)=>{
+    if(!ready.current||pending||busy||executionRef.current.processing||executionRef.current.stopping)return false;
+    ready.current=false;setBusy(true);
+    try{
+      await persist(active.current,last.current);
+      if(action==="delete"&&args[0]===active.current)await activate(newId());
+      const result=await kernel.call("workspace_chat_manage",action,...args);
+      if(result?.ok!==true)throw Error(result?.error||"Operação indisponível");
+      if(action==="fork")await activate(result.id);
+      await refresh();setError("");return true;
+    }catch(e){setError(String(e.message||e));return false;}
+    finally{ready.current=true;setBusy(false);}
+  },[kernel.call,persist,activate,refresh,pending,busy,executionRef]);
+  return {id,rows,folders,error,busy,ready,open,create:()=>open(newId()),manage,
+          fork:index=>manage("fork",active.current,index)};
 }
 export function ChatArchiveMenu({archive,pending,onNavigate}){
+ const [folderName,setFolderName]=useState(""),[confirm,setConfirm]=useState(null);
  const blocked=pending||archive.busy||!archive.id;
  const choose=async key=>{await archive.open(key);onNavigate?.();};
  const create=async()=>{await archive.create();onNavigate?.();};
+ const remove=async key=>{if(await archive.manage("delete",key))setConfirm(null);};
+ const row=x=><div key={x.id} className="bn-chat-archive-row">
+   <button type="button" title={x.title} aria-current={x.id===archive.id?"true":undefined} disabled={blocked} onClick={()=>choose(x.id)}>{x.parent_id?"↳ ":""}{x.title}</button>
+   <details><summary aria-label={"Opções de "+x.title}>⋯</summary>
+   <label> Mover para <select value={x.folder_id||""} disabled={blocked} onChange={e=>archive.manage("move",x.id,e.target.value||null)}>
+    <option value="">Sem pasta</option>{archive.folders.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
+   {confirm===x.id?<div><small>Remover esta conversa? As ramificações serão mantidas.</small><button type="button" disabled={blocked} onClick={()=>remove(x.id)}>Confirmar remoção</button><button type="button" onClick={()=>setConfirm(null)}>Cancelar</button></div>
+     :<button type="button" disabled={blocked} onClick={()=>setConfirm(x.id)}>Remover conversa</button>}
+   </details>
+ </div>;
  return <div className="bn-archive-menu">
  <button type="button" disabled={blocked} onClick={create}><Plus size={15}/> Nova conversa</button>
+ <form className="bn-folder-create" onSubmit={async e=>{e.preventDefault();if(folderName.trim()&&await archive.manage("folder",folderName.trim()))setFolderName("");}}>
+ <input aria-label="Nome da nova pasta" maxLength={80} value={folderName} onChange={e=>setFolderName(e.target.value)} placeholder="Nova pasta"/>
+ <button type="submit" disabled={blocked||!folderName.trim()}>Criar pasta</button></form>
  <div className="bn-archive-list" aria-label="Conversas salvas">
- {archive.rows.map(x=><button type="button" key={x.id} title={x.title} aria-current={x.id===archive.id?"true":undefined} disabled={blocked} onClick={()=>choose(x.id)}>{x.title}</button>)}
+ {archive.folders.map(f=><details key={f.id} open><summary>📁 {f.name}</summary>{archive.rows.filter(x=>x.folder_id===f.id).map(row)}</details>)}
+ {archive.rows.filter(x=>!x.folder_id||!archive.folders.some(f=>f.id===x.folder_id)).map(row)}
  {!archive.rows.some(x=>x.id===archive.id)&&archive.id&&<small>Conversa atual (nova)</small>}
  {!archive.rows.length&&!archive.id&&<small>{archive.busy?"Carregando conversas…":"Nenhuma conversa disponível"}</small>}
  </div>{archive.error&&<small role="alert">{archive.error}</small>}</div>;

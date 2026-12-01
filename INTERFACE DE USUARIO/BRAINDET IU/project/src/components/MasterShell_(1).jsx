@@ -1060,7 +1060,7 @@ function ReasoningPanel({ events, stream }) {
 function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort, effortError, reasoningByTask, streamByTask, currentTaskId, conversationStatus }) {
   const [isDragging, setIsDragging] = useState(false);
   const [dropNotice, setDropNotice] = useState("");
-  const { stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode } = useContext(ShellFxCtx);
+  const { stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive } = useContext(ShellFxCtx);
   const [text, setText] = useState("");
   const [visibleCount, setVisibleCount] = useState(100);
   const visibleMessages = useMemo(() => visibleChatMessages(messages, visibleCount), [messages, visibleCount]);
@@ -1122,6 +1122,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
                 {Number.isFinite(m.durationMs) && <span>• {Math.round(m.durationMs)} ms · GUI↔kernel</span>}{m.resultStatus && <span>{m.resultStatus}</span>}
               </div>
               {m.role === "ai" && <MessageActions text={m.text} onSend={onSend} pending={pending} />}
+              <button type="button" className="bn-fork-button" disabled={pending||archive.busy||!archive.id} onClick={()=>archive.fork(messages.indexOf(m))}>Ramificar daqui</button>
             </motion.div>
           ))}
           {pending && (

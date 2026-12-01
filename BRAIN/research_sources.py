@@ -35,3 +35,54 @@ def search_wikipedia(term, *, timeout=8, opener=None):
             results.append({"title": " ".join(title.split())[:220], "page_id": page_id,
                             "url": f"{_WIKIPEDIA}/?curid={page_id}", "source": "wikipedia.pt"})
     return results
+
+
+def research_term(question):
+    """Remove only a small set of Portuguese question wrappers."""
+    import re
+    value=question.strip().rstrip('?.!').strip()
+    return re.sub(r'^(?:quem (?:foi|é|era)|o que (?:é|foi))\s+', '', value, flags=re.I).strip()
+
+
+def wikipedia_extracts(term, *, timeout=8, opener=None):
+    """Retrieve actual introductory article text, not search-result snippets."""
+    if not isinstance(term,str) or not 1<=len(term.strip())<=300:
+        raise ValueError("Termo de pesquisa inválido.")
+    params=urlencode({"action":"query","generator":"search","gsrsearch":term.strip(),
+        "gsrnamespace":0,"gsrlimit":3,"prop":"extracts|revisions","exintro":1,
+        "explaintext":1,"exchars":2400,"rvprop":"ids","format":"json","formatversion":2})
+    req=Request(f"{_WIKIPEDIA}/w/api.php?{params}",headers={
+        "Accept":"application/json","User-Agent":"BRAINNET/9.8 (local user search)"})
+    with (opener or urlopen)(req,timeout=timeout) as response:
+        raw=response.read(_MAX_BYTES+1)
+    if len(raw)>_MAX_BYTES:
+        raise ValueError("Resposta acima do limite.")
+    data=json.loads(raw)
+    pages=data.get("query",{}).get("pages",[])
+    if not isinstance(pages,list):
+        raise ValueError("Resposta da fonte inválida.")
+    results=[]
+    for page in pages[:3]:
+        if not isinstance(page,dict):
+            continue
+        pid,title,extract=page.get("pageid"),page.get("title"),page.get("extract")
+        if type(pid) is not int or pid<=0 or not isinstance(title,str) or not isinstance(extract,str) or not extract.strip():
+            continue
+        revs=page.get("revisions") or []
+        rev=revs[0].get("revid") if revs and isinstance(revs[0],dict) else None
+        url=f"{_WIKIPEDIA}/?oldid={rev}" if type(rev) is int and rev>0 else f"{_WIKIPEDIA}/?curid={pid}"
+        index=page.get("index")
+        results.append({"title":title[:220],"extract":extract.strip()[:2400],"url":url,
+                        "rank":index if type(index) is int else 999})
+    return sorted(results,key=lambda row:row["rank"])
+
+
+def format_research(rows):
+    """Attributable evidence, not a model's claim of fact-checking."""
+    import re
+    def escaped(text):
+        return re.sub(r'([\\`*_\[\]<>#|])',r'\\\1',text)
+    parts=["## Pesquisa em fontes públicas\n\nTrechos introdutórios recuperados da Wikipédia em português. A relevância dos resultados e a exatidão das afirmações ainda precisam de avaliação independente."]
+    for index,row in enumerate(rows,1):
+        parts.append(f"### {index}. {escaped(row['title'])}\n\n{escaped(row['extract'])}\n\n[Fonte {index} — Wikipédia]({row['url']})")
+    return "\n\n".join(parts)

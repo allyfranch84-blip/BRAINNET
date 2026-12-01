@@ -1,0 +1,7 @@
+# P54.6C — arquivo de conversas e pesquisa fundamentada inicial
+
+Base 5daca131d3db37975af4fd62189cbed244543dd6; 62 testes Python confirmados pelo usuário. Arquivo de conversas: gravação idempotente, não registra conversa vazia de boas-vindas; pastas de um nível e mover, ramificar por mensagem (prefixo independente com referência ao pai), remover com confirmação (remoção lógica, dados retidos; sem interface de restauração ainda), impedir ressurreição por gravação tardia. A seleção e movimentos de pasta não alteram data da conversa; branch nova recebe data de criação. Não migra conteúdo existente nem altera arquivos do projeto. Interface: pastas e opções laterais, botão Ramificar daqui em cada mensagem.
+
+Pesquisa explícita /pesquise passa antes do bloqueio do perfil mínimo, consulta API pública da Wikipédia portuguesa com trechos introdutórios e links de revisão quando disponíveis. Sem abrir navegador, sem enviar histórico, sem geração livre de fatos. /pesquisa auto ligar habilita experimentalmente busca de perguntas simples de biografia; desligar/status disponíveis. Ainda não é revisão factual multi-fonte nem síntese automática; retornos são trechos atribuídos, não afirmações independentemente verificadas. Modelo explicitamente selecionado preservado. A latência depende da rede e do hardware.
+
+Cinco testes novos; revisão estática apenas, build e execução local pendentes. Não houve consulta externa real, captura física, exclusão de conversa do usuário nem alteração do banco operacional. Main intacta.

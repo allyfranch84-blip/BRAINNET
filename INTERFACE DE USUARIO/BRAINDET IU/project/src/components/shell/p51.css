@@ -35,3 +35,12 @@
 .bn-rich :not(pre)>code{background:var(--cell);border:1px solid var(--edge);border-radius:4px;padding:.08em .3em}
 .bn-rich th{background:var(--cell);font-weight:600;text-align:left}
 .bn-rich hr{border:0;border-top:1px solid var(--edge);margin:1em 0}
+
+.bn-chat-archive-row{min-width:0;display:flex;flex-direction:column;border-bottom:1px solid var(--edge)}
+.bn-chat-archive-row>details{font-size:11px}
+.bn-chat-archive-row>details>summary{font-size:14px;text-align:right;line-height:1;margin:0}
+.bn-chat-archive-row select,.bn-folder-create input{width:100%;min-width:0;background:var(--cell);color:var(--text);border:1px solid var(--edge);border-radius:5px;padding:5px}
+.bn-folder-create{display:flex;flex-direction:column;gap:3px}
+.bn-archive-list>details>summary{overflow-wrap:anywhere}
+.bn-fork-button{font-size:11px;color:var(--muted);padding:3px 7px;border:1px solid var(--edge);border-radius:6px;margin-top:4px}
+.bn-fork-button:disabled{opacity:.5}
