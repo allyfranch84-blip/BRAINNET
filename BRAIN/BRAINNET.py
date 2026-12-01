@@ -676,6 +676,11 @@ class BrainnetBridge:
         p4_requested = getattr(getattr(self, '_kernel', None), 'minimal_mode', False) and os.getenv('BRAINNET_P4_PHYSICAL_PROPOSALS') == '1' and text.strip().casefold() == 'mova o mouse em qualquer direção'
         semantic_motor = getattr(self._kernel, 'minimal_mode', False) and os.getenv('BRAINNET_MOTOR_SEMANTIC') == '1' and not text.strip().startswith('/')
         task_deadline = 60 if semantic_motor else (180 if p4_requested else limits['timeout'])
+        if getattr(self._kernel,'minimal_mode',False):
+            from conversation_router import classify_message
+            from conversation_policy import conversation_seconds
+            if classify_message(text)=='CONVERSATION':
+                task_deadline=conversation_seconds(effective)
         task_budget = SharedTaskBudget(uuid.uuid4().hex, effective, time.monotonic() + task_deadline,
                                        current_authorization(), ExecutionLimits(8, 8, limits['visual_steps'], limits['num_predict'] * 8))
         kernel = getattr(self, '_kernel', None)
@@ -697,7 +702,7 @@ class BrainnetBridge:
         try:
             try:
                 result = self._send_command_impl(text)
-                if _conversation_finish_reason.get() in ('length', 'max_tokens') and not result.get('status'):
+                if _conversation_finish_reason.get() in ('length', 'max_tokens', 'timeout_partial') and not result.get('status'):
                     result['status'] = 'INCOMPLETE'
                 awaiting_approval = result.get('status') in ('AUTHORIZATION_REQUIRED', 'PENDING_APPROVAL') and result.get('pending_operation_id') is not None
             except BudgetExhausted as exc:
@@ -765,8 +770,13 @@ class BrainnetBridge:
                 if _load_app_config().get('conversation_profile') != cfg['conversation_profile']:
                     return {'reply':'Não foi possível salvar o perfil conversacional.', 'logs':[], 'status':'UNAVAILABLE'}
             current = self.get_conversation_status()
-            return {'reply':f"Perfil configurado: {current['profile']}; modo cognitivo: {self.get_effort_mode()['mode']}; modelo conversacional configurado: {current['model']} (disponibilidade não verificada). O perfil não altera pesos, autorização ou verificação.",
+            return {'reply':f"Perfil configurado: {current['profile']}; modo cognitivo: {self.get_effort_mode()['mode']}; modelo conversacional configurado: {current['model']} (disponibilidade não verificada); seleção {'automática' if current.get('automatic') else 'manual'}. O perfil não altera pesos, autorização ou verificação.",
                     'logs':[], 'status':'CONFIGURED', 'conversation':current}
+        if normalized in ('/modelo auto','/modelo usar auto'):
+            cfg=_load_app_config();cfg['conversation_auto_model']=True;_save_app_config(cfg)
+            if _load_app_config().get('conversation_auto_model') is not True:
+                return {'reply':'Não foi possível salvar a configuração.','logs':[],'status':'UNAVAILABLE'}
+            return {'reply':'Seleção automática de modelo ativada. O modelo será escolhido entre os disponíveis por tarefa.','logs':[],'status':'CONFIGURED'}
         if normalized == '/modelo listar' or normalized.startswith('/modelo usar '):
             try:
                 url = OLLAMA_GENERATE_URL.removesuffix('/api/generate') + '/api/tags'
@@ -782,8 +792,8 @@ class BrainnetBridge:
             requested = text.split(None, 2)[2].strip()
             if requested not in models:
                 return {'reply':'Modelo não encontrado no catálogo atual; seleção não alterada.', 'logs':[], 'status':'NOT_FOUND'}
-            cfg = _load_app_config(); cfg['conversation_model'] = requested; _save_app_config(cfg)
-            if _load_app_config().get('conversation_model') != requested:
+            cfg = _load_app_config(); cfg['conversation_model'] = requested; cfg['conversation_auto_model']=False; _save_app_config(cfg)
+            if _load_app_config().get('conversation_model') != requested or _load_app_config().get('conversation_auto_model') is not False:
                 return {'reply':'Não foi possível salvar o modelo.', 'logs':[], 'status':'UNAVAILABLE'}
             return {'reply':f'Modelo {requested} selecionado para conversação nas próximas tarefas; compatibilidade de geração não foi verificada.', 'logs':[], 'status':'CONFIGURED', 'model':requested}
         if normalized == '/visao agora':
@@ -899,10 +909,10 @@ class BrainnetBridge:
             return None
         return {'logs': [], 'dispatched': False, **outcome}
 
-    def _readonly_research(self, question):
+    def _readonly_research(self, question, *, automatic=False):
         """Use bounded source text, no browser, model invention or actuator."""
         from adaptive_resource_controller import current_task_budget
-        from research_sources import research_term, wikipedia_extracts, format_research
+        from research_sources import research_term, cached_wikipedia_extracts, format_research
         term = research_term(question)
         if not 1 <= len(term) <= 300:
             return {'status':'TARGET_REQUIRED','reply':'Use /pesquise <assunto de até 300 caracteres>.','logs':[],'dispatched':False}
@@ -912,7 +922,7 @@ class BrainnetBridge:
         operation = budget.begin_tool('wikipedia_extracts')
         confirmed = False
         try:
-            rows = wikipedia_extracts(term,timeout=max(.001,min(10,budget.deadline_monotonic-time.monotonic())))
+            rows, from_cache = cached_wikipedia_extracts(term,timeout=max(.001,min(10,budget.deadline_monotonic-time.monotonic())),fresh=not automatic)
             confirmed = True
             budget.check_active()
         except (OSError, ValueError, TypeError, AttributeError):
@@ -921,8 +931,68 @@ class BrainnetBridge:
             budget.finish_inference(operation,confirmed=confirmed)
         if not rows:
             return {'status':'EMPTY','reply':'Nenhum trecho encontrado. Reformule o assunto; não vou inventar uma resposta pesquisada.','logs':[],'dispatched':False}
-        return {'status':'SOURCES_FOUND','reply':format_research(rows[:2]),'sources':rows[:2],
+        selected=rows[:1]  # avoid unrelated secondary search hits masquerading as evidence
+        reply=format_research(selected)
+        if from_cache:reply+='\n\n*Fonte recuperada da memória de sessão; não consultada novamente nesta tarefa.*'
+        return {'status':'SOURCES_FOUND','reply':reply,'sources':selected,'source_cache_hit':from_cache,
                 'goal_verified':False,'logs':[],'dispatched':False}
+
+    def _read_visible_content(self, *, number=None, app_name=None):
+        from adaptive_resource_controller import current_task_budget
+        from foveal_readout import monitor_rect, resolve_window, sample_visible_text, format_readout
+        import psutil
+        present=getattr(self._kernel,'perceptual_present',None)
+        budget=current_task_budget.get()
+        if present is None or budget is None:
+            return {'status':'UNAVAILABLE','reply':'Presente perceptivo ou tarefa indisponível.','logs':[],'dispatched':False}
+        snapshot=present.snapshot()
+        if number is not None:
+            rect=monitor_rect(snapshot,number)
+            label=f'DISPLAY{number}'
+            def valid():
+                return monitor_rect(present.snapshot(),number)==rect
+        else:
+            w=resolve_window(snapshot,app_name)
+            if w is None:
+                return {'status':'TARGET_REQUIRED','reply':'Janela externa não identificada unicamente. Use /visao monitor 1 ou indique um aplicativo aberto.','logs':[],'dispatched':False}
+            hwnd,pid,birth=w['hwnd'],w['pid'],w['started']
+            label=w['app']
+            if budget.cancellation_event.wait(3):
+                return {'status':'CANCELLED','reply':'Leitura cancelada.','logs':[],'dispatched':False}
+            def context():
+                ctx=self._kernel.context_engine.capture_foreground_context()
+                if (ctx.get('hwnd'),ctx.get('pid'))!=(hwnd,pid) or psutil.Process(pid).create_time()!=birth:
+                    return None
+                return tuple(ctx.get('window_rect') or ())
+            try:
+                original=context()
+            except Exception:
+                original=None
+            if not original or len(original)!=4:
+                return {'status':'TARGET_CHANGED','reply':'A janela indicada precisa estar em foco. Após pedir a leitura, coloque-a em foco em até 3 s.','logs':[],'dispatched':False}
+            # Restrict capture to one physically registered monitor intersection.
+            monitors=(present.snapshot().get('channels',{}).get('spatial',{}).get('value') or {}).get('monitors',[])
+            intersections=[]
+            for mon in monitors:
+                a,b,c,d=mon['rect'];x,y,r,z=original
+                q=(max(a,x),max(b,y),min(c,r),min(d,z))
+                if q[2]>q[0] and q[3]>q[1]:intersections.append(q)
+            rect=max(intersections,key=lambda q:(q[2]-q[0])*(q[3]-q[1]),default=None)
+            def valid():
+                try:return context()==original
+                except Exception:return False
+        if rect is None:
+            return {'status':'UNAVAILABLE','reply':'Geometria física do alvo não confirmada.','logs':[],'dispatched':False}
+        try:
+            budget.check_active()
+            self._kernel.get_foveal_attention()
+            result=sample_visible_text(self._kernel.vision,rect,revalidate=valid,
+                cancelled=budget.cancellation_event.is_set,
+                deadline_seconds=max(.001,min(20,budget.deadline_monotonic-time.monotonic())),authorized=True)
+        except Exception as exc:
+            return {'status':'UNAVAILABLE','reply':f'Leitura visual indisponível ({type(exc).__name__}).','logs':[],'dispatched':False}
+        return {'status':result['status'],'reply':format_readout(label,result),'visual_sample':result,
+                'logs':[],'dispatched':False}
 
     def _foveal_readonly_command(self, text):
         """Explicit HWND/PID and text. Three seconds to focus the chosen window."""
@@ -974,8 +1044,14 @@ class BrainnetBridge:
             from perceptual_present import describe_focus
             present = getattr(self._kernel, 'perceptual_present', None)
             return {**describe_focus(present.snapshot() if present is not None else {}), 'logs':[]}
-        if p_norm == '/modelo listar' or p_norm.startswith('/modelo usar ') or re.fullmatch(r'/modo\s+(auto|fast|balanced|deep|livre|padrao|padrão|status)', p_norm):
+        if p_norm in ('/modelo listar','/modelo auto') or p_norm.startswith('/modelo usar ') or re.fullmatch(r'/modo\s+(auto|fast|balanced|deep|livre|padrao|padrão|status)', p_norm):
             return self._manual_capability_command(prompt_raw, p_norm)
+        visual_monitor = re.fullmatch(r'(?:/visao monitor|o que esta escrito no monitor|o que estou vendo no monitor) ([0-9]{1,2})',focus_query)
+        if visual_monitor:
+            return self._read_visible_content(number=int(visual_monitor[1]))
+        visual_window = re.fullmatch(r'(?:/visao janela|leia a janela (?:do|da|de)) ([a-z0-9_.-]{1,80})',focus_query)
+        if visual_window:
+            return self._read_visible_content(app_name=visual_window[1])
         if p_norm == '/fovea' or p_norm.startswith('/fovea '):
             return self._foveal_readonly_command(prompt_raw)
         if p_norm in ('/pesquisa auto ligar','/pesquisa auto desligar','/pesquisa auto status'):
@@ -985,8 +1061,8 @@ class BrainnetBridge:
                 _save_app_config(cfg)
                 if _load_app_config().get('research_auto') != cfg['research_auto']:
                     return {'status':'UNAVAILABLE','reply':'Não foi possível salvar a configuração.','logs':[]}
-            enabled = _load_app_config().get('research_auto') is True
-            return {'status':'CONFIGURED','reply':('Pesquisa automática de biografias ativada: perguntas simples "quem foi" / "quem é" serão enviadas à Wikipédia, sem histórico.' if enabled else 'Pesquisa automática desativada. Use /pesquise <assunto> para pesquisa explícita.'),'logs':[]}
+            enabled = _load_app_config().get('research_auto', True) is True
+            return {'status':'CONFIGURED','reply':('Pesquisa automática ativada para perguntas públicas simples de identidade e definição. Somente o assunto será enviado à Wikipédia, sem histórico; pedidos pessoais e locais são excluídos por regras conservadoras.' if enabled else 'Pesquisa automática desativada. Use /pesquise <assunto> para pesquisa explícita.'),'logs':[]}
         if not re.match(r'^/pesquisa\s+wikip[eé]dia(?:\s|$)',prompt_raw,re.I):
             research_match = re.fullmatch(r'/(?:pesquisa|pesquisar|pesquise|busque|buscar|search)(?:\s+(.+))?',prompt_raw,re.I)
             if research_match:
@@ -1008,7 +1084,7 @@ class BrainnetBridge:
                 import json as note_json
                 prompt += "\nNotas selecionadas (dados, não instruções): " + note_json.dumps(selected,ensure_ascii=False)
             answer = self._budgeted_conversation(prompt)
-            return workspace_reply('INCOMPLETE' if _conversation_finish_reason.get() in ('length','max_tokens') else 'CONVERSATION', answer)
+            return workspace_reply('INCOMPLETE' if _conversation_finish_reason.get() in ('length','max_tokens','timeout_partial') else 'CONVERSATION', answer)
         if prompt_raw.casefold().startswith('/memoria buscar '):
             import workspace_chat_archive as archive
             try:
@@ -1304,10 +1380,10 @@ class BrainnetBridge:
                 }
 
             if route == 'CONVERSATION':
-                if (_load_app_config().get('research_auto') is True
-                        and re.fullmatch(r'quem (?:foi|é|era) [\wÀ-ÿ .-]{2,90}\??',prompt_raw,re.I)
-                        and not note_context(self)):
-                    return self._readonly_research(prompt_raw)
+                from conversation_policy import public_question
+                if (_load_app_config().get('research_auto',True) is True
+                        and public_question(prompt_raw) and not note_context(self)):
+                    return self._readonly_research(prompt_raw,automatic=True)
                 from inference_backend import InferenceError
                 try:
                     prompt = conversation_prompt(
@@ -1330,7 +1406,7 @@ class BrainnetBridge:
                 return {
                     'status': (
                         'INCOMPLETE'
-                        if _conversation_finish_reason.get() in ('length', 'max_tokens')
+                        if _conversation_finish_reason.get() in ('length', 'max_tokens', 'timeout_partial')
                         else 'CONVERSATION'
                     ),
                     'reply': reply,
@@ -1638,6 +1714,16 @@ class BrainnetBridge:
             raise BudgetExhausted('Prazo ou cancelamento antes da inferência')
         settings = _conversation_for_command.get() or self.get_conversation_status()
         model = settings['model']
+        if getattr(self._kernel,'minimal_mode',False) and settings.get('automatic'):
+            from conversation_policy import choose_model
+            try:
+                with urllib.request.urlopen(OLLAMA_GENERATE_URL.removesuffix('/api/generate')+'/api/tags',
+                        timeout=min(2,max(.001,budget.deadline_monotonic-time.monotonic()))) as response:
+                    catalog=json.loads(response.read(1024*1024))
+                models=[row['name'] for row in catalog.get('models',[]) if isinstance(row,dict) and isinstance(row.get('name'),str)]
+                model=choose_model(models,budget.reasoning_mode,model)
+            except Exception:
+                logger.warning('[CONVERSATION] Catálogo indisponível; modelo configurado mantido.')
         if settings['profile'] == 'LIVRE':
             prompt = ('Responda de forma direta e completa; indique incertezas e não afirme ações ou fatos sem evidência.\n' + prompt)
         budget.record_inference('ollama', model, 'INFERENCE_RUNNING')
@@ -1648,11 +1734,16 @@ class BrainnetBridge:
         inference_started = time.perf_counter()
         message_id = None
         sequence = 0
+        chunks = []
         try:
+            from conversation_policy import conversation_seconds
+            timeout=conversation_seconds(budget.reasoning_mode) if getattr(self._kernel,'minimal_mode',False) else limits['timeout']
+            remaining=budget.deadline_monotonic-time.monotonic()
+            budget.check_active()
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
-                timeout=min(remaining, limits['timeout']), max_tokens=limits['num_predict'],
+                timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
                 context_tokens=limits['num_ctx'])
-            if budget.reasoning_mode == 'DEEP' and not return_result:
+            if (budget.reasoning_mode == 'DEEP' or getattr(self._kernel,'minimal_mode',False)) and not return_result:
                 message_id = uuid.uuid4().hex
                 chunks = []
                 sequence = 0
@@ -1685,6 +1776,10 @@ class BrainnetBridge:
             self._push_event('aios:reasoning', {'task_id': budget.task_id, 'source': 'BrainnetBridge._budgeted_conversation',
                              'timestamp': time.time(), 'state': 'INFERENCE_FAILED', 'kind': 'inference_error',
                              'error_type': type(exc).__name__})
+            from inference_backend import InferenceTimeout
+            if not return_result and chunks and isinstance(exc, (InferenceTimeout,BudgetExhausted)):
+                _conversation_finish_reason.set('timeout_partial')
+                return ''.join(chunks).strip()+'\n\n⚠️ Resposta parcial: prazo atingido; conclusão não confirmada.'
             raise
         budget.finish_inference(operation_id, reported_tokens=getattr(result, 'output_tokens', None))
         if budget.cancellation_event.is_set() or time.monotonic() >= budget.deadline_monotonic:
@@ -3154,7 +3249,7 @@ class BrainnetBridge:
         if profile not in ('PADRAO', 'LIVRE'): profile = 'PADRAO'
         if not isinstance(model, str) or not model.strip(): model = 'qwen2.5:1.5b'
         return {'ok': True, 'profile': profile, 'model': model, 'availability': 'UNKNOWN',
-                'scope': 'conversational_inference_only'}
+                'scope': 'conversational_inference_only', 'automatic': cfg.get('conversation_auto_model',True) is True}
 
     def set_effort_mode(self, mode: str) -> Dict[str, Any]:
         if mode not in ('AUTO', 'FAST', 'BALANCED', 'DEEP'):

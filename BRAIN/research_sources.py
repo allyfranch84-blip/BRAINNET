@@ -86,3 +86,32 @@ def format_research(rows):
     for index,row in enumerate(rows,1):
         parts.append(f"### {index}. {escaped(row['title'])}\n\n{escaped(row['extract'])}\n\n[Fonte {index} — Wikipédia]({row['url']})")
     return "\n\n".join(parts)
+
+
+# Source cache retains attributable public article excerpts, not validated facts.
+# Session-only and bounded; no model weight update, no raw query on disk.
+from collections import OrderedDict
+from threading import RLock
+import time
+import hashlib
+from copy import deepcopy
+
+_evidence_cache=OrderedDict()
+_evidence_lock=RLock()
+
+
+def cached_wikipedia_extracts(term, *, timeout=8, fresh=False, clock=time.monotonic):
+    key=hashlib.sha256(term.casefold().strip().encode('utf-8')).hexdigest()
+    with _evidence_lock:
+        entry=_evidence_cache.get(key)
+        if not fresh and entry and 0<=clock()-entry[0]<1800:
+            _evidence_cache.move_to_end(key)
+            return deepcopy(entry[1]),True
+    rows=wikipedia_extracts(term,timeout=timeout)
+    if rows:
+        with _evidence_lock:
+            _evidence_cache[key]=(clock(),deepcopy(rows))
+            _evidence_cache.move_to_end(key)
+            while len(_evidence_cache)>64:
+                _evidence_cache.popitem(last=False)
+    return rows,False
