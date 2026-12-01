@@ -232,3 +232,21 @@ def describe_monitor(snapshot, number):
         lines.append('Nenhuma janela elegível encontrada no inventário.')
     lines.append('Conteúdo visual e oclusão não inspecionados.')
     return {'status':'OBSERVED','reply':'\n'.join(lines)}
+
+
+def describe_focus(snapshot):
+    """Report current foreground from fresh sensor evidence, not pixels."""
+    spatial = snapshot.get('channels', {}).get('spatial', {})
+    if spatial.get('status') != 'OBSERVED' or snapshot.get('focus_state') != 'OBSERVED':
+        return {'status':'UNAVAILABLE', 'reply':'Foco atual não confirmado pelo sensor.', 'dispatched':False}
+    hwnd = snapshot.get('foreground')
+    if not hwnd:
+        return {'status':'UNAVAILABLE', 'reply':'Nenhuma janela em foco confirmada.', 'dispatched':False}
+    inventory = snapshot.get('channels', {}).get('windows', {})
+    if inventory.get('status') not in ('OBSERVED','PARTIAL'):
+        return {'status':'PARTIAL', 'reply':f'Janela em foco: HWND {hwnd}; aplicativo não confirmado.', 'dispatched':False}
+    matches = [w for w in snapshot.get('windows', []) if w.get('hwnd') == hwnd]
+    if len(matches) != 1 or not matches[0].get('app'):
+        return {'status':'PARTIAL', 'reply':f'Janela em foco: HWND {hwnd}; aplicativo não confirmado.', 'dispatched':False}
+    w = matches[0]
+    return {'status':'OBSERVED', 'reply':f"Foco observado: {w['app']} | HWND {hwnd} | PID {w.get('pid','?')}. Conteúdo visual não inspecionado.", 'dispatched':False}
