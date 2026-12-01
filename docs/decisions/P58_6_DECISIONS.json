@@ -1,0 +1,22 @@
+[
+  {
+    "state_before": "suíte ampliada P54.6D sem causa precisa do timeout",
+    "category": "test-integrity",
+    "action_executed": "execução individual em subprocessos de 13 arquivos",
+    "result_observed": "12 PASS; hybrid_perception TIMEOUT no primeiro teste",
+    "objective_verified": true,
+    "reverted": false,
+    "evidence": ["pytest -vv", "timeout 15s", "test_ocr_success_never_calls_vlm"],
+    "rollback": "não aplicável"
+  },
+  {
+    "state_before": "teste independente em BRAIN",
+    "category": "organization-experiment",
+    "action_executed": "rename para tests/p54 em worktree isolada",
+    "result_observed": "falhou na coleta por ModuleNotFoundError workspace_chat_archive",
+    "objective_verified": false,
+    "reverted": true,
+    "evidence": ["worktree A:\\BRAINNET_P58_6_WORKTREE_20261201"],
+    "rollback": "não incorporar o rename; restaurar o layout original"
+  }
+]
