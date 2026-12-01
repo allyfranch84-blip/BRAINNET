@@ -1,6 +1,8 @@
 """Opt-in passive observation. No model inference is performed by the scanner."""
+from collections import OrderedDict
 import hashlib
 import logging
+import math
 import threading
 import time
 
@@ -8,7 +10,8 @@ logger=logging.getLogger('BRAINNET_VisionAttention')
 
 class VisualAttentionManager:
     def __init__(self, kernel, refresh_interval=30.0, *, min_capture_interval=30.0, min_observation_interval=1.0,
-                 enable_ocr=False, include_sensitive=False, allow_capture=True, clock=time.monotonic):
+                 enable_ocr=False, include_sensitive=False, allow_capture=True, clock=time.monotonic,
+                 max_remembered_regions=64, region_memory_ttl=120.0):
         if refresh_interval<=0 or min_capture_interval<=0 or min_observation_interval<=0: raise ValueError('intervals must be positive')
         self.kernel=kernel;self.refresh_interval=float(refresh_interval);self.min_capture_interval=float(min_capture_interval)
         self.enable_ocr=enable_ocr;self.include_sensitive=include_sensitive;self.clock=clock
@@ -17,6 +20,14 @@ class VisualAttentionManager:
         self._last_summary=None;self._last_focus_hash=None;self._last_capture=None;self._last_window=None
         self._last_controls=None;self._last_uia_focus=None;self._last_region=None;self._region_persistence=0
         self._last_region_key=None
+        if type(max_remembered_regions) is not int or max_remembered_regions < 1:
+            raise ValueError('max_remembered_regions must be a positive integer')
+        if not math.isfinite(region_memory_ttl) or region_memory_ttl <= 0:
+            raise ValueError('region_memory_ttl must be finite and positive')
+        self.max_remembered_regions=max_remembered_regions
+        self.region_memory_ttl=float(region_memory_ttl)
+        # Session-only history: no images, OCR strings or coordinates sent to a model.
+        self._region_memory=OrderedDict()
         self._running=False;self._thread=None;self._lock=threading.Lock();self._stop_event=threading.Event()
     def start(self):
         if self._running:return
@@ -40,6 +51,27 @@ class VisualAttentionManager:
         # Compatibility helper, only called explicitly; scanner enforces its own capture interval.
         img,_,_=self.kernel.vision.capture_ui_observation(self.kernel.context_engine)
         return self._image_hash(img)
+    def _prune_region_memory(self, now):
+        # Called under the observation lock; monotonic clock, bounded storage.
+        for key, entry in list(self._region_memory.items()):
+            if now-entry['seen_at'] >= self.region_memory_ttl:
+                del self._region_memory[key]
+
+    def remembered_regions(self, *, hwnd, pid, window_rect=None):
+        """Return spatial hints, never a fresh observation or action authorization."""
+        if not hwnd or not pid:
+            return []
+        geometry=tuple(window_rect) if window_rect is not None else None
+        with self._lock:
+            now=self.clock()
+            self._prune_region_memory(now)
+            return [{'roi':key[2], 'window_rect':key[1] or None,
+                     'age_seconds':max(0.0, now-entry['seen_at']),
+                     'observations':entry['observations'], 'status':'REMEMBERED',
+                     'requires_revalidation':True, 'action_authorized':False}
+                    for key, entry in reversed(self._region_memory.items())
+                    if key[0]==(hwnd,pid) and (geometry is None or key[1]==geometry)]
+
     def _scan_peripheral(self, *, roi=None):
         if roi is not None:
             roi = tuple(roi)
@@ -47,13 +79,16 @@ class VisualAttentionManager:
                 raise ValueError('invalid ROI')
         with self._lock:
             now=self.clock(); degraded=[]
+            self._prune_region_memory(now)
             if self._last_scan is not None and now-self._last_scan<self.min_observation_interval:
                 return {**self._last_summary, 'rate_limited':True,
                         'observation_fresh':False, 'requested_roi':roi, 'observed_roi':None,
                         'capture_performed':False, 'capture_pixels':0, 'capture_mode':'none',
                         'visual_changed':False, 'region_persistent':False,
                         'window_changed':False, 'uia_changed':False, 'uia_focus_changed':False,
-                        'ocr_status':'not_observed'}
+                        'ocr_status':'not_observed', 'region_memory_status':'UNKNOWN',
+                        'region_revisited':False, 'region_changed_since_seen':None,
+                        'region_previous_age_seconds':None, 'remembered_region_count':len(self._region_memory)}
             self._last_scan=now
             try:ctx=self.kernel.context_engine.capture_foreground_context() or {}
             except Exception:ctx={};degraded.append('foreground_unavailable')
@@ -81,6 +116,7 @@ class VisualAttentionManager:
             else:degraded.append('uia_unavailable')
             visual_changed=False;captured=False;ocr_status='not_observed' if self.enable_ocr else 'disabled';region_persistent=False
             observed_roi=None;capture_mode='none';capture_pixels=0
+            memory_status='UNKNOWN';revisited=False;changed_since_seen=None;previous_age=None
             vision=getattr(self.kernel,'vision',None)
             # Only inspect pixels for a task ROI or newly focused window, and never exceed rate cap.
             due=self._last_capture is None or now-self._last_capture>=self.min_capture_interval
@@ -88,6 +124,7 @@ class VisualAttentionManager:
                 self._last_capture=now
                 try:
                     direct = roi is not None and callable(getattr(vision, 'capture_screen_region', None))
+                    rect=None
                     if direct:
                         img = vision.capture_screen_region(roi)
                         crop = None
@@ -103,13 +140,26 @@ class VisualAttentionManager:
                     if direct and img.size != (roi[2]-roi[0], roi[3]-roi[1]):
                         raise ValueError('ROI_SIZE_MISMATCH')
                     # Only compare consecutive observations of the same window, region and geometry.
-                    key=(window, tuple(ctx.get('window_rect') or ()), roi, capture_mode, img.size)
+                    key=(window, tuple(ctx.get('window_rect') or ()), roi, capture_mode, img.size,
+                         tuple(rect) if rect is not None else (), str(ctx.get('process_name') or ''))
                     comparable=key==self._last_region_key and self._last_focus_hash is not None
                     visual_changed=comparable and marker!=self._last_focus_hash
                     self._region_persistence=self._region_persistence+1 if comparable and marker==self._last_region else 1
                     region_persistent=roi is not None and self._region_persistence>=2
                     self._last_region_key=key;self._last_focus_hash=marker;self._last_region=marker
                     observed_roi=roi
+                    if roi is not None and hwnd and pid:
+                        prior=self._region_memory.get(key)
+                        if prior is not None:
+                            revisited=True
+                            changed_since_seen=marker!=prior['hash']
+                            previous_age=max(0.0, now-prior['seen_at'])
+                        memory_status='REOBSERVED' if revisited else 'OBSERVED'
+                        self._region_memory[key]={'hash':marker, 'seen_at':now,
+                                                  'observations':prior['observations']+1 if prior else 1}
+                        self._region_memory.move_to_end(key)
+                        while len(self._region_memory)>self.max_remembered_regions:
+                            self._region_memory.popitem(last=False)
                     if self.enable_ocr:
                         try:
                             regions=vision.extrair_texto_e_coordenadas(img if crop is None else img.crop(crop))
@@ -125,7 +175,10 @@ class VisualAttentionManager:
                 'uia_available':uia_available,'visual_changed':visual_changed,'region_persistent':region_persistent,
                 'capture_performed':captured,'capture_pixels':capture_pixels,
                 'capture_mode':capture_mode,'observation_fresh':True,'requested_roi':roi,'observed_roi':observed_roi,
-                'ocr_status':ocr_status,'degraded':degraded,'scanned_at':time.time()}
+                'ocr_status':ocr_status,'degraded':degraded,'scanned_at':time.time(),
+                'region_memory_status':memory_status,'region_revisited':revisited,
+                'region_changed_since_seen':changed_since_seen,'region_previous_age_seconds':previous_age,
+                'remembered_region_count':len(self._region_memory)}
             return dict(self._last_summary)
     def observe(self, *, roi=None): return self._scan_peripheral(roi=roi)
     def escalate_visual(self, image, *, authorized=False):
