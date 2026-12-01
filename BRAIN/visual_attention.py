@@ -203,7 +203,34 @@ class VisualAttentionManager:
                            authorized=False, max_regions=8, max_pixels=307200,
                            tile_size=(320, 120), deadline_seconds=2.0,
                            min_confidence=0.75, process_started=None, reuse_ocr=True):
-        """Bounded, explicit OCR search. A matching label is not a verified control.
+        return self._search_foveal(app=app, kind=kind, text=text, spatial_memory=spatial_memory,
+                                   authorized=authorized, max_regions=max_regions, max_pixels=max_pixels,
+                                   tile_size=tile_size, deadline_seconds=deadline_seconds,
+                                   min_confidence=min_confidence, process_started=process_started,
+                                   reuse_ocr=reuse_ocr)
+
+    def search_symbol_foveal(self, *, app, kind, target, concept_cortex=None, spatial_memory=None,
+                             authorized=False, max_regions=8, max_pixels=307200,
+                             tile_size=(320, 120), deadline_seconds=2.0,
+                             process_started=None, max_symbol_candidates=16, max_prototypes=128):
+        """Search for a remembered shape; never infer authorization or function."""
+        if authorized is not True or not self.allow_capture:
+            raise PermissionError('EXPLICIT_CAPTURE_AUTHORIZATION_REQUIRED')
+        cortex = concept_cortex if concept_cortex is not None else getattr(self.kernel, 'concept_cortex', None)
+        return self._search_foveal(app=app, kind=kind, text=target, spatial_memory=spatial_memory,
+                                   authorized=authorized, max_regions=max_regions, max_pixels=max_pixels,
+                                   tile_size=tile_size, deadline_seconds=deadline_seconds,
+                                   process_started=process_started, reuse_ocr=False,
+                                   symbol_mode=True, concept_cortex=cortex,
+                                   max_symbol_candidates=max_symbol_candidates, max_prototypes=max_prototypes)
+
+    def _search_foveal(self, *, app, kind, text, spatial_memory=None,
+                       authorized=False, max_regions=8, max_pixels=307200,
+                       tile_size=(320, 120), deadline_seconds=2.0,
+                       min_confidence=0.75, process_started=None, reuse_ocr=True,
+                       symbol_mode=False, concept_cortex=None,
+                       max_symbol_candidates=16, max_prototypes=128):
+        """Bounded, explicit regional search. A match is not a verified control.
 
         The passive cadence is not a restriction on this explicitly authorized
         active task. No UIA, DOM, full-window fallback, or model inference.
@@ -219,6 +246,9 @@ class VisualAttentionManager:
         if not isinstance(text, str) or not normalized(text):
             raise ValueError('invalid search text')
         target = normalized(text)
+        if symbol_mode and (type(max_symbol_candidates) is not int or not 1 <= max_symbol_candidates <= 32
+                            or type(max_prototypes) is not int or not 1 <= max_prototypes <= 256):
+            raise ValueError('invalid symbol search budget')
         if (type(max_regions) is not int or not 1 <= max_regions <= 64
                 or type(max_pixels) is not int or not 1 <= max_pixels <= 4000000
                 or not math.isfinite(deadline_seconds) or not 0 < deadline_seconds <= 30
@@ -249,11 +279,12 @@ class VisualAttentionManager:
             except Exception:
                 return None
         started = self.clock()
-        pixels = calls = examined = cache_hits = ocr_pixels = 0
+        pixels = calls = examined = cache_hits = ocr_pixels = shape_regions = shape_calls = 0
         def result(status, **extra):
             return {'status':status, 'kind':kind.value, 'regions_examined':examined,
                     'capture_pixels':pixels, 'ocr_calls':calls, 'ocr_pixels':ocr_pixels,
                     'ocr_cache_hits':cache_hits, 'llm_calls':0, 'vlm_calls':0,
+                    'shape_regions_examined':shape_regions, 'shape_calls':shape_calls,
                     'elapsed_ms':round((self.clock()-started)*1000, 2),
                     'action_authorized':False, 'requires_revalidation':True, **extra}
         with self._lock:
@@ -261,7 +292,13 @@ class VisualAttentionManager:
             if rect is None:
                 return result('TARGET_CHANGED')
             vision = getattr(self.kernel, 'vision', None)
-            if not callable(getattr(vision, 'capture_screen_region', None)) or not callable(getattr(vision, 'extrair_texto_e_coordenadas', None)):
+            if not callable(getattr(vision, 'capture_screen_region', None)):
+                return result('UNAVAILABLE')
+            if symbol_mode:
+                if (not callable(getattr(vision, 'encontrar_regioes_de_interesse', None))
+                        or not callable(getattr(concept_cortex, 'rank_symbol_regions', None))):
+                    return result('UNAVAILABLE')
+            elif not callable(getattr(vision, 'extrair_texto_e_coordenadas', None)):
                 return result('UNAVAILABLE')
             if self._ocr_cache_provider is not vision:
                 self._ocr_cache.clear()
@@ -306,6 +343,58 @@ class VisualAttentionManager:
                         return result('TARGET_CHANGED')
                     if self.clock()-started >= deadline_seconds:
                         return result('BUDGET_EXHAUSTED')
+                    if symbol_mode:
+                        from itertools import islice
+                        remaining=max_symbol_candidates-shape_regions
+                        if remaining <= 0:
+                            return result('BUDGET_EXHAUSTED')
+                        detected=vision.encontrar_regioes_de_interesse(image)
+                        if context() != rect:
+                            return result('TARGET_CHANGED')
+                        if self.clock()-started >= deadline_seconds:
+                            return result('BUDGET_EXHAUSTED')
+                        # Bound the number of hypotheses scored across all tiles.
+                        candidates_local=[]
+                        for region in islice(detected, remaining):
+                            shape_regions+=1
+                            try:
+                                a,b,w,h=(region[k] for k in ('x','y','w','h'))
+                                if (all(type(n) is int for n in (a,b,w,h)) and
+                                        0 <= a < a+w <= image.width and 0 <= b < b+h <= image.height):
+                                    # Reconstruct the crop from the actual captured pixels.
+                                    candidates_local.append({'x':a,'y':b,'w':w,'h':h,
+                                        'crop':image.crop((a,b,a+w,b+h))})
+                            except (KeyError, TypeError, IndexError):
+                                continue
+                        if candidates_local:
+                            shape_calls+=1
+                            ranked=concept_cortex.rank_symbol_regions(
+                                candidates_local, target=text, max_regions=len(candidates_local),
+                                max_prototypes=max_prototypes)
+                            if context() != rect:
+                                return result('TARGET_CHANGED')
+                            if self.clock()-started >= deadline_seconds:
+                                return result('BUDGET_EXHAUSTED')
+                            status=ranked.get('status')
+                            if status == 'AMBIGUOUS':
+                                return result('AMBIGUOUS')
+                            if status == 'SHAPE_CANDIDATE':
+                                a,b,c,d=ranked['bbox']
+                                similarity=ranked['similarity']
+                                valid_boxes={(q['x'],q['y'],q['x']+q['w'],q['y']+q['h']) for q in candidates_local}
+                                if ((a,b,c,d) not in valid_boxes or type(similarity) not in (int,float)
+                                        or not math.isfinite(similarity) or not 0 <= similarity <= 1.000001):
+                                    return result('INCONCLUSIVE')
+                                return result('SHAPE_CANDIDATE', bbox=(x+a,y+b,x+c,y+d),
+                                              similarity=similarity, search_roi=roi, origin=origin,
+                                              coordinate_space='screen_physical',
+                                              uniqueness_scope='ranked_candidates_in_tile_only',
+                                              concept_verified=False)
+                            if status != 'NO_KNOWN_SHAPE':
+                                return result('INCONCLUSIVE')
+                        if shape_regions >= max_symbol_candidates:
+                            return result('BUDGET_EXHAUSTED')
+                        continue
                     cache_key=None
                     cached=None
                     if cache_enabled:
