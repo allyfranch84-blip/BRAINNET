@@ -905,7 +905,7 @@ class BrainnetBridge:
         import psutil
         match = re.fullmatch(r'/fovea\s+texto\s+([0-9]+)\s+([0-9]+)\s+(.{1,120})', text, re.IGNORECASE)
         if match is None:
-            return {'status':'TARGET_REQUIRED','reply':'Use /fovea texto <HWND> <PID> <texto>. Após enviar, você tem 3 s para focar a janela indicada. Somente leitura.', 'logs':[], 'dispatched':False}
+            return {'status':'TARGET_REQUIRED','reply':'Use /context para obter os números HWND e PID da janela. Exemplo fictício: /fovea texto 123456 4321 Arquivo. Substitua os dois números pelos reais; não digite HWND ou PID literalmente. Após enviar, você tem 3 s para focar a janela indicada. Somente leitura.', 'logs':[], 'dispatched':False}
         hwnd, pid = int(match[1]), int(match[2])
         if hwnd <= 0 or pid <= 0:
             return {'status':'TARGET_REQUIRED','reply':'HWND/PID inválidos.', 'logs':[], 'dispatched':False}
@@ -964,7 +964,7 @@ class BrainnetBridge:
             if voice_route(spoken) != 'CHAT':
                 return workspace_reply('CLARIFICATION_REQUIRED', 'A transcrição precisa de revisão antes de agir.')
             from conversation_router import conversation_prompt
-            prompt = conversation_prompt(spoken, getattr(self, '_chat_history', []))
+            prompt = conversation_prompt(spoken, getattr(self, '_chat_history', []), effort=_effort_for_command.get())
             selected = note_context(self)
             if selected:
                 import json as note_json
@@ -1166,7 +1166,7 @@ class BrainnetBridge:
                 lines.append(f"{m['device']} | {m['rect']} | DPI {m['dpi']}" + (' | primário' if m['primary'] else ''))
             for w in windows[:40]:
                 state='minimizada' if w['minimized'] is True else 'aberta' if w['minimized'] is False else 'estado desconhecido'
-                lines.append(f"{w['app']} | HWND {w['hwnd']} | {state} | {w['rect']}" + (' | foco' if w['hwnd']==snapshot['foreground'] else ''))
+                lines.append(f"{w['app']} | HWND {w['hwnd']} | PID {w.get('pid','?')} | {state} | {w['rect']}" + (' | foco' if w['hwnd']==snapshot['foreground'] else ''))
             if len(windows)>40:
                 lines.append('Lista limitada a 40 janelas.')
             return {'status':snapshot['channels']['windows']['status'],
@@ -1270,7 +1270,7 @@ class BrainnetBridge:
                 try:
                     prompt = conversation_prompt(
                         prompt_raw,
-                        getattr(self, '_chat_history', [])
+                        getattr(self, '_chat_history', []), effort=_effort_for_command.get()
                     )
                     notes = note_context(self)
                     if notes:

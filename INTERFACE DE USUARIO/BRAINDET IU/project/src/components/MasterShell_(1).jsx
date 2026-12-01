@@ -40,7 +40,7 @@ import "./shell/workspace.css";
 import "./shell/p48.css";
 import "./shell/p51.css";
 import RichText from "./shell/RichText";
-import {useChatArchive,ChatArchiveMenu,MicControl,LiveTask} from "./shell/ChatWorkspace";
+import {useChatArchive,MicControl,LiveTask} from "./shell/ChatWorkspace";
 import SemanticTrainer from "./SemanticTrainer";
 import VoiceToast from "./VoiceToast";
 import SendStopButton from "./SendStopButton";
@@ -1060,7 +1060,7 @@ function ReasoningPanel({ events, stream }) {
 function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort, effortError, reasoningByTask, streamByTask, currentTaskId, conversationStatus }) {
   const [isDragging, setIsDragging] = useState(false);
   const [dropNotice, setDropNotice] = useState("");
-  const { stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive } = useContext(ShellFxCtx);
+  const { stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode } = useContext(ShellFxCtx);
   const [text, setText] = useState("");
   const [visibleCount, setVisibleCount] = useState(100);
   const visibleMessages = useMemo(() => visibleChatMessages(messages, visibleCount), [messages, visibleCount]);
@@ -1106,13 +1106,13 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
           {dropNotice}
         </p>
       )}
-      <div className="mb-3"><h2 className="text-xl font-medium">Conversa</h2></div>
+      <header className="bn-chat-header"><div><h2 className="text-xl font-medium">Conversa</h2><small>{conversationStatus?.model || "Modelo não confirmado"} · {effortMode || "Modo não confirmado"}</small></div><div className="bn-chat-header-actions"><CopyButton text={historyText} label="Copiar chat inteiro"/><details><summary aria-label="Menu do chat">☰ Menu</summary><div className="bn-chat-pop"><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><button type="button" disabled={pending} onClick={()=>onSend("/modelo listar")}>Modelos disponíveis</button></div></details></div></header>
       <div className="bn-chat-messages no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
         {visibleCount < messages.length && <button type="button" onClick={() => setVisibleCount(count => count + 100)} className="self-center text-xs" style={{color:'var(--cyan)'}}>Mostrar mensagens anteriores ({messages.length - visibleCount})</button>}
         <AnimatePresence initial={false}>
           {visibleMessages.map((m) => (
             <motion.div key={m.id} initial={false}  transition={JELLY}
-              className={`max-w-[86%] px-5 py-3 text-sm leading-relaxed whitespace-pre-wrap flex flex-col ${m.role === "user" ? "self-end items-end rounded-[1.9rem] rounded-br-lg" : "self-start items-start rounded-[1.9rem] rounded-bl-lg"}`}
+              className={`bn-message ${m.role === "user" ? "max-w-[86%] self-end items-end rounded-[1.9rem] rounded-br-lg" : "bn-answer self-start items-start rounded-xl"} px-5 py-3 text-sm leading-relaxed whitespace-pre-wrap flex flex-col`}
               style={{ background: m.role === "user" ? "var(--bubble-user)" : "var(--chip)", border: `1px solid ${m.role === "user" ? "var(--violet)" : "var(--edge)"}`, boxShadow: m.role === "user" ? "0 0 22px -8px var(--violet)" : "none" }}>
               <RichText text={m.text} kernel={kernel} onNote={title=>onSend("/nota ler "+title)}/>
               {m.role === 'ai' && <ReasoningPanel events={reasoningByTask[m.taskId]} stream={streamByTask[m.taskId]} />}
@@ -1147,7 +1147,6 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
       <form onSubmit={submit} className="bn-main-form" style={{ background: "var(--chip)", border: "1px solid var(--edge)" }}>
         <input ref={inputRef} value={text} onChange={(e) => setText(e.target.value)} placeholder={isSearchMode ? "🔍 O que você quer pesquisar?" : "Digite uma mensagem ou /comando…"} className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
         <div className="bn-chat-tools">
-          <details><summary>☰ Menu</summary><div className="bn-chat-pop"><CopyButton text={historyText} label="Copiar chat inteiro"/><ChatArchiveMenu archive={archive} pending={pending}/><button type="button" disabled={pending} onClick={()=>onSend('/checkup')}>Diagnóstico</button></div></details>
           <select aria-label="Profundidade" title={effortError || "Profundidade de raciocínio"} value={effortMode || ""} disabled={pending} onChange={e=>changeEffort(e.target.value)}><option value="" disabled>Indisponível</option>{['FAST','BALANCED','DEEP','AUTO'].map(mode=><option key={mode} value={mode}>{mode==="DEEP"?"DeepThink":mode}</option>)}</select>
           <MicControl voiceOn={voiceOn} toggleVoice={toggleVoice} voiceMode={voiceMode} setVoiceMode={setVoiceMode}/>
         </div>
@@ -2278,7 +2277,7 @@ export default function MasterShell() {
         </div>}
         {!lite && <Atmosphere />}
         <div className="flex h-full gap-4 p-4">
-          <WorkspaceSidebar expanded={menuOpen} onToggle={() => setMenuOpen(o=>!o)} view={v} onNavigate={navigate} skills={skills} voice={voice} consoleOpen={consoleOpen} onToggleConsole={()=>setConsoleOpen(o=>!o)} />
+          <WorkspaceSidebar expanded={menuOpen} onToggle={() => setMenuOpen(o=>!o)} view={v} onNavigate={navigate} skills={skills} voice={voice} archive={archive} pending={pending} consoleOpen={consoleOpen} onToggleConsole={()=>setConsoleOpen(o=>!o)} />
 
           <main className="flex min-w-0 flex-1 flex-col gap-4">
 

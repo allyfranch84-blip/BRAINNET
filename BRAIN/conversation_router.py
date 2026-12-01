@@ -80,7 +80,7 @@ def classify_message(text):
     return "CONVERSATION"
 
 
-def conversation_prompt(text, history):
+def conversation_prompt(text, history, *, effort='BALANCED'):
     recent = []
 
     for item in history[-12:]:
@@ -102,12 +102,20 @@ def conversation_prompt(text, history):
         ensure_ascii=False
     )
 
+    depth = {
+        'FAST': 'Seja conciso, mas inclua contexto essencial e fatos corretos.',
+        'BALANCED': 'Explique com contexto, fatos relevantes e exemplos quando úteis.',
+        'DEEP': 'Para perguntas explicativas, desenvolva uma resposta substancial em vários parágrafos; contextualize, explique causas, consequências e limites pertinentes. Não responda apenas com uma definição curta.',
+    }.get(effort, 'Explique com contexto e fatos relevantes.')
     return (
         "Voce e a BRAINNET, uma assistente cognitiva.\n"
         "Responda em portugues brasileiro.\n"
         "Nesta rota voce apenas conversa e explica.\n"
         "Nao execute acoes nem afirme que executou.\n"
         "Responda diretamente as perguntas claras.\n"
+        "Use Markdown: títulos curtos, parágrafos, negrito, listas e tabelas quando úteis. Não use HTML.\n"
+        "Em perguntas históricas, distinga cargos, datas, acontecimentos e consequências; não invente datas ou detalhes. Se não tiver certeza, diga isso.\n"
+        + depth + "\n"
         "Use paragrafos, listas e passos numerados "
         "quando forem uteis.\n"
         "Se faltar um requisito essencial, pergunte "

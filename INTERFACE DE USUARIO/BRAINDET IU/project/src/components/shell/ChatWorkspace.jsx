@@ -58,12 +58,17 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
   },[persist,activate,refresh,pending,busy,executionRef]);
   return {id,rows,error,busy,ready,open,create:()=>open(newId())};
 }
-export function ChatArchiveMenu({archive,pending}){
- return <div className="bn-archive-menu"><button type="button" disabled={pending||archive.busy||!archive.id} onClick={archive.create}><Plus size={15}/> Nova conversa</button>
- <label>Conversas salvas<select aria-label="Conversas salvas" value={archive.id||""} disabled={pending||archive.busy} onChange={e=>archive.open(e.target.value)}>
- {!archive.rows.some(x=>x.id===archive.id)&&<option value={archive.id||""}>Nova conversa</option>}
- {archive.rows.map(x=><option key={x.id} value={x.id}>{x.title}</option>)}</select></label>
- {archive.error&&<small role="alert">{archive.error}</small>}</div>;
+export function ChatArchiveMenu({archive,pending,onNavigate}){
+ const blocked=pending||archive.busy||!archive.id;
+ const choose=async key=>{await archive.open(key);onNavigate?.();};
+ const create=async()=>{await archive.create();onNavigate?.();};
+ return <div className="bn-archive-menu">
+ <button type="button" disabled={blocked} onClick={create}><Plus size={15}/> Nova conversa</button>
+ <div className="bn-archive-list" aria-label="Conversas salvas">
+ {archive.rows.map(x=><button type="button" key={x.id} title={x.title} aria-current={x.id===archive.id?"true":undefined} disabled={blocked} onClick={()=>choose(x.id)}>{x.title}</button>)}
+ {!archive.rows.some(x=>x.id===archive.id)&&archive.id&&<small>Conversa atual (nova)</small>}
+ {!archive.rows.length&&!archive.id&&<small>{archive.busy?"Carregando conversas…":"Nenhuma conversa disponível"}</small>}
+ </div>{archive.error&&<small role="alert">{archive.error}</small>}</div>;
 }
 export function MicControl({voiceOn,toggleVoice,voiceMode,setVoiceMode}){
  return <div className="bn-mic-control"><button type="button" aria-pressed={voiceOn} title={voiceOn?"Desligar microfone":"Ligar microfone"} onClick={toggleVoice} style={{color:voiceOn?"#50be94":"var(--muted)"}}>{voiceOn?<Mic size={17}/>:<MicOff size={17}/>} {voiceOn?"Mic ligado":"Mic desligado"}</button>

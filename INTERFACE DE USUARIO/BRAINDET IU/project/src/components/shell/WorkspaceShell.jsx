@@ -1,14 +1,16 @@
 import React from 'react';
 import ThemePicker from './ThemePicker';
+import {ChatArchiveMenu} from './ChatWorkspace';
 import {Home,MessageSquare,NotebookPen,Network,Activity,Workflow,Terminal,Mic,MicOff,Menu} from 'lucide-react';
 const navIcons={home:Home,chat:MessageSquare,notes:NotebookPen,semantic:Network,telemetry:Activity,automations:Workflow};
 
 export const WORKSPACE_LABELS={home:'Início',chat:'Conversa',notes:'Notas',semantic:'Rede semântica',telemetry:'Telemetria',automations:'Automações',schema:'Painel'};
 const names=(id,skills=[])=>WORKSPACE_LABELS[id]||skills.find(s=>s.id===id)?.name||id;
-export function WorkspaceSidebar({expanded,onToggle,view,onNavigate,skills,voice,consoleOpen,onToggleConsole}){
+export function WorkspaceSidebar({expanded,onToggle,view,onNavigate,skills,voice,archive,pending,consoleOpen,onToggleConsole}){
   const item=id=>{const Icon=navIcons[id]||Workflow;return <button key={id} title={names(id,skills)} aria-current={view===id?'page':undefined} onClick={()=>onNavigate(id)}><Icon size={17}/>{expanded&&<span>{names(id,skills)}</span>}</button>;};
   return <aside className="bn-side" style={{width:expanded?205:62}}><button onClick={onToggle} aria-expanded={expanded} aria-label="Menu"><Menu size={18}/>{expanded&&<span>BRAINNET</span>}</button>
     <details open><summary>{expanded?'Workspace':'W'}</summary>{['home','chat','notes'].map(item)}</details>
+    {expanded&&archive&&<details className="bn-sidebar-chats" open><summary>Conversas</summary><ChatArchiveMenu archive={archive} pending={pending} onNavigate={()=>onNavigate('chat')}/></details>}
     <details><summary>{expanded?'Cognição':'C'}</summary>{['semantic'].map(item)}</details>
     <details><summary>{expanded?'Sistema':'S'}</summary>{item('telemetry')}<button aria-pressed={consoleOpen} onClick={onToggleConsole}><Terminal size={16}/>{expanded&&'Logs'}</button></details>
     <details><summary>{expanded?'Habilidades':'H'}</summary>{item('automations')}{skills.filter(s=>!['automations','web_search'].includes(s.id)).map(s=>item(s.id))}</details>
