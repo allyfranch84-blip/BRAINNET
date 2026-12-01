@@ -27,8 +27,9 @@ def _ocr_names(ocr) -> tuple:
 
 
 def interpret_ui_world(*, app, frame, uia=(), dom=(), ocr=(), visual=(), profiles=None,
-                       memory_dir=None, learn_dir=None) -> dict:
+                       memory_dir=None, learn_dir=None, spatial_memory=None) -> dict:
     scene = build_scene_graph(app=app, frame=frame, uia=uia, dom=dom, ocr=ocr, visual=visual)
+    spatial_updates = spatial_memory.remember_scene(scene) if spatial_memory is not None else 0
     graph = build_knowledge_graph(scene)
     classification = classify_graph(graph, profiles=profiles or load_profiles(), ocr_tokens=_ocr_names(ocr))
     annotate_category_relations(graph, classification.get('category'))
@@ -78,6 +79,7 @@ def interpret_ui_world(*, app, frame, uia=(), dom=(), ocr=(), visual=(), profile
         'virtual_cursors': anchors,
         'remembered': remembered,
         'learned': learned,
+        'spatial_memory_updates': spatial_updates,
         'action_authorized': False,
         'execution_authorized': False,
         'reason': classification.get('reason'),
