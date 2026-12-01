@@ -11,6 +11,7 @@ from collections import OrderedDict, deque
 import hashlib
 import math
 import re
+from threading import RLock
 from typing import Any, Dict, List, Optional, Tuple, Sequence
 import numpy as np
 
@@ -58,7 +59,7 @@ class FHRRHyperdimensionalEngine:
         "somatic_dor", "somatic_alivio", "somatic_frustracao", "somatic_rigor",
         "role_action", "role_target", "role_param", "role_context",
         "role_formal", "role_constitutive", "role_telic", "role_agentive",
-        "_token_cache", "_cleanup_write_idx"
+        "_token_cache", "_cleanup_write_idx", "_cleanup_lock"
     )
 
     def __init__(self, dimension: int = 10_000, seed: int = 42, dim: Optional[int] = None) -> None:
@@ -70,6 +71,7 @@ class FHRRHyperdimensionalEngine:
         self.cleanup_matrix = np.zeros((0, self.dim), dtype=np.complex64)
         self.cleanup_keys = deque(maxlen=10000)
         self._cleanup_write_idx = 0
+        self._cleanup_lock = RLock()
         self._token_cache = OrderedDict()
 
         # Marcadores Somáticos
@@ -201,16 +203,43 @@ class FHRRHyperdimensionalEngine:
         }
 
     def register_cleanup(self, key: str, vector: np.ndarray) -> None:
-        v = np.ascontiguousarray(vector, dtype=np.complex64)
-        mag = np.abs(v)
-        unit = (v / np.maximum(mag, 1e-12)).astype(np.complex64)
-        v_2d = unit.reshape(1, -1)
-        if len(self.cleanup_keys) == self.cleanup_keys.maxlen:
-            self.cleanup_matrix[self._cleanup_write_idx] = v_2d[0]
-        else:
-            self.cleanup_matrix = np.vstack([self.cleanup_matrix, v_2d])
-        self.cleanup_keys.append(str(key))
-        self._cleanup_write_idx = (self._cleanup_write_idx + 1) % self.cleanup_keys.maxlen
+        with self._cleanup_lock:
+            v = np.ascontiguousarray(vector, dtype=np.complex64)
+            mag = np.abs(v)
+            unit = (v / np.maximum(mag, 1e-12)).astype(np.complex64)
+            v_2d = unit.reshape(1, -1)
+            if len(self.cleanup_keys) == self.cleanup_keys.maxlen:
+                self.cleanup_matrix[self._cleanup_write_idx] = v_2d[0]
+            else:
+                self.cleanup_matrix = np.vstack([self.cleanup_matrix, v_2d])
+            self.cleanup_keys.append(str(key))
+            self._cleanup_write_idx = (self._cleanup_write_idx + 1) % self.cleanup_keys.maxlen
+
+    def rank_cleanup_prefix(self, vector: np.ndarray, *, prefix: str, limit: int = 128):
+        """Read-only exact namespace ranking over at most the latest matching rows.
+
+        Keys are in chronological order; matrix rows are circular after filling.
+        Scores are similarities, not calibrated confidence or factual evidence.
+        """
+        if not isinstance(prefix, str) or not prefix or type(limit) is not int or not 1 <= limit <= 256:
+            raise ValueError("invalid cleanup ranking scope")
+        q = np.asarray(vector, dtype=np.complex64)
+        if q.shape != (self.dim,) or not np.all(np.isfinite(q)) or np.any(np.abs(q) < 1e-12):
+            raise ValueError("invalid cleanup query")
+        q = q / np.abs(q)
+        with self._cleanup_lock:
+            keys = list(self.cleanup_keys)
+            n = len(keys)
+            if not n:
+                return []
+            offset = self._cleanup_write_idx if n == self.cleanup_keys.maxlen else 0
+            selected = [(i, keys[i]) for i in range(n-1, -1, -1) if keys[i].startswith(prefix)][:limit]
+            if not selected:
+                return []
+            rows = self.cleanup_matrix[[(i+offset) % n for i, _ in selected]].copy()
+        scores = np.real(rows @ np.conj(q)) / self.dim
+        return sorted([(key, float(score)) for (_, key), score in zip(selected, scores)
+                       if np.isfinite(score)], key=lambda item: item[1], reverse=True)
 
     def cleanup_query(self, noisy_vector: np.ndarray, threshold: float = 0.25, beta: float = 12.0) -> Optional[Tuple[str, float]]:
         if self.cleanup_matrix is None or len(self.cleanup_keys) == 0:

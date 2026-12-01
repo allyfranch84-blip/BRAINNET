@@ -274,6 +274,74 @@ class ConceptCortex:
         basis = self.hdc.generate_vector("__VISUAL_DHASH_GEOMETRY__")
         return np.ascontiguousarray(basis * signs, dtype=np.complex64)
 
+    def rank_symbol_regions(self, regions, *, target: str, min_similarity: float = 0.875,
+                            ambiguity_margin: float = 0.08, max_regions: int = 16,
+                            max_prototypes: int = 128):
+        """Propose known symbol shapes from already captured local regions.
+
+        Uses existing FORMA_* exemplars, without OCR, VLM, clicks or learning.
+        Same appearance does not establish purpose; all candidates require
+        independent context and factual verification. Boxes are ROI-local.
+        """
+        from PIL import Image
+        if not isinstance(target, str):
+            raise ValueError("invalid symbol target")
+        slug = re.sub(r"[^\w]+", "_", target.casefold()).strip("_")[:32]
+        if (not slug or type(max_regions) is not int or not 1 <= max_regions <= 32
+                or type(max_prototypes) is not int or not 1 <= max_prototypes <= 256
+                or not math.isfinite(min_similarity) or not 0 < min_similarity <= 1
+                or not math.isfinite(ambiguity_margin) or not 0 < ambiguity_margin <= 1):
+            raise ValueError("invalid symbol search budget")
+        candidates = []
+        examined = 0
+        ambiguous = False
+        def result(status, **extra):
+            return {"status": status, "regions_examined": examined,
+                    "ocr_calls": 0, "llm_calls": 0, "vlm_calls": 0,
+                    "concept_verified": False, "requires_revalidation": True,
+                    "action_authorized": False, **extra}
+        from itertools import islice
+        for region in islice(regions, max_regions):
+            examined += 1
+            try:
+                crop = region["crop"]
+                x,y,w,h = (region[k] for k in ("x","y","w","h"))
+                if (not isinstance(crop, Image.Image) or any(type(n) is not int for n in (x,y,w,h))
+                        or x < 0 or y < 0 or not 8 <= w <= 640 or not 8 <= h <= 360
+                        or crop.size != (w,h)):
+                    continue
+                low, high = crop.convert("L").getextrema()
+                if high-low < 12:
+                    continue
+                vector = self.hash_visual_para_fhrr(crop)
+                matches = self.hdc.rank_cleanup_prefix(vector, prefix="FORMA_", limit=max_prototypes)
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+            by_label = {}
+            for key, score in matches:
+                match = re.fullmatch(r"FORMA_(.+)_([0-9a-f]{8})", key)
+                if match:
+                    label = match.group(1)
+                    by_label[label] = max(score, by_label.get(label, -1.0))
+            score = by_label.get(slug, -1.0)
+            if score < min_similarity:
+                continue
+            rival = max((s for label,s in by_label.items() if label != slug), default=-1.0)
+            if score-rival < ambiguity_margin:
+                ambiguous = True
+                continue
+            candidates.append((score, (x,y,x+w,y+h)))
+        if ambiguous:
+            return result("AMBIGUOUS")
+        if not candidates:
+            return result("NO_KNOWN_SHAPE")
+        candidates.sort(reverse=True)
+        if len(candidates)>1 and candidates[0][0]-candidates[1][0] < ambiguity_margin:
+            return result("AMBIGUOUS")
+        score, box = candidates[0]
+        return result("SHAPE_CANDIDATE", bbox=box, similarity=score,
+                      coordinate_space="roi_local", uniqueness_scope="examined_regions_only")
+
     def deduzir_funcao_visual(self, descricao: str, objetivo: str, contexto: str) -> Dict[str, Any]:
         """Similaridade associativa e hipotese funcional, nunca prova de execucao."""
         if not all(isinstance(text, str) and text.strip() for text in (descricao, objetivo, contexto)):
