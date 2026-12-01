@@ -56,3 +56,21 @@ def test_research_route_precedes_minimal_guard():
     b._readonly_research=Mock(return_value={'status':'SOURCES_FOUND','reply':'ok'})
     assert b._send_command_impl('/pesquise Quem foi Dom Pedro I?')['status']=='SOURCES_FOUND'
     b._readonly_research.assert_called_once_with('Quem foi Dom Pedro I?')
+
+
+def test_assistant_only_records_are_preserved_and_recalled():
+    records=[{'role':'ai','text':'BRAINNET pronta.'},
+             {'role':'ai','text':'Relatório de memória semântica'}]
+    assert archive.save('report',records)['changed']
+    assert archive.load('report')==records
+    assert archive.recall('semântica')[0]['id']=='report'
+    assert not archive.save('report',records)['changed']
+    single=[{'role':'ai','text':'Auditoria concluída'}]
+    assert archive.save('single',single)['changed']
+    assert archive.load('single')==single
+
+
+def test_empty_draft_does_not_create_archive_entry():
+    assert archive.save('empty',[])['changed'] is False
+    assert archive.load('empty')==[]
+    assert archive.listing()==[]

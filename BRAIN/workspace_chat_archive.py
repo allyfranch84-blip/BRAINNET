@@ -46,7 +46,11 @@ def save(chat_id, messages):
         prior = con.execute("SELECT title,messages FROM chats WHERE id=?", (chat_id,)).fetchone()
         if prior and json.loads(prior[1]) == rows:
             return {"ok":True,"title":prior[0],"changed":False}
-        if not prior and not any(m["role"]=="user" for m in rows):
+        # Only an empty draft or the shell's single synthetic welcome is
+        # suppressed. Assistant-only substantive records are valid archive data.
+        welcome_only = (len(rows)==1 and rows[0]["role"]=="ai"
+                        and rows[0]["text"]=="BRAINNET pronta.")
+        if not prior and (not rows or welcome_only):
             return {"ok":True,"title":title,"changed":False}
         if prior and meta and meta[1]:
             title = prior[0]
