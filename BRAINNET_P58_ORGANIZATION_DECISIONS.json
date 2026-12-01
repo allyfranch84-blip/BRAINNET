@@ -1,0 +1,28 @@
+[
+  {
+    "state_before": "árvore com código, checkpoints, logs, relatórios e dados misturados",
+    "file": "BRAIN/brain_self/cognitive_file_organizer.py",
+    "functional_category": "manutenção e inventário",
+    "dependencies": ["pathlib", "ast", "hashlib", "os"],
+    "justification": "já é o organizador existente e possui proteção de caminhos",
+    "action_proposed": "reutilizar com orçamento, cache e cancelamento",
+    "action_executed": "auditoria incremental com prazo de 8 segundos",
+    "expected_result": "inventário parcial identificável e retomável",
+    "observed_result": "1186 arquivos, 190 duplicatas, interrupção cooperativa",
+    "tests": ["test_cognitive_file_organizer.py", "python -m unittest"],
+    "rollback": "remover somente os artefatos P58; nenhum arquivo operacional foi tocado"
+  },
+  {
+    "state_before": "relatórios e código coexistem na raiz",
+    "file": "BRAINNET_P*.md",
+    "functional_category": "documentação e evidência",
+    "dependencies": ["referências humanas e links locais"],
+    "justification": "movimentação pode quebrar links e histórico de auditoria",
+    "action_proposed": "agrupar após inventário de referências",
+    "action_executed": "adiada; somente relatório P58 criado",
+    "expected_result": "organização reversível com links preservados",
+    "observed_result": "nenhuma regressão ou alteração de caminho",
+    "tests": ["git status", "rg --files"],
+    "rollback": "não aplicável; nenhuma movimentação ocorreu"
+  }
+]
