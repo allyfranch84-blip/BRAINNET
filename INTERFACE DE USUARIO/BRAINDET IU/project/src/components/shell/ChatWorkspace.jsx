@@ -5,6 +5,7 @@ import {Mic,MicOff,ChevronDown,Plus} from "lucide-react";
 const newId=()=>crypto.randomUUID().replaceAll("-","");
 export function useChatArchive(kernel,messages,setMessages,pending,executionRef,makeWelcome){
   const [id,setId]=useState(null),[rows,setRows]=useState([]),[folders,setFolders]=useState([]),[error,setError]=useState(""),[busy,setBusy]=useState(true);
+  const [openIds,setOpenIds]=useState([]);
   const ready=useRef(false), active=useRef(null), queue=useRef(Promise.resolve());
   const last=useRef(messages);last.current=messages;
   const persist=useCallback((key,data)=>{
@@ -25,7 +26,7 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
   const activate=useCallback(async(key)=>{
     const r=await kernel.call("workspace_chat_activate",key);
     if(r?.ok!==true)throw Error(r?.error||"Não foi possível abrir a conversa");
-    active.current=key;setId(key);
+    active.current=key;setId(key);setOpenIds(old=>old.includes(key)?old:[...old,key]);
     setMessages(r.messages.length?r.messages:[makeWelcome()]);
     try{localStorage.setItem("bn_active_chat",key);}catch{}
     ready.current=true;
@@ -47,13 +48,14 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
     persist(id,messages).then(refresh).then(()=>setError("")).catch(e=>setError(String(e.message||e)));
   },[id,messages,busy,pending,persist,refresh]);
   const open=useCallback(async key=>{
-    if(!ready.current||executionRef.current.processing||executionRef.current.stopping||pending||busy||key===active.current)return;
+    if(!ready.current||executionRef.current.processing||executionRef.current.stopping||pending||busy)return false;
+    if(key===active.current){setOpenIds(old=>old.includes(key)?old:[...old,key]);return true;}
     ready.current=false;setBusy(true);
     try{
       await persist(active.current,last.current);
       await activate(key);
-      await refresh();setError("");
-    }catch(e){setError(String(e.message||e));ready.current=true;}
+      await refresh();setError("");return true;
+    }catch(e){setError(String(e.message||e));ready.current=true;return false;}
     finally{setBusy(false);}
   },[persist,activate,refresh,pending,busy,executionRef]);
   const manage=useCallback(async(action,...args)=>{
@@ -65,26 +67,36 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
       const result=await kernel.call("workspace_chat_manage",action,...args);
       if(result?.ok!==true)throw Error(result?.error||"Operação indisponível");
       if(action==="fork")await activate(result.id);
+      if(action==="delete")setOpenIds(old=>old.filter(key=>key!==args[0]));
       await refresh();setError("");return true;
     }catch(e){setError(String(e.message||e));return false;}
     finally{ready.current=true;setBusy(false);}
   },[kernel.call,persist,activate,refresh,pending,busy,executionRef]);
-  return {id,rows,folders,error,busy,ready,open,create:()=>open(newId()),manage,
+  const close=useCallback(async key=>{
+    if(!ready.current||pending||busy||executionRef.current.processing||executionRef.current.stopping)return false;
+    if(key===active.current){
+      const next=openIds.filter(x=>x!==key).at(-1);
+      if(next){if(!await open(next))return false;}
+      else {try{await persist(key,last.current);}catch(e){setError(String(e.message||e));return false;}}
+    }
+    setOpenIds(old=>old.filter(x=>x!==key));return true;
+  },[openIds,open,persist,pending,busy,executionRef]);
+  return {id,rows,folders,error,busy,ready,open,openIds,close,create:()=>open(newId()),manage,
           fork:index=>manage("fork",active.current,index)};
 }
 export function ChatArchiveMenu({archive,pending,onNavigate}){
  const [folderName,setFolderName]=useState(""),[confirm,setConfirm]=useState(null);
  const blocked=pending||archive.busy||!archive.id;
- const choose=async key=>{await archive.open(key);onNavigate?.();};
- const create=async()=>{await archive.create();onNavigate?.();};
+ const choose=async key=>{if(await archive.open(key))onNavigate?.();};
+ const create=async()=>{if(await archive.create())onNavigate?.();};
  const remove=async key=>{if(await archive.manage("delete",key))setConfirm(null);};
  const row=x=><div key={x.id} className="bn-chat-archive-row">
-   <button type="button" title={x.title} aria-current={x.id===archive.id?"true":undefined} disabled={blocked} onClick={()=>choose(x.id)}>{x.parent_id?"↳ ":""}{x.title}</button>
-   <details><summary aria-label={"Opções de "+x.title}>⋯</summary>
+   <div className="bn-archive-line"><button type="button" className="bn-archive-title" title={x.title} aria-current={x.id===archive.id?"true":undefined} disabled={blocked} onClick={()=>choose(x.id)}>{x.parent_id?"↳ ":""}{x.title}</button>
+   <button type="button" className="bn-archive-x" title="Remover conversa" aria-label={"Remover "+x.title} disabled={blocked} onClick={()=>setConfirm(x.id)}>×</button></div>
+   {confirm===x.id&&<div className="bn-delete-confirm"><small>Remover esta conversa? As ramificações serão mantidas.</small><button type="button" disabled={blocked} onClick={()=>remove(x.id)}>Remover</button><button type="button" onClick={()=>setConfirm(null)}>Cancelar</button></div>}
+   <details><summary aria-label={"Mover "+x.title}>Mover para pasta</summary>
    <label> Mover para <select value={x.folder_id||""} disabled={blocked} onChange={e=>archive.manage("move",x.id,e.target.value||null)}>
     <option value="">Sem pasta</option>{archive.folders.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
-   {confirm===x.id?<div><small>Remover esta conversa? As ramificações serão mantidas.</small><button type="button" disabled={blocked} onClick={()=>remove(x.id)}>Confirmar remoção</button><button type="button" onClick={()=>setConfirm(null)}>Cancelar</button></div>
-     :<button type="button" disabled={blocked} onClick={()=>setConfirm(x.id)}>Remover conversa</button>}
    </details>
  </div>;
  return <div className="bn-archive-menu">

@@ -1067,6 +1067,8 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
   const historyText = useMemo(() => chatHistoryText(messages), [messages]);
   const inputRef = useChatInputFocus(messages, pending);
   const [isSearchMode, setIsSearchMode] = useState(false);
+  const [showSources,setShowSources]=useState(false);
+  const latestResearch=[...messages].reverse().find(x=>x.role==="ai"&&x.resultStatus==="SOURCES_FOUND");
   const endRef = useRef(null);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "auto", block: "end" }); }, [messages, pending, streamByTask[currentTaskId]?.content]);
   const submit = (e) => { e.preventDefault(); if (pending) return; const v = text.trim(); if (!v) return; onSend(isSearchMode && !v.startsWith("/") ? `/pesquise ${v}` : v); setText(""); };
@@ -1106,7 +1108,8 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
           {dropNotice}
         </p>
       )}
-      <header className="bn-chat-header"><div><h2 className="text-xl font-medium">Conversa</h2><small>{conversationStatus?.model || "Modelo não confirmado"} · {effortMode || "Modo não confirmado"}</small></div><div className="bn-chat-header-actions"><CopyButton text={historyText} label="Copiar chat inteiro"/><details><summary aria-label="Menu do chat">☰ Menu</summary><div className="bn-chat-pop"><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><button type="button" disabled={pending} onClick={()=>onSend("/modelo listar")}>Modelos disponíveis</button></div></details></div></header>
+      <header className="bn-chat-header"><div><h2 className="text-xl font-medium">Conversa</h2><small>{conversationStatus?.model || "Modelo não confirmado"} · {effortMode || "Modo não confirmado"}</small></div><div className="bn-chat-header-actions">{latestResearch&&<button type="button" className="bn-source-toggle" aria-expanded={showSources} onClick={()=>setShowSources(v=>!v)}>Fontes da pesquisa</button>}<CopyButton text={historyText} label="Copiar chat inteiro"/><details><summary aria-label="Menu do chat">☰ Menu</summary><div className="bn-chat-pop"><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><button type="button" disabled={pending} onClick={()=>onSend("/modelo listar")}>Modelos disponíveis</button></div></details></div></header>
+      {showSources&&latestResearch&&<section className="bn-research-pane"><header><strong>Última pesquisa desta conversa</strong><button type="button" aria-label="Fechar fontes" onClick={()=>setShowSources(false)}>×</button></header><RichText text={latestResearch.text} kernel={kernel}/></section>}
       <div className="bn-chat-messages no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
         {visibleCount < messages.length && <button type="button" onClick={() => setVisibleCount(count => count + 100)} className="self-center text-xs" style={{color:'var(--cyan)'}}>Mostrar mensagens anteriores ({messages.length - visibleCount})</button>}
         <AnimatePresence initial={false}>
@@ -2198,6 +2201,14 @@ export default function MasterShell() {
   const activeSkill = skills.find((s) => s.id === v) || null;
   const activity = Math.min(1, 0.22 + (voiceOn ? 0.35 : 0) + (pending ? 0.4 : 0));
   const navigate = useCallback((id) => { setView(id); if (id === "home") setOpenFolder(null); }, []);
+  const openChatTab=async id=>{if(await archive.open(id))navigate("chat");};
+  const closeChatTab=async id=>{
+    const last=archive.openIds.length===1&&archive.openIds[0]===id;
+    if(await archive.close(id)&&last&&view==="chat")navigate("home");
+  };
+  useEffect(()=>{
+    if(view==="chat"&&archive.id&&!archive.busy&&!archive.openIds.includes(archive.id))archive.open(archive.id);
+  },[view,archive.id,archive.busy,archive.openIds,archive.open]);
   const title = v === "schema" ? (dynamicSchema?.title || VIEW_NAMES.schema) : activeSkill ? activeSkill.name : VIEW_NAMES[v];
   const trail = activeSkill?.folder ? `INÍCIO / ${activeSkill.folder.toUpperCase()} /` : v === "schema" ? "KERNEL / SCHEMA /" : v === "home" && openFolder ? `INÍCIO / ${openFolder.toUpperCase()} /` : "BRAINNET /";
   const voice = { active: voiceOn, busy: voiceBusy, onToggle: toggleVoice };
@@ -2278,11 +2289,11 @@ export default function MasterShell() {
         </div>}
         {!lite && <Atmosphere />}
         <div className="flex h-full gap-4 p-4">
-          <WorkspaceSidebar expanded={menuOpen} onToggle={() => setMenuOpen(o=>!o)} view={v} onNavigate={navigate} skills={skills} voice={voice} archive={archive} pending={pending} consoleOpen={consoleOpen} onToggleConsole={()=>setConsoleOpen(o=>!o)} />
+          <WorkspaceSidebar expanded={menuOpen} onToggle={() => setMenuOpen(o=>!o)} view={v} onNavigate={navigate} skills={skills} voice={voice} archive={archive} pending={pending} historyText={chatHistoryText(messages)} consoleOpen={consoleOpen} onToggleConsole={()=>setConsoleOpen(o=>!o)} />
 
           <main className="flex min-w-0 flex-1 flex-col gap-4">
 
-            <WorkspaceTabs tabs={tabs} view={v} onNavigate={navigate} onClose={closeTab} skills={skills}/>
+            <WorkspaceTabs tabs={tabs} view={v} onNavigate={navigate} onClose={closeTab} skills={skills} archive={archive} pending={pending} onChatTab={openChatTab} onCloseChat={closeChatTab}/>
             {notesVisited && <div className="min-h-0 flex-1" style={{display:v === "notes" ? undefined : "none"}}><WorkspaceNotes kernel={kernel}/></div>}
 
             <div ref={wrapRef} className="flex min-h-0 flex-1 items-stretch" style={{display:v === "notes" ? "none" : undefined}}>

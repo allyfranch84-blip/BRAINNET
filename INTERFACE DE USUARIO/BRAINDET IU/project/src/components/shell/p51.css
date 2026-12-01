@@ -44,3 +44,23 @@
 .bn-archive-list>details>summary{overflow-wrap:anywhere}
 .bn-fork-button{font-size:11px;color:var(--muted);padding:3px 7px;border:1px solid var(--edge);border-radius:6px;margin-top:4px}
 .bn-fork-button:disabled{opacity:.5}
+
+/* Keep wheel/keyboard scrolling; hide native white scrollbar gutters. */
+.bn-side,.bn-archive-list,.bn-tabs,.bn-chat-messages,.bn-research-pane{scrollbar-width:none;-ms-overflow-style:none}
+.bn-side::-webkit-scrollbar,.bn-archive-list::-webkit-scrollbar,.bn-tabs::-webkit-scrollbar,.bn-chat-messages::-webkit-scrollbar,.bn-research-pane::-webkit-scrollbar{display:none;width:0;height:0}
+.bn-archive-list{max-height:none;overflow:visible}
+.bn-chat-archive-row{border:0;padding:2px 0}
+.bn-archive-line{display:flex;align-items:center;gap:3px;min-width:0}
+.bn-side .bn-archive-title{flex:1;min-width:0;padding:6px;text-align:left}
+.bn-side .bn-archive-x{flex:0 0 23px;width:23px;padding:3px;text-align:center;font-size:16px;color:var(--muted);background:transparent;border-color:transparent}
+.bn-side .bn-archive-x:hover{color:#e77;border-color:var(--edge)}
+.bn-chat-archive-row>details>summary{text-align:left;font-size:10px;padding-left:6px}
+.bn-delete-confirm{padding:6px;background:var(--cell);border:1px solid var(--edge);border-radius:6px}
+.bn-conversation-tab{max-width:210px;flex-shrink:0;min-width:0}
+.bn-conversation-tab>button:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.bn-conversation-tab>button:last-child{flex-shrink:0}
+.bn-tabs .bn-new-tab{flex-shrink:0;font-size:18px;padding:2px 9px}
+.bn-tabs button:disabled{opacity:.55;cursor:not-allowed}
+.bn-research-pane{max-height:36vh;overflow:auto;background:var(--cell);border:1px solid var(--edge);border-radius:9px;padding:12px;flex-shrink:0;margin-bottom:8px}
+.bn-research-pane>header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.bn-source-toggle{font-size:12px;padding:5px 9px;border:1px solid var(--edge);border-radius:7px;background:var(--chip)}
