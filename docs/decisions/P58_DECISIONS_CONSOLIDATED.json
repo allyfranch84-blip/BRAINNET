@@ -1,0 +1,26 @@
+{
+  "series": "P58",
+  "format": "cognitive_file_organizer-compatible",
+  "records": [
+    {
+      "state_before": "documentos e relatórios soltos na raiz",
+      "category": "organization",
+      "action_proposed": "classificar por responsabilidade",
+      "action_executed": "git mv de 34 arquivos para docs/",
+      "result_observed": "renames 100%; referências antigas não encontradas",
+      "objective_verified": true,
+      "reverted": false,
+      "tests": ["git diff --check", "rg referências"]
+    },
+    {
+      "state_before": "contratos UIA divergentes entre c51e8d1 e raiz",
+      "category": "selective-integration",
+      "action_proposed": "integrar apenas lacunas comprovadas",
+      "action_executed": "nenhuma alteração; contratos atuais já cobrem identidade e privacidade",
+      "result_observed": "testes UIA aprovados",
+      "objective_verified": true,
+      "reverted": false,
+      "tests": ["test_uia_chat_readonly.py", "test_p1_uia_diagnostic.py", "test_v98c1_commands.py"]
+    }
+  ]
+}
