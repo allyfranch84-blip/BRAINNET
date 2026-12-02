@@ -29,6 +29,9 @@ def validate_visual(data):
         raise ValueError('Versão visual inválida.')
     kind=data.get('type')
     out={'version':1,'type':kind,'title':label(data.get('title'))}
+    if kind=='scene':
+        from visual_scene import validate_scene
+        return validate_scene(data)
     if kind=='simulation':
         from visual_simulation import simulation_spec
         return simulation_spec(data.get('model'),data.get('params'))
@@ -146,6 +149,8 @@ def visual_text(spec):
     def esc(s):
         return re.sub(r'([\\\x60*_\[\]<>#|])',r'\\\1',s)
     title=esc(spec['title'])
+    if spec['type']=='scene':
+        return title+'\n\nIlustração conceitual: '+', '.join(esc(a[3]) for a in spec['shapes'] if a[0]=='text')+'.'
     if spec['type']=='simulation':
         from visual_simulation import simulation_result
         values=simulation_result(spec)

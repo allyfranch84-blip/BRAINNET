@@ -1,0 +1,47 @@
+import json
+from types import SimpleNamespace
+from unittest.mock import Mock
+import pytest
+from visual_scene import is_explanatory_visual,parse_generated_visual,extract_optional_visual
+from visual_representation import validate_visual,visual_text
+
+def payload():
+    return {'explanation':'Um exemplo conceitual.','visual':{'version':1,'type':'scene','title':'Sinapse','shapes':[['rect',10,10,100,100,'blue'],['ellipse',200,10,100,100,'purple'],['arrow',120,60,190,60,'ink'],['text',60,50,'Vesícula','ink',20]]}}
+
+@pytest.mark.parametrize('q',['Crie uma representação visual de uma sinapse','Explique visualmente a sinapse','Explique a sinapse com um diagrama','Representação Visual do Funcionamento de uma Sinapse','/visual criar sinapse'])
+def test_visual_intent(q):
+    assert is_explanatory_visual(q)
+
+def test_data_chart_and_motor_not_intercepted():
+    assert not is_explanatory_visual('Crie um gráfico do PIB do Brasil')
+    assert not is_explanatory_visual('abra o Paint')
+    assert not is_explanatory_visual('Não crie um diagrama')
+
+def test_scene_and_invalid_geometry():
+    obj=payload()
+    explanation,spec=parse_generated_visual(json.dumps(obj))
+    assert spec['type']=='scene' and 'Vesícula' in visual_text(spec)
+    obj['visual']['shapes'][0][3]=5000
+    with pytest.raises(ValueError):parse_generated_visual(json.dumps(obj))
+
+def test_no_generated_factual_chart():
+    obj=payload();obj['visual']['type']='bar_chart'
+    with pytest.raises(ValueError):parse_generated_visual(json.dumps(obj))
+
+def test_optional_block_preserves_normal_code():
+    raw='Explicação.\\n'.replace('\\\\n','\\n')
+    fence='\x60'*3
+    raw='Explicação.\\n'.replace('\\\\n','\\n')+fence+'brainnet-viz\\n'.replace('\\\\n','\\n')+json.dumps(payload())+'\\n'.replace('\\\\n','\\n')+fence
+    text,spec=extract_optional_visual(raw)
+    assert spec['type']=='scene' and text=='Explicação.'
+    assert extract_optional_visual(fence+'python\nprint(1)\n'+fence)[1] is None
+
+def test_explicit_route_uses_model_then_validated_renderer():
+    from test_v97r22_production import make_bridge
+    b=make_bridge()
+    b._budgeted_conversation=Mock(return_value=SimpleNamespace(text=json.dumps(payload()),finish_reason='stop'))
+    r=b._send_command_impl('Crie uma representação visual de uma sinapse')
+    assert r['visual']['type']=='scene' and r['status']=='VISUAL_READY' and not r['dispatched']
+    b._budgeted_conversation.assert_called_once()
+    b._budgeted_conversation.return_value=SimpleNamespace(text='não posso desenhar',finish_reason='stop')
+    assert b._send_command_impl('Crie um diagrama da sinapse')['status']=='VISUAL_INVALID'

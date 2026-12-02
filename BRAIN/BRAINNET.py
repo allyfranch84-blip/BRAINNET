@@ -685,6 +685,13 @@ class BrainnetBridge:
             if classify_message(text)=='CONVERSATION' or text.strip().casefold()==CONTINUE_COMMAND:
                 extended_generation=conversation_generation(effective)
                 task_deadline=extended_generation['timeout']
+        from visual_scene import is_explanatory_visual
+        if is_explanatory_visual(text):
+            from conversation_policy import conversation_generation
+            extended_generation=conversation_generation(effective)
+            extended_generation['num_predict']=max(2048,extended_generation['num_predict'])
+            extended_generation['num_ctx']=max(8192,extended_generation['num_ctx'])
+            task_deadline=extended_generation['timeout']
         if re.match(r'^/vis[aã]o (?:monitor|janela)\b',text.strip(),re.I):
             task_deadline=max(task_deadline,45)
         task_budget = SharedTaskBudget(uuid.uuid4().hex, effective, time.monotonic() + task_deadline,
@@ -710,6 +717,10 @@ class BrainnetBridge:
                 result = self._send_command_impl(text)
                 if _conversation_finish_reason.get() in ('length', 'max_tokens', 'timeout_partial') and not result.get('status'):
                     result['status'] = 'INCOMPLETE'
+                if result.get('status')=='CONVERSATION' and not result.get('visual'):
+                    from visual_scene import extract_optional_visual
+                    result['reply'],spec=extract_optional_visual(result.get('reply',''))
+                    if spec is not None:result['visual']=spec
                 awaiting_approval = result.get('status') in ('AUTHORIZATION_REQUIRED', 'PENDING_APPROVAL') and result.get('pending_operation_id') is not None
             except BudgetExhausted as exc:
                 result = {'reply': str(exc), 'logs': [], 'status': 'BUDGET_EXHAUSTED', 'sucesso_real': False}
@@ -1053,6 +1064,9 @@ class BrainnetBridge:
         focus_query = normalize_conversation(prompt_raw).rstrip('?.!').strip()
         if p_norm == '/resposta continuar':
             return self._continue_conversation()
+        from visual_scene import is_explanatory_visual
+        if is_explanatory_visual(prompt_raw):
+            return self._generate_explanatory_visual(prompt_raw)
         if p_norm == '/visual' or p_norm.startswith('/visual ') or focus_query in ('mostre o mapa dos monitores','mostre um mapa dos monitores','mostre o grafico de memoria'):
             return self._visual_representation(prompt_raw, focus_query)
         from visual_data_sources import is_chart_request
@@ -1806,6 +1820,21 @@ class BrainnetBridge:
             return {'reply':str(exc),'status':'TARGET_REQUIRED','logs':[],'dispatched':False}
         return {'reply':'Abertura de aba solicitada na interface. O carregamento ainda não foi confirmado.','browser_tab':{'url':url},'status':'TAB_REQUESTED','logs':[],'dispatched':False}
 
+    def _generate_explanatory_visual(self,text):
+        from visual_scene import scene_prompt,parse_generated_visual
+        from visual_representation import visual_text
+        from inference_backend import InferenceError
+        try:
+            result=self._budgeted_conversation(scene_prompt(text),return_result=True,visual_generation=True)
+            if getattr(result,'finish_reason',None) in ('length','max_tokens','timeout_partial'):
+                return {'reply':'A composição visual foi interrompida pelo limite de geração. Tente um pedido mais específico.','status':'VISUAL_INCOMPLETE','logs':[],'dispatched':False}
+            explanation,spec=parse_generated_visual(result.text)
+        except InferenceError as exc:
+            return {'reply':'Motor de composição visual indisponível ('+type(exc).__name__+').','status':'UNAVAILABLE','logs':[],'dispatched':False}
+        except (ValueError,TypeError,OverflowError):
+            return {'reply':'O modelo não entregou uma composição visual válida. Nenhum desenho foi confirmado. Tente um diagrama mais simples.','status':'VISUAL_INVALID','logs':[],'dispatched':False}
+        return {'reply':explanation+'\n\n'+visual_text(spec)+'\n\nIlustração gerada pelo modelo; conteúdo conceitual não verificado externamente.','visual':spec,'status':'VISUAL_READY','logs':[],'dispatched':False}
+
     def _natural_chart(self, text):
         from visual_data_sources import query_plan, supplied_chart, fetch_series
         from visual_representation import visual_text
@@ -1874,7 +1903,7 @@ class BrainnetBridge:
         return {'status':'INCOMPLETE' if _conversation_finish_reason.get() in ('length','max_tokens','timeout_partial') else 'CONVERSATION',
                 'reply':reply,'logs':[],'dispatched':False}
 
-    def _budgeted_conversation(self, prompt, *, return_result=False):
+    def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False):
         """Main conversational inference; no retry or implicit backend fallback."""
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from inference_backend import HTTPInferenceBackend, InferenceRequest, InferenceResult, InvalidResponse
@@ -1884,7 +1913,7 @@ class BrainnetBridge:
         if budget is None:
             raise RuntimeError('Contexto da tarefa indisponível')
         settings = _conversation_for_command.get() or self.get_conversation_status()
-        extended = settings.get('extended_generation') if not return_result else None
+        extended = settings.get('extended_generation') if not return_result or visual_generation else None
         limits = {**_EFFORT_LIMITS[budget.reasoning_mode], **(extended or {})}
         operation_id = budget.begin_inference(estimated_tokens=limits['num_predict'])
         remaining = budget.deadline_monotonic - time.monotonic()
@@ -1900,7 +1929,7 @@ class BrainnetBridge:
                         timeout=min(2,max(.001,budget.deadline_monotonic-time.monotonic()))) as response:
                     catalog=json.loads(response.read(1024*1024))
                 models=[row['name'] for row in catalog.get('models',[]) if isinstance(row,dict) and isinstance(row.get('name'),str)]
-                model=choose_model(models,budget.reasoning_mode,model)
+                model=choose_model(models,'BALANCED' if visual_generation and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
             except Exception:
                 logger.warning('[CONVERSATION] Catálogo indisponível; modelo configurado mantido.')
         if settings['profile'] == 'LIVRE':
