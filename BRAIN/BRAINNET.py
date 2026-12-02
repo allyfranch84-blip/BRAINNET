@@ -1103,6 +1103,10 @@ class BrainnetBridge:
             return self._browser_document_command(prompt_raw)
         if p_norm in ('/falhas','/refletir'):
             return self._reflection_command(p_norm)
+        from browser_local_motor import cursor_intent
+        local_cursor=cursor_intent(prompt_raw)
+        if local_cursor is not None:
+            return self._move_browser_cursor(local_cursor)
         from browser_discovery import generic_browser_request
         if generic_browser_request(prompt_raw):
             return self._open_discovered_browser()
@@ -1851,6 +1855,10 @@ class BrainnetBridge:
                 'active_native_status':ctx.get('status','UNKNOWN') if matching else 'NOT_CONFIRMED',
                 'external_scope_requested':getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED',
                 'read_methods':['DOM viewport','native capture and OCR fallback'],
+                'browser_local_cursor_implemented':True,
+                'browser_local_cursor_scope':'active native Chromium viewport; not a second Windows pointer',
+                'browser_search_methods':['known navigation adapter','observed search affordance'],
+                'browser_local_keyboard_scope':'bounded DOM search input, not arbitrary OS keyboard',
                 'uia_browser_fusion':'NOT_INTEGRATED',
                 'commands':['/navegador','/navegador observar','/pagina ler'],
                 'content_observed_for_this_turn':False}
@@ -2198,41 +2206,112 @@ class BrainnetBridge:
         track(ctx['tab_id'],ctx['generation'])
         return reply(requested_message('Solicitei a navegação na aba interna ativa.'),'BROWSER_REQUESTED')
 
-    def _contextual_browser_search(self,engine,query):
-        """A named search or explicit search verb is not a knowledge question.
-        Revalidate native scope before requesting one navigation; never act on
-        an external window just because a previous launch was requested.
-        """
-        from internal_browser import search_engine_for_url,search_url
+    def _move_browser_cursor(self,direction):
+        from adaptive_resource_controller import current_task_budget
+        from browser_local_motor import run_local_operation,next_point
         shell=_shell_browser_for_command.get()
-        def reply(message,status):
-            return {'reply':message,'status':status,'logs':[],'dispatched':False}
+        host=getattr(self,'_embedded_browser',None)
+        budget=current_task_budget.get()
+        def reply(status,message,**extra):
+            return {'status':status,'reply':message,'logs':[],'dispatched':False,**extra}
+        if host is None or (shell and shell['local_start']) or getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED':
+            return reply('TARGET_REQUIRED','Meu cursor local opera dentro de uma aba Chromium carregada. Ainda não identifiquei esse ambiente; não movi o mouse do Windows.')
+        ctx=host.call('active_context')
+        if (not ctx.get('ok') or ctx.get('scope')!='INTERNAL_BROWSER' or ctx.get('status')!='LOADED'
+                or (shell and shell['tab_id']!=ctx.get('tab_id'))):
+            return reply('TARGET_REQUIRED','A aba interna visível não está confirmada. O cursor físico não será usado como alternativa.')
+        if budget is not None:
+            budget.check_active()
+            from execution_authority import require_action_allowed
+            require_action_allowed('BROWSER_LOCAL_CURSOR')
+        viewport=run_local_operation(host,ctx,'viewport',budget=budget)
+        if not viewport.get('ok') or viewport.get('status')!='OBSERVED' or viewport.get('url')!=ctx['url']:
+            return reply('UNAVAILABLE','Ainda não confirmei o viewport para mover meu cursor interno.')
+        try:point=next_point(viewport['width'],viewport['height'],viewport.get('previous'),direction)
+        except (ValueError,KeyError,TypeError):
+            return reply('TARGET_REQUIRED','Não encontrei um deslocamento válido dentro da área visível.')
+        moved=run_local_operation(host,ctx,'cursor_move',budget=budget,data=point)
+        if not moved.get('ok') or moved.get('status')!='CURSOR_DISPATCHED':
+            return reply('GOAL_UNVERIFIED','O Chromium não confirmou o evento de movimento do cursor interno. Nenhum comando foi enviado ao mouse físico.')
+        marker=run_local_operation(host,ctx,'marker',budget=budget,data=point)
+        observed=marker.get('ok') and marker.get('status')=='MARKER_POSITION_OBSERVED'
+        return reply('EFFECT_VERIFIED' if observed else 'GOAL_UNVERIFIED',
+            'Movi meu cursor interno no navegador; o marcador ciano está na posição indicada pelo DOM. Não usei o cursor físico do Windows.' if observed else
+            'O Chromium confirmou o envio do movimento interno, mas a posição do marcador ainda não foi confirmada.',
+            browser_cursor={'before':point['before'],'after':[point['x'],point['y']],
+                'coordinate_space':'BROWSER_CSS_VIEWPORT','physical_input_dispatched':False,
+                'event_dispatched':True,'marker_dom_verified':bool(observed),'pixels_verified':False})
+
+    def _contextual_browser_search(self,engine,query):
+        """Preserve an action goal, inspect the live interface if no known route."""
+        from internal_browser import search_engine_for_url,search_url
+        from browser_local_motor import scope_matches,observed_search_url,run_local_operation
+        from adaptive_resource_controller import current_task_budget
+        shell=_shell_browser_for_command.get()
+        budget=current_task_budget.get()
+        def reply(message,status,**extra):
+            return {'reply':message,'status':status,'logs':[],'dispatched':False,**extra}
         if getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED':
-            return reply('O último destino solicitado foi o navegador externo. Ainda não tenho a identidade verificada dessa janela para continuar. Use um comando explícito do navegador interno para mudar de ambiente.','TARGET_REQUIRED')
+            return reply('O último destino solicitado foi externo. Ainda não confirmei uma janela para operar essa pesquisa.','TARGET_REQUIRED')
         if shell and shell['local_start']:
             try:return self._contextual_site_navigation(search_url(engine or 'google',query))
-            except ValueError as exc:return reply(str(exc),'TARGET_REQUIRED')
+            except ValueError:
+                return reply('Ainda não localizei um método de pesquisa para esse destino.','TARGET_REQUIRED')
         host=getattr(self,'_embedded_browser',None)
         ctx=host.call('active_context') if host is not None else {'ok':True,'scope':'NONE'}
         if shell and ctx.get('tab_id')!=shell['tab_id']:
             return reply('A aba selecionada mudou ou ainda não está pronta.','TARGET_REQUIRED')
         if not ctx.get('ok') or ctx.get('scope')!='INTERNAL_BROWSER':
-            if engine:return reply('Não há uma aba interna confirmada para essa pesquisa. Abra o mecanismo de busca no navegador interno ou indique explicitamente o destino.','TARGET_REQUIRED')
+            if getattr(self,'_window',None) is not None and ctx.get('ok') and ctx.get('scope')=='NONE':
+                try:return self._contextual_site_navigation(search_url(engine or 'google',query))
+                except ValueError:pass
+            # Explicit named search must not silently become an explanation.
+            if engine:return reply('Ainda não identifiquei um navegador utilizável para esse destino.','TARGET_REQUIRED')
             return None
         if ctx.get('status')!='LOADED':
             return reply('A aba interna ainda não está carregada; pesquisa não executada.','TARGET_REQUIRED')
+        if not scope_matches(engine,ctx.get('url')):
+            return reply('A página ativa não corresponde ao destino solicitado. Não vou pesquisar em outro site sem confirmar o contexto.','TARGET_REQUIRED')
         actual=search_engine_for_url(ctx.get('url'))
-        if not actual or (engine and engine!=actual):
-            return reply('A página ativa não corresponde ao mecanismo de busca solicitado. Abra o mecanismo correto nesta aba ou indique o endereço.','TARGET_REQUIRED')
-        try:url=search_url(actual,query)
-        except ValueError as exc:return reply(str(exc),'TARGET_REQUIRED')
-        from adaptive_resource_controller import current_task_budget
-        budget=current_task_budget.get()
+        if not isinstance(ctx.get('tab_id'),str) or type(ctx.get('generation')) is not int:
+            return reply('A identidade da aba ainda não foi confirmada.','TARGET_REQUIRED')
+        if budget is not None:
+            budget.check_active()
+            from execution_authority import require_action_allowed
+            require_action_allowed('BROWSER_SEARCH')
+        method='KNOWN_SEARCH_ADAPTER';url=None
+        # Keep the existing fast path for the previously validated engines.
+        if actual in ('google','duckduckgo'):
+            try:url=search_url(actual,query)
+            except ValueError as exc:return reply(str(exc),'TARGET_REQUIRED')
+        else:
+            probe=run_local_operation(host,ctx,'search_probe',budget=budget)
+            if probe.get('ok') and probe.get('status')=='OBSERVED':
+                url=observed_search_url(ctx['url'],probe,query)
+                if url:
+                    method='OBSERVED_GET_SEARCH'
+                elif probe.get('method')=='DOM_SEARCH_BUTTON':
+                    result=run_local_operation(host,ctx,'search_submit',budget=budget,
+                        data={'query':query,'signature':probe.get('signature')})
+                    if result.get('ok') and result.get('status')=='SUBMIT_REQUESTED':
+                        return reply('Solicitei a pesquisa usando o campo e o botão de busca observados na página. Ainda não confirmei os resultados.','BROWSER_REQUESTED',browser_search={'method':'OBSERVED_DOM_SEARCH','result_verified':False})
+                    # An asynchronous navigation can invalidate the old context;
+                    # never issue another submit after an uncertain attempt.
+                    return reply('Tentei usar o controle de busca observado, mas a submissão ainda não foi confirmada. Não repeti a ação.','GOAL_UNVERIFIED',browser_search={'method':'OBSERVED_DOM_SEARCH','result_verified':False})
+            # Only a definite missing safe affordance permits the registered
+            # adapter fallback. Do not retry a dispatched or ambiguous action.
+            if url is None and actual=='youtube' and probe.get('ok') and probe.get('status') in ('NO_SEARCH_FIELD','NO_SAFE_SUBMIT'):
+                try:url=search_url(actual,query);method='REGISTERED_FALLBACK'
+                except ValueError:pass
+            if url is None:
+                return reply('Ainda não confirmei um campo de pesquisa único e um método de envio válido nessa interface. Não substituí a ação por uma explicação.','TARGET_REQUIRED',code='BROWSER_SEARCH_AFFORDANCE_UNCONFIRMED')
         if budget is not None:budget.check_active()
         result=host.call('navigate',ctx['tab_id'],{'url':url,'expected_url':ctx['url'],'expected_generation':ctx['generation']})
         if not result.get('ok'):
             return reply(result.get('error') or 'Navegação não confirmada.','TARGET_CHANGED')
-        return reply('Solicitei a pesquisa por “'+query+'” na aba interna ativa ('+actual+'). A navegação foi solicitada; resultados ainda não foram observados.','BROWSER_REQUESTED')
+        return reply('Solicitei a pesquisa por “'+query+'” na aba interna ativa. Resultados ainda não observados.','BROWSER_REQUESTED',
+            browser_search={'method':method,'result_verified':False},
+            logs=[{'level':'INFO','core':'BrowserMotor','msg':method}])
 
     def _internal_browser_command(self,text):
         from internal_browser import navigation_target,active_navigation_intent

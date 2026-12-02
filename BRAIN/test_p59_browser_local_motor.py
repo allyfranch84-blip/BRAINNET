@@ -1,0 +1,109 @@
+from unittest.mock import Mock
+import pytest
+from internal_browser import contextual_search_intent,search_engine_for_url
+from browser_local_motor import (cursor_intent,next_point,scope_matches,
+    observed_search_url,script_for,run_local_operation)
+from test_v97r22_production import make_bridge
+
+
+def ctx(url='https://www.youtube.com/'):
+    return {'ok':True,'scope':'INTERNAL_BROWSER','status':'LOADED',
+            'url':url,'generation':3,'tab_id':'web-'+'a'*32}
+
+
+@pytest.mark.parametrize('text',['no youtube pesquise o que é neuroplasticidade?',
+    'pesquise no youtube o que é neuroplasticidade?',
+    'pesquise o que é neuroplasticidade? no youtube'])
+def test_action_not_conversation(text):
+    assert contextual_search_intent(text)==('youtube','o que é neuroplasticidade?')
+
+
+def test_explicit_unknown_platform_and_scope():
+    assert contextual_search_intent('no example.org pesquise motor')==('example.org','motor')
+    assert scope_matches('example.org','https://www.example.org/')
+    assert not scope_matches('youtube','https://youtube.com.example.org/')
+    assert search_engine_for_url('https://www.youtube.com/')=='youtube'
+    assert contextual_search_intent('o que é neuroplasticidade?') is None
+
+
+def test_fresh_generic_search_route_is_same_origin():
+    probe={'method':'GET_ROUTE','field':'keyword','action':'https://example.org/find'}
+    assert observed_search_url('https://example.org/',probe,'motor elétrico')=='https://example.org/find?keyword=motor+el%C3%A9trico'
+    assert observed_search_url('https://example.org/',{**probe,'action':'https://other.org/find'},'x') is None
+    assert observed_search_url('https://example.org/',{**probe,'action':'https://example.org/find?token=x'},'x') is None
+
+
+def test_youtube_uses_observed_search_affordance():
+    b=make_bridge();b._embedded_browser=Mock()
+    c=ctx()
+    b._embedded_browser.call.side_effect=[c,{'ok':True,'status':'PENDING','request_id':'r'},
+        {'ok':True,'status':'OBSERVED','method':'GET_ROUTE','field':'search_query','action':'https://www.youtube.com/results'},
+        {'ok':True,'status':'LOADING'}]
+    b._budgeted_conversation=Mock(side_effect=AssertionError('search must not become chat'))
+    r=b._send_command_impl('no youtube pesquise o que é neuroplasticidade?')
+    assert r['status']=='BROWSER_REQUESTED' and r['browser_search']['method']=='OBSERVED_GET_SEARCH'
+    assert b._embedded_browser.call.call_args.args[2]['url']=='https://www.youtube.com/results?search_query=o+que+%C3%A9+neuroplasticidade%3F'
+    b._budgeted_conversation.assert_not_called()
+
+
+def test_unfamiliar_site_can_use_observed_route_without_site_catalog():
+    b=make_bridge();b._embedded_browser=Mock()
+    b._embedded_browser.call.side_effect=[ctx('https://example.org/'),
+        {'ok':True,'status':'PENDING','request_id':'r'},
+        {'ok':True,'status':'OBSERVED','method':'GET_ROUTE','field':'term','action':'https://example.org/find'},
+        {'ok':True,'status':'LOADING'}]
+    r=b._send_command_impl('pesquise motores')
+    assert r['browser_search']['method']=='OBSERVED_GET_SEARCH'
+    assert b._embedded_browser.call.call_args.args[2]['url']=='https://example.org/find?term=motores'
+
+
+def test_unknown_search_no_chat_or_cross_site_fallback():
+    b=make_bridge();b._embedded_browser=Mock()
+    b._embedded_browser.call.side_effect=[ctx('https://example.org/'),
+        {'ok':True,'status':'PENDING','request_id':'r'},{'ok':True,'status':'AMBIGUOUS_SEARCH'}]
+    b._budgeted_conversation=Mock(side_effect=AssertionError('no knowledge answer'))
+    r=b._send_command_impl('pesquise motor')
+    assert r['status']=='TARGET_REQUIRED'
+    assert b._embedded_browser.call.call_count==3
+
+
+@pytest.mark.parametrize('text',['mova seu próprio mouse em qualquer direção','mova o mouse virtual','movimente o cursor da brainnet'])
+def test_own_cursor_route(text):
+    assert cursor_intent(text)=='any'
+    assert cursor_intent('mova o mouse em qualquer direção') is None
+    assert cursor_intent('não mova seu próprio mouse') is None
+
+
+def test_local_cursor_repeated_move_changes_position():
+    p=next_point(800,600,None,'any')
+    q=next_point(800,600,p,'any')
+    assert p['before']==[400,300] and q['before']==[p['x'],p['y']]
+    assert q['x']!=p['x']
+
+
+def test_cursor_routes_only_browser_local_operations():
+    b=make_bridge();b._embedded_browser=Mock();c=ctx()
+    b._embedded_browser.call.side_effect=[c,
+        {'ok':True,'status':'PENDING','request_id':'a'},
+        {'ok':True,'status':'OBSERVED','url':c['url'],'width':800,'height':600},
+        {'ok':True,'status':'PENDING','request_id':'b'},
+        {'ok':True,'status':'CURSOR_DISPATCHED'},
+        {'ok':True,'status':'PENDING','request_id':'c'},
+        {'ok':True,'status':'MARKER_POSITION_OBSERVED'}]
+    r=b._send_command_impl('mova seu próprio mouse em qualquer direção')
+    assert r['status']=='EFFECT_VERIFIED'
+    assert r['browser_cursor']['physical_input_dispatched'] is False
+    assert r['browser_cursor']['pixels_verified'] is False
+    assert [call.args[2]['mode'] for call in b._embedded_browser.call.call_args_list if call.args[0]=='local_motor_start']==['viewport','cursor_move','marker']
+
+
+def test_cursor_missing_native_context_does_not_use_os_mouse():
+    b=make_bridge()
+    r=b._send_command_impl('mova seu próprio mouse em qualquer direção')
+    assert r['status']=='TARGET_REQUIRED' and not r['dispatched']
+
+
+def test_fixed_scripts_embed_query_as_data_only():
+    script=script_for('search_submit','https://example.org/',{'query':'"); alert(1); //','signature':'observed'})
+    assert '\\"' in script and 'c.button.click()' in script
+    with pytest.raises(ValueError):script_for('eval','https://example.org/',{})

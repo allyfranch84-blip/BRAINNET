@@ -367,6 +367,8 @@ class EmbeddedBrowser:
                         row.update(status='BLOCKED',error='Navegação fora da política HTTPS.')
                     else:
                         row['generation']+=1
+                        row.pop('local_motor_job',None)
+                        row['virtual_cursor']=None
                         row['observation']=None
                         timer=row.get('observation_timer')
                         if timer is not None:timer.Stop();timer.Dispose();row['observation_timer']=None
@@ -440,6 +442,54 @@ class EmbeddedBrowser:
             return {'ok':True,'scope':'INTERNAL_BROWSER','tab_id':self.active,
                     'url':str(row['control'].CoreWebView2.Source),'generation':row['generation'],
                     'status':row['status']}
+        if action in ('local_motor_start','local_motor_poll'):
+            from browser_local_motor import script_for, valid_point
+            import json
+            row=self.tabs.get(self.active)
+            args=payload if isinstance(payload,dict) else {}
+            if (row is None or key!=self.active or not row.get('ready')
+                    or row.get('status')!='LOADED' or not row['control'].Visible):
+                return {'ok':False,'status':'TARGET_CHANGED'}
+            core=row['control'].CoreWebView2
+            url=str(core.Source);generation=row['generation']
+            if (not allowed_navigation(url) or args.get('expected_url')!=url
+                    or args.get('expected_generation')!=generation):
+                return {'ok':False,'status':'TARGET_CHANGED'}
+            if action=='local_motor_start':
+                if args.get('authorized') is not True:return {'ok':False,'status':'AUTHORIZATION_REQUIRED'}
+                mode=args.get('mode')
+                current=row.get('local_motor_job')
+                if current and not current['task'].IsCompleted and time.monotonic()-current['started']<8:
+                    return {'ok':False,'status':'BUSY'}
+                if mode=='cursor_move':
+                    if not valid_point(args):return {'ok':False,'status':'INVALID_POINT'}
+                    task=core.CallDevToolsProtocolMethodAsync('Input.dispatchMouseEvent',
+                        json.dumps({'type':'mouseMoved','x':args['x'],'y':args['y'],'button':'none','buttons':0}))
+                else:
+                    task=core.ExecuteScriptAsync(script_for(mode,url,args))
+                request_id=uuid4().hex
+                row['local_motor_job']={'id':request_id,'url':url,'generation':generation,
+                    'mode':mode,'started':time.monotonic(),'task':task,
+                    'point':{k:args[k] for k in ('x','y','width','height')} if mode=='cursor_move' else None}
+                return {'ok':True,'status':'PENDING','request_id':request_id}
+            job=row.get('local_motor_job')
+            if not job or job['id']!=args.get('request_id') or job['url']!=url or job['generation']!=generation:
+                return {'ok':False,'status':'TARGET_CHANGED'}
+            task=job['task']
+            if time.monotonic()-job['started']>8:
+                row.pop('local_motor_job',None)
+                return {'ok':False,'status':'TIMEOUT'}
+            if not task.IsCompleted:return {'ok':True,'status':'PENDING'}
+            row.pop('local_motor_job',None)
+            if task.IsFaulted or task.IsCanceled:return {'ok':False,'status':'UNAVAILABLE'}
+            if job['mode']=='cursor_move':
+                # CDP acknowledged dispatch, not an OS pointer movement.
+                row['virtual_cursor']=job['point']
+                return {'ok':True,'status':'CURSOR_DISPATCHED','point':job['point']}
+            data=json.loads(str(task.Result))
+            if not isinstance(data,dict):return {'ok':False,'status':'UNAVAILABLE'}
+            if job['mode']=='viewport':data['previous']=row.get('virtual_cursor')
+            return {'ok':True,**data}
         if action in ('visible_read_start','visible_read_poll'):
             # A fresh, read-only viewport sample. No synchronous wait on GUI thread.
             row=self.tabs.get(self.active)

@@ -164,15 +164,18 @@ def contextual_search_intent(text):
     if not isinstance(text,str) or len(text)>1800 or any(ord(c)<32 for c in text):
         return None
     raw=text.strip()
-    match=re.fullmatch(r'(?:(?:no|na)\s+(google|duckduckgo)\s+)?(?:pesquise|pesquisar|busque|buscar|procure|procurar)\s+(.+)',raw,re.I)
+    # An explicit platform before the search verb is a destination, not a
+    # knowledge question. Unknown names require matching live site identity.
+    scope=r'([a-z0-9][a-z0-9.-]{0,79})'
+    match=re.fullmatch(r'(?:(?:no|na|em)\s+'+scope+r'\s+)?(?:pesquise|pesquisar|busque|buscar|procure|procurar)\s+(.+)',raw,re.I)
     if not match:return None
     engine=match[1].casefold() if match[1] else None
     query=match[2].strip()
-    prefix=re.fullmatch(r'(?:no|na)\s+(google|duckduckgo)\s+(.+)',query,re.I)
+    prefix=re.fullmatch(r'(?:no|na|em)\s+(google|duckduckgo|youtube|(?:www\.)?[a-z0-9-]+\.[a-z]{2,63})\s+(.+)',query,re.I)
     if prefix:
         if engine and engine!=prefix[1].casefold():return None
         engine=prefix[1].casefold();query=prefix[2].strip()
-    suffix=re.fullmatch(r'(.+?)\s+(?:no|na)\s+(google|duckduckgo)[.!]?',query,re.I)
+    suffix=re.fullmatch(r'(.+?)\s+(?:no|na|em)\s+(google|duckduckgo|youtube|(?:www\.)?[a-z0-9-]+\.[a-z]{2,63})[.!?]?',query,re.I)
     if suffix:
         if engine and engine!=suffix[2].casefold():return None
         engine=suffix[2].casefold();query=suffix[1].strip()
@@ -185,14 +188,15 @@ def search_engine_for_url(url):
     except (TypeError,ValueError):return None
     if host in ('google.com','www.google.com','google.com.br','www.google.com.br'):return 'google'
     if host in ('duckduckgo.com','www.duckduckgo.com'):return 'duckduckgo'
+    if host in ('youtube.com','www.youtube.com','m.youtube.com'):return 'youtube'
     return None
 
 def search_url(engine,query):
     from urllib.parse import urlencode
-    roots={'google':'https://www.google.com/search?','duckduckgo':'https://duckduckgo.com/?'}
+    roots={'google':'https://www.google.com/search?','duckduckgo':'https://duckduckgo.com/?','youtube':'https://www.youtube.com/results?'}
     if engine not in roots or not isinstance(query,str) or not query.strip() or len(query)>1600 or any(ord(c)<32 for c in query):
         raise ValueError('Pesquisa ou mecanismo inválido.')
-    return public_initial_url(roots[engine]+urlencode({'q':query.strip()}))
+    return public_initial_url(roots[engine]+urlencode({'search_query' if engine=='youtube' else 'q':query.strip()}))
 
 def explicit_external_navigation(text):
     if not isinstance(text,str) or len(text)>1800 or any(ord(c)<32 for c in text):return None
