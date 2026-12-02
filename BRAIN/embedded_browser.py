@@ -6,6 +6,9 @@ host objects, web messaging handlers or arbitrary script evaluation.
 import math
 import re
 import tempfile
+import time
+from browser_visual_capture import (validate_dimensions, prepare_capture, capture_summary,
+    same_capture_context, MAX_BYTES, TTL_SECONDS, TIMEOUT_SECONDS)
 from internal_browser import public_initial_url
 from browser_dom_adapter import READ_SCRIPT, parse_observation, observation_summary, observation_page, document_evidence, VERSION
 from uuid import uuid4
@@ -45,6 +48,7 @@ class EmbeddedBrowser:
         self.active=None
         self.revision=-1
         self.resize_hook=False
+        self._capture_job=None
 
     def call(self, action, key=None, payload=None):
         # All WinForms/WebView2 operations run on the owning GUI thread.
@@ -74,12 +78,14 @@ class EmbeddedBrowser:
     def _hide(self):
         self.active=None
         for row in self.tabs.values():
+            self._discard_capture(row)
             row['control'].Visible=False
 
     def _close(self,key):
         self.closed.add(key)
         row=self.tabs.pop(key,None)
         if row is not None:
+            self._discard_capture(row)
             if self.active==key:self.active=None
             timer=row.get('observation_timer')
             if timer is not None:timer.Stop();timer.Dispose()
@@ -90,6 +96,90 @@ class EmbeddedBrowser:
             control.Dispose()
         # WebView2 can hold profile files after Dispose. Never delete a directory
         # that was not created here; leave the generated temporary profile to OS cleanup.
+
+    def _discard_capture(self,row):
+        # CapturePreviewAsync cannot be cancelled via this API. Do not dispose
+        # its stream until the underlying task finishes. Late results are ignored.
+        row['visual_capture']=None
+        job=self._capture_job
+        if job is not None and job['row'] is row:
+            job['discard']=True
+
+    def _expire_capture(self,row):
+        snapshot=row.get('visual_capture')
+        if snapshot and snapshot.get('status')=='OBSERVED' and time.monotonic()-snapshot['captured_at']>=TTL_SECONDS:
+            row['visual_capture']={'status':'EXPIRED'}
+
+    def _capture_viewport(self,key,row,payload):
+        if payload.get('authorized') is not True:
+            raise PermissionError('Autorize explicitamente a captura da página pública visível.')
+        if self._capture_job is not None:
+            raise ValueError('Já existe uma captura nativa em andamento.')
+        control=row['control']
+        core=control.CoreWebView2
+        url=str(core.Source)
+        if not allowed_navigation(url) or row['status']!='LOADED' or not control.Visible:
+            raise ValueError('A página precisa estar carregada e visível.')
+        size=validate_dimensions(int(control.ClientSize.Width),int(control.ClientSize.Height))
+        generation=row['generation']
+        from System.IO import MemoryStream
+        from System.Windows.Forms import Timer
+        from Microsoft.Web.WebView2.Core import CoreWebView2CapturePreviewImageFormat
+        stream=MemoryStream()
+        timer=Timer();timer.Interval=150
+        started=time.monotonic();ident=uuid4().hex
+        job={'row':row,'discard':False}
+        self._capture_job=job
+        row['visual_capture']={'status':'PENDING','capture_id':ident}
+        try:
+            task=core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,stream)
+        except Exception:
+            timer.Dispose();stream.Dispose();self._capture_job=None
+            row['visual_capture']={'status':'UNAVAILABLE','error':'CapturePreviewAsync não iniciou.'}
+            return
+        def collect(*_):
+            # Called only on the WinForms UI thread. Keep the stream alive until
+            # completion even after revocation, timeout or tab closure.
+            if not task.IsCompleted:
+                if not job['discard'] and time.monotonic()-started>=TIMEOUT_SECONDS:
+                    job['discard']=True
+                    if self.tabs.get(key) is row:
+                        row['visual_capture']={'status':'TIMEOUT','error':'Captura excedeu o prazo; aguardando liberação nativa.'}
+                return
+            timer.Stop()
+            try:
+                if job['discard'] or self.tabs.get(key) is not row:
+                    return
+                if not same_capture_context(row=row,url=url,generation=generation,size=size,active=self.active,key=key):
+                    row['visual_capture']={'status':'TARGET_CHANGED'}
+                    return
+                if task.IsFaulted or task.IsCanceled or not 0<int(stream.Length)<=MAX_BYTES:
+                    raise ValueError('Captura nativa falhou ou excedeu o limite.')
+                snapshot=prepare_capture(bytes(stream.ToArray()),url=url,generation=generation,
+                    requested_size=size,started=started,capture_id=ident)
+                if same_capture_context(row=row,url=url,generation=generation,size=size,active=self.active,key=key):
+                    row['visual_capture']=snapshot
+                else:
+                    row['visual_capture']={'status':'TARGET_CHANGED'}
+            except Exception as exc:
+                if self.tabs.get(key) is row and not job['discard']:
+                    row['visual_capture']={'status':'INCONCLUSIVE','error':type(exc).__name__}
+            finally:
+                timer.Dispose();stream.Dispose()
+                if self._capture_job is job:self._capture_job=None
+        timer.Tick += collect
+        timer.Start()
+
+    def _visual_snapshot(self,key,row,capture_id):
+        """Trusted host only; original bytes stay out of the JS bridge."""
+        self._expire_capture(row)
+        snap=row.get('visual_capture') or {}
+        if (snap.get('status')!='OBSERVED' or snap.get('capture_id')!=capture_id or self.active!=key
+                or not row.get('ready') or row.get('status')!='LOADED'
+                or not row['control'].Visible or str(row['control'].CoreWebView2.Source)!=snap.get('url')
+                or row.get('generation')!=snap.get('generation')):
+            return None
+        return snap
 
     def _observe(self, key, row):
         # Never wait synchronously for ExecuteScriptAsync on the GUI thread.
@@ -146,7 +236,7 @@ class EmbeddedBrowser:
         control.CreationProperties=props
         control.Dock=getattr(DockStyle,'None')
         control.Visible=False
-        row={'control':control,'status':'INITIALIZING','url':url,'ready':False,'error':'','generation':0,'observation':None,'observation_pending':False,'observation_timer':None,'observe_url':None}
+        row={'control':control,'status':'INITIALIZING','url':url,'ready':False,'error':'','generation':0,'observation':None,'observation_pending':False,'observation_timer':None,'observe_url':None,'visual_capture':None}
         self.tabs[key]=row
         def initialized(sender,args):
             if self.tabs.get(key) is not row:return
@@ -164,6 +254,7 @@ class EmbeddedBrowser:
                 settings.IsPasswordAutosaveEnabled=False
                 settings.IsGeneralAutofillEnabled=False
                 def starting(_,e):
+                    self._discard_capture(row)
                     if not allowed_navigation(e.Uri):
                         e.Cancel=True
                         row.update(status='BLOCKED',error='Navegação fora da política HTTPS.')
@@ -195,6 +286,7 @@ class EmbeddedBrowser:
                 def external(_,e):
                     e.Cancel=True
                 def source_changed(_,e):
+                    self._discard_capture(row)
                     if row.get('observe_url') and str(core.Source)!=row['observe_url']:
                         row['observe_url']=None
                         row['observation']=None
@@ -265,17 +357,28 @@ class EmbeddedBrowser:
         row=self.tabs.get(key)
         if row is None:return {'ok':False,'error':'Aba não inicializada.'}
         if action=='status':return self._state(row)
-        if action not in ('navigate','back','forward','reload','stop','observe','observe_off','read_page'):
+        if action=='capture_clear':
+            self._discard_capture(row)
+            return self._state(row)
+        if action not in ('navigate','back','forward','reload','stop','observe','observe_off','read_page','capture_viewport','capture_preview'):
             raise ValueError('Operação não permitida.')
         if self.active!=key or not row['ready']:
             return {'ok':False,'error':'Aba precisa estar ativa e inicializada.'}
         core=row['control'].CoreWebView2
+        if action=='capture_viewport':
+            self._capture_viewport(key,row,payload)
+            return self._state(row)
+        if action=='capture_preview':
+            snapshot=self._visual_snapshot(key,row,payload.get('capture_id'))
+            if snapshot is None:return {'ok':False,'error':'Captura expirada, revogada ou indisponível.'}
+            return {'ok':True,'capture_id':snapshot['capture_id'],'preview':snapshot['preview']}
         if action=='read_page':
             obs=row.get('observation') or {}
             if obs.get('observation_id')!=payload.get('observation_id') or not row.get('observe_url') or str(core.Source)!=obs.get('url') or row['status']!='LOADED':
                 return {'ok':False,'error':'Observação desatualizada; leia a página novamente.'}
             return {'ok':True,**observation_page(obs,payload.get('query',''),payload.get('section',''),payload.get('page',0))}
         if action=='observe_off':
+            self._discard_capture(row)
             row['observe_url']=None
             row['generation']+=1
             timer=row.get('observation_timer')
@@ -329,10 +432,11 @@ class EmbeddedBrowser:
         result=document_evidence(obs,payload.get('query',''),payload.get('page',0))
         return {'ok':True,'tab_id':key,**result}
 
-    @staticmethod
-    def _state(row):
+    def _state(self,row):
+        self._expire_capture(row)
         core=row['control'].CoreWebView2 if row['ready'] else None
         return {'ok':True,'status':row['status'],'url':row['url'],'error':row['error'],
                 'can_back':bool(core and core.CanGoBack),'can_forward':bool(core and core.CanGoForward),
                 'ready':row['ready'],'visible':bool(row['control'].Visible),
-                'observation':observation_summary(row.get('observation')),'auto_observe':bool(row.get('observe_url')),'adapter_version':VERSION}
+                'observation':observation_summary(row.get('observation')),'auto_observe':bool(row.get('observe_url')),'adapter_version':VERSION,
+                'visual_capture':capture_summary(row.get('visual_capture'))}

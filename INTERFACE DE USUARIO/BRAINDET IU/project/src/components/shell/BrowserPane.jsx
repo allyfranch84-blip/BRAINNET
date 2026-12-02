@@ -1,4 +1,4 @@
-import React,{useLayoutEffect,useRef,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {addressTarget,fixedSites} from './browserNavigation.mjs';
 import DocumentReader from './DocumentReader';
 let revision=0;
@@ -10,6 +10,21 @@ export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recen
  const [state,setState]=useState({status:tab.url?'INITIALIZING':'START'});
  const [error,setError]=useState('');
  const [preview,setPreview]=useState(false);
+ const [visualPreview,setVisualPreview]=useState(null);
+ const [visualError,setVisualError]=useState('');
+ const capture=state.visual_capture;
+ const currentCaptureId=capture?.status==='OBSERVED'?capture.capture_id:null;
+ useEffect(()=>{setVisualPreview(null);setVisualError('');},[currentCaptureId]);
+ const viewCapture=async()=>{
+   if(!currentCaptureId)return;
+   if(visualPreview?.id===currentCaptureId){setVisualPreview(null);return;}
+   const id=currentCaptureId;
+   try{const r=await kernel.call('browser_tab','capture_preview',tab.id,{capture_id:id});
+       if(!alive.current)return;
+       if(r?.ok&&r.capture_id===id&&typeof r.preview==='string')setVisualPreview({id,data:r.preview});
+       else setVisualError(r?.error||'Prévia indisponível.');
+   }catch{if(alive.current)setVisualError('Ponte visual indisponível.');}
+ };
  const loadedUrl=useRef('');
  const dirty=useRef(false),busy=useRef(false),lastRect=useRef(''),lastUrl=useRef(tab.url||'');
  const apply=r=>{
@@ -85,6 +100,15 @@ export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recen
    <div className="bn-browser-state" role="status">{target?'Chromium · '+(state.status||'INITIALIZING'):'Nova aba · página inicial local'} {error||state.error?' — '+(error||state.error):''}</div>
    {!target?<div className="bn-browser-start"><h1>BRAINNET Web</h1><p>Pesquise na internet ou digite um endereço na barra acima.</p><div className="bn-browser-shortcuts">{fixedSites.map(([name,url])=><button key={name} onClick={()=>submit(url)}>{name}</button>)}</div><small>Nenhuma conexão é feita até você iniciar a navegação.</small><section className="bn-browser-recents"><header><strong>Acessos recentes</strong><button type="button" onClick={onClearRecent} disabled={!recentSites.length}>Limpar</button></header>{recentSites.length?<div className="bn-browser-shortcuts">{recentSites.map(site=><button key={site.url} onClick={()=>submit(site.url)}>{site.label}</button>)}</div>:<small>Nenhum acesso nesta sessão.</small>}<small>Somente domínios carregados nesta sessão; caminhos e pesquisas não são registrados.</small></section></div>:<>
    <div className="bn-browser-adapter"><button type="button" disabled={state.status!=='LOADED'} onClick={()=>command('observe')}>Ler página pública</button><button type="button" disabled={!state.auto_observe} onClick={()=>command('observe_off')}>Parar leitura automática</button><span>Adaptador DOM {state.adapter_version||'—'} · {observation?.status||'sem leitura'}</span>{observation?.status==='OBSERVED'&&<><span>{observation.char_count} caracteres · {observation.block_count} blocos · {observation.link_count} links</span><button type="button" onClick={()=>setPreview(v=>!v)}>{preview?'Ocultar leitura':'Ver leitura'}</button></>}</div>
+   <div className="bn-browser-adapter bn-capture-toolbar">
+     <button type="button" disabled={state.status!=='LOADED'||capture?.status==='PENDING'} onClick={()=>{setVisualPreview(null);setVisualError('');command('capture_viewport',{authorized:true});}}>Capturar página visível</button>
+     <span>Captura nativa · {capture?.status||'sem captura'}</span>
+     {capture?.status==='OBSERVED'&&<><span>{capture.width} × {capture.height} · {capture.elapsed_ms} ms · {(capture.png_bytes/1024).toFixed(0)} KiB</span><button type="button" onClick={viewCapture}>{visualPreview?.id===currentCaptureId?'Ocultar captura':'Ver captura'}</button></>}
+     {capture&&<button type="button" onClick={()=>{setVisualPreview(null);command('capture_clear');}}>Descartar captura</button>}
+     {(capture?.error||visualError)&&<span role="alert">{capture?.error||visualError}</span>}
+     <small>Somente página pública visível; não use em conteúdo privado. Sem gravação ou LLM.</small>
+   </div>
+   {visualPreview&&visualPreview.id===currentCaptureId&&<figure className="bn-native-capture"><img alt="Prévia da captura nativa do viewport no instante solicitado" src={'data:image/jpeg;base64,'+visualPreview.data}/><figcaption>Instantâneo anterior à abertura da prévia, não tela ao vivo. Expira em 60 segundos ou ao trocar de aba.</figcaption></figure>}
    {preview&&observation?.status==='OBSERVED'&&<DocumentReader key={observation.observation_id} observation={observation} kernel={kernel} tabId={tab.id}/>}
    <div ref={area} className="bn-browser-slot"><p>{state.status==='UNAVAILABLE'||error?'Confira o estado do navegador.':'Inicializando área nativa do navegador…'}</p></div>
    </>}
