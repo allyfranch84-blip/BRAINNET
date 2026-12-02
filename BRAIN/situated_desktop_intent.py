@@ -9,7 +9,7 @@ import os
 from monitor_navigation import monitor_label
 from situated_web_intent import literal_target
 
-ACTIONS=frozenset(('focus_field','move_to_control','web','conversation','legacy','no_action','ambiguous','unsupported'))
+ACTIONS=frozenset(('focus_field','move_to_control','web','conversation','legacy','no_action','ambiguous','unsupported','locate_window','inspect_monitor'))
 
 def rect(value):
     if isinstance(value,(list,tuple)) and len(value)==4 and all(type(x) is int for x in value) and value[0]<value[2] and value[1]<value[3]:
@@ -51,14 +51,17 @@ def prompt_goal(text,windows,monitors,history,browser_selected):
         'Não substitua uma ação sobre janela existente por abertura de aplicativo ou navegação web. '
         'Se o pedido é levar o cursor até um campo e clicar para poder escrever, o efeito desejado é dar foco ao campo; '
         'isso usa focus_field. move_to_control apenas posiciona o cursor. Não envie texto, não faça login nem ative botões. '
-        'Para uma solicitação de navegação no navegador interno use web; pergunta informativa use conversation; '
+        'Para perguntas sobre em qual tela ou onde está uma janela observada, use locate_window; '
+        'para inventário do que há em um monitor, use inspect_monitor. São consultas de leitura, não ações motoras nem conversa geral. '
+        'Para uma solicitação de navegação no navegador interno use web; pergunta informativa não local use conversation; '
         'negação use no_action; pedido realmente novo de abrir aplicativo ou outro movimento independente use legacy; '
         'se a ação sobre uma janela existente não é suportada, inclusive ações compostas com efeitos adicionais, use unsupported; '
         'se referência ou objetivo insuficiente use ambiguous. '
         'Retorne JSON exato: {"action":"","window":"","monitor":"","target":""}. '
-        'action: focus_field|move_to_control|web|conversation|legacy|no_action|ambiguous|unsupported. '
+        'action: focus_field|move_to_control|web|conversation|legacy|no_action|ambiguous|unsupported|locate_window|inspect_monitor. '
         'Para focus_field e move_to_control, window é um ref wN fornecido, monitor é um ref mN se o usuário especificou monitor (senão vazio), '
-        'target é um trecho literal da mensagem atual que descreve o controle desejado. Nas demais ações os três campos ficam vazios. '
+        'target é um trecho literal da mensagem atual que descreve o controle desejado. '
+        'Para locate_window use apenas window; para inspect_monitor use apenas monitor. Nas demais ações os três campos ficam vazios. '
         'Não invente janela, monitor, controle ou coordenada. Dados: '+json.dumps(data,ensure_ascii=False))
 
 def _object(raw,keys):
@@ -71,6 +74,10 @@ def _object(raw,keys):
 def parse_goal(raw,text,windows,monitors):
     v=_object(raw,('action','window','monitor','target'))
     if not v or v['action'] not in ACTIONS:return None
+    if v['action']=='locate_window':
+        return v if v['window'] in windows and not v['monitor'] and not v['target'] else None
+    if v['action']=='inspect_monitor':
+        return v if v['monitor'] in monitors and not v['window'] and not v['target'] else None
     if v['action'] not in ('focus_field','move_to_control'):
         return v if not any(v[k] for k in ('window','monitor','target')) else None
     w=windows.get(v['window'])

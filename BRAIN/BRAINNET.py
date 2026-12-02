@@ -1092,6 +1092,10 @@ class BrainnetBridge:
             state=self._get_global_proprioception().sample(force=True)
             return {'status':'OBSERVED' if state['status']=='OBSERVED' else 'UNAVAILABLE',
                     'reply':describe(state),'proprioception':state,'logs':[],'dispatched':False}
+        from desktop_facts import direct_query
+        fact=direct_query(prompt_raw)
+        if fact is not None:
+            return self._desktop_fact_query(fact)
         if p_norm == '/resposta continuar':
             return self._continue_conversation()
         from visual_scene import is_explanatory_visual
@@ -2202,6 +2206,13 @@ class BrainnetBridge:
             return {**outcome,'reply':rationale+' '+selected['label']+' possui janela verificada (HWND '+str(window['hwnd'])+'). O foco será revalidado antes de outra ação.','context_window':window,'logs':[]}
         return {**outcome,'reply':'Ainda não confirmei a janela de '+selected['label']+' ('+str(outcome.get('code','UNKNOWN'))+').','logs':[]}
 
+    def _desktop_fact_query(self,query):
+        from desktop_facts import answer
+        present=getattr(self._kernel,'perceptual_present',None)
+        snapshot=present.snapshot() if present is not None else {}
+        topology=self._get_global_proprioception().snapshot()
+        return answer(query,snapshot,topology)
+
     def _translate_desktop_goal(self,text):
         """Semantic translation using the real perceptual present, then foveal UIA."""
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
@@ -2235,6 +2246,16 @@ class BrainnetBridge:
             if not plan:return reply('TARGET_REQUIRED','Ainda não confirmei a interpretação do objetivo situado. Não executei nenhuma ação.',code='SITUATED_GOAL_UNCONFIRMED')
             action=plan['action']
             if action in ('conversation','web','legacy'):return {'route':action.upper()}
+            if action=='locate_window':
+                # Use the selected identity only as a lookup key, not as a
+                # claim that the selected instance is the only open window.
+                return self._desktop_fact_query({'kind':'app','entity':windows[plan['window']]['app']})
+            if action=='inspect_monitor':
+                from monitor_navigation import monitor_number
+                monitor=monitors[plan['monitor']]
+                selector=monitor_number(monitor['id'])
+                if selector is None and monitor.get('primary'):selector='principal'
+                return self._desktop_fact_query({'kind':'monitor','selector':selector})
             if action=='no_action':return reply('CONVERSATION','Não executei nenhuma ação.')
             if action in ('ambiguous','unsupported'):
                 return reply('TARGET_REQUIRED','Ainda não encontrei um objetivo ou adaptador verificável para completar esse pedido.',code='SITUATED_GOAL_UNSUPPORTED')
