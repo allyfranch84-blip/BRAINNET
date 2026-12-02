@@ -191,6 +191,15 @@ class EmbeddedBrowser:
                     e.Cancel=True
                 def external(_,e):
                     e.Cancel=True
+                def source_changed(_,e):
+                    if row.get('observe_url') and str(core.Source)!=row['observe_url']:
+                        row['observe_url']=None
+                        row['observation']=None
+                        row['generation']+=1
+                        timer=row.get('observation_timer')
+                        if timer is not None:timer.Stop();timer.Dispose();row['observation_timer']=None
+                        row['observation_pending']=False
+                core.SourceChanged += source_changed
                 core.NavigationStarting += starting
                 core.FrameNavigationStarting += lambda _,e: setattr(e,'Cancel',True) if not allowed_navigation(e.Uri) else None
                 core.NavigationCompleted += completed

@@ -1957,7 +1957,8 @@ export default function MasterShell() {
   const browserReturnView=useRef("home");
   const openBrowserTab=useCallback((url="")=>{
     if(browserTabsRef.current.length>=3)return false;
-    const item={id:"web-"+crypto.randomUUID(),url,title:"Navegador"};
+    let title="Nova aba web";try{if(url)title=new URL(url).hostname;}catch{}
+    const item={id:"web-"+crypto.randomUUID(),url,title};
     browserTabsRef.current=[...browserTabsRef.current,item];setBrowserTabs(browserTabsRef.current);setView(old=>{if(!old.startsWith("web-"))browserReturnView.current=old;return item.id;});return true;
   },[]);
   const titleBrowserTab=useCallback((id,title,url)=>{const next=browserTabsRef.current.map(t=>t.id===id?{...t,title,url}:t);browserTabsRef.current=next;setBrowserTabs(next);},[]);
@@ -2213,7 +2214,9 @@ export default function MasterShell() {
   const groups = useMemo(() => groupSkills(skills), [skills]);
   const activeBrowser=browserTabs.find(t=>t.id===view);
   const closeBrowserTab=async id=>{
-    const result=await kernel.call("browser_tab","close",id,{});
+    const item=browserTabsRef.current.find(t=>t.id===id);
+    if(!item)return;
+    const result=item.url?await kernel.call("browser_tab","close",id,{}):{ok:true};
     if(!result?.ok&&kernel.bridge==="pywebview"){pushLog({level:"ERROR",core:"Browser",msg:result?.error||"Falha ao fechar aba"});return;}
     browserTabsRef.current=browserTabsRef.current.filter(t=>t.id!==id);setBrowserTabs(old=>old.filter(t=>t.id!==id));
     setView(old=>old===id?(browserTabsRef.current.at(-1)?.id||browserReturnView.current||"home"):old);
@@ -2324,7 +2327,7 @@ export default function MasterShell() {
 
             <div ref={wrapRef} className="flex min-h-0 flex-1 items-stretch" style={{display:v === "notes" || activeBrowser ? "none" : undefined}}>
               <AnimatePresence mode="wait" initial={false}>
-                {v === "notes" ? null : v === "home" ? (
+                {v === "notes" || activeBrowser ? null : v === "home" ? (
                   <motion.div key="home" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}>
                     <div className="flex h-full min-h-0 flex-col gap-3">
                       <div className="bn-home-settings"><label>Tema <ThemePicker theme={theme} onToggle={toggleTheme}/></label><label><input type="checkbox" checked={lite} onChange={e=>setLite(e.target.checked)}/> Modo leve</label><label><input type="checkbox" checked={showPointers} onChange={e=>setShowPointers(e.target.checked)}/> Indicadores de ações</label><button onClick={toggleWidget} disabled={kernel.bridge!=="pywebview"}>Hotbar</button></div>

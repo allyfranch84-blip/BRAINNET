@@ -54,7 +54,7 @@ export default function BrowserPane({tab,kernel,onTitle,onClose}){
    if(busy.current)return;
    busy.current=true;setError('');
    try{const r=await kernel.call('browser_tab',action,tab.id,payload);
-       if(r?.ok&&action==='navigate'){dirty.current=false;setAddress(payload.url);}
+       if(alive.current&&r?.ok&&action==='navigate'){dirty.current=false;setAddress(payload.url);}
        apply(r);
    }finally{busy.current=false;}
  };
