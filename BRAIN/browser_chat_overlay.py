@@ -19,37 +19,46 @@ def normalize_messages(messages):
 
 
 def render_messages(messages,width,height,font=None):
-    """Transparent canvas; antialiased text only, without an opaque panel."""
+    """Transparent canvas with translucent, bottom-aligned message bubbles."""
     image=Image.new('RGBA',(width,height),(0,0,0,0))
     draw=ImageDraw.Draw(image)
     if font is None:
         try:font=ImageFont.truetype(str(Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/'segoeui.ttf'),15)
         except OSError:font=ImageFont.load_default()
     pad=10;line_h=23;available=max(1,(height-2*pad)//line_h)
-    y=pad
-    for role,text in normalize_messages(messages):
+    bubbles=[]
+    rows=normalize_messages(messages)
+    for role,text in rows:
         lines=[role]
         line=''
         for word in text.split():
             candidate=(line+' '+word).strip()
-            if draw.textlength(candidate,font=font)>width-2*pad:
+            if draw.textlength(candidate,font=font)>width-4*pad:
                 if line:lines.append(line)
                 line=''
-                # Split long unbroken tokens to keep glyphs in bounds.
                 for char in word:
-                    if line and draw.textlength(line+char,font=font)>width-2*pad:
+                    if line and draw.textlength(line+char,font=font)>width-4*pad:
                         lines.append(line);line=''
                     line+=char
             else:line=candidate
         if line:lines.append(line)
-        quota=max(1,min(available//2,10))
-        if len(lines)>quota:lines=lines[:quota];lines[-1]=lines[-1][:max(0,len(lines[-1])-2)]+'…'
+        quota=max(1,min((available-3)//max(1,len(rows)),9))
+        if len(lines)>quota:
+            lines=lines[:quota];lines[-1]=lines[-1][:max(0,len(lines[-1])-2)]+'…'
+        bubbles.append((role,lines))
+    total=sum(len(lines)*line_h+2*pad+6 for _,lines in bubbles)
+    y=max(2,height-total-4)
+    for role,lines in bubbles:
+        bh=len(lines)*line_h+2*pad
+        bw=min(width-4,max(100,int(max(draw.textlength(line,font=font) for line in lines))+2*pad))
+        x=width-bw-2
+        draw.rounded_rectangle((x,y,x+bw,y+bh),radius=11,
+            fill=(29,40,49,212) if role=='Você' else (20,23,29,220),
+            outline=(100,150,165,138),width=1)
         for idx,line in enumerate(lines):
-            if y+line_h>height:break
-            draw.text((pad,y),line,font=font,fill=(110,235,255,220) if idx==0 else (250,250,250,190),
-                      stroke_width=1,stroke_fill=(0,0,0,145))
-            y+=line_h
-        y+=8
+            draw.text((x+pad,y+pad+idx*line_h),line,font=font,
+                      fill=(135,231,250,240) if idx==0 else (248,248,248,240))
+        y+=bh+6
     return image
 
 
@@ -105,7 +114,7 @@ class NativeChatOverlay:
         cw,ch=int(control.ClientSize.Width),int(control.ClientSize.Height)
         if cw<300 or ch<160:self.hide();return 'TOO_SMALL'
         width=min(360,max(240,int(cw*.34)));height=min(ch-24,490)
-        x=int(origin.X)+cw-width-12;y=int(origin.Y)+12
+        x=int(origin.X)+cw-width-12;y=int(origin.Y)+ch-height-12
         signature=(owner,x,y,width,height,tuple(clean))
         if self.signature==signature and self.hwnd and self.u.IsWindow(self.hwnd):return 'VISIBLE'
         if self.owner!=owner or not self.hwnd or not self.u.IsWindow(self.hwnd):

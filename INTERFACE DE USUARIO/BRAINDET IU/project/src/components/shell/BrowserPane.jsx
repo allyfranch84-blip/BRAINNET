@@ -4,11 +4,12 @@ import DocumentReader from './DocumentReader';
 import PerceptionMap from './PerceptionMap';
 let revision=0;
 
-export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recentSites=[],onVisit,onClearRecent,chatOpen=false,onToggleChat,nativePeek=false,overlayMessages=[]}){
+export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recentSites=[],onVisit,onClearRecent,chatOpen=false,onToggleChat,nativePeek=false,overlayMessages=[],onSendChat,pendingChat=false}){
  const area=useRef(null),alive=useRef(true);
  const peekRef=useRef(null);
  peekRef.current=nativePeek?overlayMessages.slice(-2).map(m=>({role:m.role,text:String(m.text||'').slice(0,900)})):null;
  const overlayPayload=()=>({native_overlay:peekRef.current,overlay_revision:++revision});
+ const [chatDraft,setChatDraft]=useState('');
  const [target,setTarget]=useState(tab.url||'');
  const [address,setAddress]=useState(tab.url||'');
  const [state,setState]=useState({status:tab.url?'INITIALIZING':'START'});
@@ -147,6 +148,10 @@ export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recen
    </section>}
    {preview&&observation?.status==='OBSERVED'&&<DocumentReader key={observation.observation_id} observation={observation} kernel={kernel} tabId={tab.id}/>}
    <div ref={area} className="bn-browser-slot"><p>{state.status==='UNAVAILABLE'||error?'Confira o estado do navegador.':'Inicializando área nativa do navegador…'}</p></div>
+   {nativePeek&&<div className="bn-native-peek-composer"><form onSubmit={ev=>{ev.preventDefault();const text=chatDraft.trim();if(!text||pendingChat||!onSendChat)return;setChatDraft('');onSendChat(text);}}>
+     <input aria-label="Mensagem para BRAINNET" placeholder="Mensagem para BRAINNET…" value={chatDraft} onChange={ev=>setChatDraft(ev.target.value)} maxLength={12000}/>
+     <button type="submit" disabled={pendingChat||!chatDraft.trim()} aria-label="Enviar mensagem">↑</button>
+   </form></div>}
    </>}
  </section>;
 }

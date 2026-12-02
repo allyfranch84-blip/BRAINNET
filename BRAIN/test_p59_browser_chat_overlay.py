@@ -8,6 +8,7 @@ def test_only_two_bounded_plain_messages():
 def test_transparent_background_and_reduced_alpha():
     image=render_messages([{'role':'ai','text':'BRAINNET test'}],320,220)
     assert image.mode=='RGBA'
-    assert image.getpixel((319,219))[3]==0
+    assert image.getpixel((0,0))[3]==0
+    assert image.getchannel('A').crop((0,0,320,40)).getbbox() is None
     lo,hi=image.getchannel('A').getextrema()
     assert lo==0 and 0<hi<255

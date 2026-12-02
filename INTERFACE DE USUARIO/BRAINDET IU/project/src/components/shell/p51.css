@@ -179,3 +179,10 @@
 .bn-chat-peek .bn-main-form>input{flex:1 0 100%;min-width:0}
 .bn-chat-peek .bn-chat-tools{flex:1;min-width:0}
 .bn-chat-peek .bn-message{max-height:36vh}
+
+/* Trusted composer stays outside the sibling HWND. Only a narrow bottom strip. */
+.bn-native-peek-composer{flex:0 0 auto;display:flex;justify-content:flex-end;padding:4px 12px 4px 0;background:transparent;min-width:0}
+.bn-native-peek-composer form{width:min(360px,100%);display:flex;align-items:center;gap:5px;border:1px solid var(--edge);border-radius:18px;padding:4px 6px 4px 11px;background:var(--cell)}
+.bn-native-peek-composer input{flex:1;min-width:0;background:transparent;border:0;color:var(--text);outline:none;font-size:13px}
+.bn-native-peek-composer button{width:30px;height:30px;border:1px solid var(--edge);border-radius:50%;color:var(--text);background:var(--chip);font-size:19px;line-height:1}
+.bn-native-peek-composer button:disabled{opacity:.4}
