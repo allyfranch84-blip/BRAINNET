@@ -98,3 +98,42 @@ def test_integration_changed_window_blocks_without_opening_app(monkeypatch):
     b._move_desktop_cursor.assert_not_called()
     b._execute_semantic_motor.assert_not_called()
     focus.assert_not_called()
+
+
+def test_interaction_translation_does_not_require_adapter_before_observation():
+    w,m=fixture()
+    plan=parse_goal(goal(action='interact_control',target='barra de chat',monitor=''),
+                    'no chat gpt clique na barra de chat',w,m)
+    assert plan['action']=='interact_control'
+    row={'process_id':20,'is_enabled':True,'is_offscreen':False,'control_type':'EditControl',
+         'runtime_id':(1,2),'rect':(500,900,1500,990),'name':'Mensagem'}
+    controls=candidates([row],w['w0'],m,'','interact_control')
+    assert controls['c0']['type']=='EditControl'
+
+def test_interact_goal_selects_field_then_focuses(monkeypatch):
+    from unittest.mock import Mock
+    from types import SimpleNamespace
+    from adaptive_resource_controller import current_task_budget
+    b,focus=integrated_bridge(monkeypatch)
+    b._budgeted_conversation.side_effect=[
+        SimpleNamespace(text=goal(action='interact_control',monitor=''),finish_reason='stop'),
+        SimpleNamespace(text='{"control":"c0"}',finish_reason='stop')]
+    token=current_task_budget.set(Mock(deadline_monotonic=10**12))
+    try:r=b._send_command_impl('no chat gpt clique na barra de chat')
+    finally:current_task_budget.reset(token)
+    assert r['status']=='EFFECT_VERIFIED' and r['situated_goal']['effect_verified']
+    assert r['situated_goal']['expected_effect']=='keyboard_focus_on_observed_edit_control'
+    b._execute_semantic_motor.assert_not_called()
+
+def test_unsupported_semantic_classification_reports_stage_not_missing_capability(monkeypatch):
+    from unittest.mock import Mock
+    from types import SimpleNamespace
+    from adaptive_resource_controller import current_task_budget
+    b,focus=integrated_bridge(monkeypatch)
+    b._budgeted_conversation.side_effect=[SimpleNamespace(text=goal('','','unsupported',''),finish_reason='stop')]
+    token=current_task_budget.set(Mock(deadline_monotonic=10**12))
+    try:r=b._send_command_impl('no chat gpt clique na barra de chat')
+    finally:current_task_budget.reset(token)
+    assert r['situated_stage']=='INTENT' and r['semantic_action']=='unsupported'
+    b._kernel.eye.scan_uia_properties.assert_not_called()
+    focus.assert_not_called()

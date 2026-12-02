@@ -7,6 +7,7 @@ and then the same fact executor. Never use an old reply as a live observation.
 from own_cursor import fold
 from monitor_navigation import monitor_label,resolve_monitor
 from situated_desktop_intent import rect,overlap
+from app_identity import matching_windows
 
 def app_key(name):
     return ''.join(c for c in fold(name).removesuffix('.exe') if c.isalnum())
@@ -53,7 +54,7 @@ def answer(query,snapshot,topology):
         return reply('OBSERVED' if state=='OBSERVED' else 'PARTIAL','\n'.join(lines))
     key=app_key(query['entity'])
     if not key:return reply('TARGET_REQUIRED','Identidade do aplicativo não confirmada.')
-    matches=[w for w in windows if app_key(w['app'])==key]
+    matches=matching_windows(query['entity'],windows)
     if not matches:return reply('TARGET_REQUIRED','Não localizei uma janela não minimizada de '+query['entity']+' no inventário atual. Isso não prova que o aplicativo esteja fechado.')
     rows=[]
     for w in matches:
@@ -67,5 +68,6 @@ def answer(query,snapshot,topology):
     if len(matches)>1:message+=f' {len(matches)} janelas observadas.'
     if any(not row['labels'] for row in rows):message+=' Algumas janelas não puderam ser associadas a uma tela.'
     if state=='PARTIAL':message+=' Inventário parcial.'
+    if app_key(matches[0]['app'])!=key:message+=' Identidade associada pelos metadados do executável.'
     message+=' Localização pela geometria; não confirmei o conteúdo nem a oclusão.'
     return reply('OBSERVED' if state=='OBSERVED' else 'PARTIAL',message,window_locations=rows)

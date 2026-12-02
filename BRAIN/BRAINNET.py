@@ -2258,11 +2258,13 @@ class BrainnetBridge:
                 return self._desktop_fact_query({'kind':'monitor','selector':selector})
             if action=='no_action':return reply('CONVERSATION','Não executei nenhuma ação.')
             if action in ('ambiguous','unsupported'):
-                return reply('TARGET_REQUIRED','Ainda não encontrei um objetivo ou adaptador verificável para completar esse pedido.',code='SITUATED_GOAL_UNSUPPORTED')
+                logger.info('[SITUATED_GOAL] interpretation=%s windows=%d monitors=%d',action,len(windows),len(monitors))
+                return reply('TARGET_REQUIRED','A tradução semântica ainda não vinculou o pedido a uma ação inspecionável ('+action+'). A capacidade do controle ainda não foi testada.',code='SITUATED_GOAL_UNSUPPORTED',situated_stage='INTENT',semantic_action=action)
             target=windows[plan['window']]
+            logger.info('[SITUATED_GOAL] action=%s window=%s monitor=%s',action,plan['window'],plan['monitor'])
             receipt={'goal':action,'window_app':target['app'],'target_reference':plan['target'],
                      'monitor':monitors[plan['monitor']]['id'] if plan['monitor'] else None,
-                     'expected_effect':'keyboard_focus_on_observed_edit_control' if action=='focus_field' else 'owned_cursor_at_observed_control',
+                     'expected_effect':'keyboard_focus_on_observed_edit_control' if action=='focus_field' else 'interact_with_observed_control' if action=='interact_control' else 'owned_cursor_at_observed_control',
                      'window_verified':False,'control_verified':False,'position_verified':False,'effect_verified':False,
                      'physical_input_dispatched':False}
             def incomplete(status,message,code=None):
@@ -2283,6 +2285,12 @@ class BrainnetBridge:
             control=parse_control(infer(prompt_control(plan,target,controls)),controls)
             if control is None:
                 return incomplete('TARGET_REQUIRED','Localizei a janela de '+target['app']+', mas não consegui identificar com segurança o controle pedido.')
+            if action=='interact_control':
+                # Translate the desired interaction only after grounding the
+                # actual UI object. Never substitute focus for a button click.
+                if control['type']!='EditControl':
+                    return incomplete('TARGET_REQUIRED','Identifiquei o controle de '+target['app']+', mas ainda não tenho um adaptador de interação verificado para esse tipo. Não executei um clique físico.','SITUATED_ADAPTER_UNAVAILABLE')
+                receipt['expected_effect']='keyboard_focus_on_observed_edit_control'
             live=native_control(target,control)
             if live.get('status')!='TARGET_OBSERVED':
                 return incomplete(live.get('status','TARGET_REQUIRED'),'O controle candidato não foi confirmado no ponto visível. Não fiz clique físico.')
@@ -2817,7 +2825,7 @@ class BrainnetBridge:
                         timeout=min(2,max(.001,budget.deadline_monotonic-time.monotonic()))) as response:
                     catalog=json.loads(response.read(1024*1024))
                 models=[row['name'] for row in catalog.get('models',[]) if isinstance(row,dict) and isinstance(row.get('name'),str)]
-                model=choose_model(models,'BALANCED' if visual_generation and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
+                model=choose_model(models,'BALANCED' if (visual_generation or structured_intent) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
             except Exception:
                 logger.warning('[CONVERSATION] Catálogo indisponível; modelo configurado mantido.')
         if settings['profile'] == 'LIVRE':

@@ -73,3 +73,18 @@ def test_bridge_answers_without_llm_motor_ocr_or_action(text):
     b._translate_desktop_goal.assert_not_called()
     b._execute_semantic_motor.assert_not_called()
     b._read_visible_content.assert_not_called()
+
+
+def test_aliases_derived_from_executable_product_metadata():
+    snapshot,topology=evidence()
+    snapshot['windows'][1]['product_labels']=['Visual Studio Code']
+    r=answer(direct_query('em qual monitor está o VS Code?'),snapshot,topology)
+    assert r['status']=='OBSERVED'
+    assert 'Monitor 2' in r['reply'] and 'metadados' in r['reply']
+
+def test_ambiguous_abbreviation_does_not_select_an_app():
+    snapshot,topology=evidence()
+    snapshot['windows'][0]['product_labels']=['Visual Studio Code']
+    snapshot['windows'][1]['product_labels']=['Virtual Studio Code']
+    r=answer(direct_query('em qual monitor está o VS Code?'),snapshot,topology)
+    assert r['status']=='TARGET_REQUIRED'

@@ -35,6 +35,7 @@ def read_windows():
     import win32gui, psutil
     from collections import Counter
     from uia_chat_readonly import inspect_window
+    from app_identity import observed_labels
     windows=[]
     errors=Counter()
     visible=0
@@ -67,7 +68,11 @@ def read_windows():
                 errors['placement:'+type(exc).__name__]+=1
                 minimized=None
                 maximized=None
-            windows.append({**identity,'app':proc.name(),
+            labels=observed_labels(proc)
+            if proc.create_time()!=identity['started']:
+                rejected+=1
+                return True
+            windows.append({**identity,'app':proc.name(),'product_labels':labels,
                 'minimized':minimized,'maximized':maximized,
                 'owned':identity['pid']==os.getpid(),
                 'z_index':len(windows)})
