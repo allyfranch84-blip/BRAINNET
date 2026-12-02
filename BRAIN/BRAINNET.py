@@ -2218,7 +2218,7 @@ class BrainnetBridge:
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from inference_backend import InferenceError
         from situated_desktop_intent import (window_inventory,prompt_goal,parse_goal,candidates,
-            prompt_control,parse_control,same_geometry,native_control)
+            prompt_control,parse_control,same_geometry,native_control,mentioned_windows,repair_prompt,parse_repair)
         from uia_control_executor import last_input_snapshot
         budget=current_task_budget.get()
         present=getattr(self._kernel,'perceptual_present',None)
@@ -2241,9 +2241,35 @@ class BrainnetBridge:
                 budget.check_active()
                 if getattr(output,'finish_reason',None) in ('length','max_tokens','timeout_partial'):return ''
                 return output.text
-            plan=parse_goal(infer(prompt_goal(text,windows,monitors,getattr(self,'_chat_history',[]),
-                            _shell_browser_for_command.get())),text,windows,monitors)
-            if not plan:return reply('TARGET_REQUIRED','Ainda não confirmei a interpretação do objetivo situado. Não executei nenhuma ação.',code='SITUATED_GOAL_UNCONFIRMED')
+            raw=infer(prompt_goal(text,windows,monitors,getattr(self,'_chat_history',[]),
+                            _shell_browser_for_command.get()))
+            plan=parse_goal(raw,text,windows,monitors)
+            repaired_control=None
+            # One evidence-changing recovery, only when the current request
+            # uniquely names an observed window. No repeated blind inference,
+            # and never turn an explicit refusal/unsupported action into input.
+            if plan is None or plan['action']=='ambiguous':
+                reason='INVALID_STRUCTURED_OUTPUT' if plan is None else 'AMBIGUOUS'
+                named=mentioned_windows(text,windows)
+                logger.info('[SITUATED_GOAL] initial=%s named_candidates=%d',reason,len(named))
+                if len(named)==1:
+                    ref,target=next(iter(named.items()))
+                    eye=getattr(self._kernel,'eye',None)
+                    if eye is not None and same_geometry(target):
+                        budget.check_active()
+                        rows=eye.scan_uia_properties(target['hwnd'],max_controls=1200,max_depth=24)
+                        budget.check_active()
+                        if not same_geometry(target):
+                            return reply('TARGET_CHANGED','A janela identificada mudou durante a investigação.',situated_stage='PERCEPTION')
+                        controls=candidates(rows,target,monitors,'','interact_control')
+                        logger.info('[SITUATED_GOAL] recovery window=%s controls=%d',ref,len(controls))
+                        if not controls:
+                            return reply('TARGET_REQUIRED','Identifiquei '+target['app']+', mas a inspeção UIA não revelou controles elegíveis. Ainda não confirmei o objeto solicitado.',situated_stage='PERCEPTION',code='SITUATED_TARGET_UNCONFIRMED')
+                        plan,repaired_control=parse_repair(infer(repair_prompt(text,ref,target,monitors,controls)),
+                                                          text,ref,target,monitors,controls)
+                        if plan is None:
+                            return reply('TARGET_REQUIRED','Identifiquei '+target['app']+' e inspecionei seus controles, mas a tradução ainda não confirmou uma ação e um alvo únicos. Não executei entrada.',situated_stage='GROUNDING',code='SITUATED_GOAL_UNCONFIRMED')
+            if not plan:return reply('TARGET_REQUIRED','Ainda não confirmei a interpretação do objetivo situado (saída estruturada inválida). Não executei nenhuma ação.',code='SITUATED_GOAL_UNCONFIRMED',situated_stage='INTENT')
             action=plan['action']
             if action in ('conversation','web','legacy'):return {'route':action.upper()}
             if action=='locate_window':
@@ -2273,16 +2299,20 @@ class BrainnetBridge:
             if not same_geometry(target):
                 return incomplete('TARGET_CHANGED','A janela observada mudou antes da inspeção.')
             receipt['window_verified']=True
-            eye=getattr(self._kernel,'eye',None)
-            if eye is None:return incomplete('UNAVAILABLE','A janela foi localizada, mas o sensor de controles não está disponível.')
-            rows=eye.scan_uia_properties(target['hwnd'],max_controls=1200,max_depth=24)
-            budget.check_active()
-            if not same_geometry(target):
-                return incomplete('TARGET_CHANGED','A janela mudou durante a inspeção.')
-            controls=candidates(rows,target,monitors,plan['monitor'],action)
-            if not controls:
-                return incomplete('TARGET_REQUIRED','Localizei a janela existente de '+target['app']+', mas ainda não observei um controle compatível. Não abri outra janela.')
-            control=parse_control(infer(prompt_control(plan,target,controls)),controls)
+            if repaired_control is not None:
+                control=repaired_control
+                receipt['translation']='PERCEPTION_ASSISTED'
+            else:
+                eye=getattr(self._kernel,'eye',None)
+                if eye is None:return incomplete('UNAVAILABLE','A janela foi localizada, mas o sensor de controles não está disponível.')
+                rows=eye.scan_uia_properties(target['hwnd'],max_controls=1200,max_depth=24)
+                budget.check_active()
+                if not same_geometry(target):
+                    return incomplete('TARGET_CHANGED','A janela mudou durante a inspeção.')
+                controls=candidates(rows,target,monitors,plan['monitor'],action)
+                if not controls:
+                    return incomplete('TARGET_REQUIRED','Localizei a janela existente de '+target['app']+', mas ainda não observei um controle compatível. Não abri outra janela.')
+                control=parse_control(infer(prompt_control(plan,target,controls)),controls)
             if control is None:
                 return incomplete('TARGET_REQUIRED','Localizei a janela de '+target['app']+', mas não consegui identificar com segurança o controle pedido.')
             if action=='interact_control':

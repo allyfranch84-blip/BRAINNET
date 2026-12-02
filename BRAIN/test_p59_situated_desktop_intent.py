@@ -137,3 +137,59 @@ def test_unsupported_semantic_classification_reports_stage_not_missing_capabilit
     assert r['situated_stage']=='INTENT' and r['semantic_action']=='unsupported'
     b._kernel.eye.scan_uia_properties.assert_not_called()
     focus.assert_not_called()
+
+
+def test_entity_mentions_use_current_metadata_not_action_grammar():
+    from situated_desktop_intent import mentioned_windows
+    w,m=fixture()
+    assert set(mentioned_windows('No ChatGPT clique na barra de chat',w))=={'w0','w1'}
+    w['w1']['app']='Code.exe';w['w1']['product_labels']=['Visual Studio Code']
+    assert set(mentioned_windows('No VS Code posicione o cursor no editor',w))=={'w1'}
+    assert set(mentioned_windows('No ChatGPT e VS Code',w))=={'w0','w1'}
+
+@pytest.mark.parametrize('initial',['{"action":"ambiguous","window":"","monitor":"","target":""}','not json'])
+def test_recovery_uses_observed_controls_instead_of_abandoning_goal(monkeypatch,initial):
+    from unittest.mock import Mock
+    from types import SimpleNamespace
+    from adaptive_resource_controller import current_task_budget
+    b,focus=integrated_bridge(monkeypatch)
+    snap=b._kernel.perceptual_present.snapshot.return_value
+    snap['windows']=snap['windows'][:1]
+    b._budgeted_conversation.side_effect=[
+        SimpleNamespace(text=initial,finish_reason='stop'),
+        SimpleNamespace(text=json.dumps(dict(action='interact_control',window='w0',monitor='',target='barra de chat',control='c0')),finish_reason='stop')]
+    token=current_task_budget.set(Mock(deadline_monotonic=10**12))
+    try:r=b._send_command_impl('No ChatGPT clique na barra de chat.')
+    finally:current_task_budget.reset(token)
+    assert r['status']=='EFFECT_VERIFIED'
+    assert r['situated_goal']['translation']=='PERCEPTION_ASSISTED'
+    assert b._budgeted_conversation.call_count==2
+    b._kernel.eye.scan_uia_properties.assert_called_once()
+    b._move_desktop_cursor.assert_called_once_with('point',(999,944))
+    b._execute_semantic_motor.assert_not_called()
+
+def test_ambiguous_window_identity_does_not_trigger_recovery(monkeypatch):
+    from unittest.mock import Mock
+    from types import SimpleNamespace
+    from adaptive_resource_controller import current_task_budget
+    b,focus=integrated_bridge(monkeypatch)
+    b._budgeted_conversation.side_effect=[SimpleNamespace(text=goal('','','ambiguous',''),finish_reason='stop')]
+    token=current_task_budget.set(Mock(deadline_monotonic=10**12))
+    try:r=b._send_command_impl('No ChatGPT clique na barra de chat.')
+    finally:current_task_budget.reset(token)
+    assert r['status']=='TARGET_REQUIRED'
+    b._kernel.eye.scan_uia_properties.assert_not_called()
+    b._move_desktop_cursor.assert_not_called()
+
+def test_repair_cannot_invent_control_or_switch_window():
+    from situated_desktop_intent import parse_repair
+    w,m=fixture()
+    row={'process_id':20,'is_enabled':True,'is_offscreen':False,'control_type':'EditControl',
+         'runtime_id':(1,2),'rect':(500,900,1500,990),'name':'Mensagem'}
+    controls=candidates([row],w['w0'],m,'','interact_control')
+    value=dict(action='move_to_control',window='w0',monitor='',target='campo de mensagem',control='c0')
+    text='No ChatGPT posicione seu cursor no campo de mensagem.'
+    plan,control=parse_repair(json.dumps(value),text,'w0',w['w0'],m,controls)
+    assert plan['action']=='move_to_control' and control['point']==(999,944)
+    for change in (dict(control='c99'),dict(window='w1'),dict(action='no_action'),dict(target='senha'),dict(monitor='m1')):
+        assert parse_repair(json.dumps({**value,**change}),text,'w0',w['w0'],m,controls)==(None,None)
