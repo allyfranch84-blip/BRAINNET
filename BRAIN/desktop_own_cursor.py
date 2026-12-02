@@ -50,6 +50,7 @@ class DesktopOwnCursor:
     def __init__(self,window):
         self.window=window;self.marker=None;self.job=None;self.position=None;self.hooked=False
         self.lock=threading.Lock()
+        self.on_observed=None
 
     def _invoke(self,callback):
         form=getattr(self.window,'native',None)
@@ -118,6 +119,9 @@ class DesktopOwnCursor:
                         if observed!=point:
                             finish('POSITION_UNCONFIRMED');return
                         self.position=observed;state['trajectory'].append(observed);index[0]+=1
+                        if self.on_observed is not None:
+                            try:self.on_observed(observed)
+                            except Exception:pass
                         if index[0]>=len(points):finish('PATH_OBSERVED')
                     except Exception:finish('UNAVAILABLE')
                 timer.Tick+=tick;timer.Start()

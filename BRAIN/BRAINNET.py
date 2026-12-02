@@ -469,6 +469,9 @@ class BrainnetBridge:
         self._window: Optional[webview.Window] = None
         self._embedded_browser = None
         self._embedded_browser_lock = threading.Lock()
+        from global_proprioception import GlobalProprioception
+        self._global_proprioception = GlobalProprioception()
+        self._kernel.global_proprioception = self._global_proprioception
         from cognitive_reflection import ReflectionJournal
         self._reflection_journal = ReflectionJournal.local()
         self._voice_active: bool = False
@@ -1084,6 +1087,11 @@ class BrainnetBridge:
         p_norm = re.sub(r"\s+", " ", p_low).strip()
         from conversation_router import normalize as normalize_conversation
         focus_query = normalize_conversation(prompt_raw).rstrip('?.!').strip()
+        from global_proprioception import diagnostic_intent, describe
+        if diagnostic_intent(prompt_raw):
+            state=self._get_global_proprioception().sample(force=True)
+            return {'status':'OBSERVED' if state['status']=='OBSERVED' else 'UNAVAILABLE',
+                    'reply':describe(state),'proprioception':state,'logs':[],'dispatched':False}
         if p_norm == '/resposta continuar':
             return self._continue_conversation()
         from visual_scene import is_explanatory_visual
@@ -1843,6 +1851,13 @@ class BrainnetBridge:
                 logger.warning('[BROWSER_GOAL] Verificação indisponível.')
         return result
 
+    def _get_global_proprioception(self):
+        state=getattr(self,'_global_proprioception',None)
+        if state is None:
+            from global_proprioception import GlobalProprioception
+            self._global_proprioception=state=GlobalProprioception()
+        return state
+
     def _browser_capability_context(self):
         """Capability exists independently of any enumerated Windows application."""
         shell=_shell_browser_for_command.get()
@@ -1862,8 +1877,9 @@ class BrainnetBridge:
                 'active_native_status':ctx.get('status','UNKNOWN') if matching else 'NOT_CONFIRMED',
                 'external_scope_requested':getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED',
                 'read_methods':['DOM viewport','native capture and OCR fallback'],
-                'own_cursor_identity':'brainnet',
+                'own_cursor_identity':'agent_0',
                 'own_cursor_screen_position':getattr(self,'_own_pointer_position',None),
+                'global_proprioception':self._get_global_proprioception().snapshot(),
                 'desktop_cursor_movement_implemented':True,
                 'desktop_cursor_native_click_scroll':'ADAPTER_REQUIRED',
                 'browser_local_cursor_implemented':True,
@@ -2257,6 +2273,8 @@ class BrainnetBridge:
         controller=getattr(self,'_desktop_own_cursor',None)
         if controller is None:
             self._desktop_own_cursor=controller=DesktopOwnCursor(window)
+        registry=self._get_global_proprioception()
+        controller.on_observed=lambda point:registry.record_agent(point,adapter='WINDOWS_VISUAL')
         host=getattr(self,'_embedded_browser',None)
         if host is not None:
             try:
@@ -2269,7 +2287,9 @@ class BrainnetBridge:
         deadline=min(time.monotonic()+6,budget.deadline_monotonic) if budget is not None else time.monotonic()+6
         result=controller.run(gesture,distance,getattr(self,'_own_pointer_position',None),token,deadline)
         observed=result.get('trajectory') or []
-        if observed:self._own_pointer_position=tuple(observed[-1])
+        if observed:
+            self._own_pointer_position=tuple(observed[-1])
+            registry.record_agent(self._own_pointer_position,adapter='WINDOWS_VISUAL')
         verified=result.get('status')=='PATH_OBSERVED' and len(set(tuple(p) for p in observed))>1
         return reply('EFFECT_VERIFIED' if verified else result.get('status','GOAL_UNVERIFIED'),
             f'Movi meu cursor próprio de {observed[0]} para {observed[-1]} no desktop Windows, sem movimentar seu ponteiro.' if verified else
@@ -2348,12 +2368,15 @@ class BrainnetBridge:
                  if sent else 'Não confirmei a execução completa do evento interno; não repeti a ação.'),
                 browser_cursor={'gesture':direction,'physical_input_dispatched':False,'event_dispatched':bool(sent),'goal_verified':False})
         observed=result.get('trajectory') or []
+        projected=None
         if observed and screen_rect:
             try:
                 live=host.call('active_context')
                 if all(live.get(k)==ctx.get(k) for k in ('tab_id','url','generation','screen_rect')):
-                    self._own_pointer_position=browser_to_screen(observed[-1],screen_rect,width,height)
+                    projected=browser_to_screen(observed[-1],screen_rect,width,height)
+                    self._own_pointer_position=projected
             except Exception:pass
+        if observed:self._get_global_proprioception().record_agent(projected,adapter='CHROMIUM_CDP',local=observed[-1])
         verified=(result.get('ok') and result.get('status')=='PATH_OBSERVED' and len(observed)==len(points)
                   and all(abs(a[0]-b[0])<=2 and abs(a[1]-b[1])<=2 for a,b in zip(observed,points))
                   and len({tuple(x) for x in observed})>1)
@@ -4103,8 +4126,11 @@ class BrainnetBridge:
         sampler = getattr(self._kernel, '_runtime_telemetry', None)
         if sampler is None:
             from workspace_runtime import on_demand_telemetry
-            return on_demand_telemetry(self._kernel)
+            result=on_demand_telemetry(self._kernel)
+            result['proprioception']=self._get_global_proprioception().snapshot()
+            return result
         result = sampler.snapshot()
+        result['proprioception']=self._get_global_proprioception().snapshot()
         lock = getattr(self._kernel, '_runtime_task_lock', None)
         registry = getattr(self._kernel, '_runtime_tasks', {})
         if lock is not None:
@@ -4432,9 +4458,14 @@ if __name__ == "__main__":
                         not t.is_alive() and remaining == 0, t.is_alive(), remaining)
     if kernel.minimal_mode:
         window.events.closing += shutdown_minimal
+    proprioception=bridge._get_global_proprioception()
+    if os.name=='nt' and os.getenv('BRAINNET_GLOBAL_PROPRIOCEPTION','1')=='1':
+        proprioception.start()
     try:
         webview.start(debug=False, private_mode=False)
     finally:
+        if not proprioception.stop():
+            logger.warning('[PROPRIOCEPTION] encerramento do sensor ainda pendente')
         if kernel.minimal_mode:
             shutdown_minimal()
         elif os.getenv('BRAINNET_ADAPTIVE_OBSERVE') == '1':

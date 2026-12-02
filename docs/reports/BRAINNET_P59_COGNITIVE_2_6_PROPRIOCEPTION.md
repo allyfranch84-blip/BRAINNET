@@ -1,0 +1,11 @@
+# Cognitive.2.6 — global digital proprioception
+
+Base c83f90e; user reported 74 passing tests in 2.77 s for Cognitive.2.5.1.
+
+One shared runtime registry between bridge and kernel, with identities human_0 (observed only) and agent_0 (owned logical pointer). It inventories the actual Win32 monitor rectangles, including negative coordinates, primary monitor, work area, device identity, reported DPI when supported, and monitor-local coordinates. DPI API values are awareness-dependent, not proof of calibrated physical/CSS mapping. No fabricated Windows settings numbering. Human and agent positions are separate. A monitor gap or ambiguous overlap has no assigned monitor.
+
+Read-only passive thread starts with the real Windows GUI, normally samples at 250 ms and slows to 750 ms after unchanged human positions. Desktop/session and topology are refreshed at most every two seconds during normal polling; an explicit diagnostic requests refresh. Human velocity is a finite difference of recent samples, not a record of intention. Agent state is updated by observed desktop marker frames and browser gesture receipts; browser screen projection is used only when tab identity, generation and geometry match. Agent marker visibility is not continuously reverified; browser velocity at individual frame level remains unavailable. Geometry changes invalidate previous monitor assignments. Foreground window identity is context only, not a hit-tested target. Button state is unknown in this phase.
+
+Latest state only in RAM; no screenshots, keyboard capture, saved human trajectories or LLM calls. No physical input or new effectors. Stop on GUI exit; opt out via BRAINNET_GLOBAL_PROPRIOCEPTION=0. Telemetry and conversation capability context consume snapshots, not the raw sampling loop. /propriocepcao, /cursores, /monitores and selected natural monitor questions return direct evidence without inference.
+
+Not implemented: virtual keyboard/multiple operating agent cursors, independent native app click/drag, foveal perception, learning from human demonstrations, motor effect verification, REM simulation. These belong to later stages. Windows mixed DPI, actual sample cost, desktop switch latency and shutdown behavior need local validation. Tests added but not executed here; no frontend edits.
