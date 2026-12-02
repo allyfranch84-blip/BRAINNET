@@ -679,3 +679,8 @@ Se o Passo 1 definiu a Brainnet como um **sistema cognitivo comportamental**, o 
 A filosofia acima permanece como referência central. A implementação atual é experimental e não equivale à realização integral dos passos 1 e 2. Navegador e Windows são ambientes; o cursor pertence à BRAINNET, e DOM/CDP e UIA são adaptadores. O objetivo é independência do ponteiro físico do usuário, abstração e verificação factual, sem reduzir o sistema a um agente de navegador.
 
 Consulte o [estado atual, evidências operacionais, limitações e próximas prioridades](docs/reports/BRAINNET_ESTADO_ATUAL_P59_COGNITIVE_2_5.md). Registro baseado no histórico de testes fornecido pelo usuário e na revisão do código; validação local da nova etapa pendente.
+
+
+## Continuidade — Cognitive.2.6
+
+A validação local da Cognitive.2.5.1 registrou **74 testes aprovados em 2,77 s**. A Cognitive.2.6 introduz propriocepção global: monitores reais, identidade de cursores independentes, coordenadas, velocidade estimada e contexto espacial observável, sem inferência contínua por LLM. O registro em RAM é limitado ao estado mais recente. A implementação e seus limites estão documentados em [Cognitive.2.6 — propriocepção global](docs/reports/BRAINNET_P59_COGNITIVE_2_6_PROPRIOCEPTION.md). A nova etapa aguarda validação Windows. Próximas fases: primitivas motoras universais, aprendizagem por observação, atenção foveal e predição causal.

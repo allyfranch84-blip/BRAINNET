@@ -5,7 +5,6 @@ logging, human trajectory archive, or physical input. Monitor assignment uses
 one Win32 screen coordinate space; browser projections remain labeled.
 """
 import copy
-import math
 import threading
 import time
 
@@ -150,7 +149,13 @@ class GlobalProprioception:
         if point is None and local is None:return
         with self._lock:
             source='GetWindowRect' if adapter=='WINDOWS_VISUAL' else 'DOM_MARKER_PROJECTION'
-            self._agent=self._state(self._agent,point,self.clock(),source=source,
+            now=self.clock()
+            # Completion may repeat the final measured frame immediately; do
+            # not replace its velocity with a zero-duration duplicate receipt.
+            if (self._agent and self._agent['adapter']==adapter and self._agent['position']==point
+                    and self._agent['local_position']==local and self._agent['epoch']==self._epoch
+                    and 0<=now-self._agent['at']<.05):return
+            self._agent=self._state(self._agent,point,now,source=source,
                 space='WIN32_SCREEN' if point is not None else 'BROWSER_CSS_VIEWPORT',
                 local=local,adapter=adapter)
 

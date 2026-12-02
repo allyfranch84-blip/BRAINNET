@@ -100,3 +100,20 @@ def test_read_only_diagnostic(text):
     assert 'DISPLAY2' in r['reply']
     b._move_desktop_cursor.assert_not_called()
     b._budgeted_conversation.assert_not_called()
+
+
+def test_duplicate_final_receipt_preserves_last_observed_velocity():
+    state,t,_=make();state.sample()
+    state.record_agent((10,100),adapter='WINDOWS_VISUAL')
+    t[0]+=.1;state.record_agent((30,100),adapter='WINDOWS_VISUAL')
+    t[0]+=.001;state.record_agent((30,100),adapter='WINDOWS_VISUAL')
+    assert state.snapshot()['cursors'][1]['velocity_px_s']==[200.,0.]
+
+
+def test_snapshot_cannot_mutate_live_registry():
+    state,t,_=make();state.sample()
+    snapshot=state.snapshot()
+    snapshot['monitors'].clear()
+    snapshot['cursors'][0]['position']=(0,0)
+    assert len(state.snapshot()['monitors'])==2
+    assert state.snapshot()['cursors'][0]['position']==(-400,500)
