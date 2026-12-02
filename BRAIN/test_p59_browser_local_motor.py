@@ -90,19 +90,21 @@ def test_cursor_routes_only_browser_local_operations():
         if action=='local_motor_start':
             pending.update(data);modes.append(data['mode'])
             return {'ok':True,'status':'PENDING','request_id':'job'}
-        mode=pending['mode']
-        if mode=='viewport':return {'ok':True,'status':'OBSERVED','url':c['url'],'width':800,'height':600}
-        if mode=='cursor_move':return {'ok':True,'status':'CURSOR_DISPATCHED'}
-        return {'ok':True,'status':'MARKER_POSITION_OBSERVED','x':pending['x'],'y':pending['y']}
+        if action=='local_motor_poll':
+            return {'ok':True,'status':'OBSERVED','url':c['url'],'width':800,'height':600}
+        if action=='pointer_job_start':
+            pending.update(data);modes.append(data['mode'])
+            return {'ok':True,'status':'PENDING','request_id':'path'}
+        return {'ok':True,'status':'PATH_OBSERVED','trajectory':pending['points'],'events_dispatched':len(pending['points'])-1}
     b._embedded_browser.call.side_effect=call
     r=b._send_command_impl('mova seu próprio mouse em qualquer direção')
     assert r['status']=='EFFECT_VERIFIED'
     assert r['browser_cursor']['physical_input_dispatched'] is False
     assert r['browser_cursor']['pixels_verified'] is False
-    assert modes==['viewport','marker']+['cursor_move','marker']*5
+    assert modes==['viewport','pointer_path']
     assert r['browser_cursor']['before']==[400,300]
     assert r['browser_cursor']['after']==[480,300]
-    assert len(r['browser_cursor']['trajectory'])==6
+    assert len(r['browser_cursor']['trajectory'])>10
 
 
 

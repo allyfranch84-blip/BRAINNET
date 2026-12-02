@@ -1104,7 +1104,8 @@ class BrainnetBridge:
         if p_norm in ('/falhas','/refletir'):
             return self._reflection_command(p_norm)
         from browser_local_motor import cursor_intent
-        local_cursor=cursor_intent(prompt_raw)
+        from browser_pointer_gesture import gesture_intent
+        local_cursor=gesture_intent(prompt_raw) or cursor_intent(prompt_raw)
         if local_cursor is not None:
             return self._move_browser_cursor(local_cursor)
         from browser_discovery import generic_browser_request
@@ -1857,6 +1858,7 @@ class BrainnetBridge:
                 'read_methods':['DOM viewport','native capture and OCR fallback'],
                 'browser_local_cursor_implemented':True,
                 'browser_local_cursor_scope':'active native Chromium viewport; not a second Windows pointer',
+                'browser_local_pointer_methods':['smooth movement','circle','square','triangle','left click','right click','scroll'],
                 'browser_search_methods':['known navigation adapter','observed search affordance'],
                 'browser_local_keyboard_scope':'bounded DOM search input, not arbitrary OS keyboard',
                 'uia_browser_fusion':'NOT_INTEGRATED',
@@ -2208,7 +2210,8 @@ class BrainnetBridge:
 
     def _move_browser_cursor(self,direction):
         from adaptive_resource_controller import current_task_budget
-        from browser_local_motor import run_local_operation,next_point,cursor_trajectory,marker_matches
+        from browser_local_motor import run_local_operation,valid_point
+        from browser_pointer_gesture import path_for
         shell=_shell_browser_for_command.get()
         host=getattr(self,'_embedded_browser',None)
         budget=current_task_budget.get()
@@ -2227,35 +2230,53 @@ class BrainnetBridge:
         viewport=run_local_operation(host,ctx,'viewport',budget=budget)
         if not viewport.get('ok') or viewport.get('status')!='OBSERVED' or viewport.get('url')!=ctx['url']:
             return reply('UNAVAILABLE','Ainda não confirmei o viewport para mover meu cursor interno.')
-        try:point=next_point(viewport['width'],viewport['height'],viewport.get('previous'),direction)
+        import threading
+        width,height=viewport.get('width'),viewport.get('height')
+        previous=viewport.get('previous')
+        is_event=direction.startswith(('click_','scroll_'))
+        try:
+            if is_event:
+                if not isinstance(previous,dict) or not valid_point(previous) or previous['width']!=width or previous['height']!=height:
+                    return reply('TARGET_REQUIRED','Primeiro mova meu cursor interno até o ponto desejado.')
+                data={**previous,'gesture':direction,'mode':'pointer_event'}
+            else:
+                points=path_for(width,height,previous,direction)
+                data={'points':points,'width':width,'height':height,'mode':'pointer_path'}
         except (ValueError,KeyError,TypeError):
-            return reply('TARGET_REQUIRED','Não encontrei um deslocamento válido dentro da área visível.')
-        origin={'x':point['before'][0],'y':point['before'][1],
-                'width':point['width'],'height':point['height']}
-        first=run_local_operation(host,ctx,'marker',budget=budget,data=origin)
-        if not marker_matches(first,origin):
-            return reply('GOAL_UNVERIFIED','Ainda não confirmei a posição inicial do meu cursor interno.')
-        observed_points=[[first['x'],first['y']]]
-        sent=False
-        for frame in cursor_trajectory(point):
-            if budget is not None:budget.check_active()
-            moved=run_local_operation(host,ctx,'cursor_move',budget=budget,data=frame)
-            if not moved.get('ok') or moved.get('status')!='CURSOR_DISPATCHED':break
-            sent=True
-            marker=run_local_operation(host,ctx,'marker',budget=budget,data=frame)
-            if not marker_matches(marker,frame):break
-            observed_points.append([marker['x'],marker['y']])
-            if budget is not None:budget.cancellation_event.wait(.035)
-            else:time.sleep(.035)
-        before,after=observed_points[0],observed_points[-1]
-        verified=len(observed_points)>1 and before!=after and after==[point['x'],point['y']]
+            return reply('TARGET_REQUIRED','Não encontrei uma trajetória válida dentro da área visível.')
+        # The host receives a local Event, never a JSON-supplied authority token.
+        cancel=budget.cancellation_event if budget is not None else threading.Event()
+        expected={'expected_url':ctx['url'],'expected_generation':ctx['generation']}
+        if budget is not None:budget.check_active()
+        start=host.call('pointer_job_start',ctx['tab_id'],{**expected,**data,'cancel_event':cancel})
+        result=start
+        deadline=min(time.monotonic()+7,budget.deadline_monotonic) if budget is not None else time.monotonic()+7
+        try:
+            if start.get('ok') and isinstance(start.get('request_id'),str):
+                while time.monotonic()<deadline:
+                    if budget is not None:budget.check_active()
+                    result=host.call('pointer_job_poll',ctx['tab_id'],{**expected,'request_id':start['request_id']})
+                    if not result.get('ok') or result.get('status')!='PENDING':break
+                    cancel.wait(.03)
+        finally:
+            if result.get('status')=='PENDING':cancel.set()
+        if is_event:
+            sent=result.get('ok') and result.get('status')=='EVENT_DISPATCHED'
+            return reply('BROWSER_REQUESTED' if sent else 'GOAL_UNVERIFIED',
+                ('Enviei o evento de clique/rolagem ao Chromium, na posição do meu cursor interno. O efeito na página ainda não foi verificado.'
+                 if sent else 'Não confirmei a execução completa do evento interno; não repeti a ação.'),
+                browser_cursor={'gesture':direction,'physical_input_dispatched':False,'event_dispatched':bool(sent),'goal_verified':False})
+        observed=result.get('trajectory') or []
+        verified=(result.get('ok') and result.get('status')=='PATH_OBSERVED' and len(observed)==len(points)
+                  and all(abs(a[0]-b[0])<=2 and abs(a[1]-b[1])<=2 for a,b in zip(observed,points))
+                  and len({tuple(x) for x in observed})>1)
         return reply('EFFECT_VERIFIED' if verified else 'GOAL_UNVERIFIED',
-            (f'Movi meu cursor interno de {before} para {after} (pixels CSS do navegador), em {len(observed_points)-1} etapas observadas. O mouse do Windows não foi usado.'
-             if verified else f'Não confirmei o deslocamento completo. Última posição observada: {after}.'),
-            browser_cursor={'before':before,'after':after,'trajectory':observed_points,
-                'coordinate_space':'BROWSER_CSS_VIEWPORT','physical_input_dispatched':False,
-                'event_dispatched':sent,'marker_dom_verified':verified,'pixels_verified':False},
-            logs=[{'level':'INFO','core':'BrowserMotor','msg':f'Cursor local: {observed_points}'}])
+            (f'Executei o gesto {direction} com {len(observed)} posições observadas no navegador. O cursor físico não foi usado.'
+             if verified else 'Não confirmei a trajetória completa do cursor interno.'),
+            browser_cursor={'before':observed[0] if observed else None,'after':observed[-1] if observed else None,
+                'trajectory':observed,'coordinate_space':'BROWSER_CSS_VIEWPORT','physical_input_dispatched':False,
+                'event_dispatched':bool(result.get('events_dispatched')),'marker_dom_verified':bool(verified),'pixels_verified':False},
+            logs=[{'level':'INFO','core':'BrowserMotor','msg':f'Gesto {direction}: {len(observed)} pontos observados'}])
 
     def _contextual_browser_search(self,engine,query):
         """Preserve an action goal, inspect the live interface if no known route."""

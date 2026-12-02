@@ -1,0 +1,38 @@
+import pytest
+from browser_pointer_gesture import gesture_intent,path_for,validate_path,event_plan
+
+@pytest.mark.parametrize('shape',['circulo','quadrado','triangulo'])
+def test_closed_shape_trajectory(shape):
+    points=path_for(800,600,{'x':400,'y':300,'width':800,'height':600},shape)
+    assert validate_path(points,800,600)
+    assert len(points)>30
+    assert points[0]==[400,300]
+    assert points[-1] in points[1:-1]
+
+def test_motion_is_bounded_and_dense():
+    points=path_for(800,600,None,'direita')
+    assert validate_path(points,800,600)
+    assert points[-1]==[480,300]
+    assert len(points)>10
+
+@pytest.mark.parametrize('text,expected',[
+    ('faça um círculo com seu próprio mouse','circulo'),
+    ('desenhe um quadrado com o cursor virtual','quadrado'),
+    ('mova seu mouse próprio em forma de triângulo','triangulo'),
+    ('clique com o botão direito','click_direito'),
+    ('dê um clique esquerdo','click_esquerdo'),
+    ('role a página para baixo','scroll_baixo')])
+def test_gesture_intent(text,expected):
+    assert gesture_intent(text)==expected
+
+def test_no_execution_for_questions_negation_or_compound():
+    for text in ['como fazer um círculo com seu próprio mouse?','não clique direito','clique esquerdo e envie dados']:
+        assert gesture_intent(text) is None
+
+def test_click_releases_and_scroll_direction():
+    for action in ('click_direito','click_esquerdo'):
+        events=event_plan(action,30,40)
+        assert events[0]['type']=='mousePressed'
+        assert events[1]['type']=='mouseReleased' and events[1]['buttons']==0
+    assert event_plan('scroll_cima',30,40)[0]['deltaY']<0
+    assert event_plan('scroll_baixo',30,40)[0]['deltaY']>0

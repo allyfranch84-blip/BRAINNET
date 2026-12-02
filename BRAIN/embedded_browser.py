@@ -400,6 +400,8 @@ class EmbeddedBrowser:
                     else:
                         row['generation']+=1
                         row.pop('local_motor_job',None)
+                        pointer=row.pop('pointer_job',None)
+                        if pointer:pointer['job'].finish('TARGET_CHANGED')
                         row['virtual_cursor']=None
                         row['observation']=None
                         timer=row.get('observation_timer')
@@ -474,6 +476,26 @@ class EmbeddedBrowser:
             return {'ok':True,'scope':'INTERNAL_BROWSER','tab_id':self.active,
                     'url':str(row['control'].CoreWebView2.Source),'generation':row['generation'],
                     'status':row['status']}
+        if action in ('pointer_job_start','pointer_job_poll'):
+            from browser_pointer_gesture import PointerJob
+            row=self.tabs.get(self.active)
+            args=payload if isinstance(payload,dict) else {}
+            if (row is None or key!=self.active or not row.get('ready') or
+                    row.get('status')!='LOADED' or not row['control'].Visible):
+                return {'ok':False,'status':'TARGET_CHANGED'}
+            core=row['control'].CoreWebView2
+            url=str(core.Source);generation=row['generation']
+            if (not allowed_navigation(url) or args.get('expected_url')!=url or args.get('expected_generation')!=generation):
+                return {'ok':False,'status':'TARGET_CHANGED'}
+            old=row.get('pointer_job')
+            if action=='pointer_job_start':
+                if old and old['job'].result is None:return {'ok':False,'status':'BUSY'}
+                job=PointerJob(self,key,row,core,url,generation,args)
+                request_id=uuid4().hex
+                row['pointer_job']={'id':request_id,'job':job}
+                return {'ok':True,'status':'PENDING','request_id':request_id}
+            if not old or old['id']!=args.get('request_id'):return {'ok':False,'status':'TARGET_CHANGED'}
+            return old['job'].result or {'ok':True,'status':'PENDING'}
         if action in ('local_motor_start','local_motor_poll'):
             from browser_local_motor import script_for, valid_point
             import json
