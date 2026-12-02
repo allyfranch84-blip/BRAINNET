@@ -127,3 +127,21 @@ def test_marker_acknowledgement_must_match_measured_coordinates():
     assert marker_matches({'ok':True,'status':'MARKER_POSITION_OBSERVED','x':480,'y':300},point)
     frames=cursor_trajectory(point)
     assert [f['x'] for f in frames]==[416,432,448,464,480]
+
+
+def test_explicit_local_click_routes_to_observed_cursor_without_windows_input():
+    b=make_bridge();b._embedded_browser=Mock();c=ctx()
+    b._embedded_browser.call.side_effect=[c,
+        {'ok':True,'status':'PENDING','request_id':'viewport'},
+        {'ok':True,'status':'OBSERVED','url':c['url'],'width':800,'height':600,
+         'previous':{'x':420,'y':300,'width':800,'height':600}},
+        {'ok':True,'status':'PENDING','request_id':'event'},
+        {'ok':True,'status':'EVENT_DISPATCHED','events_dispatched':2}]
+    r=b._send_command_impl('clique direito com seu mouse próprio')
+    assert r['status']=='BROWSER_REQUESTED'
+    assert not r['browser_cursor']['physical_input_dispatched']
+    assert not r['browser_cursor']['goal_verified']
+    call=b._embedded_browser.call.call_args_list[-2]
+    assert call.args[0]=='pointer_job_start'
+    assert call.args[2]['gesture']=='click_direito'
+    assert call.args[2]['x']==420

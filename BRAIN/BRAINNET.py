@@ -1106,6 +1106,13 @@ class BrainnetBridge:
         from browser_local_motor import cursor_intent
         from browser_pointer_gesture import gesture_intent
         local_cursor=gesture_intent(prompt_raw) or cursor_intent(prompt_raw)
+        if local_cursor and local_cursor.startswith(('click_','scroll_')):
+            # Preserve existing desktop motor routing outside the browser.
+            # An explicit own-cursor command must never fall back to Windows.
+            own_scope=bool(re.search(r'\b(?:proprio|virtual|interno|seu|brainnet|navegador|nesta aba)\b',focus_query))
+            host=getattr(self,'_embedded_browser',None)
+            if not own_scope and not _shell_browser_for_command.get() and not getattr(host,'active',None):
+                local_cursor=None
         if local_cursor is not None:
             return self._move_browser_cursor(local_cursor)
         from browser_discovery import generic_browser_request

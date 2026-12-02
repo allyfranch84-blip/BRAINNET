@@ -93,6 +93,7 @@ class PointerJob:
             self.events=event_plan(args.get('gesture'),args['x'],args['y'])
         else:raise ValueError('Modo inválido.')
         self.index=0;self.tasks=[];self.observed=[];self.dispatched=0
+        self.event_checked=False
         self.result=None;self.started=time.monotonic()
         self.timer=Timer();self.timer.Interval=16
         self.timer.Tick+=self.tick
@@ -124,9 +125,22 @@ class PointerJob:
                         self.finish('MARKER_UNCONFIRMED');return
                     self.observed.append([receipt['x'],receipt['y']])
                     self.row['virtual_cursor']={'x':receipt['x'],'y':receipt['y'],'width':self.width,'height':self.height}
+                elif self.mode=='pointer_event' and not self.event_checked:
+                    receipt=json.loads(str(self.tasks[-1].Result))
+                    marker=receipt.get('previous') or {}
+                    x,y=self.points[0]
+                    previous=self.row.get('virtual_cursor') or {}
+                    if (receipt.get('url')!=self.url or receipt.get('width')!=self.width or receipt.get('height')!=self.height
+                        or not valid_point(marker) or not valid_point(previous)
+                        or [marker['x'],marker['y']]!=[x,y] or [previous['x'],previous['y']]!=[x,y]):
+                        self.finish('MARKER_UNCONFIRMED');return
+                    self.event_checked=True
                 self.tasks=[]
             if self.mode=='pointer_event':
                 if self.dispatched:self.finish('EVENT_DISPATCHED');return
+                if not self.event_checked:
+                    self.tasks=[self.core.ExecuteScriptAsync(script_for('viewport',self.url,{}))]
+                    return
                 # Both button transitions are queued together, never held across turns.
                 for event in self.events:
                     self.tasks.append(self.core.CallDevToolsProtocolMethodAsync('Input.dispatchMouseEvent',json.dumps(event)))
