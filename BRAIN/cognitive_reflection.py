@@ -4,6 +4,10 @@ from threading import RLock
 import re
 import time
 import uuid
+import os
+import sqlite3
+from pathlib import Path
+from contextlib import closing
 
 FAILURES=frozenset(('ACTION_BLOCKED','UNAVAILABLE','TARGET_REQUIRED','TARGET_CHANGED','GOAL_UNVERIFIED','BUDGET_EXHAUSTED','FAILED_FACTUAL'))
 HINTS={
@@ -24,13 +28,38 @@ def receipt(result,task_id=None):
             'execution_authorized':False,'goal_verified':False}
 
 class ReflectionJournal:
-    def __init__(self):
+    def __init__(self,path=None):
         self._rows=deque(maxlen=64)
         self._lock=RLock()
+        self.path=Path(path) if path is not None else None
+        self.persistence='SESSION_ONLY'
+        if self.path is not None:
+            try:
+                self.path.parent.mkdir(parents=True,exist_ok=True)
+                with closing(sqlite3.connect(self.path,timeout=.15)) as conn,conn:
+                    conn.execute('CREATE TABLE IF NOT EXISTS failures (id TEXT PRIMARY KEY, ts REAL, task_id TEXT, status TEXT, code TEXT, dispatched INTEGER)')
+                    for ident,ts,task,status,code,sent in reversed(conn.execute('SELECT id,ts,task_id,status,code,dispatched FROM failures ORDER BY ts DESC LIMIT 64').fetchall()):
+                        if status not in FAILURES or not re.fullmatch(r'[A-Z][A-Z0-9_]{0,79}',code):continue
+                        self._rows.append({'id':ident,'time':ts,'task_id':task,'status':status,'code':code,'dispatched':bool(sent),
+                            'next_check':HINTS.get(code,'Reobservar o alvo, verificar capacidade e evidências antes de propor nova ação.'),
+                            'execution_authorized':False,'goal_verified':False})
+                self.persistence='LOCAL_METADATA'
+            except (OSError,sqlite3.Error,TypeError):self.persistence='SESSION_ONLY'
+    @classmethod
+    def local(cls):
+        root=os.environ.get('LOCALAPPDATA')
+        return cls(Path(root)/'BRAINNET'/'cognitive_failures.sqlite3' if root else None)
     def record(self,result,task_id=None):
         row=receipt(result,task_id)
         if row is not None:
-            with self._lock:self._rows.append(row)
+            with self._lock:
+                self._rows.append(row)
+                if self.persistence=='LOCAL_METADATA':
+                    try:
+                        with closing(sqlite3.connect(self.path,timeout=.15)) as conn,conn:
+                            conn.execute('INSERT INTO failures VALUES (?,?,?,?,?,?)',(row['id'],row['time'],row['task_id'],row['status'],row['code'],int(row['dispatched'])))
+                            conn.execute('DELETE FROM failures WHERE id NOT IN (SELECT id FROM failures ORDER BY ts DESC LIMIT 256)')
+                    except (OSError,sqlite3.Error):self.persistence='SESSION_ONLY'
         return row
     def recent(self,limit=8):
         with self._lock:return [dict(row) for row in list(self._rows)[-max(1,min(64,int(limit))):]]

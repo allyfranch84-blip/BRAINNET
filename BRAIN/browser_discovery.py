@@ -14,7 +14,7 @@ def default_browser_label():
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r'Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice') as key:
             prog=str(winreg.QueryValueEx(key,'ProgId')[0]).casefold()
     except (ImportError,OSError):return None
-    for prefix,label in [('mse dge','Edge'),('msedge','Edge'),('chrome','Chrome'),('brave','Brave'),
+    for prefix,label in [('msedge','Edge'),('chrome','Chrome'),('brave','Brave'),
                          ('vivaldi','Vivaldi'),('firefox','Firefox'),('thorium','Thorium'),('opera','Opera')]:
         if prog.startswith(prefix):return label
     return None

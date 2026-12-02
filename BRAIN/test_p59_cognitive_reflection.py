@@ -31,3 +31,13 @@ def test_journal_never_grants_authority_or_stores_text():
     assert not rows[0]['execution_authorized'] and not rows[0]['goal_verified']
     assert 'private content' not in reflection_prompt(rows)
     assert 'OPEN_APP_NOT_GROUNDED' in reflection_prompt(rows)
+
+
+def test_local_metadata_survives_restart_without_raw_reply(tmp_path):
+    path=tmp_path/'failures.sqlite3'
+    journal=ReflectionJournal(path)
+    row=journal.record({'status':'ACTION_BLOCKED','code':'OPEN_APP_NOT_GROUNDED','reply':'private content'},'task1')
+    assert journal.persistence=='LOCAL_METADATA'
+    reopened=ReflectionJournal(path)
+    assert reopened.recent()[0]['id']==row['id']
+    assert b'private content' not in path.read_bytes()

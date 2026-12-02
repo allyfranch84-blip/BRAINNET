@@ -469,7 +469,7 @@ class BrainnetBridge:
         self._embedded_browser = None
         self._embedded_browser_lock = threading.Lock()
         from cognitive_reflection import ReflectionJournal
-        self._reflection_journal = ReflectionJournal()
+        self._reflection_journal = ReflectionJournal.local()
         self._voice_active: bool = False
         self._ear = AudioEar(on_speech_detected=self._on_voice_input, on_state=lambda status: self._push_event("aios:voice_state", status))
         self._last_vision_memory: str = ""
@@ -725,6 +725,8 @@ class BrainnetBridge:
                     from visual_scene import extract_optional_visual
                     result['reply'],spec=extract_optional_visual(result.get('reply',''))
                     if spec is not None:result['visual']=spec
+                if getattr(kernel,'minimal_mode',False) and result.get('code') in ('OPEN_APP_NOT_GROUNDED','NO_REGISTERED_PHYSICAL_ACTUATOR','BROWSER_INVENTORY_EMPTY','APP_NOT_ENUMERATED'):
+                    self._diagnose_failure(result,task_budget)
                 awaiting_approval = result.get('status') in ('AUTHORIZATION_REQUIRED', 'PENDING_APPROVAL') and result.get('pending_operation_id') is not None
             except BudgetExhausted as exc:
                 result = {'reply': str(exc), 'logs': [], 'status': 'BUDGET_EXHAUSTED', 'sucesso_real': False}
@@ -1102,7 +1104,7 @@ class BrainnetBridge:
             # The current kernel has no registered physical appliance actuator
             # contract. An OS mouse/keyboard effector is not such an actuator.
             return {'status':'UNAVAILABLE','code':'NO_REGISTERED_PHYSICAL_ACTUATOR',
-                    'reply':'Ainda não tenho um atuador físico registrado e verificável para abrir uma geladeira. O motor de mouse e teclado não realiza essa ação. A existência de hardware externo não foi verificada. Registrei esta lacuna para investigação.',
+                    'reply':'Ainda não tenho um atuador físico registrado e verificável para abrir uma geladeira. O motor de mouse e teclado não realiza essa ação. A existência de hardware externo não foi verificada. A lacuna será registrada para investigação.',
                     'logs':[],'dispatched':False}
         from internal_browser import natural_internal_navigation,explicit_external_navigation,contextual_search_intent
         try:
@@ -1846,16 +1848,31 @@ class BrainnetBridge:
         journal=getattr(self,'_reflection_journal',None)
         if journal is None:
             from cognitive_reflection import ReflectionJournal
-            journal=self._reflection_journal=ReflectionJournal()
+            journal=self._reflection_journal=ReflectionJournal.local()
         return journal
+
+    def _diagnose_failure(self,result,budget):
+        from cognitive_reflection import receipt,reflection_prompt
+        from inference_backend import InferenceError
+        from adaptive_resource_controller import BudgetExhausted
+        row=receipt(result,budget.task_id)
+        if row is None or budget.cancellation_event.is_set() or budget.deadline_monotonic-time.monotonic()<5:return
+        try:
+            diagnostic=self._budgeted_conversation(reflection_prompt([row]),return_result=True)
+            if getattr(diagnostic,'finish_reason',None) in ('length','max_tokens','timeout_partial'):return
+            text=getattr(diagnostic,'text','')
+            if isinstance(text,str) and text.strip():
+                result['reply'] += '\n\n**Hipótese diagnóstica do modelo (não verificada):**\n'+text.strip()[:1800]
+        except (InferenceError,BudgetExhausted,ValueError,TypeError):
+            pass
 
     def _reflection_command(self,command):
         rows=self._failure_journal().recent()
         if not rows:
-            return {'status':'OBSERVED','reply':'Nenhuma falha registrada nesta sessão.','logs':[],'dispatched':False}
+            return {'status':'OBSERVED','reply':'Nenhuma falha disponível no registro.','logs':[],'dispatched':False}
         listing='\n'.join('- '+r['id']+' · '+r['code']+' — '+r['next_check'] for r in rows)
         if command=='/falhas':
-            return {'status':'OBSERVED','reply':'## Falhas da sessão\n\n'+listing,'logs':[],'dispatched':False}
+            return {'status':'OBSERVED','reply':'## Falhas recentes\n\nArmazenamento: '+self._failure_journal().persistence+'\n\n'+listing,'logs':[],'dispatched':False}
         from cognitive_reflection import reflection_prompt
         from inference_backend import InferenceError
         from adaptive_resource_controller import BudgetExhausted
