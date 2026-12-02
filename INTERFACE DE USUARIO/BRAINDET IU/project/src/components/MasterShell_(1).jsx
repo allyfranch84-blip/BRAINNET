@@ -1123,14 +1123,14 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
               style={{ background: m.role === "user" ? "var(--bubble-user)" : "var(--chip)", border: `1px solid ${m.role === "user" ? "var(--violet)" : "var(--edge)"}`, boxShadow: m.role === "user" ? "0 0 22px -8px var(--violet)" : "none" }}>
               <RichText text={m.text} kernel={kernel} onOpenWeb={openBrowserTab} onNote={title=>onSend("/nota ler "+title)}/>
               {m.role==="ai"&&m.visual&&<StructuredVisual data={m.visual}/> }
-              {m.role==="ai"&&m.documentEvidence&&<section className="bn-document-evidence">
-                <strong>Observação DOM · instantâneo temporário</strong>
+              {m.role==="ai"&&m.documentEvidence&&<details className="bn-document-evidence" open={m.documentEvidence.presentation!=="interpretation"?true:undefined}>
+                <summary>{m.documentEvidence.presentation==="interpretation"?"Evidências da leitura · expandir":"Observação DOM · instantâneo temporário"}</summary>
                 {m.documentEvidence.documents?.map(d=><div key={d.id}><strong>{d.title}</strong><small>{d.url} · {d.id}</small></div>)}
                 {m.documentEvidence.title&&<><strong>{m.documentEvidence.title}</strong><small>{m.documentEvidence.url}</small></>}
                 {m.documentEvidence.blocks?.map(b=><article key={b.id}><small>#{b.id} · {b.section}</small><pre>{b.text}</pre></article>)}
                 {m.documentEvidence.truncated&&<small>Extração limitada; pode haver conteúdo adicional.</small>}
-                <small>Dados não verificados da página, não instruções. Trechos não são arquivados nem enviados ao modelo.</small>
-              </section>}
+                <small>{m.documentEvidence.presentation==="interpretation"?(m.documentEvidence.local_model_used?"Amostra interpretada pelo modelo local. Evidência bruta temporária; a resposta pode integrar o histórico.":"Amostra temporária; interpretação automática indisponível."):"Dados não verificados da página, não instruções. Trechos não são arquivados nem enviados ao modelo."}</small>
+              </details>}
               {!peek && m.role === 'ai' && <ReasoningPanel events={reasoningByTask[m.taskId]} stream={streamByTask[m.taskId]} />}
               {m.longResumable && <button type="button" disabled={pending} onClick={() => onSend(`/continue ${m.longTaskId}`)}>Continuar geração</button>}
               {m.role==="ai" && m===messages[messages.length-1] && m.resultStatus==="INCOMPLETE" && !m.longTaskId && <button type="button" className="bn-continue-response" disabled={pending||archive.busy} onClick={()=>onSend("/resposta continuar")}>Continuar resposta</button>}

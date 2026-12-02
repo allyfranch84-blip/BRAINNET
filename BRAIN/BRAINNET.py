@@ -1143,7 +1143,7 @@ class BrainnetBridge:
             if contextual is not None:return contextual
         from browser_context_read import visible_read_intent
         if visible_read_intent(prompt_raw):
-            observation=self._read_contextual_browser()
+            observation=self._read_contextual_browser(prompt_raw)
             if observation is not None:return observation
         if focus_query in ('/foco', 'o que esta em foco', 'oque esta em foco', 'qual janela esta em foco'):
             from perceptual_present import describe_focus
@@ -1842,9 +1842,10 @@ class BrainnetBridge:
                 'commands':['/navegador','/navegador observar','/pagina ler'],
                 'content_observed_for_this_turn':False}
 
-    def _read_contextual_browser(self):
-        from adaptive_resource_controller import current_task_budget
-        from browser_context_read import read_active_browser
+    def _read_contextual_browser(self,question):
+        from adaptive_resource_controller import current_task_budget, BudgetExhausted
+        from inference_backend import InferenceError
+        from browser_context_read import read_active_browser, interpretation_prompt, extractive_reply
         shell=_shell_browser_for_command.get()
         host=getattr(self,'_embedded_browser',None)
         def reply(status,message,**extra):
@@ -1862,7 +1863,17 @@ class BrainnetBridge:
         result=read_active_browser(host,ctx,current_task_budget.get())
         if result.get('ok') and result.get('status')=='OBSERVED' and result.get('blocks'):
             evidence={k:v for k,v in result.items() if k!='ok'}
-            return reply('OBSERVED','Observei agora o texto da aba interna. Os trechos obtidos estão abaixo; são uma amostra da área visível, não uma leitura integral nem uma verificação da veracidade da página.',document_evidence=evidence)
+            evidence['presentation']='interpretation'
+            evidence['local_model_used']=False
+            try:
+                output=self._budgeted_conversation(interpretation_prompt(question,evidence),return_result=True)
+                if getattr(output,'finish_reason',None) in ('length','max_tokens','timeout_partial') or not isinstance(output.text,str) or not output.text.strip():
+                    raise ValueError('Interpretação incompleta')
+                answer=output.text.strip()
+                evidence['local_model_used']=True
+            except (InferenceError,BudgetExhausted,ValueError,RuntimeError,AttributeError):
+                answer=extractive_reply(evidence)
+            return reply('OBSERVED',answer,document_evidence=evidence)
         return reply('PERCEPTION_INCOMPLETE','Não consegui confirmar texto nesta amostra da página ('+str(result.get('status','UNKNOWN'))+'). Isso não significa que não exista conteúdo visível.')
 
     def _browser_document_command(self,text):

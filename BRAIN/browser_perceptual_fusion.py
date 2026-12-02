@@ -20,6 +20,8 @@ LAYOUT_SCRIPT=r"""(()=>{
  const excluded='script,style,noscript,template,form,input,textarea,select,[contenteditable=true],[hidden],[aria-hidden=true]';
  function rect(r){const a=[Math.max(0,r.left),Math.max(0,r.top),Math.min(innerWidth,r.right),Math.min(innerHeight,r.bottom)];
    return a[2]>a[0]&&a[3]>a[1]?a.map(x=>Math.round(x*10)/10):null;}
+ const selection=window.getSelection();
+ const selectedRange=selection&&!selection.isCollapsed&&selection.rangeCount?selection.getRangeAt(0):null;
  let n,count=0;
  while(n=walker.nextNode()){
    if(++count>20000){out.truncated=true;break;}
@@ -63,7 +65,12 @@ LAYOUT_SCRIPT=r"""(()=>{
      for(const box of r.getClientRects()){
        const b=rect(box);if(!b)continue;
        if(out.text.length>=600){out.truncated=true;break;}
-       out.text.push({rect:b,text:n.nodeValue.trim().slice(0,240)});
+       const peripheral=!!e.closest('nav,header,footer,aside,[role=navigation],[role=banner],[role=contentinfo],[role=tablist],[role=tab],button,[role=button]');
+       const semantic=e.closest('main,article,[role=main],p,li,blockquote,h1,h2,h3,h4,h5,h6,[role=heading]');
+       let selected=false;
+       try{selected=!!selectedRange&&selectedRange.intersectsNode(n);}catch(_){}
+       out.text.push({rect:b,text:n.nodeValue.trim().slice(0,240),selected,
+         region:peripheral?'peripheral':semantic?'content':'other'});
      }
    }else if(n.nodeType===1&&/^(IMG|CANVAS|SVG|VIDEO|IFRAME|OBJECT|EMBED)$/.test(n.tagName)){
      const b=rect(n.getBoundingClientRect());
@@ -93,6 +100,7 @@ def parse_layout(raw,url):
             x,y,r,b=row['rect']
             if not 0<=x<r<=w+.1 or not 0<=y<b<=h+.1:raise ValueError('Caixa fora do viewport.')
             if key=='text' and (not isinstance(row.get('text'),str) or len(row['text'])>240):raise ValueError('Texto inválido.')
+            if key=='text' and ('selected' in row and type(row['selected']) is not bool or 'region' in row and row['region'] not in ('peripheral','content','other')):raise ValueError('Metadados de atenção inválidos.')
             if key=='visual_regions' and row.get('kind') not in ('IMG','CANVAS','SVG','VIDEO','IFRAME','OBJECT','EMBED'):raise ValueError('Tipo inválido.')
     for key,limit in [('controls',80),('scroll_regions',80)]:
         rows=d.get(key,[])
