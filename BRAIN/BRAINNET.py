@@ -1084,6 +1084,10 @@ class BrainnetBridge:
             return {'reply':visual_text(spec),'visual':spec,'status':'VISUAL_READY','logs':[],'dispatched':False}
         if re.match(r'^/p[aá]gina(?:\s|$)',p_norm):
             return self._browser_document_command(prompt_raw)
+        from internal_browser import natural_internal_navigation
+        browser_intent=natural_internal_navigation(prompt_raw)
+        if browser_intent is not None:
+            return self._internal_browser_command(browser_intent)
         if re.match(r'^/(?:navegador|navegar)(?:\s|$)',p_norm):
             return self._internal_browser_command(prompt_raw)
         if focus_query in ('/foco', 'o que esta em foco', 'oque esta em foco', 'qual janela esta em foco'):
@@ -1803,7 +1807,22 @@ class BrainnetBridge:
             if operation is not None:budget.finish_inference(operation,confirmed=confirmed)
 
     def _internal_browser_command(self,text):
-        from internal_browser import navigation_target
+        from internal_browser import navigation_target,active_navigation_intent
+        try:
+            active_intent=active_navigation_intent(text)
+        except ValueError as exc:
+            return {'reply':str(exc),'status':'TARGET_REQUIRED','logs':[],'dispatched':False}
+        if active_intent is not None:
+            action,payload=active_intent
+            host=getattr(self,'_embedded_browser',None)
+            key=getattr(host,'active',None)
+            if host is None or key is None:
+                return {'reply':'Abra e mantenha visível uma aba do navegador interno.','status':'TARGET_REQUIRED','logs':[],'dispatched':False}
+            if action=='fuse_viewport':payload={'authorized':True}
+            result=host.call(action,key,payload)
+            if not result.get('ok'):
+                return {'reply':result.get('error','Operação indisponível.'),'status':'UNAVAILABLE','logs':[],'dispatched':False}
+            return {'reply':'Operação solicitada à aba ativa: '+action+'. Consulte o estado do navegador; a conclusão não foi verificada.','status':'BROWSER_REQUESTED','logs':[],'dispatched':False}
         if text.strip().casefold() in ('/navegador status','/navegar status'):
             host=getattr(self,'_embedded_browser',None)
             state=host.call('status_all') if host is not None else {'ok':True,'tabs':[]}
@@ -3528,7 +3547,7 @@ class BrainnetBridge:
 
     def workspace_chat_manage(self, action, *args):
         import workspace_chat_archive as archive
-        operations={'folder':archive.create_folder,'move':archive.move,
+        operations={'folder':archive.create_folder,'delete_folder':archive.delete_folder,'move':archive.move,
                     'delete':archive.delete,'fork':archive.fork}
         try:
             with self._kernel._runtime_task_lock:

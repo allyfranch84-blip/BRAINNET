@@ -85,7 +85,7 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
           fork:index=>manage("fork",active.current,index)};
 }
 export function ChatArchiveMenu({archive,pending,onNavigate}){
- const [folderName,setFolderName]=useState(""),[confirm,setConfirm]=useState(null);
+ const [folderName,setFolderName]=useState(""),[confirm,setConfirm]=useState(null),[folderConfirm,setFolderConfirm]=useState(null);
  const blocked=pending||archive.busy||!archive.id;
  const choose=async key=>{if(await archive.open(key))onNavigate?.();};
  const create=async()=>{if(await archive.create())onNavigate?.();};
@@ -105,7 +105,11 @@ export function ChatArchiveMenu({archive,pending,onNavigate}){
  <input aria-label="Nome da nova pasta" maxLength={80} value={folderName} onChange={e=>setFolderName(e.target.value)} placeholder="Nova pasta"/>
  <button type="submit" disabled={blocked||!folderName.trim()}>Criar pasta</button></form>
  <div className="bn-archive-list" aria-label="Conversas salvas">
- {archive.folders.map(f=><details key={f.id} open><summary>📁 {f.name}</summary>{archive.rows.filter(x=>x.folder_id===f.id).map(row)}</details>)}
+ {archive.folders.map(f=><div className="bn-folder-row" key={f.id}>
+   <details open><summary>📁 {f.name}</summary>{archive.rows.filter(x=>x.folder_id===f.id).map(row)}</details>
+   <button type="button" className="bn-folder-delete" title="Excluir pasta sem apagar conversas" aria-label={"Excluir pasta "+f.name} disabled={blocked} onClick={()=>setFolderConfirm(f.id)}>×</button>
+   {folderConfirm===f.id&&<div className="bn-delete-confirm"><small>Excluir a pasta? As conversas serão mantidas fora dela.</small><button type="button" disabled={blocked} onClick={async()=>{if(await archive.manage("delete_folder",f.id))setFolderConfirm(null);}}>Excluir pasta</button><button type="button" onClick={()=>setFolderConfirm(null)}>Cancelar</button></div>}
+ </div>)}
  {archive.rows.filter(x=>!x.folder_id||!archive.folders.some(f=>f.id===x.folder_id)).map(row)}
  {!archive.rows.some(x=>x.id===archive.id)&&archive.id&&<small>Conversa atual (nova)</small>}
  {!archive.rows.length&&!archive.id&&<small>{archive.busy?"Carregando conversas…":"Nenhuma conversa disponível"}</small>}

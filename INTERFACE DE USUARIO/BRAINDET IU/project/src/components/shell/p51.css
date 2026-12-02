@@ -110,3 +110,41 @@
 .bn-perception-summary{display:flex;align-items:center;gap:10px;flex-shrink:0;min-height:28px;font-size:11px;white-space:nowrap;overflow:hidden}.bn-perception-summary>span{overflow:hidden;text-overflow:ellipsis}.bn-perception-summary button{flex-shrink:0;padding:4px 9px;border:1px solid var(--edge);border-radius:6px;background:var(--chip)}.bn-perception-menu{display:grid;gap:4px;flex-shrink:0;padding:6px;border:1px solid var(--edge);border-radius:8px}.bn-perception-menu .bn-browser-adapter{min-height:27px}
 
 .bn-perception-map{height:184px;min-height:184px;flex-shrink:0;display:flex;flex-direction:column;gap:5px;border:1px solid var(--edge);border-radius:8px;padding:6px;font-size:11px;box-sizing:border-box;overflow:hidden}.bn-perception-map>div:first-child{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.bn-perception-map-body{display:flex;gap:8px;min-height:0;flex:1}.bn-perception-map-body>svg,.bn-perception-map-body>div:first-child{width:65%;height:100%;border:1px solid var(--edge);border-radius:5px;cursor:crosshair}.bn-perception-map-detail{flex:1;overflow:auto;display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}
+
+/* End-user refinement. Native webview occupies only the browser slot, not the dock. */
+.bn-answer{width:100%;max-width:100%;min-width:0}
+.bn-chat-panel .bn-rich{font-size:14px;line-height:1.72}
+.bn-chat-panel .bn-rich p{margin:0 0 .85em}
+.bn-chat-panel .bn-rich h1,.bn-chat-panel .bn-rich h2,.bn-chat-panel .bn-rich h3,.bn-chat-panel .bn-rich h4{margin:1.1em 0 .5em;line-height:1.3;font-weight:650}
+.bn-chat-panel .bn-rich h2{font-size:1.35em}
+.bn-chat-panel .bn-rich h3{font-size:1.15em}
+.bn-chat-panel .bn-rich li>p{margin:.15em 0}
+.bn-chat-panel .bn-rich table{max-width:100%;white-space:normal;margin:.7em 0}
+.bn-chat-panel .bn-rich th,.bn-chat-panel .bn-rich td{min-width:75px}
+.bn-chat-panel .bn-rich blockquote{margin:.8em 0}
+.bn-chat-panel .bn-rich pre{max-width:100%}
+.bn-side.bn-side-compact{padding:8px;gap:12px;align-items:center}
+.bn-side-compact .bn-side-icon-group{display:flex;flex-direction:column;align-items:center;width:100%;padding-top:8px;border-top:1px solid var(--edge);gap:5px}
+.bn-side-compact button{display:flex;align-items:center;justify-content:center;padding:0;width:44px;height:44px;margin:0;border-radius:12px}
+.bn-side-compact>div:last-child{width:100%;display:flex;justify-content:center}
+.bn-side-compact button svg{width:22px;height:22px;flex:none}
+.bn-folder-row{position:relative;min-width:0}
+.bn-folder-row>details>summary{padding-right:26px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-height:24px}
+.bn-side .bn-folder-delete{position:absolute;top:0;right:0;width:24px;height:24px;margin:0;padding:0;text-align:center;font-size:17px;color:var(--muted);background:transparent;border-color:transparent}
+.bn-side .bn-folder-delete:hover{color:#e77;border-color:var(--edge)}
+.bn-browser-workspace{display:flex;flex:1;min-height:0;min-width:0;gap:9px;overflow:hidden}
+.bn-browser-main{flex:1;min-height:0;min-width:0;display:flex}
+.bn-browser-chat-dock{flex:0 0 clamp(300px,var(--bn-dock-width,39%),680px);min-width:0;min-height:0;display:flex;flex-direction:column;border:1px solid var(--edge);border-radius:12px;background:var(--cell);overflow:hidden}
+.bn-browser-dock-tools{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 10px;color:var(--muted);font-size:11px;flex-shrink:0}
+.bn-browser-dock-tools label{display:flex;align-items:center;gap:5px}
+.bn-browser-dock-tools input{width:58px;accent-color:var(--cyan)}
+.bn-browser-dock-tools button{font-size:19px;color:var(--text);padding:0 6px}
+.bn-browser-dock-content{flex:1;min-height:0;min-width:0}
+.bn-browser-chat-label{display:flex;flex-direction:column;gap:3px;margin:0 0 10px;font-size:13px}
+.bn-browser-chat-label small{font-size:10px;color:var(--muted)}
+.bn-chat-compact .bn-message{padding:10px 12px}
+.bn-chat-compact .bn-rich{font-size:13px}
+.bn-chat-compact .bn-chat-composer{padding:8px}
+.bn-chat-compact .bn-main-form{gap:5px}
+.bn-chat-compact .bn-main-form .bn-chat-tools{flex-wrap:wrap}
+@media(max-width:760px){.bn-browser-workspace{flex-direction:column}.bn-browser-chat-dock{flex:0 0 44%;width:100%;min-height:150px}.bn-browser-dock-tools label{display:none}.bn-browser-main{min-height:100px}}

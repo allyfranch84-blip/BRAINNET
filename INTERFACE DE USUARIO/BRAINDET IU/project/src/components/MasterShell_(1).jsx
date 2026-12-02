@@ -1060,7 +1060,7 @@ function ReasoningPanel({ events, stream }) {
   </details>;
 }
 
-function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort, effortError, reasoningByTask, streamByTask, currentTaskId, conversationStatus }) {
+function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort, effortError, reasoningByTask, streamByTask, currentTaskId, conversationStatus, compact=false }) {
   const [isDragging, setIsDragging] = useState(false);
   const [dropNotice, setDropNotice] = useState("");
   const { stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab } = useContext(ShellFxCtx);
@@ -1099,19 +1099,19 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
     reader.readAsDataURL(file);
   };
   return (
-    <div className="relative h-full" onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }} onDragLeave={() => setIsDragging(false)} onDrop={handleDrop}>
+    <div className={"relative h-full bn-chat-panel"+(compact?" bn-chat-compact":"")} onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }} onDragLeave={() => setIsDragging(false)} onDrop={handleDrop}>
       {isDragging && (
         <div className="absolute inset-0 z-50 flex items-center justify-center rounded-[1.9rem] bg-[var(--glass)] backdrop-blur-md border-2 border-dashed border-[var(--cyan)]">
           <p className="text-lg font-light text-[var(--cyan)]">Solte o arquivo (PDF ou TXT) aqui</p>
         </div>
       )}
-    <Bubble morph="a" delay={2} tag="comms" className="h-full" inner="flex flex-col p-5 pt-6">
+    <Bubble morph="a" delay={2} tag="comms" className="h-full" inner={compact?"flex flex-col p-3":"flex flex-col p-5"}>
       {dropNotice && (
         <p role="status" className="mb-2 text-xs">
           {dropNotice}
         </p>
       )}
-      <header className="bn-chat-header"><div><h2 className="text-xl font-medium">Conversa</h2><small>{conversationStatus?.automatic ? "Modelo automático" : conversationStatus?.model || "Modelo não confirmado"} · {effortMode || "Modo não confirmado"}</small></div><div className="bn-chat-header-actions">{latestResearch&&<button type="button" className="bn-source-toggle" aria-expanded={showSources} onClick={()=>setShowSources(v=>!v)}>Fontes da pesquisa</button>}<CopyButton text={historyText} label="Copiar chat inteiro"/><details><summary aria-label="Menu do chat">☰ Menu</summary><div className="bn-chat-pop"><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><button type="button" disabled={pending} onClick={()=>onSend("/modelo listar")}>Modelos disponíveis</button></div></details></div></header>
+      {compact&&<div className="bn-browser-chat-label"><strong>BRAINNET</strong><small>Conversa ativa · mesma memória do chat</small></div>}
       {showSources&&latestResearch&&<section className="bn-research-pane"><header><strong>Última pesquisa desta conversa</strong><button type="button" aria-label="Fechar fontes" onClick={()=>setShowSources(false)}>×</button></header><RichText text={latestResearch.text} kernel={kernel} onOpenWeb={openBrowserTab}/></section>}
       <div className="bn-chat-messages no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
         {visibleCount < messages.length && <button type="button" onClick={() => setVisibleCount(count => count + 100)} className="self-center text-xs" style={{color:'var(--cyan)'}}>Mostrar mensagens anteriores ({messages.length - visibleCount})</button>}
@@ -1150,7 +1150,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
         {pending && <div className="bn-live-message"><ReasoningPanel events={reasoningByTask[currentTaskId]} stream={streamByTask[currentTaskId]}/>{streamByTask[currentTaskId]?.content&&<RichText text={streamByTask[currentTaskId].content} kernel={kernel} onOpenWeb={openBrowserTab}/>}</div>}
         <div ref={endRef} />
       </div>
-      {messages.length <= 1 && (
+      {!compact && messages.length <= 1 && (
         <div className="mt-3 flex flex-wrap gap-2">
           {SUGGESTIONS.map((s) => (
             <motion.button key={s} type="button" onClick={() => onSend(s)} whileHover={{ y: -2, scale: 1.05 }} whileTap={{ scale: 0.94 }} transition={JELLY}
@@ -1164,7 +1164,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
       <form onSubmit={submit} className="bn-main-form" style={{ background: "var(--chip)", border: "1px solid var(--edge)" }}>
         <input ref={inputRef} value={text} onChange={(e) => setText(e.target.value)} placeholder={isSearchMode ? "🔍 O que você quer pesquisar?" : "Digite uma mensagem ou /comando…"} className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
         <div className="bn-chat-tools">
-          <details className="bn-composer-menu"><summary aria-label="Menu de ferramentas da conversa" title="Ferramentas da conversa">+</summary><div className="bn-chat-pop"><CopyButton text={historyText} label="Copiar chat inteiro"/><button type="button" disabled={pending} onClick={()=>onSend("/visual monitores")}>Mapa dos monitores</button><button type="button" disabled={pending} onClick={()=>onSend("/visual memoria")}>Gráfico de memória</button><button type="button" disabled={pending} onClick={()=>onSend("/simular workflow")}>Simulação de tokens</button><button type="button" disabled={pending} onClick={()=>onSend("/navegador")}>Navegador</button><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><button type="button" disabled={pending} onClick={()=>onSend("/modelo listar")}>Modelos disponíveis</button></div></details>
+          <details className="bn-composer-menu"><summary aria-label="Menu de ferramentas da conversa" title="Ferramentas da conversa">+</summary><div className="bn-chat-pop"><CopyButton text={historyText} label="Copiar chat inteiro"/><small>{conversationStatus?.automatic?"Modelo automático":conversationStatus?.model||"Modelo não confirmado"} · {effortMode||"Modo não confirmado"}</small>{latestResearch&&<button type="button" aria-expanded={showSources} onClick={()=>setShowSources(v=>!v)}>Fontes da pesquisa</button>}<button type="button" disabled={pending} onClick={()=>onSend("/visual monitores")}>Mapa dos monitores</button><button type="button" disabled={pending} onClick={()=>onSend("/visual memoria")}>Gráfico de memória</button><button type="button" disabled={pending} onClick={()=>onSend("/simular workflow")}>Simulação de tokens</button><button type="button" disabled={pending} onClick={()=>onSend("/navegador")}>Navegador</button><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><button type="button" disabled={pending} onClick={()=>onSend("/modelo listar")}>Modelos disponíveis</button></div></details>
           <select aria-label="Profundidade" title={effortError || "Profundidade de raciocínio"} value={effortMode || ""} disabled={pending} onChange={e=>changeEffort(e.target.value)}><option value="" disabled>Indisponível</option>{['FAST','BALANCED','DEEP','AUTO'].map(mode=><option key={mode} value={mode}>{mode==="DEEP"?"DeepThink":mode}</option>)}</select>
           <MicControl voiceOn={voiceOn} toggleVoice={toggleVoice} voiceMode={voiceMode} setVoiceMode={setVoiceMode}/>
         </div>
@@ -1962,6 +1962,8 @@ export default function MasterShell() {
   const [view, setView] = useState("home");
   const [tabs, setTabs] = useState(["home"]);
   const [browserTabs,setBrowserTabs]=useState([]);
+  const [browserChatOpen,setBrowserChatOpen]=useState(true);
+  const [browserChatWidth,setBrowserChatWidth]=useState(39);
   const browserTabsRef=useRef([]);
   const browserReturnView=useRef("home");
   const [recentWebSites,setRecentWebSites]=useState([]);
@@ -2330,12 +2332,20 @@ export default function MasterShell() {
         </div>}
         {!lite && <Atmosphere />}
         <div className="flex h-full gap-4 p-4">
-          <WorkspaceSidebar expanded={menuOpen} onToggle={() => setMenuOpen(o=>!o)} view={v} onNavigate={navigate} skills={skills} voice={voice} archive={archive} pending={pending} historyText={chatHistoryText(messages)} consoleOpen={consoleOpen} onToggleConsole={()=>setConsoleOpen(o=>!o)} />
+          <WorkspaceSidebar expanded={menuOpen} onToggle={() => setMenuOpen(o=>!o)} view={v} onNavigate={navigate} skills={skills} voice={voice} archive={archive} pending={pending} consoleOpen={consoleOpen} onToggleConsole={()=>setConsoleOpen(o=>!o)} />
 
           <main className="flex min-w-0 flex-1 flex-col gap-4">
 
             <WorkspaceTabs tabs={tabs} view={v} onNavigate={navigate} onClose={closeTab} skills={skills} archive={archive} pending={pending} onChatTab={openChatTab} onCloseChat={closeChatTab} browserTabs={browserTabs} onCloseBrowser={closeBrowserTab} onNewBrowser={()=>openBrowserTab("")}/>
-            {activeBrowser&&<BrowserPane key={activeBrowser.id} tab={activeBrowser} kernel={kernel} onTitle={titleBrowserTab} onClose={()=>closeBrowserTab(activeBrowser.id)} onBackChat={()=>navigate("chat")} recentSites={recentWebSites} onVisit={recordWebVisit} onClearRecent={clearWebVisits}/>}
+            {activeBrowser&&<div className="bn-browser-workspace">
+              <div className="bn-browser-main">
+                <BrowserPane key={activeBrowser.id} tab={activeBrowser} kernel={kernel} onTitle={titleBrowserTab} onClose={()=>closeBrowserTab(activeBrowser.id)} onBackChat={()=>navigate("chat")} recentSites={recentWebSites} onVisit={recordWebVisit} onClearRecent={clearWebVisits} chatOpen={browserChatOpen} onToggleChat={()=>setBrowserChatOpen(v=>!v)}/>
+              </div>
+              {browserChatOpen&&<aside className="bn-browser-chat-dock" style={{"--bn-dock-width":browserChatWidth+"%"}}>
+                <div className="bn-browser-dock-tools"><span>Conversa e navegação</span><label title="Largura do painel">Largura <input type="range" min="30" max="52" step="1" value={browserChatWidth} onChange={e=>setBrowserChatWidth(Number(e.target.value))} aria-label="Largura do painel de conversa"/></label><button type="button" aria-label="Ocultar painel de conversa" onClick={()=>setBrowserChatOpen(false)}>×</button></div>
+                <div className="bn-browser-dock-content"><ChatPanel compact messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} conversationStatus={conversationStatus}/></div>
+              </aside>}
+            </div>}
             {notesVisited && <div className="min-h-0 flex-1" style={{display:v === "notes" ? undefined : "none"}}><WorkspaceNotes kernel={kernel}/></div>}
 
             <div ref={wrapRef} className="flex min-h-0 flex-1 items-stretch" style={{display:v === "notes" || activeBrowser ? "none" : undefined}}>

@@ -73,3 +73,34 @@ def test_invalid_navigation_scheme_is_not_external_fallback():
     b=make_bridge()
     result=b._send_command_impl('/navegar file:///C:/secret')
     assert result['status']=='TARGET_REQUIRED' and 'browser_tab' not in result
+
+
+@pytest.mark.parametrize('command,url',[
+ ('abra o google no navegador interno','https://www.google.com/'),
+ ('Acesse a Wikipédia no seu navegador interno','https://pt.wikipedia.org/'),
+ ('abra o navegador interno',''),
+ ('pesquise neuroplasticidade no navegador interno','https://www.google.com/search?q=neuroplasticidade')])
+def test_natural_browser_intent_precedes_motor(command,url):
+    from test_v97r22_production import make_bridge
+    bridge=make_bridge()
+    result=bridge._send_command_impl(command)
+    assert result['status']=='TAB_REQUESTED' and result['browser_tab']['url']==url
+    assert not result['dispatched']
+
+def test_natural_browser_route_conservative():
+    from internal_browser import natural_internal_navigation
+    assert natural_internal_navigation('como abrir o Google no navegador interno?') is None
+    assert natural_internal_navigation('não abra o Google no navegador interno') is None
+    assert natural_internal_navigation('abra o google e envie dados no navegador interno') is None
+    assert natural_internal_navigation('abra o Paint') is None
+
+def test_active_browser_control_requests_without_claiming_completion():
+    from test_v97r22_production import make_bridge
+    b=make_bridge()
+    b._embedded_browser=Mock(active='web-'+'a'*32)
+    b._embedded_browser.call.return_value={'ok':True,'status':'LOADING'}
+    r=b._send_command_impl('/navegador ir IBGE')
+    b._embedded_browser.call.assert_called_once_with('navigate','web-'+'a'*32,{'url':'https://www.ibge.gov.br/'})
+    assert r['status']=='BROWSER_REQUESTED' and not r['dispatched']
+    b._embedded_browser.active=None
+    assert b._send_command_impl('/navegador voltar')['status']=='TARGET_REQUIRED'

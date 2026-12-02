@@ -116,6 +116,18 @@ def create_folder(name):
     return {"ok":True,"id":folder_id}
 
 
+def delete_folder(folder_id):
+    """Remove only the folder; keep chats, timestamps and branching intact."""
+    folder_id=_id(folder_id)
+    with closing(_db()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        if not con.execute("SELECT 1 FROM chat_folders WHERE id=?",(folder_id,)).fetchone():
+            raise ValueError("Pasta não encontrada.")
+        moved=con.execute("UPDATE chat_metadata SET folder_id=NULL WHERE folder_id=?",(folder_id,)).rowcount
+        con.execute("DELETE FROM chat_folders WHERE id=?",(folder_id,))
+    return {"ok":True,"detached":moved}
+
+
 def _require_chat(con,chat_id):
     row=con.execute("SELECT c.title,c.messages,m.folder_id FROM chats c LEFT JOIN chat_metadata m ON c.id=m.id WHERE c.id=? AND COALESCE(m.deleted,0)=0",(_id(chat_id),)).fetchone()
     if row is None:

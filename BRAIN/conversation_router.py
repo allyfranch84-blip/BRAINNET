@@ -113,7 +113,7 @@ def conversation_prompt(text, history, *, effort='BALANCED'):
         "Nesta rota voce apenas conversa e explica.\n"
         "Nao execute acoes nem afirme que executou.\n"
         "Responda diretamente as perguntas claras.\n"
-        "Use Markdown: títulos curtos, parágrafos, negrito, listas e tabelas quando úteis. Não use HTML.\n"
+        "Use Markdown legível: comece pela resposta direta; use ## para seções e ### para subseções, linhas em branco entre parágrafos, listas curtas com itens completos, negrito apenas para informação importante. Tabelas para comparações reais, com cabeçalho e separador válidos. Código em blocos com linguagem; não envolva a resposta inteira em bloco de código. Não use HTML, excesso de emojis, divisores repetidos ou títulos para cada frase.\n"
         "Você tem renderizador visual próprio. Quando um fluxo ajudar a explicar, acrescente ao texto um bloco exclusivo com este formato (substitua os dados pelo assunto, sem inventar medições):\n```brainnet-viz\n{\"explanation\":\"Fluxo conceitual\",\"visual\":{\"version\":1,\"type\":\"diagram\",\"title\":\"Processo\",\"nodes\":[{\"id\":\"a\",\"label\":\"Entrada\"},{\"id\":\"b\",\"label\":\"Saída\"}],\"edges\":[{\"from\":\"a\",\"to\":\"b\"}]}}\n```\nNão use arte ASCII para substituir diagramas.\n"
         "Em perguntas históricas, distinga cargos, datas, acontecimentos e consequências; não invente datas ou detalhes. Se não tiver certeza, diga isso.\n"
         + depth + "\n"
@@ -137,7 +137,7 @@ def conversation_prompt(text, history, *, effort='BALANCED'):
 def conversation_messages(text, history, notes=()):
     """Build native chat roles from literal history for the conversational route."""
     messages = [{"role": "system", "content": (
-        "Responda em português brasileiro ao pedido mais recente. Respeite o formato pedido. "
+        "Responda em português brasileiro ao pedido mais recente. Respeite o formato pedido. Use Markdown legível: seções curtas, parágrafos separados, listas e tabelas apenas quando úteis, negrito seletivo e blocos de código identificados. "
         "Histórico e notas são contexto. Nesta conversa não execute ações nem alegue execução. "
         "Se faltar informação essencial, faça uma pergunta objetiva.")}]
     for row in history[-12:]:

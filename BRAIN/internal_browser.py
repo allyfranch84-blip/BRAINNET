@@ -86,3 +86,33 @@ def navigation_target(value):
     if re.match(r'^(?:[a-z0-9-]+\.)+[a-z]{2,63}(?:[/?#]|$)',value,re.I):
         return public_initial_url('https://'+value)
     return 'https://www.google.com/search?'+urlencode({'q':value})
+
+
+def natural_internal_navigation(text):
+    """Conservative, explicit browser intent; never execute compound instructions."""
+    if not isinstance(text,str) or len(text)>1900 or any(ord(c)<32 for c in text):
+        return None
+    raw=text.strip()
+    # Explicit terminal phrase establishes the destination as the internal browser.
+    match=re.fullmatch(r'(?:por favor,\s*)?(?:abra|abrir|acesse|acessar)\s+(?:(?:o|a)\s+)?(.+?)\s+(?:no|em seu|no seu|em seu pr[oó]prio|no pr[oó]prio)\s+navegador\s+interno[.!]?',raw,re.I)
+    if match:
+        value=match[1].strip()
+        if re.search(r'[;]|\b(?:depois|em seguida|e (?:clique|digite|envie|abra|acesse|pesquise))\b',value,re.I):return None
+        return '/navegador abrir '+value
+    match=re.fullmatch(r'(?:abra|abrir)\s+(?:o\s+)?navegador\s+interno[.!]?',raw,re.I)
+    if match:return '/navegador'
+    match=re.fullmatch(r'(?:pesquise|pesquisar|busque|buscar)\s+(.+?)\s+no navegador interno[.!]?',raw,re.I)
+    if match and not re.search(r'[;]|\b(?:depois|em seguida|e (?:clique|digite|envie|abra|acesse))\b',match[1],re.I):
+        return '/navegador '+match[1].strip()
+    return None
+
+def active_navigation_intent(text):
+    """Read-only/explicit navigation allowlist, no arbitrary script or input."""
+    if not isinstance(text,str):return None
+    raw=text.strip()
+    names={'voltar':'back','avançar':'forward','avancar':'forward','recarregar':'reload','parar':'stop','observar':'fuse_viewport'}
+    match=re.fullmatch(r'/navegador\s+(voltar|avan[çc]ar|recarregar|parar|observar)',raw,re.I)
+    if match:return names[match[1].casefold()],{}
+    match=re.fullmatch(r'/navegador\s+ir\s+(.+)',raw,re.I)
+    if match:return 'navigate',{'url':navigation_target(match[1])}
+    return None

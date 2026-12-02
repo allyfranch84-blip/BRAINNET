@@ -1,21 +1,20 @@
 import React from 'react';
 import ThemePicker from './ThemePicker';
 import {ChatArchiveMenu} from './ChatWorkspace';
-import {CopyButton} from '../ChatActions';
 import {Home,MessageSquare,NotebookPen,Network,Activity,Workflow,Terminal,Mic,MicOff,Menu} from 'lucide-react';
 const navIcons={home:Home,chat:MessageSquare,notes:NotebookPen,semantic:Network,telemetry:Activity,automations:Workflow};
 
 export const WORKSPACE_LABELS={home:'Início',chat:'Conversa',notes:'Notas',semantic:'Rede semântica',telemetry:'Telemetria',automations:'Automações',schema:'Painel'};
 const names=(id,skills=[])=>WORKSPACE_LABELS[id]||skills.find(s=>s.id===id)?.name||id;
-export function WorkspaceSidebar({expanded,onToggle,view,onNavigate,skills,voice,archive,pending,historyText,consoleOpen,onToggleConsole}){
-  const item=id=>{const Icon=navIcons[id]||Workflow;return <button key={id} title={names(id,skills)} aria-current={view===id?'page':undefined} onClick={()=>onNavigate(id)}><Icon size={17}/>{expanded&&<span>{names(id,skills)}</span>}</button>;};
-  return <aside className="bn-side" style={{width:expanded?205:62}}><button onClick={onToggle} aria-expanded={expanded} aria-label="Menu"><Menu size={18}/>{expanded&&<span>BRAINNET</span>}</button>
-    <details open><summary>{expanded?'Workspace':'W'}</summary>{['home','chat','notes'].map(item)}</details>
-    {expanded&&archive&&<details className="bn-sidebar-chats" open><summary>Conversas</summary><CopyButton text={historyText} label="Copiar chat inteiro"/><ChatArchiveMenu archive={archive} pending={pending} onNavigate={()=>onNavigate('chat')}/></details>}
-    <details><summary>{expanded?'Cognição':'C'}</summary>{['semantic'].map(item)}</details>
-    <details><summary>{expanded?'Sistema':'S'}</summary>{item('telemetry')}<button aria-pressed={consoleOpen} onClick={onToggleConsole}><Terminal size={16}/>{expanded&&'Logs'}</button></details>
-    <details><summary>{expanded?'Habilidades':'H'}</summary>{item('automations')}{skills.filter(s=>!['automations','web_search'].includes(s.id)).map(s=>item(s.id))}</details>
-    <div style={{marginTop:'auto'}}><button disabled={voice.busy} aria-pressed={voice.active} onClick={voice.onToggle}>{voice.active?<Mic size={17}/>:<MicOff size={17}/>} {expanded&&(voice.active?'Desligar mic':'Ligar mic')}</button></div>
+export function WorkspaceSidebar({expanded,onToggle,view,onNavigate,skills,voice,archive,pending,consoleOpen,onToggleConsole}){
+  const item=id=>{const Icon=navIcons[id]||Workflow;return <button key={id} title={names(id,skills)} aria-current={view===id?'page':undefined} onClick={()=>onNavigate(id)}><Icon size={expanded?18:22}/>{expanded&&<span>{names(id,skills)}</span>}</button>;};
+  return <aside className={"bn-side"+(expanded?"":" bn-side-compact")} style={{width:expanded?205:66}}><button onClick={onToggle} aria-expanded={expanded} aria-label="Menu"><Menu size={expanded?19:23}/>{expanded&&<span>BRAINNET</span>}</button>
+    {expanded?<details open><summary>Workspace</summary>{['home','chat','notes'].map(item)}</details>:<div className="bn-side-icon-group">{['home','chat','notes'].map(item)}</div>}
+    {expanded&&archive&&<details className="bn-sidebar-chats" open><summary>Conversas</summary><ChatArchiveMenu archive={archive} pending={pending} onNavigate={()=>onNavigate('chat')}/></details>}
+    {expanded?<details><summary>Cognição</summary>{['semantic'].map(item)}</details>:<div className="bn-side-icon-group">{item('semantic')}</div>}
+    {expanded?<details><summary>Sistema</summary>{item('telemetry')}<button aria-pressed={consoleOpen} onClick={onToggleConsole}><Terminal size={18}/>Logs</button></details>:<div className="bn-side-icon-group">{item('telemetry')}<button title="Logs" aria-label="Logs" aria-pressed={consoleOpen} onClick={onToggleConsole}><Terminal size={22}/></button></div>}
+    {expanded?<details><summary>Habilidades</summary>{item('automations')}{skills.filter(s=>!['automations','web_search'].includes(s.id)).map(s=>item(s.id))}</details>:<div className="bn-side-icon-group">{item('automations')}</div>}
+    <div style={{marginTop:'auto'}}><button title={voice.active?"Desligar microfone":"Ligar microfone"} aria-label={voice.active?"Desligar microfone":"Ligar microfone"} disabled={voice.busy} aria-pressed={voice.active} onClick={voice.onToggle}>{voice.active?<Mic size={expanded?18:22}/>:<MicOff size={expanded?18:22}/> } {expanded&&(voice.active?'Desligar mic':'Ligar mic')}</button></div>
   </aside>;
 }
 export function WorkspaceTabs({tabs,view,onNavigate,onClose,skills,archive,pending,onChatTab,onCloseChat,browserTabs=[],onCloseBrowser,onNewBrowser}){

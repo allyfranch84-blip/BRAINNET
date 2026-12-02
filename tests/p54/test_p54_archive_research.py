@@ -74,3 +74,20 @@ def test_empty_draft_does_not_create_archive_entry():
     assert archive.save('empty',[])['changed'] is False
     assert archive.load('empty')==[]
     assert archive.listing()==[]
+
+
+def test_delete_folder_keeps_chats_and_fork_metadata():
+    archive.save('a',messages())
+    folder=archive.create_folder('Estudos')['id']
+    archive.move('a',folder)
+    branch=archive.fork('a',0)['id']
+    before={r['id']:r for r in archive.listing()}
+    assert archive.delete_folder(folder)['detached']==2
+    assert not archive.folders()
+    after={r['id']:r for r in archive.listing()}
+    assert set(before)==set(after)
+    assert all(after[k]['updated']==before[k]['updated'] and after[k]['folder_id'] is None for k in after)
+    assert after[branch]['parent_id']=='a'
+    assert archive.load('a')==messages()
+    assert archive.load(branch)==messages()[:1]
+    with pytest.raises(ValueError):archive.delete_folder(folder)
