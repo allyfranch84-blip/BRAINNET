@@ -11,7 +11,8 @@ def fixture():
     return window_inventory(snapshot,topology)
 
 def goal(window='w0',monitor='m0',action='focus_field',target='barra de chat'):
-    return json.dumps({'action':action,'window':window,'monitor':monitor,'target':target})
+    return json.dumps({'action':action,'window':window,'monitor':monitor,'target':target,
+        'target_role':'text_entry' if action in ('focus_field','move_to_control','interact_control') else ''})
 
 def test_observed_window_not_open_application():
     windows,monitors=fixture()
@@ -29,7 +30,7 @@ def test_non_target_intents_cannot_carry_a_hidden_action(action):
     assert parse_goal(goal('','',action,''),'qualquer coisa',w,m)['action']==action
 
 def test_controls_are_bound_to_observed_process_and_monitor():
-    w,m=fixture();row={'process_id':20,'is_enabled':True,'is_offscreen':False,'control_type':'EditControl','runtime_id':(1,2),'rect':(500,900,1500,990),'name':'Mensagem'}
+    w,m=fixture();row={'process_id':20,'is_enabled':True,'is_offscreen':False,'control_type':'EditControl','keyboard_focusable':True,'is_password':False,'value_readonly':False,'runtime_id':(1,2),'rect':(500,900,1500,990),'name':'Mensagem'}
     rows=[row,{**row,'runtime_id':(1,3),'process_id':99},{**row,'runtime_id':(1,4),'rect':(2100,500,2200,550)},{**row,'runtime_id':(1,5),'control_type':'ButtonControl'}]
     controls=candidates(rows,w['w0'],m,'m0','focus_field')
     assert len(controls)==1 and controls['c0']['point']==(999,944)
@@ -62,7 +63,7 @@ def integrated_bridge(monkeypatch,*,changed=False):
     b._global_proprioception.snapshot.return_value={'status':'OBSERVED','monitors':list(m.values())}
     b._kernel.eye=Mock()
     b._kernel.eye.scan_uia_properties.return_value=[{'process_id':20,'is_enabled':True,'is_offscreen':False,
-       'control_type':'EditControl','runtime_id':(1,2),'rect':(500,900,1500,990),'name':'Mensagem'}]
+       'control_type':'EditControl','keyboard_focusable':True,'is_password':False,'value_readonly':False,'runtime_id':(1,2),'rect':(500,900,1500,990),'name':'Mensagem'}]
     b._budgeted_conversation=Mock(side_effect=[SimpleNamespace(text=goal(),finish_reason='stop'),
                                            SimpleNamespace(text='{"control":"c0"}',finish_reason='stop')])
     b._move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED'})
@@ -105,7 +106,7 @@ def test_interaction_translation_does_not_require_adapter_before_observation():
     plan=parse_goal(goal(action='interact_control',target='barra de chat',monitor=''),
                     'no chat gpt clique na barra de chat',w,m)
     assert plan['action']=='interact_control'
-    row={'process_id':20,'is_enabled':True,'is_offscreen':False,'control_type':'EditControl',
+    row={'process_id':20,'is_enabled':True,'is_offscreen':False,'control_type':'EditControl','keyboard_focusable':True,'is_password':False,'value_readonly':False,
          'runtime_id':(1,2),'rect':(500,900,1500,990),'name':'Mensagem'}
     controls=candidates([row],w['w0'],m,'','interact_control')
     assert controls['c0']['type']=='EditControl'
@@ -157,7 +158,7 @@ def test_recovery_uses_observed_controls_instead_of_abandoning_goal(monkeypatch,
     snap['windows']=snap['windows'][:1]
     b._budgeted_conversation.side_effect=[
         SimpleNamespace(text=initial,finish_reason='stop'),
-        SimpleNamespace(text=json.dumps(dict(action='interact_control',window='w0',monitor='',target='barra de chat',control='c0')),finish_reason='stop')]
+        SimpleNamespace(text=json.dumps(dict(action='interact_control',window='w0',monitor='',target='barra de chat',target_role='text_entry',control='c0')),finish_reason='stop')]
     token=current_task_budget.set(Mock(deadline_monotonic=10**12))
     try:r=b._send_command_impl('No ChatGPT clique na barra de chat.')
     finally:current_task_budget.reset(token)
@@ -184,12 +185,48 @@ def test_ambiguous_window_identity_does_not_trigger_recovery(monkeypatch):
 def test_repair_cannot_invent_control_or_switch_window():
     from situated_desktop_intent import parse_repair
     w,m=fixture()
-    row={'process_id':20,'is_enabled':True,'is_offscreen':False,'control_type':'EditControl',
+    row={'process_id':20,'is_enabled':True,'is_offscreen':False,'control_type':'EditControl','keyboard_focusable':True,'is_password':False,'value_readonly':False,
          'runtime_id':(1,2),'rect':(500,900,1500,990),'name':'Mensagem'}
     controls=candidates([row],w['w0'],m,'','interact_control')
-    value=dict(action='move_to_control',window='w0',monitor='',target='campo de mensagem',control='c0')
+    value=dict(action='move_to_control',window='w0',monitor='',target='campo de mensagem',target_role='text_entry',control='c0')
     text='No ChatGPT posicione seu cursor no campo de mensagem.'
     plan,control=parse_repair(json.dumps(value),text,'w0',w['w0'],m,controls)
     assert plan['action']=='move_to_control' and control['point']==(999,944)
     for change in (dict(control='c99'),dict(window='w1'),dict(action='no_action'),dict(target='senha'),dict(monitor='m1')):
         assert parse_repair(json.dumps({**value,**change}),text,'w0',w['w0'],m,controls)==(None,None)
+
+
+@pytest.mark.parametrize('app',['ChatGPT.exe','Gemini.exe','MailClient.exe','UnknownEditor.exe'])
+def test_same_abstract_text_entry_affordance_across_environments(app):
+    w,m=fixture();w['w0']['app']=app
+    rows=[
+        {'process_id':20,'is_enabled':True,'is_offscreen':False,'runtime_id':(1,1),
+         'control_type':'ButtonControl','name':'Pergunte ao assistente','rect':(500,400,600,430),
+         'keyboard_focusable':True,'is_password':False,'value_readonly':None},
+        {'process_id':20,'is_enabled':True,'is_offscreen':False,'runtime_id':(1,2),
+         'control_type':'EditControl','name':'Digite aqui','rect':(500,900,1500,990),
+         'keyboard_focusable':True,'is_password':False,'value_readonly':False}]
+    controls=candidates(rows,w['w0'],m,'m0','move_to_control','text_entry')
+    assert len(controls)==1
+    assert controls['c0']['runtime_id']==(1,2)
+    assert controls['c0']['point']==(999,944)
+    all_controls=candidates(rows,w['w0'],m,'m0','interact_control')
+    assert parse_control('{"control":"c0"}',all_controls,'text_entry') is None
+    assert parse_control('{"control":"c1"}',all_controls,'text_entry')['runtime_id']==(1,2)
+
+
+def test_untyped_target_cannot_be_executed():
+    w,m=fixture()
+    assert parse_goal('{"action":"move_to_control","window":"w0","monitor":"","target":"campo"}',
+                      'mova seu cursor ao campo',w,m) is None
+
+
+def test_text_entry_requires_observed_function():
+    from control_affordance import text_entry_supported
+    base={'keyboard_focusable':True,'is_password':False,'value_readonly':False}
+    assert text_entry_supported({**base,'type':'DocumentControl'})
+    assert not text_entry_supported({**base,'type':'DocumentControl','value_readonly':None})
+    assert not text_entry_supported({**base,'type':'ButtonControl'})
+    assert not text_entry_supported({**base,'type':'EditControl','is_password':True})
+    assert not text_entry_supported({**base,'type':'EditControl','keyboard_focusable':None})
+    assert not text_entry_supported({**base,'type':'EditControl','value_readonly':True})

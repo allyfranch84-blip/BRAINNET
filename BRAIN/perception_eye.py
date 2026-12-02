@@ -107,9 +107,19 @@ class PerceptionEye:
                     pattern = read(getter)
                     # A failed query is unknown, not evidence of unsupported behavior.
                     return True if pattern is not None and getattr(pattern, 'pattern', None) is not None else None
-                out.append({'name': read(lambda: control.Name) if include_sensitive else None,
+                typ=read(lambda: control.ControlTypeName)
+                keyboard_focusable=read(lambda: control.IsKeyboardFocusable) if include_sensitive else None
+                is_password=read(lambda: control.IsPassword) if include_sensitive else None
+                value_readonly=None
+                if include_sensitive and typ in ('EditControl','DocumentControl','CustomControl','PaneControl'):
+                    value_pattern=read(lambda: control.GetValuePattern())
+                    if value_pattern is not None and getattr(value_pattern,'pattern',None) is not None:
+                        value_readonly=read(lambda: value_pattern.IsReadOnly)
+                out.append({'name': read(lambda: control.Name) if include_sensitive and is_password is not True else None,
                     'automation_id': read(lambda: control.AutomationId) if include_sensitive else None,
-                    'control_type': read(lambda: control.ControlTypeName),
+                    'control_type': typ,
+                    'keyboard_focusable':keyboard_focusable,'is_password':is_password,
+                    'value_readonly':value_readonly,
                     'process_id': read(lambda: control.ProcessId), 'runtime_id': runtime,
                     'is_enabled': read(lambda: control.IsEnabled),
                     'is_offscreen': read(lambda: control.IsOffscreen), 'rect': rect,

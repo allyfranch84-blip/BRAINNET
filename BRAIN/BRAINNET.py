@@ -2220,6 +2220,7 @@ class BrainnetBridge:
         from situated_desktop_intent import (window_inventory,prompt_goal,parse_goal,candidates,
             prompt_control,parse_control,same_geometry,native_control,mentioned_windows,repair_prompt,parse_repair)
         from uia_control_executor import last_input_snapshot
+        from control_affordance import matches_role,text_entry_supported
         budget=current_task_budget.get()
         present=getattr(self._kernel,'perceptual_present',None)
         if budget is None or present is None or getattr(self,'_window',None) is None:
@@ -2289,6 +2290,7 @@ class BrainnetBridge:
             target=windows[plan['window']]
             logger.info('[SITUATED_GOAL] action=%s window=%s monitor=%s',action,plan['window'],plan['monitor'])
             receipt={'goal':action,'window_app':target['app'],'target_reference':plan['target'],
+                     'target_role':plan['target_role'],'goal_verified':False,
                      'monitor':monitors[plan['monitor']]['id'] if plan['monitor'] else None,
                      'expected_effect':'keyboard_focus_on_observed_edit_control' if action=='focus_field' else 'interact_with_observed_control' if action=='interact_control' else 'owned_cursor_at_observed_control',
                      'window_verified':False,'control_verified':False,'position_verified':False,'effect_verified':False,
@@ -2309,16 +2311,24 @@ class BrainnetBridge:
                 budget.check_active()
                 if not same_geometry(target):
                     return incomplete('TARGET_CHANGED','A janela mudou durante a inspeção.')
-                controls=candidates(rows,target,monitors,plan['monitor'],action)
+                controls=candidates(rows,target,monitors,plan['monitor'],action,plan['target_role'])
                 if not controls:
                     return incomplete('TARGET_REQUIRED','Localizei a janela existente de '+target['app']+', mas ainda não observei um controle compatível. Não abri outra janela.')
-                control=parse_control(infer(prompt_control(plan,target,controls)),controls)
+                control=parse_control(infer(prompt_control(plan,target,controls)),controls,plan['target_role'])
             if control is None:
                 return incomplete('TARGET_REQUIRED','Localizei a janela de '+target['app']+', mas não consegui identificar com segurança o controle pedido.')
+            if not matches_role(control,plan['target_role']):
+                return incomplete('TARGET_REQUIRED','O controle candidato não possui a função solicitada. Não movi o cursor.','SITUATED_AFFORDANCE_MISMATCH')
+            control={**control,'target_role':plan['target_role']}
+            receipt['observed_control_type']=control['type']
+            receipt['observed_control_roles']=control['roles']
+            receipt['semantic_grounding']='MODEL_SELECTED_ROLE_COMPATIBLE'
+            # A type match is not an independent semantic verification.
+            logger.info('[SITUATED_GOAL] target_role=%s control_type=%s',plan['target_role'],control['type'])
             if action=='interact_control':
                 # Translate the desired interaction only after grounding the
                 # actual UI object. Never substitute focus for a button click.
-                if control['type']!='EditControl':
+                if plan['target_role']!='text_entry' or not text_entry_supported(control):
                     return incomplete('TARGET_REQUIRED','Identifiquei o controle de '+target['app']+', mas ainda não tenho um adaptador de interação verificado para esse tipo. Não executei um clique físico.','SITUATED_ADAPTER_UNAVAILABLE')
                 receipt['expected_effect']='keyboard_focus_on_observed_edit_control'
             live=native_control(target,control)
@@ -2334,12 +2344,12 @@ class BrainnetBridge:
                 if native_control(target,control).get('status')!='TARGET_OBSERVED':
                     return incomplete('GOAL_UNVERIFIED','O cursor chegou à posição, mas o controle mudou ou ficou encoberto.')
                 receipt['effect_verified']=True
-                return reply('EFFECT_VERIFIED','Posicionei meu cursor próprio no controle observado de '+target['app']+'. Não movi o seu mouse.',situated_goal=receipt)
+                return reply('EFFECT_VERIFIED','Posicionei meu cursor próprio no controle candidato de '+target['app']+' ('+control['type']+', função '+plan['target_role']+'). A posição e a função compatível foram verificadas; a correspondência semântica é uma hipótese. Não movi o seu mouse.',situated_goal=receipt)
             outcome=native_control(target,control,focus=True,baseline=baseline,deadline=budget.deadline_monotonic)
             receipt['effect_verified']=bool(outcome.get('effect_verified'))
             receipt['focus_requested']=bool(outcome.get('focus_requested'))
             if receipt['effect_verified']:
-                return reply('EFFECT_VERIFIED','Levei meu cursor até o campo e confirmei seu foco de teclado por UIA em '+target['app']+'. Não movi seu mouse nem digitei texto.',situated_goal=receipt,dispatched=True)
+                return reply('EFFECT_VERIFIED','Levei meu cursor ao campo editável candidato de '+target['app']+' e confirmei seu foco por UIA. A identidade semântica do campo ainda é uma hipótese. Não movi seu mouse nem digitei texto.',situated_goal=receipt,dispatched=True)
             return incomplete('GOAL_UNVERIFIED','Posicionei meu cursor no controle de '+target['app']+', mas não confirmei o foco do campo ('+str(outcome.get('status'))+'). Não repeti nem usei o mouse físico.','SITUATED_FOCUS_UNVERIFIED')
         except BudgetExhausted:raise
         except (InferenceError,ValueError,RuntimeError,AttributeError,OSError) as exc:
