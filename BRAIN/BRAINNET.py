@@ -1489,7 +1489,15 @@ class BrainnetBridge:
                     'active_workers': active_workers, 'direct_move_enabled': direct}
         semantic_route=None
         if not physical_lab and not prompt_raw.startswith('/'):
-            situated=self._situated_web_request(prompt_raw)
+            translated=self._translate_desktop_goal(prompt_raw)
+            if translated is not None:
+                if translated.get('route')=='CONVERSATION':semantic_route='CONVERSATION'
+                elif translated.get('route')=='LEGACY':pass
+                elif translated.get('route')=='WEB':pass
+                else:return translated
+            situated=self._situated_web_request(prompt_raw) if semantic_route is None and (translated is None or translated.get('route')!='LEGACY') else None
+            if translated is not None and translated.get('route')=='WEB' and situated is None:
+                return {'status':'TARGET_REQUIRED','reply':'Identifiquei um objetivo de navegação, mas ainda não confirmei uma superfície interna selecionada.','logs':[],'dispatched':False}
             if situated is not None:
                 if situated.get('route')=='CONVERSATION':
                     semantic_route='CONVERSATION'
@@ -1898,6 +1906,7 @@ class BrainnetBridge:
                 'global_proprioception':self._get_global_proprioception().snapshot(),
                 'desktop_cursor_movement_implemented':True,
                 'desktop_cursor_native_click_scroll':'ADAPTER_REQUIRED',
+                'desktop_situated_edit_focus':'UIA_TARGET_REVALIDATED; changes shared keyboard focus, not physical mouse',
                 'browser_local_cursor_implemented':True,
                 'browser_local_cursor_scope':'active native Chromium viewport; not a second Windows pointer',
                 'browser_local_pointer_methods':['smooth movement','circle','square','triangle','left click','right click','scroll'],
@@ -2188,6 +2197,83 @@ class BrainnetBridge:
             return {**outcome,'reply':rationale+' '+selected['label']+' possui janela verificada (HWND '+str(window['hwnd'])+'). O foco será revalidado antes de outra ação.','context_window':window,'logs':[]}
         return {**outcome,'reply':'Ainda não confirmei a janela de '+selected['label']+' ('+str(outcome.get('code','UNKNOWN'))+').','logs':[]}
 
+    def _translate_desktop_goal(self,text):
+        """Semantic translation using the real perceptual present, then foveal UIA."""
+        from adaptive_resource_controller import current_task_budget
+        from inference_backend import InferenceError
+        from situated_desktop_intent import (window_inventory,prompt_goal,parse_goal,candidates,
+            prompt_control,parse_control,same_geometry,native_control)
+        from uia_control_executor import last_input_snapshot
+        budget=current_task_budget.get()
+        present=getattr(self._kernel,'perceptual_present',None)
+        if budget is None or present is None or getattr(self,'_window',None) is None:
+            return None
+        if os.getenv('BRAINNET_SITUATED_DESKTOP','1')!='1':return None
+        def reply(status,message,**extra):
+            return {'status':status,'reply':message,'logs':[],'dispatched':False,**extra}
+        try:
+            snapshot=present.snapshot()
+            if snapshot.get('channels',{}).get('windows',{}).get('status') not in ('OBSERVED','PARTIAL'):return None
+            topology=self._get_global_proprioception().snapshot()
+            if topology.get('status')!='OBSERVED':return None
+            windows,monitors=window_inventory(snapshot,topology)
+            if not windows:return None
+            baseline=last_input_snapshot()
+            def infer(prompt):
+                budget.check_active()
+                output=self._budgeted_conversation(prompt,return_result=True,structured_intent=True)
+                budget.check_active()
+                if getattr(output,'finish_reason',None) in ('length','max_tokens','timeout_partial'):return ''
+                return output.text
+            plan=parse_goal(infer(prompt_goal(text,windows,monitors,getattr(self,'_chat_history',[]),
+                            _shell_browser_for_command.get())),text,windows,monitors)
+            if not plan:return reply('TARGET_REQUIRED','Ainda não confirmei a interpretação do objetivo situado. Não executei nenhuma ação.',code='SITUATED_GOAL_UNCONFIRMED')
+            action=plan['action']
+            if action in ('conversation','web','legacy'):return {'route':action.upper()}
+            if action=='no_action':return reply('CONVERSATION','Não executei nenhuma ação.')
+            if action in ('ambiguous','unsupported'):
+                return reply('TARGET_REQUIRED','Ainda não encontrei um objetivo ou adaptador verificável para completar esse pedido.',code='SITUATED_GOAL_UNSUPPORTED')
+            target=windows[plan['window']]
+            receipt={'goal':action,'window_app':target['app'],'target_reference':plan['target'],
+                     'monitor':monitors[plan['monitor']]['id'] if plan['monitor'] else None,
+                     'window_verified':False,'control_verified':False,'position_verified':False,'effect_verified':False}
+            def incomplete(status,message):
+                return reply(status,message,situated_goal=receipt)
+            if not same_geometry(target):
+                return incomplete('TARGET_CHANGED','A janela observada mudou antes da inspeção.')
+            receipt['window_verified']=True
+            eye=getattr(self._kernel,'eye',None)
+            if eye is None:return incomplete('UNAVAILABLE','A janela foi localizada, mas o sensor de controles não está disponível.')
+            rows=eye.scan_uia_properties(target['hwnd'],max_controls=1200,max_depth=24)
+            budget.check_active()
+            if not same_geometry(target):
+                return incomplete('TARGET_CHANGED','A janela mudou durante a inspeção.')
+            controls=candidates(rows,target,monitors,plan['monitor'],action)
+            if not controls:
+                return incomplete('TARGET_REQUIRED','Localizei a janela existente de '+target['app']+', mas ainda não observei um controle compatível. Não abri outra janela.')
+            control=parse_control(infer(prompt_control(plan,target,controls)),controls)
+            if control is None:
+                return incomplete('TARGET_REQUIRED','Localizei a janela de '+target['app']+', mas não consegui identificar com segurança o controle pedido.')
+            live=native_control(target,control)
+            if live.get('status')!='TARGET_OBSERVED':
+                return incomplete(live.get('status','TARGET_REQUIRED'),'O controle candidato não foi confirmado no ponto visível. Não fiz clique físico.')
+            receipt['control_verified']=True
+            movement=self._move_desktop_cursor('point',control['point'])
+            if movement.get('status')!='EFFECT_VERIFIED':
+                return incomplete('GOAL_UNVERIFIED','Localizei o controle, mas ainda não confirmei a chegada do meu cursor.')
+            receipt['position_verified']=True
+            if action=='move_to_control':
+                return reply('EFFECT_VERIFIED','Posicionei meu cursor próprio no controle observado de '+target['app']+'. Não movi o seu mouse.',situated_goal=receipt)
+            budget.check_active()
+            outcome=native_control(target,control,focus=True,baseline=baseline,deadline=budget.deadline_monotonic)
+            receipt['effect_verified']=bool(outcome.get('effect_verified'))
+            receipt['focus_requested']=bool(outcome.get('focus_requested'))
+            if receipt['effect_verified']:
+                return reply('EFFECT_VERIFIED','Levei meu cursor até o campo e confirmei seu foco de teclado por UIA em '+target['app']+'. Não movi seu mouse nem digitei texto.',situated_goal=receipt)
+            return incomplete('GOAL_UNVERIFIED','Posicionei meu cursor no controle de '+target['app']+', mas não confirmei o foco do campo ('+str(outcome.get('status'))+'). Não repeti nem usei o mouse físico.')
+        except (InferenceError,ValueError,RuntimeError,AttributeError,OSError) as exc:
+            return reply('UNAVAILABLE','A tradução situada ainda não foi concluída ('+type(exc).__name__+'). Não recorri ao mouse físico.')
+
     def _situated_web_request(self,text):
         from situated_web_intent import situation,intent_prompt,parse_intent,resolve_web_goal,still_matches
         from inference_backend import InferenceError
@@ -2344,7 +2430,7 @@ class BrainnetBridge:
         if controller is None:
             self._desktop_own_cursor=controller=DesktopOwnCursor(window)
         registry=self._get_global_proprioception()
-        if gesture=='monitor':registry.sample(force=True)
+        if gesture in ('monitor','point'):registry.sample(force=True)
         controller.on_observed=lambda point:registry.record_agent(point,adapter='WINDOWS_VISUAL')
         host=getattr(self,'_embedded_browser',None)
         if host is not None:
@@ -2360,11 +2446,11 @@ class BrainnetBridge:
         observed=result.get('trajectory') or []
         if observed:
             self._own_pointer_position=tuple(observed[-1])
-            if gesture=='monitor':registry.sample(force=True)
+            if gesture in ('monitor','point'):registry.sample(force=True)
             registry.record_agent(self._own_pointer_position,adapter='WINDOWS_VISUAL')
         verified=result.get('status')=='PATH_OBSERVED' and len(set(tuple(p) for p in observed))>1
         target=result.get('target_monitor')
-        if gesture=='monitor':
+        if gesture in ('monitor','point'):
             from monitor_navigation import monitor_label
             snapshot=registry.snapshot()
             agent=next((c for c in snapshot['cursors'] if c['id']=='agent_0'),{})

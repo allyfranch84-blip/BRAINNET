@@ -96,10 +96,11 @@ class DesktopOwnCursor:
                 if self.job is not None:
                     state['status']='BUSY';done.set();return
                 origin=position if position is not None else self.position
-                if gesture=='monitor':
-                    from monitor_navigation import plan_monitor_path
+                if gesture in ('monitor','point'):
+                    from monitor_navigation import plan_monitor_path,plan_point_path
                     monitors=self._topology()
-                    points,target=plan_monitor_path(monitors,origin,distance)
+                    points,target=(plan_monitor_path(monitors,origin,distance) if gesture=='monitor'
+                                   else plan_point_path(monitors,origin,distance))
                     state['target_monitor']=target
                     state['expected_position']=points[-1]
                 else:
@@ -129,7 +130,7 @@ class DesktopOwnCursor:
                         handle=win32api.MonitorFromPoint(point,0)
                         if not handle:
                             finish('MONITOR_CHANGED');return
-                        if gesture=='monitor':
+                        if gesture in ('monitor','point'):
                             info=win32api.GetMonitorInfo(handle)
                             if not any(info.get('Device')==m['id'] and tuple(info['Monitor'])==tuple(m['rect']) for m in monitors):
                                 finish('MONITOR_CHANGED');return

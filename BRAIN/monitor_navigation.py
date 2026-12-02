@@ -56,6 +56,12 @@ def portal(a,b):
 
 def plan_monitor_path(monitors,position,selector):
     target=resolve_monitor(monitors,selector)
+    return plan_point_path(monitors,position,center(target['rect']))
+
+def plan_point_path(monitors,position,point):
+    targets=[m for m in monitors if contains(m['rect'],point)]
+    if len(targets)!=1:raise ValueError('Ponto de destino fora dos monitores ou ambíguo.')
+    target=targets[0]
     rects=[tuple(m['rect']) for m in monitors]
     destination=tuple(target['rect'])
     if position is None:
@@ -64,7 +70,7 @@ def plan_monitor_path(monitors,position,selector):
     origins=[i for i,r in enumerate(rects) if contains(r,position)]
     if len(origins)!=1:raise ValueError('Posição própria fora dos monitores ou ambígua.')
     src=origins[0];dst=rects.index(destination)
-    end=center(destination)
+    end=tuple(point)
     # BFS over observed shared edges, with a path inside each monitor.
     queue=deque([src]);parent={src:None}
     while queue and dst not in parent:
