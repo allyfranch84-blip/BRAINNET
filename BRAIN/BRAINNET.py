@@ -2217,9 +2217,10 @@ class BrainnetBridge:
         topology=self._get_global_proprioception().snapshot()
         return answer(query,snapshot,topology)
 
-    def _visual_desktop_target(self,target,monitors,plan,receipt,budget):
+    def _visual_desktop_target(self,target,monitors,plan,receipt,budget,*,baseline=None):
         """Visual grounding and owned marker placement, never a physical click."""
-        from desktop_visual_grounding import locate,revalidate
+        from desktop_visual_grounding import locate,revalidate,bind_native_field
+        from situated_desktop_intent import native_control
         def reply(status,message,**extra):
             return {'status':status,'reply':message,'logs':[],'dispatched':False,
                     'situated_goal':receipt,**extra}
@@ -2236,6 +2237,13 @@ class BrainnetBridge:
         budget.check_active()
         if not revalidate(target,observation):
             return reply('TARGET_CHANGED','A região visual mudou antes do movimento. Não executei entrada.',situated_stage='VISUAL_REVALIDATION')
+        native=bind_native_field(target,observation)
+        if native is not None and native_control(target,native).get('status')=='TARGET_OBSERVED':
+            receipt['control_verified']=True
+            receipt['observed_control_type']=native['type']
+            receipt['semantic_grounding']='VISUAL_HYPOTHESIS_UIA_AFFORDANCE'
+        else:native=None
+        budget.check_active()
         movement=self._move_desktop_cursor('point',observation['point'])
         receipt['position_verified']=movement.get('status')=='EFFECT_VERIFIED'
         budget.check_active()
@@ -2243,7 +2251,15 @@ class BrainnetBridge:
         if not receipt['position_verified'] or not receipt['visual_geometry_revalidated']:
             return reply('GOAL_UNVERIFIED','Encontrei um candidato visual, mas não confirmei a chegada do cursor à região atual.',situated_stage='MOTOR')
         if plan['action']=='move_to_control':
-            return reply('GOAL_UNVERIFIED','Posicionei meu cursor próprio na região candidata localizada visualmente em '+target['app']+'. A chegada foi verificada; a identidade funcional ainda é hipótese. Não movi seu mouse.',situated_stage='VISUAL_POSITION')
+            return reply('GOAL_UNVERIFIED','Posicionei meu cursor próprio na região candidata localizada visualmente em '+target['app']+'. A chegada foi verificada; a identidade semântica ainda é hipótese. Não movi seu mouse.',situated_stage='VISUAL_POSITION')
+        if native is not None and plan['target_role']=='text_entry' and plan['action'] in ('interact_control','focus_field'):
+            budget.check_active()
+            outcome=native_control(target,native,focus=True,baseline=baseline,deadline=budget.deadline_monotonic)
+            receipt['focus_requested']=bool(outcome.get('focus_requested'))
+            receipt['effect_verified']=bool(outcome.get('effect_verified'))
+            if receipt['effect_verified']:
+                return {**reply('EFFECT_VERIFIED','Localizei a região visual, reencontrei um campo editável por UIA e confirmei o foco. A identidade semântica ainda é hipótese. Não movi seu mouse nem digitei.',situated_stage='UIA_FOCUS'),'dispatched':True}
+            return {**reply('GOAL_UNVERIFIED','Localizei a região e o campo nativo, mas não confirmei seu foco ('+str(outcome.get('status'))+'). Não repeti a ação.',situated_stage='UIA_FOCUS'),'dispatched':receipt['focus_requested']}
         return reply('GOAL_UNVERIFIED','Levei meu cursor à região candidata em '+target['app']+', mas ainda não confirmei um adaptador independente para clicar ou dar foco nesse objeto. Não executei clique nem usei seu mouse.',situated_stage='ADAPTER')
 
     def _translate_desktop_goal(self,text):
@@ -2339,17 +2355,17 @@ class BrainnetBridge:
                 receipt['translation']='PERCEPTION_ASSISTED'
             else:
                 eye=getattr(self._kernel,'eye',None)
-                if eye is None:return self._visual_desktop_target(target,monitors,plan,receipt,budget)
+                if eye is None:return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline)
                 rows=eye.scan_uia_properties(target['hwnd'],max_controls=1200,max_depth=24)
                 budget.check_active()
                 if not same_geometry(target):
                     return incomplete('TARGET_CHANGED','A janela mudou durante a inspeção.')
                 controls=candidates(rows,target,monitors,plan['monitor'],action,plan['target_role'])
                 if not controls:
-                    return self._visual_desktop_target(target,monitors,plan,receipt,budget)
+                    return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline)
                 control=parse_control(infer(prompt_control(plan,target,controls)),controls,plan['target_role'])
             if control is None:
-                return self._visual_desktop_target(target,monitors,plan,receipt,budget)
+                return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline)
             if not matches_role(control,plan['target_role']):
                 return incomplete('TARGET_REQUIRED','O controle candidato não possui a função solicitada. Não movi o cursor.','SITUATED_AFFORDANCE_MISMATCH')
             control={**control,'target_role':plan['target_role']}
@@ -2362,13 +2378,13 @@ class BrainnetBridge:
                 # Translate the desired interaction only after grounding the
                 # actual UI object. Never substitute focus for a button click.
                 if plan['target_role']!='text_entry' or not text_entry_supported(control):
-                    return self._visual_desktop_target(target,monitors,plan,receipt,budget)
+                    return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline)
                 receipt['expected_effect']='keyboard_focus_on_observed_edit_control'
             live=native_control(target,control)
             if live.get('status')!='TARGET_OBSERVED':
                 if live.get('status')=='TARGET_CHANGED':
                     return incomplete('TARGET_CHANGED','A janela ou controle mudou antes da ação.')
-                return self._visual_desktop_target(target,monitors,plan,receipt,budget)
+                return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline)
             receipt['control_verified']=True
             movement=self._move_desktop_cursor('point',control['point'])
             if movement.get('status')!='EFFECT_VERIFIED':

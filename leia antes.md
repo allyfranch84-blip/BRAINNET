@@ -689,3 +689,8 @@ A validação local da Cognitive.2.5.1 registrou **74 testes aprovados em 2,77 s
 ## Continuidade — Cognitive.2.6.3
 
 A tradução situada de intenção é parte central da arquitetura: preservar o efeito desejado, vincular referências a entidades observadas, decompor objetivos, selecionar adaptadores, verificar e aprender com recibos reais. Não confundir menção a objeto existente com ordem de criação ou abertura. A etapa atual acrescenta seleção semântica de janelas/monitores, inspeção UIA focal e posicionamento do cursor próprio até controles, com foco de campos editáveis quando verificável. Consulte [Cognitive.2.6.3 — tradução situada](docs/reports/BRAINNET_P59_COGNITIVE_2_6_3_SITUATED_TRANSLATION.md). Ainda não há executor universal, aprendizagem abstrata consolidada ou verificação visual integral. Validação local pendente.
+
+
+## Continuidade — Cognitive.2.6.8
+
+A ausência de controles na UIA não equivale à ausência visual do objeto. A tradução situada passa a investigar a janela por visão local quando a evidência estrutural falha, propor uma região e tentar recuperar a identidade nativa mediante hit-test focal. Consulte [Cognitive.2.6.8 — grounding visual](docs/reports/BRAINNET_P59_COGNITIVE_2_6_8_VISUAL_GROUNDING.md). Localização, função e efeito permanecem evidências distintas. A fusão integral OCR/DOM/UIA/VLM, aprendizagem transferível consolidada e atuação universal continuam pendentes.

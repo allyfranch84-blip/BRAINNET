@@ -71,7 +71,35 @@ def test_visual_fallback_moves_only_owned_marker_never_claims_click(monkeypatch,
     monkeypatch.setattr(visual,'locate',Mock(return_value={'status':'VISUAL_CANDIDATE',
         'box':(-960,720,-240,855),'point':(-601,787)}))
     monkeypatch.setattr(visual,'revalidate',Mock(return_value=True))
+    monkeypatch.setattr(visual,'bind_native_field',Mock(return_value=None))
     r=b._visual_desktop_target(WINDOW,MONITORS,{**PLAN,'action':action},{},budget())
     assert r['status']=='GOAL_UNVERIFIED' and not r['dispatched']
     assert r['situated_goal']['position_verified'] and not r['situated_goal']['goal_verified']
     b._move_desktop_cursor.assert_called_once_with('point',(-601,787))
+
+
+def test_visual_native_regions_must_agree():
+    from desktop_visual_grounding import compatible_region
+    assert compatible_region((100,200,800,300),(110,210,790,290))
+    assert not compatible_region((100,200,800,300),(0,0,1920,1080))
+    assert not compatible_region((100,200,800,300),(100,100,800,150))
+
+def test_visual_fallback_can_recover_native_focus_without_physical_input(monkeypatch):
+    import desktop_visual_grounding as visual
+    import situated_desktop_intent as native
+    from test_v97r22_production import make_bridge
+    b=make_bridge();b._kernel.vision=Mock()
+    b._move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED'})
+    monkeypatch.setattr(visual,'locate',Mock(return_value={'status':'VISUAL_CANDIDATE',
+        'role':'text_entry','box':(-960,720,-240,855),'point':(-601,787)}))
+    monkeypatch.setattr(visual,'revalidate',Mock(return_value=True))
+    control={'type':'EditControl','target_role':'text_entry'}
+    monkeypatch.setattr(visual,'bind_native_field',Mock(return_value=control))
+    focus=Mock(side_effect=[{'status':'TARGET_OBSERVED'},
+        {'status':'EFFECT_VERIFIED','effect_verified':True,'focus_requested':True}])
+    monkeypatch.setattr(native,'native_control',focus)
+    baseline={'tick':123,'idle_ms':1000}
+    r=b._visual_desktop_target(WINDOW,MONITORS,{**PLAN,'action':'interact_control'},{},budget(),baseline=baseline)
+    assert r['status']=='EFFECT_VERIFIED' and r['dispatched']
+    assert r['situated_goal']['effect_verified'] and not r['situated_goal']['goal_verified']
+    assert focus.call_args.kwargs['baseline']==baseline and focus.call_args.kwargs['focus']

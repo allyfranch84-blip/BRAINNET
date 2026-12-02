@@ -116,3 +116,48 @@ def revalidate(window,candidate,*,capture=None,owner=None,valid=None,check_pixel
         if check_pixels and digest(capture(candidate['box']))!=candidate['digest']:return False
         return bool(valid(window) and owner(candidate['point'],window))
     except Exception:return False
+
+
+def compatible_region(visual_box,native_box):
+    shared=intersection(visual_box,native_box)
+    return bool(shared and area(shared)>=.8*area(native_box) and area(shared)>=.25*area(visual_box))
+
+def bind_native_field(window,candidate):
+    """Recover a real editable UIA element through a focal point hit-test.
+
+    An image alone cannot authorize focus. Require same process/root, a
+    spatially compatible field, and the existing native affordance contract.
+    No input, no text values, no scanning unrelated windows.
+    """
+    from control_affordance import text_entry_supported,roles_for
+    if candidate.get('role')!='text_entry' or not same_geometry(window):return None
+    try:
+        import uiautomation as auto
+        with auto.UIAutomationInitializerInThread():
+            root=auto.ControlFromHandle(window['hwnd'])
+            root_id=tuple(root.GetRuntimeId())
+            hit=auto.ControlFromPoint(*candidate['point'])
+            matches=[];root_seen=False
+            for _ in range(40):
+                if hit is None:break
+                rid=tuple(hit.GetRuntimeId());pid=int(hit.ProcessId)
+                if rid==root_id and pid==window['pid']:
+                    root_seen=True;break
+                if pid==window['pid'] and hit.IsEnabled is True and hit.IsOffscreen is False:
+                    r=hit.BoundingRectangle
+                    box=rect((int(r.left),int(r.top),int(r.right),int(r.bottom)))
+                    typ=hit.ControlTypeName
+                    if box and compatible_region(candidate['box'],box) and typ in ('EditControl','DocumentControl','CustomControl','PaneControl'):
+                        try:
+                            pattern=hit.GetValuePattern()
+                            readonly=pattern.IsReadOnly if pattern is not None and getattr(pattern,'pattern',None) is not None else None
+                        except Exception:readonly=None
+                        info={'type':typ,'keyboard_focusable':hit.IsKeyboardFocusable,
+                              'is_password':hit.IsPassword,'value_readonly':readonly}
+                        if text_entry_supported(info):
+                            matches.append({**info,'runtime_id':rid,'rect':box,'point':candidate['point'],
+                                            'target_role':'text_entry','roles':roles_for(info)})
+                hit=hit.GetParentControl()
+            if not root_seen or len(matches)!=1 or not same_geometry(window):return None
+            return matches[0]
+    except Exception:return None
