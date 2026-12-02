@@ -1130,13 +1130,12 @@ class BrainnetBridge:
         if re.match(r'^/(?:navegador|navegar)(?:\s|$)',p_norm):
             self._browser_scope_hint=None
             return self._internal_browser_command(prompt_raw)
-        from internal_browser import contextual_site_intent
-        try:site=contextual_site_intent(prompt_raw)
+        from browser_goal_planner import identify_goal
+        try:web_goal=identify_goal(prompt_raw)
         except ValueError as exc:
             return {'reply':str(exc),'status':'TARGET_REQUIRED','logs':[],'dispatched':False}
-        if site is not None:
-            result=self._contextual_site_navigation(site)
-            if result is not None:return result
+        if web_goal is not None:
+            return self._contextual_site_navigation(web_goal.url,goal=web_goal)
         search_intent=contextual_search_intent(prompt_raw)
         if search_intent is not None:
             contextual=self._contextual_browser_search(*search_intent)
@@ -1820,7 +1819,18 @@ class BrainnetBridge:
                     return self._kernel.vision.extrair_texto_e_coordenadas(image)
                 self._embedded_browser.ocr_provider=local_ocr
             host=self._embedded_browser
-        return host.call(action,key,payload)
+        result=host.call(action,key,payload)
+        tracker=getattr(self,'_browser_goal_tracker',None)
+        if tracker is not None and action in ('show','status','close'):
+            try:
+                receipt=tracker.observe(action,key,result,
+                    requested_url=payload.get('url') if isinstance(payload,dict) else None)
+                if receipt:
+                    logger.info('[BROWSER_GOAL] %s · %s',receipt['method'],receipt['status'])
+                    result={**result,'browser_goal_verification':receipt}
+            except Exception:
+                logger.warning('[BROWSER_GOAL] Verificação indisponível.')
+        return result
 
     def _browser_capability_context(self):
         """Capability exists independently of any enumerated Windows application."""
@@ -1833,7 +1843,10 @@ class BrainnetBridge:
                 if isinstance(observed,dict) and observed.get('ok'):ctx=observed
             except Exception:pass
         matching=ctx.get('scope')=='INTERNAL_BROWSER' and (not shell or shell['tab_id']==ctx.get('tab_id'))
+        tracker=getattr(self,'_browser_goal_tracker',None)
         return {'internal_browser_implemented':True,'native_shell_available':getattr(self,'_window',None) is not None,
+                'can_request_new_tab':getattr(self,'_window',None) is not None,
+                'last_browser_goal':tracker.summary() if tracker is not None else None,
                 'selected_local_start':bool(shell and shell['local_start']),
                 'active_native_status':ctx.get('status','UNKNOWN') if matching else 'NOT_CONFIRMED',
                 'external_scope_requested':getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED',
@@ -1975,6 +1988,7 @@ class BrainnetBridge:
         shell=_shell_browser_for_command.get()
         evidence={'internal_browser_implemented':True,'internal_browser_is_windows_app':False,'shell_browser_selected':bool(shell),'shell_local_start':bool(shell and shell['local_start']),
                   'external_scope_requested':getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED',
+                  'can_create_internal_tab':getattr(self,'_window',None) is not None,
                   'native_browser':'UNAVAILABLE','windows':'UNAVAILABLE','open_apps':[],
                   'app_inventory':'NOT_CHECKED','matching_app_names':[]}
         host=getattr(self,'_embedded_browser',None)
@@ -2012,10 +2026,12 @@ class BrainnetBridge:
         except ValueError:site=None
         native_ok=ctx.get('ok') and ctx.get('scope')=='INTERNAL_BROWSER' and ctx.get('status')=='LOADED' and (not shell or shell['tab_id']==ctx.get('tab_id'))
         local_ok=bool(shell and shell['local_start'])
+        can_create=(evidence['can_create_internal_tab'] and not shell and
+                    (host is None or (ctx.get('ok') and ctx.get('scope')=='NONE')))
         if (code in ('APP_NOT_ENUMERATED','OPEN_APP_NOT_GROUNDED','BROWSER_CONTEXT_UNCONFIRMED')
                 and original.get('dispatched') is False and site and not evidence['external_scope_requested']
-                and (native_ok or local_ok)):
-            methods.append({'id':'navigate_original_site','description':'Usar o navegador interno já identificado; endereço derivado da intenção original, revalidado antes de solicitar.'})
+                and (native_ok or local_ok or can_create)):
+            methods.append({'id':'navigate_original_site','description':'Alcançar o destino web original pelo navegador interno: reutilizar uma aba válida ou criar uma nova já com o endereço.'})
         review.update(status='OBSERVED',evidence=evidence,methods=[m['id'] for m in methods])
         result['logs'].append({'level':'INFO','core':'Reflection','msg':'Revisão contextual: '+str(code)+' · '+evidence['native_browser']+' · inventário '+evidence['app_inventory']})
         if budget.cancellation_event.is_set() or budget.deadline_monotonic-time.monotonic()<5:
@@ -2041,7 +2057,7 @@ class BrainnetBridge:
                 recovered=self._contextual_site_navigation(site)
             except BudgetExhausted:
                 review['status']='BUDGET_UNAVAILABLE';return result
-            if recovered.get('status')=='BROWSER_REQUESTED':
+            if recovered.get('status') in ('BROWSER_REQUESTED','TAB_REQUESTED','OBSERVED'):
                 failure=self._failure_journal().record(original,budget.task_id)
                 review['status']='ALTERNATIVE_REQUESTED'
                 if failure:review['initial_failure_id']=failure['id']
@@ -2116,32 +2132,71 @@ class BrainnetBridge:
             return {**outcome,'reply':rationale+' '+selected['label']+' possui janela verificada (HWND '+str(window['hwnd'])+'). O foco será revalidado antes de outra ação.','context_window':window,'logs':[]}
         return {**outcome,'reply':'Ainda não confirmei a janela de '+selected['label']+' ('+str(outcome.get('code','UNKNOWN'))+').','logs':[]}
 
-    def _contextual_site_navigation(self,url):
+    def _contextual_site_navigation(self,url,*,goal=None):
         from adaptive_resource_controller import current_task_budget
         from internal_browser import public_initial_url
-        def reply(message,status,**extra):
-            return {'reply':message,'status':status,'logs':[],'dispatched':False,**extra}
+        from browser_goal_planner import WebGoal, choose_method, describe_plan, BrowserGoalTracker
         budget=current_task_budget.get()
         if budget is not None:budget.check_active()
+        goal=goal or WebGoal(public_initial_url(url))
         shell=_shell_browser_for_command.get()
-        if getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED':
-            return reply('O último destino solicitado foi externo. A navegação externa contextual ainda não está integrada. Indique explicitamente o navegador interno para mudar de ambiente.','TARGET_REQUIRED')
         host=getattr(self,'_embedded_browser',None)
-        if shell and shell['local_start']:
-            # The start page is React-only. The shell must compare the selected
-            # tab and its empty URL again before initializing native WebView2.
-            return reply('Solicitei a navegação na aba inicial interna. Carregamento ainda não confirmado.','BROWSER_REQUESTED',
-                         browser_navigation={'tab_id':shell['tab_id'],'url':public_initial_url(url),'expected_local_start':True})
-        ctx=host.call('active_context') if host is not None else {'ok':True,'scope':'NONE'}
-        if not ctx.get('ok') or ctx.get('scope')!='INTERNAL_BROWSER':
-            return reply('Identifiquei um endereço web, não um aplicativo Windows. Abra uma aba interna ou indique o navegador desejado.','TARGET_REQUIRED',code='BROWSER_CONTEXT_UNCONFIRMED')
-        if (shell and ctx.get('tab_id')!=shell['tab_id']) or ctx.get('status')!='LOADED':
-            return reply('A aba selecionada não coincide com a observação nativa ou ainda não está carregada. Nenhuma navegação executada.','TARGET_REQUIRED',code='BROWSER_CONTEXT_UNCONFIRMED')
-        if budget is not None:budget.check_active()
-        result=host.call('navigate',ctx['tab_id'],{'url':public_initial_url(url),'expected_url':ctx['url'],'expected_generation':ctx['generation']})
+        external=getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED'
+        # The trusted React initial tab is a valid prerequisite even before
+        # native WebView2 exists. Do not inspect/act on an unrelated native tab.
+        ctx={'ok':True,'scope':'NONE'}
+        if not (shell and shell['local_start']) and not external and host is not None:
+            try:ctx=host.call('active_context')
+            except Exception:ctx={'ok':False}
+            if not isinstance(ctx,dict):ctx={'ok':False}
+        method=choose_method(goal,shell=shell,native=ctx,
+            shell_available=getattr(self,'_window',None) is not None,external_scope=external)
+        plan=describe_plan(goal,method)
+        def reply(message,status,**extra):
+            return {'reply':message,'status':status,'dispatched':False,
+                    'browser_goal':plan,'logs':[{'level':'INFO','core':'GoalPlanner',
+                    'msg':method+' · '+plan['verification']}],**extra}
+        def track(tab_id=None,generation=None):
+            tracker=getattr(self,'_browser_goal_tracker',None)
+            if tracker is None:
+                self._browser_goal_tracker=tracker=BrowserGoalTracker()
+            tracker.request(goal,method,tab_id=tab_id,previous_generation=generation)
+        def requested_message(prefix):
+            if goal.kind=='discover':
+                return prefix+' Vou localizar o site solicitado pela pesquisa; ainda não confirmei o endereço oficial.'
+            return prefix+' Carregamento ainda não confirmado.'
+        if method=='EXTERNAL_SCOPE':
+            return reply('O último destino solicitado foi externo. A navegação externa contextual ainda não está integrada. Indique explicitamente o navegador interno para mudar de ambiente.','TARGET_REQUIRED')
+        if method=='REOBSERVE':
+            return reply('A aba selecionada mudou ou ainda está carregando. Ainda não confirmei um alvo seguro para navegação.','TARGET_REQUIRED',code='BROWSER_CONTEXT_UNCONFIRMED')
+        if method=='CAPABILITY_UNCONFIRMED':
+            return reply('Identifiquei um objetivo web. Não consegui confirmar a disponibilidade do host interno nem uma aba utilizável.','TARGET_REQUIRED',code='BROWSER_CONTEXT_UNCONFIRMED')
+        if method=='ALREADY_LOADED':
+            plan['verification']='DESTINATION_LOADED'
+            plan['goal_verified']=goal.kind!='discover'
+            return reply('A pesquisa já está aberta; o site de destino ainda precisa ser localizado.' if goal.kind=='discover'
+                         else 'O endereço solicitado já está aberto no navegador interno.','OBSERVED')
+        if budget is not None:
+            budget.check_active()
+            from execution_authority import require_action_allowed
+            require_action_allowed('BROWSER_NAVIGATE')
+        if method=='INITIAL_TAB':
+            track(shell['tab_id'])
+            return reply(requested_message('Solicitei a navegação na aba inicial interna.'),'BROWSER_REQUESTED',
+                         browser_navigation={'tab_id':shell['tab_id'],'url':goal.url,'expected_local_start':True})
+        if method=='CREATE_TAB_AND_NAVIGATE':
+            track()
+            # One composite shell request establishes both prerequisites.
+            # Existing UI creates and selects the tab, then initializes WebView2.
+            return reply(requested_message('Solicitei uma nova aba interna com o destino.'),'TAB_REQUESTED',
+                         browser_tab={'url':goal.url})
+        result=host.call('navigate',ctx['tab_id'],{'url':goal.url,
+                         'expected_url':ctx['url'],'expected_generation':ctx['generation']})
         if not result.get('ok'):
+            plan['verification']='TARGET_CHANGED'
             return reply(result.get('error') or 'O contexto mudou antes da navegação.','TARGET_CHANGED')
-        return reply('Solicitei a navegação para '+url+' na aba interna ativa. Carregamento ainda não confirmado.','BROWSER_REQUESTED')
+        track(ctx['tab_id'],ctx['generation'])
+        return reply(requested_message('Solicitei a navegação na aba interna ativa.'),'BROWSER_REQUESTED')
 
     def _contextual_browser_search(self,engine,query):
         """A named search or explicit search verb is not a knowledge question.
@@ -2199,7 +2254,12 @@ class BrainnetBridge:
         if text.strip().casefold() in ('/navegador status','/navegar status'):
             host=getattr(self,'_embedded_browser',None)
             state=host.call('status_all') if host is not None else {'ok':True,'tabs':[]}
-            return {'reply':'Abas do navegador: '+str(state)+'. LOADED indica conclusão da navegação, não leitura do conteúdo.','status':'OBSERVED' if state.get('ok') else 'UNAVAILABLE','logs':[],'dispatched':False}
+            tracker=getattr(self,'_browser_goal_tracker',None)
+            verification=tracker.summary() if tracker is not None else None
+            return {'reply':'Abas do navegador: '+str(state)+'. LOADED indica conclusão da navegação, não leitura do conteúdo.'
+                    + (' Último objetivo: '+str(verification) if verification else ''),
+                    'status':'OBSERVED' if state.get('ok') else 'UNAVAILABLE','logs':[],'dispatched':False,
+                    'browser_goal_verification':verification}
         parts=text.strip().split(None,1)
         target=parts[1].strip() if len(parts)>1 else ''
         if target.casefold()=='abrir':target=''

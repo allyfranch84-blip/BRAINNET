@@ -630,6 +630,6 @@ class EmbeddedBrowser:
         core=row['control'].CoreWebView2 if row['ready'] else None
         return {'ok':True,'status':row['status'],'url':row['url'],'error':row['error'],
                 'can_back':bool(core and core.CanGoBack),'can_forward':bool(core and core.CanGoForward),
-                'ready':row['ready'],'visible':bool(row['control'].Visible),
+                'ready':row['ready'],'visible':bool(row['control'].Visible),'generation':row['generation'],
                 'observation':observation_summary(row.get('observation')),'auto_observe':bool(row.get('observe_url')),'adapter_version':VERSION,
                 'visual_capture':capture_summary(row.get('visual_capture')),'fusion':row.get('fusion'),'auto_perception':bool(row.get('auto_perception_url'))}
