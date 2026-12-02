@@ -684,7 +684,7 @@ function SectionTitle({ children, count }) {
 function Omnibar({ messages, pending, onSend, voice }) {
   const { stopExecution, isStopping } = useContext(ShellFxCtx);
   const [text, setText] = useState("");
-  const inputRef = useChatInputFocus(messages, pending);
+  const inputRef = useChatInputFocus(messages, pending, !compact);
   const [isSearchMode, setIsSearchMode] = useState(false);
   const [toast, setToast] = useState(null);
   const last = messages[messages.length - 1];

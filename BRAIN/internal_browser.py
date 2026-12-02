@@ -93,6 +93,14 @@ def natural_internal_navigation(text):
     if not isinstance(text,str) or len(text)>1900 or any(ord(c)<32 for c in text):
         return None
     raw=text.strip()
+    # Explicit scope: stay in the visible tab; no implicit page selection.
+    match=re.fullmatch(r'(?:navegue para|acesse|abra|v[aá] para)\s+(?:(?:o|a)\s+)?(.+?)\s+(?:nesta|na atual)\s+aba[.!]?',raw,re.I)
+    if match and not re.search(r'[;]|\b(?:depois|em seguida|e (?:clique|digite|envie|abra|acesse))\b',match[1],re.I):
+        return '/navegador ir '+match[1].strip()
+    match=re.fullmatch(r'(?:volte(?: uma p[aá]gina)?|avan[çc]e(?: uma p[aá]gina)?|recarregue(?: a p[aá]gina)?|pare(?: o carregamento)?)\s+(?:no navegador interno|nesta aba)[.!]?',raw,re.I)
+    if match:
+        verb=raw.split()[0].casefold()
+        return '/navegador '+{'volte':'voltar','avance':'avançar','avançe':'avançar','recarregue':'recarregar','pare':'parar'}[verb]
     # Explicit terminal phrase establishes the destination as the internal browser.
     match=re.fullmatch(r'(?:por favor,\s*)?(?:abra|abrir|acesse|acessar)\s+(?:(?:o|a)\s+)?(.+?)\s+(?:no|em seu|no seu|em seu pr[oó]prio|no pr[oó]prio)\s+navegador\s+interno[.!]?',raw,re.I)
     if match:

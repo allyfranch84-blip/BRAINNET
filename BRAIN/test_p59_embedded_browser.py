@@ -104,3 +104,10 @@ def test_active_browser_control_requests_without_claiming_completion():
     assert r['status']=='BROWSER_REQUESTED' and not r['dispatched']
     b._embedded_browser.active=None
     assert b._send_command_impl('/navegador voltar')['status']=='TARGET_REQUIRED'
+
+
+def test_natural_current_tab_command_does_not_open_new_tab():
+    from internal_browser import natural_internal_navigation,active_navigation_intent
+    assert natural_internal_navigation('acesse o IBGE nesta aba')=='/navegador ir IBGE'
+    assert natural_internal_navigation('recarregue a página no navegador interno')=='/navegador recarregar'
+    assert active_navigation_intent('/navegador recarregar')==('reload',{})

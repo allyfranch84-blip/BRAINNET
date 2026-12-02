@@ -2,16 +2,16 @@ import React, { useEffect, useRef, useState } from "react";
 
 const actionStyle = { color: "var(--cyan)", border: "1px solid var(--edge)", background: "var(--chip)" };
 
-export function useChatInputFocus(messages, pending) {
+export function useChatInputFocus(messages, pending, enabled = true) {
   const inputRef = useRef(null);
   useEffect(() => {
-    if (pending) return undefined;
+    if (pending || !enabled) return undefined;
     const timer = setTimeout(() => {
       if (!document.hasFocus() || document.querySelector('[aria-modal="true"]') || Date.now() < (window.__brainnetNoFocusUntil || 0)) return;
       inputRef.current?.focus({ preventScroll: true });
     }, 0);
     return () => clearTimeout(timer);
-  }, [messages, pending]);
+  }, [messages, pending, enabled]);
   return inputRef;
 }
 
