@@ -4,8 +4,11 @@ import DocumentReader from './DocumentReader';
 import PerceptionMap from './PerceptionMap';
 let revision=0;
 
-export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recentSites=[],onVisit,onClearRecent,chatOpen=false,onToggleChat}){
+export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recentSites=[],onVisit,onClearRecent,chatOpen=false,onToggleChat,nativePeek=false,overlayMessages=[]}){
  const area=useRef(null),alive=useRef(true);
+ const peekRef=useRef(null);
+ peekRef.current=nativePeek?overlayMessages.slice(-2).map(m=>({role:m.role,text:String(m.text||'').slice(0,900)})):null;
+ const overlayPayload=()=>({native_overlay:peekRef.current,overlay_revision:++revision});
  const [target,setTarget]=useState(tab.url||'');
  const [address,setAddress]=useState(tab.url||'');
  const [state,setState]=useState({status:tab.url?'INITIALIZING':'START'});
@@ -53,7 +56,7 @@ export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recen
      const sig=JSON.stringify([rect,w,h,window.devicePixelRatio]);
      if(sig===lastRect.current)return;
      lastRect.current=sig;
-     kernel.call('browser_tab','show',tab.id,{url:target,rect,revision:++revision}).then(r=>{if(live)apply(r)});
+     kernel.call('browser_tab','show',tab.id,{url:target,rect,revision:++revision,...overlayPayload()}).then(r=>{if(live)apply(r)});
    };
    const schedule=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(show)};
    const observer=new ResizeObserver(schedule);
@@ -62,7 +65,7 @@ export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recen
    const poll=setInterval(async()=>{
      if(!live||polling||busy.current)return;
      polling=true;
-     try{const r=await kernel.call('browser_tab','status',tab.id,{});
+     try{const r=await kernel.call('browser_tab','status',tab.id,overlayPayload());
        if(live&&r?.ok){apply(r);if(r.visible===false&&r.status!=='UNAVAILABLE'){lastRect.current='';schedule();}}}
      finally{polling=false;}
    },1200);
@@ -72,7 +75,7 @@ export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recen
      window.removeEventListener('resize',schedule);
      kernel.call('browser_tab','hide',tab.id,{revision:++revision});
    };
- },[tab.id,target,kernel.call]);
+ },[tab.id,target,kernel.call,nativePeek]);
  const command=async(action,payload={})=>{
    if(busy.current)return;
    busy.current=true;setError('');
@@ -106,8 +109,8 @@ export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recen
      <input aria-label="Endereço ou pesquisa" type="text" value={address} placeholder="Digite um endereço ou pesquise na web" onChange={e=>{dirty.current=true;setAddress(e.target.value);}}/>
      <button type="submit">Ir</button>
      <button type="button" disabled={!state.ready} onClick={()=>command('stop')}>Parar</button>
-   </form><button type="button" className="bn-browser-chat-toggle" aria-pressed={chatOpen} onClick={onToggleChat}>{chatOpen?"Ocultar chat":"Conversar"}</button><button type="button" className="bn-back-chat" onClick={onBackChat}>Voltar à conversa</button><button type="button" className="bn-browser-close" aria-label="Fechar somente navegador" onClick={onClose}>×</button></div>
-   <div className="bn-browser-state" role="status">{target?'Chromium · '+(state.status||'INITIALIZING'):'Nova aba · página inicial local'} {error||state.error?' — '+(error||state.error):''}</div>
+   </form><button type="button" className="bn-browser-chat-toggle" aria-pressed={chatOpen} onClick={onToggleChat}>{nativePeek?"Expandir chat":chatOpen?"Ocultar chat":"Conversar"}</button><button type="button" className="bn-back-chat" onClick={onBackChat}>Voltar à conversa</button><button type="button" className="bn-browser-close" aria-label="Fechar somente navegador" onClick={onClose}>×</button></div>
+   <div className="bn-browser-state" role="status">{target?'Chromium · '+(state.status||'INITIALIZING'):'Nova aba · página inicial local'} {error||state.error?' — '+(error||state.error):''}{nativePeek&&state.overlay_status==='UNAVAILABLE'?' — Sobreposição nativa indisponível; use Expandir chat.':''}</div>
    {!target?<div className="bn-browser-start"><h1>BRAINNET Web</h1><p>Pesquise na internet ou digite um endereço na barra acima.</p><div className="bn-browser-shortcuts">{fixedSites.map(([name,url])=><button key={name} onClick={()=>submit(url)}>{name}</button>)}</div><small>Nenhuma conexão é feita até você iniciar a navegação.</small><section className="bn-browser-recents"><header><strong>Acessos recentes</strong><button type="button" onClick={onClearRecent} disabled={!recentSites.length}>Limpar</button></header>{recentSites.length?<div className="bn-browser-shortcuts">{recentSites.map(site=><button key={site.url} onClick={()=>submit(site.url)}>{site.label}</button>)}</div>:<small>Nenhum acesso nesta sessão.</small>}<small>Somente domínios carregados nesta sessão; caminhos e pesquisas não são registrados.</small></section></div>:<>
    <div className="bn-perception-summary">
      <button type="button" aria-expanded={toolsOpen} onClick={()=>setToolsOpen(v=>!v)}>Percepção {toolsOpen?'▴':'▾'}</button>

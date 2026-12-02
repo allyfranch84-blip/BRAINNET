@@ -52,6 +52,9 @@ class EmbeddedBrowser:
         self._capture_job=None
         self._fusion_job=None
         self.ocr_provider=None
+        self._chat_overlay=None
+        self._chat_overlay_revision=-1
+        self._chat_overlay_status='HIDDEN'
 
     def call(self, action, key=None, payload=None):
         # All WinForms/WebView2 operations run on the owning GUI thread.
@@ -78,7 +81,29 @@ class EmbeddedBrowser:
         except Exception as exc:
             return {'ok':False,'error':f'{type(exc).__name__}: {str(exc)[:180]}'}
 
+    def _hide_chat_overlay(self):
+        if self._chat_overlay is not None:self._chat_overlay.hide()
+        self._chat_overlay_status='HIDDEN'
+
+    def _update_chat_overlay(self,form,key,row,payload):
+        if 'native_overlay' not in payload or self.active!=key:return
+        rev=payload.get('overlay_revision')
+        if type(rev) is not int or rev<self._chat_overlay_revision:return
+        self._chat_overlay_revision=rev
+        messages=payload['native_overlay']
+        if not isinstance(messages,list) or not messages or not row['control'].Visible:
+            self._hide_chat_overlay();return
+        try:
+            if self._chat_overlay is None:
+                from browser_chat_overlay import NativeChatOverlay
+                self._chat_overlay=NativeChatOverlay()
+            self._chat_overlay_status=self._chat_overlay.update(form,row['control'],messages)
+        except Exception:
+            self._hide_chat_overlay()
+            self._chat_overlay_status='UNAVAILABLE'
+
     def _hide(self):
+        self._hide_chat_overlay()
         self.active=None
         for row in self.tabs.values():
             self._discard_capture(row)
@@ -89,7 +114,9 @@ class EmbeddedBrowser:
         row=self.tabs.pop(key,None)
         if row is not None:
             self._discard_capture(row)
-            if self.active==key:self.active=None
+            if self.active==key:
+                self._hide_chat_overlay()
+                self.active=None
             timer=row.get('observation_timer')
             if timer is not None:timer.Stop();timer.Dispose()
             control=row['control']
@@ -335,6 +362,11 @@ class EmbeddedBrowser:
             raise ValueError('Limite de três abas de navegador.')
         if not self.resize_hook:
             form.Resize += lambda *_: self._hide()
+            form.Deactivate += lambda *_: self._hide_chat_overlay()
+            form.Move += lambda *_: self._hide_chat_overlay()
+            def dispose_overlay(*_):
+                if self._chat_overlay is not None:self._chat_overlay.close()
+            form.FormClosed += dispose_overlay
             self.resize_hook=True
         control=WebView2()
         props=CoreWebView2CreationProperties()
@@ -488,7 +520,8 @@ class EmbeddedBrowser:
                 return {'ok':True,'status':'CURSOR_DISPATCHED','point':job['point']}
             data=json.loads(str(task.Result))
             if not isinstance(data,dict):return {'ok':False,'status':'UNAVAILABLE'}
-            if job['mode']=='viewport':data['previous']=row.get('virtual_cursor')
+            # The actual current marker rectangle is the source of truth.
+            # Do not replace it with the last requested CDP position.
             return {'ok':True,**data}
         if action in ('visible_read_start','visible_read_poll'):
             # A fresh, read-only viewport sample. No synchronous wait on GUI thread.
@@ -559,6 +592,7 @@ class EmbeddedBrowser:
             if row['status']!='UNAVAILABLE':
                 control.Visible=True
                 control.BringToFront()
+            self._update_chat_overlay(form,key,row,payload)
             return self._state(row)
         if action=='close':
             self._close(key)
@@ -567,6 +601,7 @@ class EmbeddedBrowser:
         if row is None:return {'ok':False,'error':'Aba não inicializada.'}
         if action=='status':
             self._auto_perception_tick(key,row)
+            self._update_chat_overlay(form,key,row,payload)
             return self._state(row)
         if action=='capture_clear':
             self._discard_capture(row)
@@ -681,5 +716,6 @@ class EmbeddedBrowser:
         return {'ok':True,'status':row['status'],'url':row['url'],'error':row['error'],
                 'can_back':bool(core and core.CanGoBack),'can_forward':bool(core and core.CanGoForward),
                 'ready':row['ready'],'visible':bool(row['control'].Visible),'generation':row['generation'],
+                'overlay_status':self._chat_overlay_status,
                 'observation':observation_summary(row.get('observation')),'auto_observe':bool(row.get('observe_url')),'adapter_version':VERSION,
                 'visual_capture':capture_summary(row.get('visual_capture')),'fusion':row.get('fusion'),'auto_perception':bool(row.get('auto_perception_url'))}

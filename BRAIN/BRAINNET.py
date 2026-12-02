@@ -2208,7 +2208,7 @@ class BrainnetBridge:
 
     def _move_browser_cursor(self,direction):
         from adaptive_resource_controller import current_task_budget
-        from browser_local_motor import run_local_operation,next_point
+        from browser_local_motor import run_local_operation,next_point,cursor_trajectory,marker_matches
         shell=_shell_browser_for_command.get()
         host=getattr(self,'_embedded_browser',None)
         budget=current_task_budget.get()
@@ -2230,17 +2230,32 @@ class BrainnetBridge:
         try:point=next_point(viewport['width'],viewport['height'],viewport.get('previous'),direction)
         except (ValueError,KeyError,TypeError):
             return reply('TARGET_REQUIRED','Não encontrei um deslocamento válido dentro da área visível.')
-        moved=run_local_operation(host,ctx,'cursor_move',budget=budget,data=point)
-        if not moved.get('ok') or moved.get('status')!='CURSOR_DISPATCHED':
-            return reply('GOAL_UNVERIFIED','O Chromium não confirmou o evento de movimento do cursor interno. Nenhum comando foi enviado ao mouse físico.')
-        marker=run_local_operation(host,ctx,'marker',budget=budget,data=point)
-        observed=marker.get('ok') and marker.get('status')=='MARKER_POSITION_OBSERVED'
-        return reply('EFFECT_VERIFIED' if observed else 'GOAL_UNVERIFIED',
-            'Movi meu cursor interno no navegador; o marcador ciano está na posição indicada pelo DOM. Não usei o cursor físico do Windows.' if observed else
-            'O Chromium confirmou o envio do movimento interno, mas a posição do marcador ainda não foi confirmada.',
-            browser_cursor={'before':point['before'],'after':[point['x'],point['y']],
+        origin={'x':point['before'][0],'y':point['before'][1],
+                'width':point['width'],'height':point['height']}
+        first=run_local_operation(host,ctx,'marker',budget=budget,data=origin)
+        if not marker_matches(first,origin):
+            return reply('GOAL_UNVERIFIED','Ainda não confirmei a posição inicial do meu cursor interno.')
+        observed_points=[[first['x'],first['y']]]
+        sent=False
+        for frame in cursor_trajectory(point):
+            if budget is not None:budget.check_active()
+            moved=run_local_operation(host,ctx,'cursor_move',budget=budget,data=frame)
+            if not moved.get('ok') or moved.get('status')!='CURSOR_DISPATCHED':break
+            sent=True
+            marker=run_local_operation(host,ctx,'marker',budget=budget,data=frame)
+            if not marker_matches(marker,frame):break
+            observed_points.append([marker['x'],marker['y']])
+            if budget is not None:budget.cancellation_event.wait(.035)
+            else:time.sleep(.035)
+        before,after=observed_points[0],observed_points[-1]
+        verified=len(observed_points)>1 and before!=after and after==[point['x'],point['y']]
+        return reply('EFFECT_VERIFIED' if verified else 'GOAL_UNVERIFIED',
+            (f'Movi meu cursor interno de {before} para {after} (pixels CSS do navegador), em {len(observed_points)-1} etapas observadas. O mouse do Windows não foi usado.'
+             if verified else f'Não confirmei o deslocamento completo. Última posição observada: {after}.'),
+            browser_cursor={'before':before,'after':after,'trajectory':observed_points,
                 'coordinate_space':'BROWSER_CSS_VIEWPORT','physical_input_dispatched':False,
-                'event_dispatched':True,'marker_dom_verified':bool(observed),'pixels_verified':False})
+                'event_dispatched':sent,'marker_dom_verified':verified,'pixels_verified':False},
+            logs=[{'level':'INFO','core':'BrowserMotor','msg':f'Cursor local: {observed_points}'}])
 
     def _contextual_browser_search(self,engine,query):
         """Preserve an action goal, inspect the live interface if no known route."""

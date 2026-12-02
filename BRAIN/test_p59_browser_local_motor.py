@@ -83,18 +83,27 @@ def test_local_cursor_repeated_move_changes_position():
 
 def test_cursor_routes_only_browser_local_operations():
     b=make_bridge();b._embedded_browser=Mock();c=ctx()
-    b._embedded_browser.call.side_effect=[c,
-        {'ok':True,'status':'PENDING','request_id':'a'},
-        {'ok':True,'status':'OBSERVED','url':c['url'],'width':800,'height':600},
-        {'ok':True,'status':'PENDING','request_id':'b'},
-        {'ok':True,'status':'CURSOR_DISPATCHED'},
-        {'ok':True,'status':'PENDING','request_id':'c'},
-        {'ok':True,'status':'MARKER_POSITION_OBSERVED'}]
+    pending={}
+    modes=[]
+    def call(action,key=None,data=None):
+        if action=='active_context':return c
+        if action=='local_motor_start':
+            pending.update(data);modes.append(data['mode'])
+            return {'ok':True,'status':'PENDING','request_id':'job'}
+        mode=pending['mode']
+        if mode=='viewport':return {'ok':True,'status':'OBSERVED','url':c['url'],'width':800,'height':600}
+        if mode=='cursor_move':return {'ok':True,'status':'CURSOR_DISPATCHED'}
+        return {'ok':True,'status':'MARKER_POSITION_OBSERVED','x':pending['x'],'y':pending['y']}
+    b._embedded_browser.call.side_effect=call
     r=b._send_command_impl('mova seu próprio mouse em qualquer direção')
     assert r['status']=='EFFECT_VERIFIED'
     assert r['browser_cursor']['physical_input_dispatched'] is False
     assert r['browser_cursor']['pixels_verified'] is False
-    assert [call.args[2]['mode'] for call in b._embedded_browser.call.call_args_list if call.args[0]=='local_motor_start']==['viewport','cursor_move','marker']
+    assert modes==['viewport','marker']+['cursor_move','marker']*5
+    assert r['browser_cursor']['before']==[400,300]
+    assert r['browser_cursor']['after']==[480,300]
+    assert len(r['browser_cursor']['trajectory'])==6
+
 
 
 def test_cursor_missing_native_context_does_not_use_os_mouse():
@@ -107,3 +116,12 @@ def test_fixed_scripts_embed_query_as_data_only():
     script=script_for('search_submit','https://example.org/',{'query':'"); alert(1); //','signature':'observed'})
     assert '\\"' in script and 'c.button.click()' in script
     with pytest.raises(ValueError):script_for('eval','https://example.org/',{})
+
+
+def test_marker_acknowledgement_must_match_measured_coordinates():
+    from browser_local_motor import marker_matches,cursor_trajectory
+    point=next_point(800,600,None,'direita')
+    assert not marker_matches({'ok':True,'status':'MARKER_POSITION_OBSERVED','x':400,'y':300},point)
+    assert marker_matches({'ok':True,'status':'MARKER_POSITION_OBSERVED','x':480,'y':300},point)
+    frames=cursor_trajectory(point)
+    assert [f['x'] for f in frames]==[416,432,448,464,480]

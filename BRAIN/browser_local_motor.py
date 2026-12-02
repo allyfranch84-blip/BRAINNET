@@ -138,7 +138,16 @@ SEARCH_SCRIPT=r"""((args)=>{
  return result('SUBMIT_REQUESTED');
 })(__ARGS__)"""
 
-VIEWPORT_SCRIPT=r"""(()=>({status:'OBSERVED',width:innerWidth,height:innerHeight,url:location.href}))()"""
+VIEWPORT_SCRIPT=r"""(()=>{
+ const e=document.getElementById('__brainnet_local_cursor_v1');
+ let previous=null;
+ if(e&&e.dataset.brainnetCursor==='1'){
+   const r=e.getBoundingClientRect(),x=Math.round((r.left+r.right)/2),y=Math.round((r.top+r.bottom)/2);
+   if(r.width>0&&r.height>0&&x>=0&&x<innerWidth&&y>=0&&y<innerHeight)
+      previous={x,y,width:innerWidth,height:innerHeight};
+ }
+ return {status:'OBSERVED',width:innerWidth,height:innerHeight,url:location.href,previous};
+})()"""
 
 MARKER_SCRIPT=r"""((args)=>{
  if(location.href!==args.url||innerWidth!==args.width||innerHeight!==args.height)return {status:'TARGET_CHANGED'};
@@ -152,7 +161,8 @@ MARKER_SCRIPT=r"""((args)=>{
  }
  e.style.cssText='all:initial!important;position:fixed!important;z-index:2147483647!important;pointer-events:none!important;width:24px!important;height:24px!important;display:grid!important;place-items:center!important;color:#00eaff!important;background:rgba(0,0,0,.55)!important;border:1px solid #00eaff!important;border-radius:50%!important;font:22px/1 sans-serif!important;transform:translate(-50%,-50%)!important;left:'+args.x+'px!important;top:'+args.y+'px!important;';
  const r=e.getBoundingClientRect();
- return {status:Math.abs((r.left+r.right)/2-args.x)<=2&&Math.abs((r.top+r.bottom)/2-args.y)<=2?'MARKER_POSITION_OBSERVED':'MARKER_UNCONFIRMED',x:args.x,y:args.y};
+ const x=Math.round((r.left+r.right)/2),y=Math.round((r.top+r.bottom)/2);
+ return {status:Math.abs(x-args.x)<=2&&Math.abs(y-args.y)<=2?'MARKER_POSITION_OBSERVED':'MARKER_UNCONFIRMED',x,y};
 })(__ARGS__)"""
 
 
@@ -188,6 +198,27 @@ def next_point(width,height,previous,direction):
     nx=max(12,min(width-12,x+dx*distance));ny=max(12,min(height-12,y+dy*distance))
     if (nx,ny)==(x,y):raise ValueError('Limite da direção solicitada.')
     return {'x':nx,'y':ny,'width':width,'height':height,'before':[x,y]}
+
+
+def cursor_trajectory(point,steps=5):
+    """Distinct intermediate CSS viewport points, ending exactly at target."""
+    if not valid_point(point):raise ValueError('Coordenadas inválidas.')
+    sx,sy=point['before']
+    if (sx,sy)==(point['x'],point['y']):raise ValueError('Deslocamento nulo.')
+    result=[];last=(sx,sy)
+    for i in range(1,steps+1):
+        x=round(sx+(point['x']-sx)*i/steps)
+        y=round(sy+(point['y']-sy)*i/steps)
+        if (x,y)!=last:
+            result.append({'x':x,'y':y,'width':point['width'],'height':point['height']})
+            last=(x,y)
+    return result
+
+
+def marker_matches(receipt,point):
+    return bool(receipt.get('ok') and receipt.get('status')=='MARKER_POSITION_OBSERVED'
+        and type(receipt.get('x')) is int and type(receipt.get('y')) is int
+        and abs(receipt['x']-point['x'])<=2 and abs(receipt['y']-point['y'])<=2)
 
 
 def run_local_operation(host,context,mode,*,budget=None,data=None):
