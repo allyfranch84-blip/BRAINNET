@@ -31,7 +31,7 @@ def public_initial_url(url):
         raise ValueError('Use um domínio público, não endereço IP.')
     if not re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}',host) or host.endswith(('.local','.localhost','.internal','.lan','.test','.invalid','.example','.home','.onion')):
         raise ValueError('Domínio inicial não permitido.')
-    return p._replace(netloc=host).geturl()
+    return p._replace(netloc=host, path=p.path or '/').geturl()
 
 def browser_status():
     with _lock:
