@@ -677,6 +677,9 @@ class BrainnetBridge:
     @command_authority
     def send_command(self, text: str, workspace_context=None) -> Dict[str, Any]:
         from adaptive_resource_controller import ExecutionLimits, SharedTaskBudget, BudgetExhausted, current_task_budget
+        # A new human instruction supersedes any pending narrow web sequence.
+        sequence=getattr(self,'_browser_goal_sequence',None)
+        if sequence is not None:sequence.cancel()
         configured = self.get_effort_mode()['mode']
         effective = _effective_effort(configured, text)
         limits = _EFFORT_LIMITS[effective]
@@ -1186,6 +1189,20 @@ class BrainnetBridge:
         browser_intent=natural_internal_navigation(prompt_raw)
         if browser_intent is not None:
             self._browser_scope_hint=None
+            # Explicit destination, not a request to stop at search results.
+            # Reuse the existing literal parser; unknown names are discovered
+            # through a single bounded plan instead of guessed site addresses.
+            if browser_intent.startswith('/navegador abrir '):
+                from browser_goal_planner import WebGoal
+                from internal_browser import navigation_target,search_url
+                target=browser_intent[len('/navegador abrir '):].strip()
+                try:
+                    url=navigation_target(target)
+                    if url==search_url('google',target):
+                        return self._contextual_site_navigation(url,goal=WebGoal(url,'discover',target),complete_discovery=True)
+                    return self._contextual_site_navigation(url)
+                except ValueError as exc:
+                    return {'status':'TARGET_REQUIRED','reply':str(exc),'logs':[],'dispatched':False}
             return self._internal_browser_command(browser_intent)
         if re.match(r'^/(?:navegador|navegar)(?:\s|$)',p_norm):
             self._browser_scope_hint=None
@@ -1896,7 +1913,18 @@ class BrainnetBridge:
                     return self._kernel.vision.extrair_texto_e_coordenadas(image)
                 self._embedded_browser.ocr_provider=local_ocr
             host=self._embedded_browser
+        sequence=getattr(self,'_browser_goal_sequence',None)
+        if sequence is not None and action in ('navigate','back','forward','reload','stop','close','hide'):
+            if sequence.tab_id==key:sequence.cancel()
         result=host.call(action,key,payload)
+        if sequence is not None and action in ('show','status','close','hide'):
+            observed=sequence.observe(action,key,result,host,requested_url=payload.get('url') if isinstance(payload,dict) else None)
+            if observed is not None:
+                # If a continuation just requested navigation, return current
+                # native state rather than the pre-navigation snapshot.
+                if observed['stage']=='WAIT_DESTINATION':
+                    result=host.call('status',key,payload)
+                result={**result,'browser_goal_sequence':observed}
         tracker=getattr(self,'_browser_goal_tracker',None)
         if tracker is not None and action in ('show','status','close'):
             try:
@@ -2545,7 +2573,7 @@ class BrainnetBridge:
         result['situated_intent']={'action':action,'source':'SEMANTIC_MODEL','surface':context['kind']}
         return result
 
-    def _contextual_site_navigation(self,url,*,goal=None,semantic_context=None):
+    def _contextual_site_navigation(self,url,*,goal=None,semantic_context=None,complete_discovery=False):
         from adaptive_resource_controller import current_task_budget
         from internal_browser import public_initial_url
         from browser_goal_planner import WebGoal, choose_method, describe_plan, BrowserGoalTracker
@@ -2577,8 +2605,14 @@ class BrainnetBridge:
             if tracker is None:
                 self._browser_goal_tracker=tracker=BrowserGoalTracker()
             tracker.request(goal,method,tab_id=tab_id,previous_generation=generation)
+            if complete_discovery and goal.kind=='discover' and budget is not None:
+                from browser_goal_sequence import BrowserGoalSequence
+                self._browser_goal_sequence=BrowserGoalSequence(goal,tab_id=tab_id,previous_generation=generation)
+                plan['sequence']='DISCOVER_OBSERVE_OPEN_VERIFY'
         def requested_message(prefix):
             if goal.kind=='discover':
+                if plan.get('sequence'):
+                    return prefix+' Vou acompanhar a pesquisa, identificar um resultado correspondente e verificar o carregamento do destino candidato na mesma aba.'
                 return prefix+' Iniciei a descoberta do site pela pesquisa; o endereço oficial ainda não foi confirmado.'
             if goal.kind=='candidate':
                 return prefix+' Endereço candidato: '+goal.url+'; ainda não confirmei a identidade oficial nem o carregamento. Não realizei login.'
@@ -4724,6 +4758,8 @@ class BrainnetBridge:
         """Revoke active command authority; do not claim native work has ended."""
         from execution_authority import revoke_all_commands
         tokens = revoke_all_commands()
+        sequence=getattr(self,'_browser_goal_sequence',None)
+        if sequence is not None:sequence.cancel()
         with self._kernel._runtime_task_lock:
             for budget in self._kernel._runtime_tasks.values():
                 budget.cancellation_event.set()
