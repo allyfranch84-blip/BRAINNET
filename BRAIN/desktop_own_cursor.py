@@ -86,6 +86,8 @@ class DesktopOwnCursor:
                 import win32api
                 if cancel.is_set() or time.monotonic()>=deadline:
                     state['status']='CANCELLED';done.set();return
+                if self.job is not None:
+                    state['status']='BUSY';done.set();return
                 rects=self._rects()
                 points=desktop_path(rects,position if position is not None else self.position,gesture,distance)
                 if self.marker is None:self.marker=DesktopMarker()
@@ -94,12 +96,16 @@ class DesktopOwnCursor:
                         if self.job:
                             self.job.Stop();self.job.Dispose();self.job=None
                         if self.marker:self.marker.close()
-                        state['status']='HOST_CLOSED';done.set()
+                        active=getattr(self,'active_completion',None)
+                        if active:
+                            active[0]['status']='HOST_CLOSED';active[1].set()
                     form.FormClosed+=close;self.hooked=True
+                self.active_completion=(state,done)
                 timer=Timer();timer.Interval=16;self.job=timer
                 index=[0]
                 def finish(status):
                     timer.Stop();timer.Dispose();self.job=None
+                    self.active_completion=None
                     state['status']=status;done.set()
                 def tick(*_):
                     try:

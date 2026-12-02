@@ -2225,6 +2225,16 @@ class BrainnetBridge:
         shell=_shell_browser_for_command.get()
         host=getattr(self,'_embedded_browser',None)
         browser_selected=bool((shell and not shell['local_start']) or (not shell and host is not None and getattr(host,'active',None)))
+        # Generic pixel displacements belong to the global screen space.
+        # Explicit browser-scoped distances are measured in CSS pixels.
+        if scope=='auto' and distance is not None:browser_selected=False
+        if scope=='auto' and browser_selected and getattr(self,'_own_pointer_position',None) is not None:
+            try:
+                from own_cursor import contains
+                current=host.call('active_context') if host is not None else {}
+                rect=current.get('screen_rect')
+                if not rect or not contains(rect,self._own_pointer_position):browser_selected=False
+            except Exception:browser_selected=False
         if scope=='browser' or (scope=='auto' and browser_selected and getattr(self,'_browser_scope_hint',None)!='EXTERNAL_REQUESTED'):
             if distance is None:return self._move_browser_cursor(gesture)
             return self._move_browser_cursor(gesture,distance=distance)

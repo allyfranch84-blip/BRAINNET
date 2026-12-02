@@ -61,8 +61,8 @@ def screen_to_browser(position,rect,width,height):
 
 def browser_to_screen(point,rect,width,height):
     if not rect or min(rect[2]-rect[0],rect[3]-rect[1],width,height)<=0:return None
-    return (rect[0]+round(point[0]*(rect[2]-rect[0])/width),
-            rect[1]+round(point[1]*(rect[3]-rect[1])/height))
+    return (min(rect[2]-1,rect[0]+round(point[0]*(rect[2]-rect[0])/width)),
+            min(rect[3]-1,rect[1]+round(point[1]*(rect[3]-rect[1])/height)))
 
 def desktop_path(rects,position,gesture,distance=None):
     rects=[tuple(r) for r in rects if len(r)==4 and r[0]<r[2] and r[1]<r[3]]
