@@ -671,3 +671,11 @@ Isso faz com que o crescimento da rede seja qualitativo, não apenas quantitativ
 Se o Passo 1 definiu a Brainnet como um **sistema cognitivo comportamental**, o Passo 2 define seu modo de existência:
 
 > **A Brainnet é uma inteligência distribuída por identidade, não por hardware. Ela transcende o dispositivo em que executa, aprende localmente, compartilha apenas conhecimento abstrato e pode cooperar com outras Brainnets para formar uma cognição coletiva sem perder sua individualidade.**
+
+---
+
+# Estado atual e continuidade do desenvolvimento — P59 Cognitive.2.5
+
+A filosofia acima permanece como referência central. A implementação atual é experimental e não equivale à realização integral dos passos 1 e 2. Navegador e Windows são ambientes; o cursor pertence à BRAINNET, e DOM/CDP e UIA são adaptadores. O objetivo é independência do ponteiro físico do usuário, abstração e verificação factual, sem reduzir o sistema a um agente de navegador.
+
+Consulte o [estado atual, evidências operacionais, limitações e próximas prioridades](docs/reports/BRAINNET_ESTADO_ATUAL_P59_COGNITIVE_2_5.md). Registro baseado no histórico de testes fornecido pelo usuário e na revisão do código; validação local da nova etapa pendente.
