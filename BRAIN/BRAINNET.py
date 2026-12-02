@@ -1487,11 +1487,20 @@ class BrainnetBridge:
                     'reply': f"Kernel real: {'pronto' if ready else 'indisponível'}; PID {os.getpid()}; perfil {'mínimo' if minimal else 'completo'}; workers ativos: {active_workers}; movimento direto configurado: {'sim' if direct else 'não'}.",
                     'logs': [], 'pid': os.getpid(), 'minimal': minimal,
                     'active_workers': active_workers, 'direct_move_enabled': direct}
+        semantic_route=None
+        if not physical_lab and not prompt_raw.startswith('/'):
+            situated=self._situated_web_request(prompt_raw)
+            if situated is not None:
+                if situated.get('route')=='CONVERSATION':
+                    semantic_route='CONVERSATION'
+                elif situated.get('route')=='OTHER_ACTION':
+                    semantic_route='MOTOR'
+                else:return situated
         if (not physical_lab and getattr(self._kernel, 'minimal_mode', False)
                 and os.getenv('BRAINNET_MOTOR_SEMANTIC') == '1' and not prompt_raw.startswith('/')):
             from conversation_router import classify_message, conversation_prompt
 
-            route = classify_message(prompt_raw)
+            route = semantic_route or classify_message(prompt_raw)
 
             if route == 'NEGATION':
                 return {
@@ -1898,7 +1907,7 @@ class BrainnetBridge:
                 'commands':['/navegador','/navegador observar','/pagina ler'],
                 'content_observed_for_this_turn':False}
 
-    def _read_contextual_browser(self,question):
+    def _read_contextual_browser(self,question,*,semantic_context=None):
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from inference_backend import InferenceError
         from browser_context_read import (read_active_browser, interpretation_prompt, extractive_reply,
@@ -1906,6 +1915,12 @@ class BrainnetBridge:
         from browser_attention_memory import BrowserAttentionMemory, episode_key
         shell=_shell_browser_for_command.get()
         host=getattr(self,'_embedded_browser',None)
+        if semantic_context is not None:
+            from situated_web_intent import still_matches
+            try:live=host.call('active_context') if host is not None and semantic_context['kind']=='NATIVE_TAB' else {}
+            except Exception:live={}
+            if not still_matches(semantic_context,shell,live):
+                return {'reply':'A aba mudou durante a interpretação. Leitura não executada.','status':'TARGET_CHANGED','logs':[],'dispatched':False}
         def reply(status,message,**extra):
             return {'status':status,'reply':message,'logs':[],'dispatched':False,**extra}
         if getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED':
@@ -2175,7 +2190,49 @@ class BrainnetBridge:
             return {**outcome,'reply':rationale+' '+selected['label']+' possui janela verificada (HWND '+str(window['hwnd'])+'). O foco será revalidado antes de outra ação.','context_window':window,'logs':[]}
         return {**outcome,'reply':'Ainda não confirmei a janela de '+selected['label']+' ('+str(outcome.get('code','UNKNOWN'))+').','logs':[]}
 
-    def _contextual_site_navigation(self,url,*,goal=None):
+    def _situated_web_request(self,text):
+        from situated_web_intent import situation,intent_prompt,parse_intent,resolve_web_goal,still_matches
+        from inference_backend import InferenceError
+        from adaptive_resource_controller import current_task_budget
+        shell=_shell_browser_for_command.get()
+        host=getattr(self,'_embedded_browser',None)
+        context=situation(shell,host,getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
+        if context is None:return None
+        budget=current_task_budget.get()
+        def reply(status,message,**extra):
+            return {'status':status,'reply':message,'logs':[],'dispatched':False,**extra}
+        try:
+            output=self._budgeted_conversation(intent_prompt(text,context,getattr(self,'_chat_history',[])),
+                                               return_result=True,structured_intent=True)
+            intent=None if getattr(output,'finish_reason',None) in ('length','max_tokens','timeout_partial') else parse_intent(output.text,text)
+        except (InferenceError,ValueError,RuntimeError,AttributeError):
+            return reply('UNAVAILABLE','Ainda não consegui interpretar a intenção no navegador. Não executei nem substituí seu pedido por uma explicação.')
+        if budget is not None:budget.check_active()
+        if intent is None:
+            return reply('TARGET_REQUIRED','A interpretação contextual ainda não foi confirmada. Nenhuma ação foi executada.',code='SITUATED_INTENT_UNCONFIRMED')
+        action=intent['action']
+        if action=='conversation':return {'route':'CONVERSATION'}
+        if action=='other_action':return reply('TARGET_REQUIRED','Identifiquei uma ação fora das capacidades de navegação aqui disponíveis. Ainda preciso de um plano fundamentado para ela.',code='SITUATED_ACTION_UNSUPPORTED')
+        if action=='no_action':return reply('CONVERSATION','Não executei nenhuma ação.')
+        if action=='ambiguous':return reply('TARGET_REQUIRED','Ainda não identifiquei de forma suficiente o objetivo dessa solicitação.')
+        if action=='open_browser':
+            native=host.call('active_context') if context['kind']=='NATIVE_TAB' and host is not None else {}
+            if not still_matches(context,shell,native):
+                return reply('TARGET_CHANGED','O ambiente mudou antes de confirmar a aba.')
+            return reply('OBSERVED','O navegador interno já está selecionado.',situated_intent={'action':action,'source':'SEMANTIC_MODEL'})
+        if action=='navigate':
+            try:goal=resolve_web_goal(intent)
+            except ValueError as exc:return reply('TARGET_REQUIRED',str(exc))
+            result=self._contextual_site_navigation(goal.url,goal=goal,semantic_context=context)
+        elif action=='search':
+            result=self._contextual_browser_search(intent['engine'] or None,intent['target'],semantic_context=context)
+        else:
+            result=self._read_contextual_browser(text,semantic_context=context)
+        if result is None:return reply('TARGET_REQUIRED','Ainda não confirmei um método para cumprir a intenção observada.')
+        result['situated_intent']={'action':action,'source':'SEMANTIC_MODEL','surface':context['kind']}
+        return result
+
+    def _contextual_site_navigation(self,url,*,goal=None,semantic_context=None):
         from adaptive_resource_controller import current_task_budget
         from internal_browser import public_initial_url
         from browser_goal_planner import WebGoal, choose_method, describe_plan, BrowserGoalTracker
@@ -2192,6 +2249,9 @@ class BrainnetBridge:
             try:ctx=host.call('active_context')
             except Exception:ctx={'ok':False}
             if not isinstance(ctx,dict):ctx={'ok':False}
+        from situated_web_intent import still_matches
+        if not still_matches(semantic_context,shell,ctx):
+            return {'reply':'O contexto do navegador mudou após a interpretação; não naveguei.','status':'TARGET_CHANGED','logs':[],'dispatched':False}
         method=choose_method(goal,shell=shell,native=ctx,
             shell_available=getattr(self,'_window',None) is not None,external_scope=external)
         plan=describe_plan(goal,method)
@@ -2206,7 +2266,9 @@ class BrainnetBridge:
             tracker.request(goal,method,tab_id=tab_id,previous_generation=generation)
         def requested_message(prefix):
             if goal.kind=='discover':
-                return prefix+' Vou localizar o site solicitado pela pesquisa; ainda não confirmei o endereço oficial.'
+                return prefix+' Iniciei a descoberta do site pela pesquisa; o endereço oficial ainda não foi confirmado.'
+            if goal.kind=='candidate':
+                return prefix+' Endereço candidato: '+goal.url+'; ainda não confirmei a identidade oficial nem o carregamento. Não realizei login.'
             return prefix+' Carregamento ainda não confirmado.'
         if method=='EXTERNAL_SCOPE':
             return reply('O último destino solicitado foi externo. A navegação externa contextual ainda não está integrada. Indique explicitamente o navegador interno para mudar de ambiente.','TARGET_REQUIRED')
@@ -2216,8 +2278,9 @@ class BrainnetBridge:
             return reply('Identifiquei um objetivo web. Não consegui confirmar a disponibilidade do host interno nem uma aba utilizável.','TARGET_REQUIRED',code='BROWSER_CONTEXT_UNCONFIRMED')
         if method=='ALREADY_LOADED':
             plan['verification']='DESTINATION_LOADED'
-            plan['goal_verified']=goal.kind!='discover'
+            plan['goal_verified']=goal.kind=='open'
             return reply('A pesquisa já está aberta; o site de destino ainda precisa ser localizado.' if goal.kind=='discover'
+                         else 'O endereço candidato já está aberto, mas sua identidade oficial não foi confirmada.' if goal.kind=='candidate'
                          else 'O endereço solicitado já está aberto no navegador interno.','OBSERVED')
         if budget is not None:
             budget.check_active()
@@ -2410,7 +2473,7 @@ class BrainnetBridge:
                 'event_dispatched':bool(result.get('events_dispatched')),'marker_dom_verified':bool(verified),'pixels_verified':False},
             logs=[{'level':'INFO','core':'BrowserMotor','msg':f'Gesto {direction}: {len(observed)} pontos observados'}])
 
-    def _contextual_browser_search(self,engine,query):
+    def _contextual_browser_search(self,engine,query,*,semantic_context=None):
         """Preserve an action goal, inspect the live interface if no known route."""
         from internal_browser import search_engine_for_url,search_url
         from browser_local_motor import scope_matches,observed_search_url,run_local_operation
@@ -2422,11 +2485,14 @@ class BrainnetBridge:
         if getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED':
             return reply('O último destino solicitado foi externo. Ainda não confirmei uma janela para operar essa pesquisa.','TARGET_REQUIRED')
         if shell and shell['local_start']:
-            try:return self._contextual_site_navigation(search_url(engine or 'google',query))
+            try:return self._contextual_site_navigation(search_url(engine or 'google',query),semantic_context=semantic_context)
             except ValueError:
                 return reply('Ainda não localizei um método de pesquisa para esse destino.','TARGET_REQUIRED')
         host=getattr(self,'_embedded_browser',None)
         ctx=host.call('active_context') if host is not None else {'ok':True,'scope':'NONE'}
+        from situated_web_intent import still_matches
+        if not still_matches(semantic_context,shell,ctx):
+            return reply('A aba mudou durante a interpretação. Pesquisa não executada.','TARGET_CHANGED')
         if shell and ctx.get('tab_id')!=shell['tab_id']:
             return reply('A aba selecionada mudou ou ainda não está pronta.','TARGET_REQUIRED')
         if not ctx.get('ok') or ctx.get('scope')!='INTERNAL_BROWSER':
@@ -2602,7 +2668,7 @@ class BrainnetBridge:
         return {'status':'INCOMPLETE' if _conversation_finish_reason.get() in ('length','max_tokens','timeout_partial') else 'CONVERSATION',
                 'reply':reply,'logs':[],'dispatched':False}
 
-    def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False):
+    def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False, structured_intent=False):
         """Main conversational inference; no retry or implicit backend fallback."""
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from inference_backend import HTTPInferenceBackend, InferenceRequest, InferenceResult, InvalidResponse, ConfigurationError
@@ -2617,6 +2683,8 @@ class BrainnetBridge:
             raise ConfigurationError('Modelo ou perfil conversacional indisponível', budget.task_id)
         extended = settings.get('extended_generation') if not return_result or visual_generation else None
         limits = {**_EFFORT_LIMITS[budget.reasoning_mode], **(extended or {})}
+        if structured_intent:
+            limits={**limits,'num_predict':min(256,limits['num_predict']),'num_ctx':max(4096,limits['num_ctx'])}
         operation_id = budget.begin_inference(estimated_tokens=limits['num_predict'])
         remaining = budget.deadline_monotonic - time.monotonic()
         if remaining <= 0 or budget.cancellation_event.is_set():
@@ -2651,7 +2719,7 @@ class BrainnetBridge:
             budget.check_active()
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
-                context_tokens=limits['num_ctx'])
+                context_tokens=limits['num_ctx'],json_output=structured_intent)
             if (budget.reasoning_mode == 'DEEP' or getattr(self._kernel,'minimal_mode',False)) and not return_result:
                 message_id = uuid.uuid4().hex
                 chunks = []

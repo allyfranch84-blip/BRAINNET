@@ -119,7 +119,7 @@ class BrowserGoalTracker:
             elif not same_destination(state.get('url'),p['url']):
                 status='DESTINATION_UNCONFIRMED'
             else:
-                status='SEARCH_LOADED' if p['kind']=='discover' else 'DESTINATION_LOADED'
+                status='SEARCH_LOADED' if p['kind']=='discover' else 'CANDIDATE_LOADED' if p['kind']=='candidate' else 'DESTINATION_LOADED'
             self.pending=None
             self.last={'status':status,'method':p['method'],'goal':p['kind'],
                        'goal_verified':status=='DESTINATION_LOADED',
