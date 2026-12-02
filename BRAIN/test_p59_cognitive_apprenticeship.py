@@ -1,5 +1,5 @@
 import json
-from unittest.mock import Mock
+from unittest.mock import Mock, MagicMock
 import pytest
 from cognitive_apprenticeship import Apprenticeship,abstract_receipt,packet,command,visual_model_inventory
 
@@ -46,7 +46,7 @@ def test_invalid_proposal_cannot_supply_commands_or_unknown_case():
     assert s.summary()['proposals']==0
 
 def test_model_catalog_only_uses_local_endpoint_and_does_not_load():
-    opener=Mock();response=opener.open.return_value.__enter__.return_value
+    opener=MagicMock();response=opener.open.return_value.__enter__.return_value
     response.read.return_value=b'{"models":[{"name":"qwen3-vl:8b"}]}'
     r=visual_model_inventory(endpoint='http://localhost:11435/api/chat',model='qwen3-vl:8b',opener=opener)
     assert r['status']=='MODEL_PRESENT'
