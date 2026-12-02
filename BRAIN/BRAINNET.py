@@ -760,6 +760,23 @@ class BrainnetBridge:
             if failure:
                 result['reflection_id']=failure['id']
                 result['logs']=[*(result.get('logs') or []),{'level':'INFO','core':'Reflection','msg':'Falha registrada: '+failure['id']+' · '+failure['code']}]
+        # Learn only from the structured local receipt, never from free text,
+        # a teacher claim or the mere success status of a motor operation.
+        if getattr(kernel,'minimal_mode',False) and isinstance(result.get('situated_goal'),dict):
+            try:
+                from cognitive_apprenticeship import abstract_receipt
+                store=self._apprenticeship()
+                evidence=abstract_receipt(result)
+                hints=store.hints(evidence) if evidence is not None else []
+                case_id=store.record(result)
+                if case_id:
+                    result['learning_case']=case_id
+                    result['logs']=[*(result.get('logs') or []),{'level':'INFO','core':'Apprenticeship','msg':'Experiência situada: '+case_id}]
+                    if hints:
+                        result['historical_learning_hints']=hints
+                    if evidence and evidence.get('visual_status')=='VISUAL_UNAVAILABLE':
+                        result['reply']+='\n\nExperiência registrada: '+case_id+'. Use /colaboracao verificar para investigar o catálogo visual local ou /colaboracao pacote para obter evidências de revisão.'
+            except Exception as exc:logger.warning('[APPRENTICESHIP] receipt: %s',type(exc).__name__)
         result['task_budget'] = task_budget.snapshot()
         if getattr(kernel, 'minimal_mode', False):
             logger.info('[P3] pid=%s task_id=%s route=%s status=%s dispatched=%s elapsed_ms=%.3f',
@@ -1124,6 +1141,12 @@ class BrainnetBridge:
             return self._browser_document_command(prompt_raw)
         if p_norm in ('/falhas','/refletir'):
             return self._reflection_command(p_norm)
+        if p_norm=='/colaboracao' or p_norm.startswith('/colaboracao '):
+            from cognitive_apprenticeship import command
+            from adaptive_resource_controller import current_task_budget
+            budget=current_task_budget.get()
+            if budget is not None:budget.check_active()
+            return command(self._apprenticeship(),prompt_raw)
         from monitor_navigation import monitor_move_intent
         monitor_target=monitor_move_intent(prompt_raw)
         if monitor_target is not None and not physical_lab:
@@ -2147,6 +2170,13 @@ class BrainnetBridge:
         result['reply']+='\n\n**Revisão contextual (plano proposto, não executado):** '+decision['reason']
         return result
 
+    def _apprenticeship(self):
+        store=getattr(self,'_cognitive_apprenticeship',None)
+        if store is None:
+            from cognitive_apprenticeship import Apprenticeship
+            self._cognitive_apprenticeship=store=Apprenticeship.local()
+        return store
+
     def _reflection_command(self,command):
         rows=self._failure_journal().recent()
         if not rows:
@@ -2375,7 +2405,7 @@ class BrainnetBridge:
             target=windows[plan['window']]
             logger.info('[SITUATED_GOAL] action=%s window=%s monitor=%s',action,plan['window'],plan['monitor'])
             receipt={'goal':action,'window_app':target['app'],'target_reference':plan['target'],
-                     'target_role':plan['target_role'],'goal_verified':False,
+                     'target_role':plan['target_role'],'target_concept':plan.get('target_concept','other'),'goal_verified':False,
                      'monitor':monitors[plan['monitor']]['id'] if plan['monitor'] else None,
                      'expected_effect':'keyboard_focus_on_observed_edit_control' if action=='focus_field' else 'interact_with_observed_control' if action=='interact_control' else 'owned_cursor_at_observed_control',
                      'window_verified':False,'control_verified':False,'position_verified':False,'effect_verified':False,
