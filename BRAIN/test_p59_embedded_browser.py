@@ -145,3 +145,51 @@ def test_contextual_search_only_explicit_verbs():
     assert contextual_search_intent('pesquise cadeira e envie uma mensagem') is None
     assert search_engine_for_url('https://www.google.com.example.org/') is None
     assert explicit_external_navigation('abra o google no navegador externo')=='https://www.google.com/'
+
+
+@pytest.mark.parametrize('command,url',[
+ ('abra o google','https://www.google.com/'),
+ ('acesse a Wikipédia','https://pt.wikipedia.org/'),
+ ('abra www.ibge.gov.br','https://www.ibge.gov.br/')])
+def test_contextual_website_from_local_start(command,url):
+    from test_v97r22_production import make_bridge
+    from BRAINNET import _shell_browser_for_command
+    b=make_bridge();key='web-'+'a'*32
+    b._embedded_browser=Mock()
+    marker=_shell_browser_for_command.set({'tab_id':key,'local_start':True})
+    try:r=b._send_command_impl(command)
+    finally:_shell_browser_for_command.reset(marker)
+    assert r['status']=='BROWSER_REQUESTED'
+    assert r['browser_navigation']=={'tab_id':key,'url':url,'expected_local_start':True}
+    assert 'browser_tab' not in r
+    b._embedded_browser.call.assert_not_called()
+
+def test_contextual_website_native_scope_revalidated():
+    from test_v97r22_production import make_bridge
+    b=make_bridge();key='web-'+'a'*32
+    b._embedded_browser=Mock()
+    b._embedded_browser.call.side_effect=[
+        {'ok':True,'scope':'INTERNAL_BROWSER','tab_id':key,'url':'https://www.google.com/','generation':2,'status':'LOADED'},
+        {'ok':True,'status':'LOADING'}]
+    r=b._send_command_impl('abra o youtube')
+    assert r['status']=='BROWSER_REQUESTED'
+    b._embedded_browser.call.assert_called_with('navigate',key,{'url':'https://www.youtube.com/','expected_url':'https://www.google.com/','expected_generation':2})
+
+def test_contextual_site_not_a_windows_application():
+    from test_v97r22_production import make_bridge
+    from internal_browser import contextual_site_intent,shell_browser_context
+    b=make_bridge()
+    assert b._send_command_impl('abra o google')['status']=='TARGET_REQUIRED'
+    for command in ('abra o Paint','como abrir o Google?','não abra o Google','abra o Google e envie um texto'):
+        assert contextual_site_intent(command) is None
+    assert shell_browser_context({'tab_id':'../x','local_start':True}) is None
+
+def test_search_from_empty_start_page_uses_same_tab():
+    from test_v97r22_production import make_bridge
+    from BRAINNET import _shell_browser_for_command
+    b=make_bridge();key='web-'+'b'*32
+    token=_shell_browser_for_command.set({'tab_id':key,'local_start':True})
+    try:r=b._send_command_impl('pesquise no google neuroplasticidade')
+    finally:_shell_browser_for_command.reset(token)
+    assert r['browser_navigation']['url']=='https://www.google.com/search?q=neuroplasticidade'
+    assert r['browser_navigation']['tab_id']==key

@@ -1961,6 +1961,8 @@ export default function MasterShell() {
 
   // 3. ESTADOS NUCLEARES
   const [view, setView] = useState("home");
+  const workspaceViewRef=useRef(view);
+  workspaceViewRef.current=view;
   const [tabs, setTabs] = useState(["home"]);
   const [browserTabs,setBrowserTabs]=useState([]);
   const [browserChatMode,setBrowserChatMode]=useState('split');
@@ -2115,7 +2117,9 @@ export default function MasterShell() {
     setIsProcessing(true);
     try {
       const started = performance.now();
-      const res = await kernel.call("send_command", text);
+      const selected=browserTabsRef.current.find(t=>t.id===workspaceViewRef.current);
+      const context=selected?{tab_id:selected.id,local_start:!selected.url}:null;
+      const res = await kernel.call("send_command", text, context);
       const roundtripMs = performance.now() - started;
       if (res?.task_budget?.task_id && res?.status) {
         pushLog({ level: "INFO", core: "Kernel", msg: `${res.task_budget.task_id} · ${res.status} · ${roundtripMs.toFixed(1)} ms (GUI)` });
@@ -2138,6 +2142,14 @@ export default function MasterShell() {
           ? previous.map(message => message.id === id ? { ...message, text: res.reply, taskId:res?.task_budget?.task_id, longDone: true, longTaskId:res.long_task_id, longResumable:['PARTIAL_ERROR','CANCELLED'].includes(res.status) } : message)
           : [...previous, { id, role:'ai', text:res.reply, taskId:res?.task_budget?.task_id, longDone:true, longTaskId:res.long_task_id, longResumable:['PARTIAL_ERROR','CANCELLED'].includes(res.status) }]);
       } else if (res?.reply) pushMessage({ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status, ...(res.visual?{visual:res.visual}:{}), ...(res.document_evidence?{documentEvidence:res.document_evidence}:{}) });
+      if(res?.browser_navigation){
+        const nav=res.browser_navigation;
+        const item=browserTabsRef.current.find(t=>t.id===nav.tab_id);
+        let url=null;try{const u=new URL(nav.url);if(u.protocol==="https:"&&!u.username&&!u.password&&!u.port)url=u.href;}catch{}
+        if(context?.local_start&&nav.expected_local_start===true&&nav.tab_id===context.tab_id&&workspaceViewRef.current===nav.tab_id&&item&&!item.url&&url){
+          titleBrowserTab(item.id,new URL(url).hostname,url);
+        }else pushMessage({role:"ai",text:"O contexto da aba inicial mudou; navegação não aplicada."});
+      }
       if(res?.browser_tab&&typeof res.browser_tab.url==="string"&&!openBrowserTab(res.browser_tab.url))pushMessage({role:"ai",text:"Limite de três abas de navegador. Feche uma para continuar."});
       res?.logs?.forEach(pushLog);
       const incoming = extractSchema(res);
@@ -2153,7 +2165,7 @@ export default function MasterShell() {
         setIsProcessing(false);
       }
     }
-  }, [kernel.call, pushLog, pushMessage, archive.ready,openBrowserTab]);
+  }, [kernel.call, pushLog, pushMessage, archive.ready,openBrowserTab,titleBrowserTab]);
 
   useEffect(() => {
     const selectNote = e => {

@@ -91,6 +91,12 @@ export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recen
      else{dirty.current=true;setError('Aguarde a inicialização da aba ou feche e abra novamente.');}
    }catch(e){setError(e.message);}
  };
+ useEffect(()=>{
+   if(!target&&tab.url){
+     lastUrl.current=tab.url;dirty.current=false;
+     setAddress(tab.url);setTarget(tab.url);setState({status:'INITIALIZING'});
+   }
+ },[target,tab.url]);
  const observation=state.observation;
  return <section className="bn-browser-pane">
    <div className="bn-browser-toolbar"><form className="bn-browser-address" onSubmit={e=>{e.preventDefault();submit(address);}}>

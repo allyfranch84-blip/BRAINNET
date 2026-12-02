@@ -166,3 +166,28 @@ def explicit_external_navigation(text):
     match=re.fullmatch(r'(?:abra|abrir|acesse|acessar)\s+(?:(?:o|a)\s+)?(.+?)\s+no navegador externo[.!]?',text.strip(),re.I)
     if not match or re.search(r'[;]|\b(?:depois|em seguida|e (?:clique|digite|envie|abra|acesse))\b',match[1],re.I):return None
     return navigation_target(match[1].strip())
+
+
+def contextual_site_intent(text):
+    """Recognize direct known website names or explicit HTTPS/domain targets.
+    Do not consume generic application names, questions or compound commands.
+    """
+    import unicodedata
+    if not isinstance(text,str) or len(text)>1900 or any(ord(c)<32 for c in text):return None
+    match=re.fullmatch(r'(?:abra|abrir|acesse|acessar|navegue para|v[aá] para)\s+(?:(?:o|a)\s+)?(.+?)[.!]?',text.strip(),re.I)
+    if not match:return None
+    value=match[1].strip()
+    name=' '.join(''.join(c for c in unicodedata.normalize('NFKD',value.casefold()) if not unicodedata.combining(c)).split())
+    if name in ('google','duckduckgo','dukdukgo','wikipedia','wikihow','youtube','ibge'):
+        return navigation_target(value)
+    if re.fullmatch(r'(?:https://)?(?:[a-z0-9-]+\.)+[a-z]{2,63}(?:[/?#][^\s]*)?',value,re.I):
+        return navigation_target(value)
+    return None
+
+def shell_browser_context(value):
+    """Trusted application shell's selected tab, not a native observation."""
+    if not isinstance(value,dict) or set(value)!={'tab_id','local_start'} or type(value['local_start']) is not bool:
+        return None
+    key=value['tab_id']
+    if not isinstance(key,str) or not re.fullmatch(r'web-[a-f0-9-]{16,64}',key):return None
+    return {'tab_id':key,'local_start':value['local_start']}

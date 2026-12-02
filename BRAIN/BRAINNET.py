@@ -82,6 +82,7 @@ from contextvars import ContextVar as _EffortContextVar
 _effort_for_command = _EffortContextVar('brainnet_effort', default='BALANCED')
 _conversation_for_command = _EffortContextVar('brainnet_conversation', default=None)
 _conversation_finish_reason = _EffortContextVar('brainnet_conversation_finish_reason', default=None)
+_shell_browser_for_command = _EffortContextVar('brainnet_shell_browser', default=None)
 
 def _effective_effort(mode, text):
     if mode not in ('FAST', 'BALANCED', 'DEEP', 'AUTO'):
@@ -671,7 +672,7 @@ class BrainnetBridge:
                 budget.finish_inference(operation, confirmed=completed)
 
     @command_authority
-    def send_command(self, text: str) -> Dict[str, Any]:
+    def send_command(self, text: str, workspace_context=None) -> Dict[str, Any]:
         from adaptive_resource_controller import ExecutionLimits, SharedTaskBudget, BudgetExhausted, current_task_budget
         configured = self.get_effort_mode()['mode']
         effective = _effective_effort(configured, text)
@@ -715,6 +716,8 @@ class BrainnetBridge:
         token = _effort_for_command.set(effective)
         conversation_token = _conversation_for_command.set({**self.get_conversation_status(), 'extended_generation':extended_generation})
         finish_token = _conversation_finish_reason.set(None)
+        from internal_browser import shell_browser_context
+        shell_token = _shell_browser_for_command.set(shell_browser_context(workspace_context))
         awaiting_approval = False
         try:
             try:
@@ -738,6 +741,7 @@ class BrainnetBridge:
             _effort_for_command.reset(token)
             _conversation_for_command.reset(conversation_token)
             _conversation_finish_reason.reset(finish_token)
+            _shell_browser_for_command.reset(shell_token)
             current_task_budget.reset(budget_token)
             if registry is not None and registry_lock is not None:
                 with registry_lock:
@@ -1124,6 +1128,13 @@ class BrainnetBridge:
         if re.match(r'^/(?:navegador|navegar)(?:\s|$)',p_norm):
             self._browser_scope_hint=None
             return self._internal_browser_command(prompt_raw)
+        from internal_browser import contextual_site_intent
+        try:site=contextual_site_intent(prompt_raw)
+        except ValueError as exc:
+            return {'reply':str(exc),'status':'TARGET_REQUIRED','logs':[],'dispatched':False}
+        if site is not None:
+            result=self._contextual_site_navigation(site)
+            if result is not None:return result
         search_intent=contextual_search_intent(prompt_raw)
         if search_intent is not None:
             contextual=self._contextual_browser_search(*search_intent)
@@ -1929,18 +1940,51 @@ class BrainnetBridge:
             return {**outcome,'reply':rationale+' '+selected['label']+' possui janela verificada (HWND '+str(window['hwnd'])+'). O foco será revalidado antes de outra ação.','context_window':window,'logs':[]}
         return {**outcome,'reply':'Ainda não confirmei a janela de '+selected['label']+' ('+str(outcome.get('code','UNKNOWN'))+').','logs':[]}
 
+    def _contextual_site_navigation(self,url):
+        from adaptive_resource_controller import current_task_budget
+        from internal_browser import public_initial_url
+        def reply(message,status,**extra):
+            return {'reply':message,'status':status,'logs':[],'dispatched':False,**extra}
+        budget=current_task_budget.get()
+        if budget is not None:budget.check_active()
+        shell=_shell_browser_for_command.get()
+        if getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED':
+            return reply('O último destino solicitado foi externo. A navegação externa contextual ainda não está integrada. Indique explicitamente o navegador interno para mudar de ambiente.','TARGET_REQUIRED')
+        host=getattr(self,'_embedded_browser',None)
+        if shell and shell['local_start']:
+            # The start page is React-only. The shell must compare the selected
+            # tab and its empty URL again before initializing native WebView2.
+            return reply('Solicitei a navegação na aba inicial interna. Carregamento ainda não confirmado.','BROWSER_REQUESTED',
+                         browser_navigation={'tab_id':shell['tab_id'],'url':public_initial_url(url),'expected_local_start':True})
+        ctx=host.call('active_context') if host is not None else {'ok':True,'scope':'NONE'}
+        if not ctx.get('ok') or ctx.get('scope')!='INTERNAL_BROWSER':
+            return reply('Identifiquei um endereço web, não um aplicativo Windows. Abra uma aba interna ou indique o navegador desejado.','TARGET_REQUIRED')
+        if (shell and ctx.get('tab_id')!=shell['tab_id']) or ctx.get('status')!='LOADED':
+            return reply('A aba selecionada não coincide com a observação nativa ou ainda não está carregada. Nenhuma navegação executada.','TARGET_REQUIRED')
+        if budget is not None:budget.check_active()
+        result=host.call('navigate',ctx['tab_id'],{'url':public_initial_url(url),'expected_url':ctx['url'],'expected_generation':ctx['generation']})
+        if not result.get('ok'):
+            return reply(result.get('error') or 'O contexto mudou antes da navegação.','TARGET_CHANGED')
+        return reply('Solicitei a navegação para '+url+' na aba interna ativa. Carregamento ainda não confirmado.','BROWSER_REQUESTED')
+
     def _contextual_browser_search(self,engine,query):
         """A named search or explicit search verb is not a knowledge question.
         Revalidate native scope before requesting one navigation; never act on
         an external window just because a previous launch was requested.
         """
         from internal_browser import search_engine_for_url,search_url
+        shell=_shell_browser_for_command.get()
         def reply(message,status):
             return {'reply':message,'status':status,'logs':[],'dispatched':False}
         if getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED':
             return reply('O último destino solicitado foi o navegador externo. Ainda não tenho a identidade verificada dessa janela para continuar. Use um comando explícito do navegador interno para mudar de ambiente.','TARGET_REQUIRED')
+        if shell and shell['local_start']:
+            try:return self._contextual_site_navigation(search_url(engine or 'google',query))
+            except ValueError as exc:return reply(str(exc),'TARGET_REQUIRED')
         host=getattr(self,'_embedded_browser',None)
         ctx=host.call('active_context') if host is not None else {'ok':True,'scope':'NONE'}
+        if shell and ctx.get('tab_id')!=shell['tab_id']:
+            return reply('A aba selecionada mudou ou ainda não está pronta.','TARGET_REQUIRED')
         if not ctx.get('ok') or ctx.get('scope')!='INTERNAL_BROWSER':
             if engine:return reply('Não há uma aba interna confirmada para essa pesquisa. Abra o mecanismo de busca no navegador interno ou indique explicitamente o destino.','TARGET_REQUIRED')
             return None
