@@ -71,12 +71,18 @@ class DesktopOwnCursor:
         try:self._invoke(work)
         except Exception:pass
 
-    def _rects(self):
+    def _topology(self):
         from capability_lab import observe_cursor_monitors
+        from global_proprioception import normalize_monitors
         observation=observe_cursor_monitors()
         if observation.get('interactive_desktop_verified') is not True:
             raise RuntimeError('Interactive desktop unavailable')
-        return [tuple(m['monitor_rect']) for m in observation.get('monitors',[])]
+        monitors=normalize_monitors(observation.get('monitors',[]))
+        if not monitors:raise RuntimeError('Monitor topology unavailable')
+        return monitors
+
+    def _rects(self):
+        return [tuple(m['rect']) for m in self._topology()]
 
     def run(self,gesture,distance,position,cancel,deadline):
         if not self.lock.acquire(blocking=False):return {'status':'BUSY','trajectory':[]}
@@ -89,8 +95,15 @@ class DesktopOwnCursor:
                     state['status']='CANCELLED';done.set();return
                 if self.job is not None:
                     state['status']='BUSY';done.set();return
-                rects=self._rects()
-                points=desktop_path(rects,position if position is not None else self.position,gesture,distance)
+                origin=position if position is not None else self.position
+                if gesture=='monitor':
+                    from monitor_navigation import plan_monitor_path
+                    monitors=self._topology()
+                    points,target=plan_monitor_path(monitors,origin,distance)
+                    state['target_monitor']=target
+                    state['expected_position']=points[-1]
+                else:
+                    points=desktop_path(self._rects(),origin,gesture,distance)
                 if self.marker is None:self.marker=DesktopMarker()
                 if not self.hooked:
                     def close(*_):
@@ -113,8 +126,15 @@ class DesktopOwnCursor:
                         if cancel.is_set() or time.monotonic()>=deadline:
                             finish('CANCELLED');return
                         point=points[index[0]]
-                        if not win32api.MonitorFromPoint(point,0):
+                        handle=win32api.MonitorFromPoint(point,0)
+                        if not handle:
                             finish('MONITOR_CHANGED');return
+                        if gesture=='monitor':
+                            info=win32api.GetMonitorInfo(handle)
+                            if not any(info.get('Device')==m['id'] and tuple(info['Monitor'])==tuple(m['rect']) for m in monitors):
+                                finish('MONITOR_CHANGED');return
+                            if index[0]==len(points)-1 and info.get('Device')!=target['id']:
+                                finish('MONITOR_CHANGED');return
                         observed=self.marker.move(point)
                         if observed!=point:
                             finish('POSITION_UNCONFIRMED');return
@@ -130,7 +150,7 @@ class DesktopOwnCursor:
                 if time.monotonic()>=deadline or cancel.is_set():
                     # Cancel token is checked before every native move.
                     cancel.set();break
-            return {'status':state['status'] if done.is_set() else 'CANCELLED',
+            return {**state,'status':state['status'] if done.is_set() else 'CANCELLED',
                     'trajectory':list(state['trajectory'])}
         except (ValueError,RuntimeError,OSError,ImportError) as exc:
             return {'status':'TARGET_REQUIRED' if isinstance(exc,ValueError) else 'UNAVAILABLE',

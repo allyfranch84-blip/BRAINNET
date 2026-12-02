@@ -71,6 +71,11 @@ function Desktop({data}){
       {showWindows&&selected!==null&&data.windows[selected]&&<rect {...box(data.windows[selected].rect)} fill="none" stroke="var(--cyan)" strokeWidth="3"/>}</g>
       <text x={vx(m.rect[0])+5} y={vy(m.rect[1])-5} fontSize="10" fill="currentColor">{m.label.replace(/^.*DISPLAY/,'Monitor ')} · {m.rect[2]-m.rect[0]} × {m.rect[3]-m.rect[1]}</text>
     </g>)}
+    {(data.cursors||[]).map(c=><g key={c.id} transform={'translate('+vx(c.position[0])+' '+vy(c.position[1])+')'}>
+      <circle r="5" fill={c.id==='agent_0'?'#00bcd4':'#e5a54b'} stroke="#222" strokeWidth="1.2"/>
+      <text x="8" y="-6" fontSize="10" fill="currentColor" stroke="var(--cell)" strokeWidth="2.5" paintOrder="stroke">{c.id==='agent_0'?'BRAINNET (última posição)':'Usuário'}</text>
+      <title>{c.id} · {c.position.join(', ')} · {c.status}</title>
+    </g>)}
    </svg>
    {showWindows&&<div className="bn-visual-window-list">{entries.map(({win,i})=><button type="button" key={i} aria-pressed={selected===i} onClick={()=>setSelected(v=>v===i?null:i)} style={{borderLeft:'4px solid '+palette[i%palette.length]}}>{win.label}{win.focused?' · foco':''}</button>)}</div>}{showWindows&&selected!==null&&<small>{data.windows[selected].label} · [{data.windows[selected].rect.join(', ')}]</small>}
    <small>Inventário: {data.inventory_state||'UNKNOWN'}. Contornos de janelas no inventário; não representam conteúdo nem oclusão real. Dados armazenados correspondem ao instante da solicitação.</small>

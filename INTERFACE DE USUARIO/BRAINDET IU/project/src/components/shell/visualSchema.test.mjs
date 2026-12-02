@@ -18,3 +18,9 @@ test('desktop keeps negative positions',()=>{
  assert.deepEqual(desktopBounds(v.monitors),[-1920,0,3520,1080]);
  assert.equal(validVisual({...v,type:'html'}),false);
 });
+
+test('monitor map validates independent cursor positions',()=>{
+ const v={version:1,type:'monitor_layout',title:'Desktop',monitors:[{label:'Monitor 3',rect:[-800,0,0,600]},{label:'Monitor 1',rect:[0,0,800,600]}],windows:[],cursors:[{id:'human_0',position:[-300,100],status:'OBSERVED'},{id:'agent_0',position:[300,100],status:'LAST_OBSERVED'}]};
+ assert.equal(validVisual(v),true);
+ assert.equal(validVisual({...v,cursors:[{...v.cursors[0],position:[900,900]}]}),false);
+});

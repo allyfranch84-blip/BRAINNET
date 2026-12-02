@@ -75,6 +75,18 @@ def validate_visual(data):
         if state not in ('OBSERVED','PARTIAL','UNAVAILABLE','UNKNOWN','STALE'):
             raise ValueError('Estado de inventário inválido.')
         out.update(monitors=monitors,windows=windows,inventory_state=state)
+        if 'cursors' in data:
+            cursors=[]
+            for c in items(data['cursors'],0,2):
+                point=c.get('position')
+                if c.get('id') not in ('human_0','agent_0') or not isinstance(point,(list,tuple)) or len(point)!=2 or any(type(x) is not int for x in point):
+                    raise ValueError('Cursor inválido.')
+                if not any(m['rect'][0]<=point[0]<m['rect'][2] and m['rect'][1]<=point[1]<m['rect'][3] for m in monitors):
+                    raise ValueError('Cursor fora da topologia.')
+                if c.get('status') not in ('OBSERVED','LAST_OBSERVED'):raise ValueError('Estado de cursor inválido.')
+                cursors.append({'id':c['id'],'position':list(point),'status':c['status']})
+            if len({c['id'] for c in cursors})!=len(cursors):raise ValueError('Cursor repetido.')
+            out['cursors']=cursors
     else:
         raise ValueError('Tipo visual não suportado.')
     return out
@@ -108,6 +120,26 @@ def monitor_visual(snapshot):
     return validate_visual({'version':1,'type':'monitor_layout','title':'Geometria observada do desktop',
                             'monitors':monitors,'windows':windows,
                             'inventory_state':inventory.get('status') if inventory.get('status') in ('OBSERVED','PARTIAL','STALE','UNAVAILABLE') else 'UNKNOWN'})
+
+def proprioceptive_monitor_visual(state,present):
+    """One current geometry for navigation and map; optional window inventory."""
+    from monitor_navigation import monitor_label
+    if state.get('status')!='OBSERVED':raise ValueError('Geometria atual indisponível.')
+    rows=state['monitors']
+    if not 1<=len(rows)<=8:raise ValueError('Mapa visual suporta até oito monitores; use /monitores para inventário completo.')
+    monitors=[{'label':monitor_label(m),'rect':m['rect']} for m in rows]
+    windows=[];inventory='UNAVAILABLE'
+    try:
+        spatial=present.get('channels',{}).get('spatial',{})
+        other=(spatial.get('value') or {}).get('monitors',[])
+        if spatial.get('status')=='OBSERVED' and {(m['device'],tuple(m['rect'])) for m in other}=={(m['id'],tuple(m['rect'])) for m in rows}:
+            old=monitor_visual(present);windows=old['windows'];inventory=old['inventory_state']
+    except (ValueError,TypeError,KeyError):pass
+    cursors=[{'id':c['id'],'position':c['position'],'status':c['status']} for c in state['cursors']
+        if c.get('monitor_id') and c.get('status') in ('OBSERVED','LAST_OBSERVED')]
+    return validate_visual({'version':1,'type':'monitor_layout','title':'Mapa atual do desktop e cursores',
+        'monitors':monitors,'windows':windows,'inventory_state':inventory,'cursors':cursors})
+
 
 def parse_visual(command):
     """Explicit user-supplied data, not an inferred fact or generated code."""

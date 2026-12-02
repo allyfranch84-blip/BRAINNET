@@ -226,6 +226,7 @@ def diagnostic_intent(text):
 
 
 def describe(snapshot):
+    from monitor_navigation import monitor_label
     lines=['Propriocepção global — somente leitura.']
     if snapshot['status']!='OBSERVED':
         lines.append('Topologia do desktop ainda não confirmada; não vou inferir monitores.')
@@ -233,11 +234,12 @@ def describe(snapshot):
         lines.append(f"Monitores observados: {len(snapshot['monitors'])}.")
         for m in snapshot['monitors']:
             dpi=f"; DPI reportado {m['dpi_reported']}" if m['dpi_reported'] else '; DPI não observado'
-            lines.append(f"{m['id']}{' (principal)' if m['primary'] else ''}: {m['size'][0]} × {m['size'][1]}, limites {m['rect']}{dpi}.")
+            lines.append(f"{monitor_label(m)} [{m['id']}]: {m['size'][0]} × {m['size'][1]}, limites {m['rect']}{dpi}.")
     for c in snapshot['cursors']:
         name='Seu cursor' if c['id']=='human_0' else 'Meu cursor'
         if c['position'] is None:
             lines.append(f"{name}: posição global não observada.")
         else:
-            lines.append(f"{name} ({c['id']}): {c['position']}; monitor {c['monitor_id'] or 'não confirmado'}; estado {c['status']}.")
+            m=next((m for m in snapshot['monitors'] if m['id']==c['monitor_id']),None)
+            lines.append(f"{name} ({c['id']}): {c['position']}; {monitor_label(m) if m else 'monitor não confirmado'}; estado {c['status']}.")
     return '\n'.join(lines)

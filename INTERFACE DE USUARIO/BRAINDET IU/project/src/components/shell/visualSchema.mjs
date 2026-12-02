@@ -18,7 +18,7 @@ export function validVisual(v){
     const ids=new Set(v.nodes.map(x=>x.id));
     return ids.size===v.nodes.length&&v.edges.every(e=>ids.has(e.from)&&ids.has(e.to)&&e.from!==e.to);
   }
-  if(v.type==='monitor_layout')return ['OBSERVED','PARTIAL','UNAVAILABLE','STALE','UNKNOWN'].includes(v.inventory_state??'UNKNOWN')&&list(v.monitors,1,8)&&list(v.windows,0,40)&&v.monitors.every(x=>str(x.label,72)&&rect(x.rect))&&v.windows.every(x=>str(x.label,72)&&rect(x.rect)&&typeof x.focused==='boolean');
+  if(v.type==='monitor_layout')return ['OBSERVED','PARTIAL','UNAVAILABLE','STALE','UNKNOWN'].includes(v.inventory_state??'UNKNOWN')&&list(v.monitors,1,8)&&list(v.windows,0,40)&&v.monitors.every(x=>str(x.label,72)&&rect(x.rect))&&v.windows.every(x=>str(x.label,72)&&rect(x.rect)&&typeof x.focused==='boolean')&&(v.cursors===undefined||(list(v.cursors,0,2)&&new Set(v.cursors.map(c=>c.id)).size===v.cursors.length&&v.cursors.every(c=>['human_0','agent_0'].includes(c.id)&&['OBSERVED','LAST_OBSERVED'].includes(c.status)&&Array.isArray(c.position)&&c.position.length===2&&c.position.every(Number.isInteger)&&v.monitors.some(m=>m.rect[0]<=c.position[0]&&c.position[0]<m.rect[2]&&m.rect[1]<=c.position[1]&&c.position[1]<m.rect[3]))));
   return false;
 }
 export function desktopBounds(monitors){

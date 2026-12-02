@@ -1116,6 +1116,13 @@ class BrainnetBridge:
             return self._browser_document_command(prompt_raw)
         if p_norm in ('/falhas','/refletir'):
             return self._reflection_command(p_norm)
+        from monitor_navigation import monitor_move_intent
+        monitor_target=monitor_move_intent(prompt_raw)
+        if monitor_target is not None and not physical_lab:
+            return self._move_desktop_cursor('monitor',monitor_target)
+        # A motion request mentioning a monitor is not an inventory question.
+        if not physical_lab and re.match(r'^(?:mova|mover|movimente|desloque|leve|posicione)\b',focus_query) and re.search(r'\b(?:monitor|tela)\s+(?:\d+|principal)\b',focus_query) and re.search(r'\b(?:mouse|cursor|ponteiro)\b',focus_query):
+            return {'status':'TARGET_REQUIRED','reply':'Identifiquei um pedido de movimento entre monitores, mas o destino ou cursor não está claro. Use, por exemplo, mova seu mouse para o monitor 2.','logs':[],'dispatched':False}
         from own_cursor import own_cursor_intent
         own=own_cursor_intent(prompt_raw)
         if own is not None and not physical_lab:
@@ -2274,6 +2281,7 @@ class BrainnetBridge:
         if controller is None:
             self._desktop_own_cursor=controller=DesktopOwnCursor(window)
         registry=self._get_global_proprioception()
+        if gesture=='monitor':registry.sample(force=True)
         controller.on_observed=lambda point:registry.record_agent(point,adapter='WINDOWS_VISUAL')
         host=getattr(self,'_embedded_browser',None)
         if host is not None:
@@ -2289,11 +2297,25 @@ class BrainnetBridge:
         observed=result.get('trajectory') or []
         if observed:
             self._own_pointer_position=tuple(observed[-1])
+            if gesture=='monitor':registry.sample(force=True)
             registry.record_agent(self._own_pointer_position,adapter='WINDOWS_VISUAL')
         verified=result.get('status')=='PATH_OBSERVED' and len(set(tuple(p) for p in observed))>1
-        return reply('EFFECT_VERIFIED' if verified else result.get('status','GOAL_UNVERIFIED'),
-            f'Movi meu cursor próprio de {observed[0]} para {observed[-1]} no desktop Windows, sem movimentar seu ponteiro.' if verified else
-            'Ainda não confirmei o deslocamento completo do cursor próprio: '+str(result.get('error') or result.get('status'))+'.',
+        target=result.get('target_monitor')
+        if gesture=='monitor':
+            from monitor_navigation import monitor_label
+            snapshot=registry.snapshot()
+            agent=next((c for c in snapshot['cursors'] if c['id']=='agent_0'),{})
+            verified=bool(result.get('status')=='PATH_OBSERVED' and observed and target
+                and tuple(observed[-1])==tuple(result.get('expected_position') or ())
+                and agent.get('monitor_id')==target['id']
+                and any(m['id']==target['id'] and tuple(m['rect'])==tuple(target['rect']) for m in snapshot['monitors']))
+            message=(f'Meu cursor próprio está no {monitor_label(target)}, posição {observed[-1]}. Não usei seu mouse.' if verified else
+                'Ainda não confirmei o destino do cursor próprio: '+str(result.get('error') or result.get('status'))+'.')
+        else:
+            message=(f'Movi meu cursor próprio de {observed[0]} para {observed[-1]} no desktop Windows, sem movimentar seu ponteiro.' if verified else
+                'Ainda não confirmei o deslocamento completo do cursor próprio: '+str(result.get('error') or result.get('status'))+'.')
+        return reply('EFFECT_VERIFIED' if verified else ('GOAL_UNVERIFIED' if result.get('status')=='PATH_OBSERVED' else result.get('status','GOAL_UNVERIFIED')),
+            message,
             own_cursor={'identity':'brainnet','adapter':'WINDOWS_VISUAL','coordinate_space':'WIN32_SCREEN',
                         'before':observed[0] if observed else None,'after':observed[-1] if observed else None,
                         'trajectory':observed,'physical_input_dispatched':False,'window_position_verified':bool(verified),
@@ -2547,10 +2569,10 @@ class BrainnetBridge:
         from visual_representation import parse_visual, monitor_visual, validate_visual, visual_text
         try:
             if normalized in ('/visual monitores','mostre o mapa dos monitores','mostre um mapa dos monitores'):
+                from visual_representation import proprioceptive_monitor_visual
                 present=getattr(self._kernel,'perceptual_present',None)
-                if present is None:
-                    raise ValueError('Presente perceptivo indisponível.')
-                spec=monitor_visual(present.snapshot())
+                state=self._get_global_proprioception().sample(force=True)
+                spec=proprioceptive_monitor_visual(state,present.snapshot() if present else {})
                 status='OBSERVED' if spec['inventory_state']=='OBSERVED' else 'PARTIAL'
             elif normalized in ('/visual memoria','mostre o grafico de memoria'):
                 import psutil
