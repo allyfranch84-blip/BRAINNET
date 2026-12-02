@@ -7,7 +7,8 @@ import math
 import re
 import tempfile
 from internal_browser import public_initial_url
-from browser_dom_adapter import READ_SCRIPT, parse_observation, VERSION
+from browser_dom_adapter import READ_SCRIPT, parse_observation, observation_summary, observation_page, VERSION
+from uuid import uuid4
 
 MAX_TABS=3
 
@@ -99,8 +100,9 @@ class EmbeddedBrowser:
         generation=row['generation']
         if row.get('observation_pending'):
             return
+        observation_id=uuid4().hex
         row['observation_pending']=True
-        row['observation']={'status':'PENDING','url':url,'adapter_version':VERSION}
+        row['observation']={'status':'PENDING','url':url,'adapter_version':VERSION,'observation_id':observation_id}
         try:
             task=core.ExecuteScriptAsync(READ_SCRIPT)
             from System.Windows.Forms import Timer
@@ -118,6 +120,7 @@ class EmbeddedBrowser:
                     if not task.IsCompleted or task.IsFaulted or task.IsCanceled or str(core.Source)!=url:
                         raise ValueError('Leitura interrompida ou documento alterado.')
                     row['observation']=parse_observation(str(task.Result),url)
+                    row['observation']['observation_id']=observation_id
                 except Exception:
                     row['observation']={'status':'INCONCLUSIVE','url':url,'adapter_version':VERSION}
             timer.Tick += collect
@@ -258,11 +261,16 @@ class EmbeddedBrowser:
         row=self.tabs.get(key)
         if row is None:return {'ok':False,'error':'Aba não inicializada.'}
         if action=='status':return self._state(row)
-        if action not in ('navigate','back','forward','reload','stop','observe','observe_off'):
+        if action not in ('navigate','back','forward','reload','stop','observe','observe_off','read_page'):
             raise ValueError('Operação não permitida.')
         if self.active!=key or not row['ready']:
             return {'ok':False,'error':'Aba precisa estar ativa e inicializada.'}
         core=row['control'].CoreWebView2
+        if action=='read_page':
+            obs=row.get('observation') or {}
+            if obs.get('observation_id')!=payload.get('observation_id') or not row.get('observe_url') or str(core.Source)!=obs.get('url') or row['status']!='LOADED':
+                return {'ok':False,'error':'Observação desatualizada; leia a página novamente.'}
+            return {'ok':True,**observation_page(obs,payload.get('query',''),payload.get('section',''),payload.get('page',0))}
         if action=='observe_off':
             row['observe_url']=None
             row['generation']+=1
@@ -289,4 +297,4 @@ class EmbeddedBrowser:
         return {'ok':True,'status':row['status'],'url':row['url'],'error':row['error'],
                 'can_back':bool(core and core.CanGoBack),'can_forward':bool(core and core.CanGoForward),
                 'ready':row['ready'],'visible':bool(row['control'].Visible),
-                'observation':row.get('observation'),'auto_observe':bool(row.get('observe_url')),'adapter_version':VERSION}
+                'observation':observation_summary(row.get('observation')),'auto_observe':bool(row.get('observe_url')),'adapter_version':VERSION}

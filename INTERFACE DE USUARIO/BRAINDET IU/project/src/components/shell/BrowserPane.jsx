@@ -1,5 +1,6 @@
 import React,{useLayoutEffect,useRef,useState} from 'react';
 import {addressTarget,fixedSites} from './browserNavigation.mjs';
+import DocumentReader from './DocumentReader';
 let revision=0;
 
 export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recentSites=[],onVisit,onClearRecent}){
@@ -83,8 +84,8 @@ export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recen
    </form><button type="button" className="bn-back-chat" onClick={onBackChat}>Voltar à conversa</button><button type="button" className="bn-browser-close" aria-label="Fechar somente navegador" onClick={onClose}>×</button></div>
    <div className="bn-browser-state" role="status">{target?'Chromium · '+(state.status||'INITIALIZING'):'Nova aba · página inicial local'} {error||state.error?' — '+(error||state.error):''}</div>
    {!target?<div className="bn-browser-start"><h1>BRAINNET Web</h1><p>Pesquise na internet ou digite um endereço na barra acima.</p><div className="bn-browser-shortcuts">{fixedSites.map(([name,url])=><button key={name} onClick={()=>submit(url)}>{name}</button>)}</div><small>Nenhuma conexão é feita até você iniciar a navegação.</small><section className="bn-browser-recents"><header><strong>Acessos recentes</strong><button type="button" onClick={onClearRecent} disabled={!recentSites.length}>Limpar</button></header>{recentSites.length?<div className="bn-browser-shortcuts">{recentSites.map(site=><button key={site.url} onClick={()=>submit(site.url)}>{site.label}</button>)}</div>:<small>Nenhum acesso nesta sessão.</small>}<small>Somente domínios carregados nesta sessão; caminhos e pesquisas não são registrados.</small></section></div>:<>
-   <div className="bn-browser-adapter"><button type="button" disabled={state.status!=='LOADED'} onClick={()=>command('observe')}>Ler página pública</button><button type="button" disabled={!state.auto_observe} onClick={()=>command('observe_off')}>Parar leitura automática</button><span>Adaptador DOM {state.adapter_version||'—'} · {observation?.status||'sem leitura'}</span>{observation?.status==='OBSERVED'&&<><span>{observation.text_excerpt.length} caracteres · {observation.links.length} links</span><button type="button" onClick={()=>setPreview(v=>!v)}>{preview?'Ocultar leitura':'Ver leitura'}</button></>}</div>
-   {preview&&observation?.status==='OBSERVED'&&<div className="bn-browser-observation"><strong>{observation.title}</strong><p>{observation.text_excerpt||'Sem texto extraído.'}</p><small>{observation.links.length} links identificados. Observação, não validação factual.</small></div>}
+   <div className="bn-browser-adapter"><button type="button" disabled={state.status!=='LOADED'} onClick={()=>command('observe')}>Ler página pública</button><button type="button" disabled={!state.auto_observe} onClick={()=>command('observe_off')}>Parar leitura automática</button><span>Adaptador DOM {state.adapter_version||'—'} · {observation?.status||'sem leitura'}</span>{observation?.status==='OBSERVED'&&<><span>{observation.char_count} caracteres · {observation.block_count} blocos · {observation.link_count} links</span><button type="button" onClick={()=>setPreview(v=>!v)}>{preview?'Ocultar leitura':'Ver leitura'}</button></>}</div>
+   {preview&&observation?.status==='OBSERVED'&&<DocumentReader key={observation.observation_id} observation={observation} kernel={kernel} tabId={tab.id}/>}
    <div ref={area} className="bn-browser-slot"><p>{state.status==='UNAVAILABLE'||error?'Confira o estado do navegador.':'Inicializando área nativa do navegador…'}</p></div>
    </>}
  </section>;
