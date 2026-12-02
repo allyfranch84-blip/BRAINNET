@@ -67,7 +67,7 @@ def test_unknown_search_no_chat_or_cross_site_fallback():
     assert b._embedded_browser.call.call_count==3
 
 
-@pytest.mark.parametrize('text',['mova seu próprio mouse em qualquer direção','mova o mouse virtual','movimente o cursor da brainnet'])
+@pytest.mark.parametrize('text',['mova seu próprio mouse em qualquer direção','mova o mouse virtual','movimente o cursor da brainnet','mova seu mouse próprio em qualquer direção','mova o seu cursor virtual'])
 def test_own_cursor_route(text):
     assert cursor_intent(text)=='any'
     assert cursor_intent('mova o mouse em qualquer direção') is None

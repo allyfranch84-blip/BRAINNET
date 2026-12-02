@@ -17,7 +17,7 @@ def cursor_intent(text):
     if not isinstance(text,str) or len(text)>200:return None
     s=' '.join(''.join(c for c in unicodedata.normalize('NFKD',text.casefold())
                        if not unicodedata.combining(c)).split()).rstrip('?.!')
-    m=re.fullmatch(r'(?:mova|mover|movimente|desloque)\s+(?:(?:o )?(?:seu proprio|proprio|seu)\s+(?:mouse|cursor)|(?:o )?(?:mouse|cursor)\s+(?:proprio|virtual|interno|da brainnet))(?:\s+(?:em qualquer direcao|para (?:a )?(direita|esquerda|cima|baixo)))?(?:\s+no navegador(?: interno)?)?',s)
+    m=re.fullmatch(r'(?:mova|mover|movimente|desloque)\s+(?:(?:o )?(?:seu proprio|proprio|seu)\s+(?:mouse|cursor)|(?:o )?(?:seu )?(?:mouse|cursor)\s+(?:proprio|virtual|interno|da brainnet))(?:\s+(?:em qualquer direcao|para (?:a )?(direita|esquerda|cima|baixo)))?(?:\s+no navegador(?: interno)?)?',s)
     return (m[1] or 'any') if m else None
 
 
