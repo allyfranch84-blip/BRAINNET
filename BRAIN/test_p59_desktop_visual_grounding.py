@@ -103,3 +103,49 @@ def test_visual_fallback_can_recover_native_focus_without_physical_input(monkeyp
     assert r['status']=='EFFECT_VERIFIED' and r['dispatched']
     assert r['situated_goal']['effect_verified'] and not r['situated_goal']['goal_verified']
     assert focus.call_args.kwargs['baseline']==baseline and focus.call_args.kwargs['focus']
+
+
+def test_minimal_profile_lazily_initializes_existing_vision_path(monkeypatch):
+    import threading
+    import BRAINNET
+    import desktop_visual_grounding as visual
+    from test_v97r22_production import make_bridge
+    b=make_bridge()
+    # Match the actual minimal profile's initialization state, without
+    # constructing its unrelated Windows actuators or starting workers.
+    kernel=object.__new__(BRAINNET.BrainnetKernel)
+    kernel.minimal_mode=True
+    kernel.visual_attention=None
+    kernel.spatial_concept_memory=None
+    kernel._foveal_init_lock=threading.Lock()
+    b._kernel=kernel
+    vision=Mock()
+    factory=Mock(return_value=vision)
+    monkeypatch.setattr(BRAINNET,'RealVisionEngine',factory)
+    locate_mock=Mock(return_value={'status':'VISUAL_TARGET_UNCONFIRMED'})
+    monkeypatch.setattr(visual,'locate',locate_mock)
+    b._move_desktop_cursor=Mock(side_effect=AssertionError('no target'))
+    assert getattr(kernel,'vision',None) is None
+    for _ in range(2):
+        task=budget()
+        result=b._visual_desktop_target(WINDOW,MONITORS,PLAN,{},task)
+        assert result['situated_goal']['visual_status']=='VISUAL_TARGET_UNCONFIRMED'
+        assert locate_mock.call_args.args[3] is vision
+    factory.assert_called_once_with()
+    assert locate_mock.call_count==2
+    assert kernel.visual_attention is not None
+    b._move_desktop_cursor.assert_not_called()
+
+
+def test_lazy_init_failure_distinguished_from_target_failure(monkeypatch):
+    import desktop_visual_grounding as visual
+    from test_v97r22_production import make_bridge
+    b=make_bridge()
+    b._kernel.get_foveal_attention=Mock(side_effect=ImportError('sensor dependency'))
+    locate_mock=Mock(side_effect=AssertionError('no sensor'))
+    monkeypatch.setattr(visual,'locate',locate_mock)
+    result=b._visual_desktop_target(WINDOW,MONITORS,PLAN,{},budget())
+    assert result['status']=='UNAVAILABLE' and result['situated_stage']=='VISUAL_INIT'
+    assert result['situated_goal']['visual_status']=='VISUAL_INIT_FAILED'
+    assert 'ImportError' in result['reply'] and not result['dispatched']
+    locate_mock.assert_not_called()

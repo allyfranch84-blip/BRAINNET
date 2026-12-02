@@ -2224,8 +2224,24 @@ class BrainnetBridge:
         def reply(status,message,**extra):
             return {'status':status,'reply':message,'logs':[],'dispatched':False,
                     'situated_goal':receipt,**extra}
+        from adaptive_resource_controller import BudgetExhausted
+        budget.check_active()
         vision=getattr(self._kernel,'vision',None)
-        if vision is None:return reply('UNAVAILABLE','O sensor visual local não está disponível.',situated_stage='VISUAL')
+        if vision is None:
+            # Minimal profile intentionally defers vision initialization.
+            # Reuse the same lazy, locked path as explicit OCR readout.
+            try:
+                self._kernel.get_foveal_attention()
+            except BudgetExhausted:raise
+            except Exception as exc:
+                receipt['visual_status']='VISUAL_INIT_FAILED'
+                logger.warning('[SITUATED_VISUAL] lazy initialization failed: %s',type(exc).__name__)
+                return reply('UNAVAILABLE','Não consegui inicializar o sensor visual local ('+type(exc).__name__+'). Nenhuma ação executada.',situated_stage='VISUAL_INIT')
+            budget.check_active()
+            vision=getattr(self._kernel,'vision',None)
+        if vision is None:
+            receipt['visual_status']='VISUAL_INIT_UNCONFIRMED'
+            return reply('UNAVAILABLE','A inicialização não disponibilizou o sensor visual local.',situated_stage='VISUAL_INIT')
         observation=locate(target,monitors,plan,vision,budget)
         receipt['visual_status']=observation['status']
         logger.info('[SITUATED_VISUAL] status=%s role=%s',observation['status'],plan['target_role'])
