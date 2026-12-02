@@ -36,3 +36,20 @@ def test_close_is_idempotent_and_tombstones_identity():
     browser._close(key)
     browser._close(key)
     assert key in browser.closed and not browser.tabs
+
+
+def test_start_page_descriptor_does_not_request_network():
+    from test_v97r22_production import make_bridge
+    b=make_bridge()
+    result=b._send_command_impl('/navegador')
+    assert result['browser_tab']=={'url':''}
+    assert not result['dispatched']
+
+def test_adapter_parses_only_current_document():
+    import json
+    from browser_dom_adapter import parse_observation
+    url='https://example.com/'
+    raw=json.dumps({'url':url,'title':'Example','text_excerpt':'Public text','links':[{'title':'local','url':'http://localhost/'},{'title':'public','url':'https://example.org/'}]})
+    result=parse_observation(raw,url)
+    assert result['status']=='OBSERVED' and len(result['links'])==1
+    with pytest.raises(ValueError):parse_observation(raw,'https://other.example.com/')

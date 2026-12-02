@@ -1068,7 +1068,7 @@ class BrainnetBridge:
             except ValueError:
                 return {'reply':'Simuladores disponíveis: /simular juros, /simular lancamento, /simular workflow.','status':'TARGET_REQUIRED','logs':[],'dispatched':False}
             return {'reply':visual_text(spec),'visual':spec,'status':'VISUAL_READY','logs':[],'dispatched':False}
-        if p_norm=='/navegador' or p_norm=='/navegador status' or p_norm.startswith('/navegador abrir '):
+        if p_norm=='/navegador' or p_norm=='/navegador status' or p_norm=='/navegador abrir' or p_norm.startswith('/navegador abrir '):
             return self._internal_browser_command(prompt_raw)
         if focus_query in ('/foco', 'o que esta em foco', 'oque esta em foco', 'qual janela esta em foco'):
             from perceptual_present import describe_focus
@@ -1744,8 +1744,10 @@ class BrainnetBridge:
             state=host.call('status_all') if host is not None else {'ok':True,'tabs':[]}
             return {'reply':'Abas do navegador: '+str(state)+'. LOADED indica conclusão da navegação, não leitura do conteúdo.','status':'OBSERVED' if state.get('ok') else 'UNAVAILABLE','logs':[],'dispatched':False}
         parts=text.strip().split(None,2)
+        if text.strip().casefold() in ('/navegador','/navegador abrir'):
+            return {'reply':'Nova aba local solicitada. Digite um endereço ou pesquisa.','browser_tab':{'url':''},'status':'TAB_REQUESTED','logs':[],'dispatched':False}
         if len(parts)!=3:
-            return {'reply':'Use /navegador abrir https://pt.wikipedia.org/ ou /navegador status.','status':'TARGET_REQUIRED','logs':[],'dispatched':False}
+            return {'reply':'Use /navegador, /navegador abrir https://example.com/ ou /navegador status.','status':'TARGET_REQUIRED','logs':[],'dispatched':False}
         try:
             url=public_initial_url(parts[2])
         except ValueError as exc:

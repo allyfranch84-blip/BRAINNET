@@ -7,6 +7,7 @@ import math
 import re
 import tempfile
 from internal_browser import public_initial_url
+from browser_dom_adapter import READ_SCRIPT, parse_observation, VERSION
 
 MAX_TABS=3
 
@@ -59,7 +60,7 @@ class EmbeddedBrowser:
                 try:
                     result.update(self._on_ui(form,action,key,payload))
                 except Exception as exc:
-                    self._hide()
+                    if action in ('show','hide'):self._hide()
                     result.update(ok=False,error=f'{type(exc).__name__}: {str(exc)[:180]}')
             if form.InvokeRequired:
                 form.Invoke(Action(work))
@@ -79,6 +80,8 @@ class EmbeddedBrowser:
         row=self.tabs.pop(key,None)
         if row is not None:
             if self.active==key:self.active=None
+            timer=row.get('observation_timer')
+            if timer is not None:timer.Stop();timer.Dispose()
             control=row['control']
             control.Visible=False
             if control.Parent is not None:
@@ -86,6 +89,43 @@ class EmbeddedBrowser:
             control.Dispose()
         # WebView2 can hold profile files after Dispose. Never delete a directory
         # that was not created here; leave the generated temporary profile to OS cleanup.
+
+    def _observe(self, key, row):
+        # Never wait synchronously for ExecuteScriptAsync on the GUI thread.
+        core=row['control'].CoreWebView2
+        url=str(core.Source)
+        if not allowed_navigation(url) or row['status']!='LOADED':
+            raise ValueError('A página ainda não está pronta para leitura.')
+        generation=row['generation']
+        if row.get('observation_pending'):
+            return
+        row['observation_pending']=True
+        row['observation']={'status':'PENDING','url':url,'adapter_version':VERSION}
+        try:
+            task=core.ExecuteScriptAsync(READ_SCRIPT)
+            from System.Windows.Forms import Timer
+            timer=Timer();timer.Interval=150
+            ticks=[0]
+            def collect(*_):
+                ticks[0]+=1
+                if not task.IsCompleted and ticks[0]<40 and self.tabs.get(key) is row and row['generation']==generation:return
+                timer.Stop();timer.Dispose()
+                if row.get('observation_timer') is timer:
+                    row['observation_timer']=None
+                    row['observation_pending']=False
+                if self.tabs.get(key) is not row or row['generation']!=generation:return
+                try:
+                    if not task.IsCompleted or task.IsFaulted or task.IsCanceled or str(core.Source)!=url:
+                        raise ValueError('Leitura interrompida ou documento alterado.')
+                    row['observation']=parse_observation(str(task.Result),url)
+                except Exception:
+                    row['observation']={'status':'INCONCLUSIVE','url':url,'adapter_version':VERSION}
+            timer.Tick += collect
+            row['observation_timer']=timer
+            timer.Start()
+        except Exception:
+            row['observation_pending']=False
+            row['observation']={'status':'UNAVAILABLE','url':url,'adapter_version':VERSION}
 
     def _create(self,form,key,url):
         from Microsoft.Web.WebView2.WinForms import WebView2,CoreWebView2CreationProperties
@@ -103,7 +143,7 @@ class EmbeddedBrowser:
         control.CreationProperties=props
         control.Dock=getattr(DockStyle,'None')
         control.Visible=False
-        row={'control':control,'status':'INITIALIZING','url':url,'ready':False,'error':''}
+        row={'control':control,'status':'INITIALIZING','url':url,'ready':False,'error':'','generation':0,'observation':None,'observation_pending':False,'observation_timer':None,'observe_url':None}
         self.tabs[key]=row
         def initialized(sender,args):
             if self.tabs.get(key) is not row:return
@@ -125,10 +165,18 @@ class EmbeddedBrowser:
                         e.Cancel=True
                         row.update(status='BLOCKED',error='Navegação fora da política HTTPS.')
                     else:
+                        row['generation']+=1
+                        row['observation']=None
+                        timer=row.get('observation_timer')
+                        if timer is not None:timer.Stop();timer.Dispose();row['observation_timer']=None
+                        row['observation_pending']=False
+                        if str(e.Uri)!=row.get('observe_url'):row['observe_url']=None
                         row.update(status='LOADING',url=str(e.Uri),error='')
                 def completed(_,e):
                     row.update(status='LOADED' if e.IsSuccess else 'NAVIGATION_FAILED',
                                url=str(core.Source),error='' if e.IsSuccess else str(e.WebErrorStatus))
+                    if e.IsSuccess and row.get('observe_url')==str(core.Source):
+                        self._observe(key,row)
                 def resource(_,e):
                     # Block syntactically non-public targets, including local shell.
                     # This is not a DNS/IP firewall; network isolation is still pending.
@@ -179,8 +227,10 @@ class EmbeddedBrowser:
                 raise ValueError('Revisão inválida.')
             if rev<=self.revision:return {'ok':True,'stale':True}
             self.revision=rev
-            self._hide()
-            if action=='hide':return {'ok':True}
+            if action=='hide':
+                if self.active==key:self._hide()
+                return {'ok':True}
+            if self.active!=key:self._hide()
             if key in self.closed:return {'ok':False,'error':'Aba já fechada.'}
             main=form.webview
             l,t,w,h=viewport_bounds(payload.get('rect'),main.ClientSize.Width,main.ClientSize.Height)
@@ -199,12 +249,25 @@ class EmbeddedBrowser:
         row=self.tabs.get(key)
         if row is None:return {'ok':False,'error':'Aba não inicializada.'}
         if action=='status':return self._state(row)
-        if action not in ('navigate','back','forward','reload','stop'):
+        if action not in ('navigate','back','forward','reload','stop','observe','observe_off'):
             raise ValueError('Operação não permitida.')
         if self.active!=key or not row['ready']:
             return {'ok':False,'error':'Aba precisa estar ativa e inicializada.'}
         core=row['control'].CoreWebView2
-        if action=='navigate':core.Navigate(public_initial_url(payload.get('url')))
+        if action=='observe_off':
+            row['observe_url']=None
+            row['generation']+=1
+            timer=row.get('observation_timer')
+            if timer is not None:timer.Stop();timer.Dispose();row['observation_timer']=None
+            row['observation_pending']=False
+            row['observation']=None
+        elif action=='observe':
+            self._observe(key,row)
+            row['observe_url']=str(core.Source)
+        elif action=='navigate':
+            url=public_initial_url(payload.get('url'))
+            core.Navigate(url)
+            row.update(status='LOADING',url=url,error='')
         elif action=='back' and core.CanGoBack:core.GoBack()
         elif action=='forward' and core.CanGoForward:core.GoForward()
         elif action=='reload':core.Reload()
@@ -216,4 +279,5 @@ class EmbeddedBrowser:
         core=row['control'].CoreWebView2 if row['ready'] else None
         return {'ok':True,'status':row['status'],'url':row['url'],'error':row['error'],
                 'can_back':bool(core and core.CanGoBack),'can_forward':bool(core and core.CanGoForward),
-                'ready':row['ready'],'visible':bool(row['control'].Visible)}
+                'ready':row['ready'],'visible':bool(row['control'].Visible),
+                'observation':row.get('observation'),'auto_observe':bool(row.get('observe_url')),'adapter_version':VERSION}

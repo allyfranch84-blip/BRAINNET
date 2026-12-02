@@ -1155,7 +1155,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
       <form onSubmit={submit} className="bn-main-form" style={{ background: "var(--chip)", border: "1px solid var(--edge)" }}>
         <input ref={inputRef} value={text} onChange={(e) => setText(e.target.value)} placeholder={isSearchMode ? "🔍 O que você quer pesquisar?" : "Digite uma mensagem ou /comando…"} className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
         <div className="bn-chat-tools">
-          <details className="bn-composer-menu"><summary aria-label="Menu de ferramentas da conversa" title="Ferramentas da conversa">+</summary><div className="bn-chat-pop"><CopyButton text={historyText} label="Copiar chat inteiro"/><button type="button" disabled={pending} onClick={()=>onSend("/visual monitores")}>Mapa dos monitores</button><button type="button" disabled={pending} onClick={()=>onSend("/visual memoria")}>Gráfico de memória</button><button type="button" disabled={pending} onClick={()=>onSend("/simular workflow")}>Simulação de tokens</button><button type="button" disabled={pending} onClick={()=>onSend("/navegador abrir https://pt.wikipedia.org/")}>Navegador experimental</button><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><button type="button" disabled={pending} onClick={()=>onSend("/modelo listar")}>Modelos disponíveis</button></div></details>
+          <details className="bn-composer-menu"><summary aria-label="Menu de ferramentas da conversa" title="Ferramentas da conversa">+</summary><div className="bn-chat-pop"><CopyButton text={historyText} label="Copiar chat inteiro"/><button type="button" disabled={pending} onClick={()=>onSend("/visual monitores")}>Mapa dos monitores</button><button type="button" disabled={pending} onClick={()=>onSend("/visual memoria")}>Gráfico de memória</button><button type="button" disabled={pending} onClick={()=>onSend("/simular workflow")}>Simulação de tokens</button><button type="button" disabled={pending} onClick={()=>onSend("/navegador")}>Navegador</button><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><button type="button" disabled={pending} onClick={()=>onSend("/modelo listar")}>Modelos disponíveis</button></div></details>
           <select aria-label="Profundidade" title={effortError || "Profundidade de raciocínio"} value={effortMode || ""} disabled={pending} onChange={e=>changeEffort(e.target.value)}><option value="" disabled>Indisponível</option>{['FAST','BALANCED','DEEP','AUTO'].map(mode=><option key={mode} value={mode}>{mode==="DEEP"?"DeepThink":mode}</option>)}</select>
           <MicControl voiceOn={voiceOn} toggleVoice={toggleVoice} voiceMode={voiceMode} setVoiceMode={setVoiceMode}/>
         </div>
@@ -1954,12 +1954,13 @@ export default function MasterShell() {
   const [tabs, setTabs] = useState(["home"]);
   const [browserTabs,setBrowserTabs]=useState([]);
   const browserTabsRef=useRef([]);
-  const openBrowserTab=useCallback(url=>{
+  const browserReturnView=useRef("home");
+  const openBrowserTab=useCallback((url="")=>{
     if(browserTabsRef.current.length>=3)return false;
     const item={id:"web-"+crypto.randomUUID(),url,title:"Navegador"};
-    browserTabsRef.current=[...browserTabsRef.current,item];setBrowserTabs(browserTabsRef.current);setView(item.id);return true;
+    browserTabsRef.current=[...browserTabsRef.current,item];setBrowserTabs(browserTabsRef.current);setView(old=>{if(!old.startsWith("web-"))browserReturnView.current=old;return item.id;});return true;
   },[]);
-  const titleBrowserTab=useCallback((id,title)=>setBrowserTabs(old=>old.map(t=>t.id===id&&t.title!==title?{...t,title}:t)),[]);
+  const titleBrowserTab=useCallback((id,title,url)=>{const next=browserTabsRef.current.map(t=>t.id===id?{...t,title,url}:t);browserTabsRef.current=next;setBrowserTabs(next);},[]);
   const [notesVisited, setNotesVisited] = useState(false);
   useEffect(() => {
     if(!view.startsWith("web-"))setTabs(old => old.includes(view) ? old : [...old, view]);
@@ -2120,7 +2121,7 @@ export default function MasterShell() {
           ? previous.map(message => message.id === id ? { ...message, text: res.reply, taskId:res?.task_budget?.task_id, longDone: true, longTaskId:res.long_task_id, longResumable:['PARTIAL_ERROR','CANCELLED'].includes(res.status) } : message)
           : [...previous, { id, role:'ai', text:res.reply, taskId:res?.task_budget?.task_id, longDone:true, longTaskId:res.long_task_id, longResumable:['PARTIAL_ERROR','CANCELLED'].includes(res.status) }]);
       } else if (res?.reply) pushMessage({ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status, ...(res.visual?{visual:res.visual}:{}) });
-      if(res?.browser_tab?.url&&!openBrowserTab(res.browser_tab.url))pushMessage({role:"ai",text:"Limite de três abas de navegador. Feche uma para continuar."});
+      if(res?.browser_tab&&typeof res.browser_tab.url==="string"&&!openBrowserTab(res.browser_tab.url))pushMessage({role:"ai",text:"Limite de três abas de navegador. Feche uma para continuar."});
       res?.logs?.forEach(pushLog);
       const incoming = extractSchema(res);
       if (incoming) { setDynamicSchema(incoming); setView("schema"); }
@@ -2215,7 +2216,7 @@ export default function MasterShell() {
     const result=await kernel.call("browser_tab","close",id,{});
     if(!result?.ok&&kernel.bridge==="pywebview"){pushLog({level:"ERROR",core:"Browser",msg:result?.error||"Falha ao fechar aba"});return;}
     browserTabsRef.current=browserTabsRef.current.filter(t=>t.id!==id);setBrowserTabs(old=>old.filter(t=>t.id!==id));
-    setView(old=>old===id?"home":old);
+    setView(old=>old===id?(browserTabsRef.current.at(-1)?.id||browserReturnView.current||"home"):old);
   };
   const known = !!activeBrowser || view === "notes" || view === "automations" || view === "home" || view === "chat" || view === "semantic" || view === "telemetry" || view === "schema" || skills.some((s) => s.id === view);
   const v = known ? view : "home";
@@ -2317,8 +2318,8 @@ export default function MasterShell() {
 
           <main className="flex min-w-0 flex-1 flex-col gap-4">
 
-            <WorkspaceTabs tabs={tabs} view={v} onNavigate={navigate} onClose={closeTab} skills={skills} archive={archive} pending={pending} onChatTab={openChatTab} onCloseChat={closeChatTab} browserTabs={browserTabs} onCloseBrowser={closeBrowserTab} onNewBrowser={()=>openBrowserTab("https://pt.wikipedia.org/")}/>
-            {activeBrowser&&<BrowserPane key={activeBrowser.id} tab={activeBrowser} kernel={kernel} onTitle={titleBrowserTab}/>}
+            <WorkspaceTabs tabs={tabs} view={v} onNavigate={navigate} onClose={closeTab} skills={skills} archive={archive} pending={pending} onChatTab={openChatTab} onCloseChat={closeChatTab} browserTabs={browserTabs} onCloseBrowser={closeBrowserTab} onNewBrowser={()=>openBrowserTab("")}/>
+            {activeBrowser&&<BrowserPane key={activeBrowser.id} tab={activeBrowser} kernel={kernel} onTitle={titleBrowserTab} onClose={()=>closeBrowserTab(activeBrowser.id)}/>}
             {notesVisited && <div className="min-h-0 flex-1" style={{display:v === "notes" ? undefined : "none"}}><WorkspaceNotes kernel={kernel}/></div>}
 
             <div ref={wrapRef} className="flex min-h-0 flex-1 items-stretch" style={{display:v === "notes" || activeBrowser ? "none" : undefined}}>
