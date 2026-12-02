@@ -2242,11 +2242,24 @@ class BrainnetBridge:
         if vision is None:
             receipt['visual_status']='VISUAL_INIT_UNCONFIRMED'
             return reply('UNAVAILABLE','A inicialização não disponibilizou o sensor visual local.',situated_stage='VISUAL_INIT')
-        observation=locate(target,monitors,plan,vision,budget)
+        memory=None
+        if os.getenv('BRAINNET_UI_CONCEPT_SCHEMAS','1')=='1' and isinstance(getattr(budget,'task_id',None),str):
+            try:
+                memory=getattr(self,'_ui_concept_schemas',None)
+                if memory is None:
+                    from ui_concept_schemas import UIConceptSchemas
+                    self._ui_concept_schemas=memory=UIConceptSchemas.local()
+            except Exception as exc:logger.warning('[UI_CONCEPT] initialization: %s',type(exc).__name__)
+        observation=locate(target,monitors,plan,vision,budget,memory=memory)
         receipt['visual_status']=observation['status']
         logger.info('[SITUATED_VISUAL] status=%s role=%s',observation['status'],plan['target_role'])
         if observation['status']!='VISUAL_CANDIDATE':
-            return reply('TARGET_REQUIRED','Investiguei a janela de '+target['app']+' pela rota visual, mas ainda não confirmei o alvo ('+observation['status']+'). Nenhum clique executado.',situated_stage='VISUAL')
+            diagnostic={k:observation[k] for k in ('stage','error','http_status','transport_reason','absence_hypothesis','attention_mode') if k in observation}
+            receipt['visual_diagnostic']=diagnostic
+            from vision_eye import MODELO_VISAO
+            logger.info('[SITUATED_VISUAL] model=%s diagnostic=%s',MODELO_VISAO,diagnostic)
+            detail='; '.join(str(k)+'='+str(x) for k,x in diagnostic.items())
+            return reply('TARGET_REQUIRED','Investiguei a janela de '+target['app']+' pela rota visual, mas ainda não confirmei o alvo ('+observation['status']+(' — '+detail if detail else '')+'). Modelo: '+MODELO_VISAO+'. Nenhum clique executado.',situated_stage='VISUAL')
         receipt.update(semantic_grounding='VISUAL_HYPOTHESIS',visual_candidate=True,
                        pixel_stability_verified=True,visual_box=observation['box'],
                        goal_verified=False)
@@ -2259,6 +2272,13 @@ class BrainnetBridge:
             receipt['observed_control_type']=native['type']
             receipt['semantic_grounding']='VISUAL_HYPOTHESIS_UIA_AFFORDANCE'
         else:native=None
+        if memory is not None:
+            try:
+                if memory.learn(target,budget.task_id,observation,native=native is not None):
+                    receipt['concept_memory']=memory.summary()
+                receipt['attention_mode']=observation.get('attention_mode')
+                receipt['visual_concept']=observation.get('concept')
+            except Exception as exc:logger.warning('[UI_CONCEPT] learning: %s',type(exc).__name__)
         budget.check_active()
         movement=self._move_desktop_cursor('point',observation['point'])
         receipt['position_verified']=movement.get('status')=='EFFECT_VERIFIED'

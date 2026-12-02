@@ -96,7 +96,10 @@ def prompt_goal(text,windows,monitors,history,browser_selected):
         'mesmo que a ação seja apenas mover o cursor. Botão que inicia uma ação: button; link: link; '
         'seleção: selection; outro objeto: other. Um botão com texto relacionado a mensagens não é um campo de entrada. '
         'Essa função não depende do aplicativo, da posição ou do rótulo. '
-        'Retorne JSON exato: {"action":"","window":"","monitor":"","target":"","target_role":""}. '
+        'Para text_entry diferencie target_concept: message_composer (compor mensagem), search_query (buscar informação), '
+        'document_editor (editar documento), form_field (preencher dado), other (incerto). A função não depende da aparência. '
+        'Nos demais casos target_concept fica vazio. '
+        'Retorne JSON exato: {"action":"","window":"","monitor":"","target":"","target_role":"","target_concept":""}. '
         'action: interact_control|focus_field|move_to_control|web|conversation|legacy|no_action|ambiguous|unsupported|locate_window|inspect_monitor. '
         'Para interact_control, focus_field e move_to_control, window é um ref wN fornecido, monitor é um ref mN se o usuário especificou monitor (senão vazio), '
         'target é um trecho literal da mensagem atual que descreve o controle desejado. '
@@ -112,13 +115,17 @@ def _object(raw,keys):
     return {k:x.strip() for k,x in v.items()}
 
 def parse_goal(raw,text,windows,monitors):
-    v=_object(raw,('action','window','monitor','target','target_role'))
+    v=_object(raw,('action','window','monitor','target','target_role','target_concept'))
+    if v is None:v=_object(raw,('action','window','monitor','target','target_role'))
     if v is None:
         # Preserve older read-only intent contracts, never an untyped
         # motor target. A missing role cannot authorize control selection.
         v=_object(raw,('action','window','monitor','target'))
         if v is not None:v['target_role']=''
     if not v or v['action'] not in ACTIONS:return None
+    if 'target_concept' in v:
+        from ui_concept_schemas import CONCEPTS
+        if v['target_concept'] and (v['target_role']!='text_entry' or v['target_concept'] not in CONCEPTS):return None
     targeted=v['action'] in ('focus_field','move_to_control','interact_control')
     if targeted:
         if v['target_role'] not in TARGET_ROLES:return None

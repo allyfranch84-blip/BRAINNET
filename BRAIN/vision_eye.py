@@ -314,6 +314,11 @@ class RealVisionEngine:
                    "messages": [{"role": "user", "content": prompt,
                                  "images": [self._imagem_para_b64(image)]}],
                    "options": {"temperature": 0, "num_ctx": 2048, "num_predict": tokens, "num_thread": 14}}
+        if MODELO_VISAO.casefold().startswith('qwen3'):
+            payload['think']=False
+        # Large image embeddings plus structured answers may exceed 2048.
+        # Preserve explicit timeout; only this structured visual path changes.
+        payload['options']['num_ctx']=4096
         request = urllib.request.Request(OLLAMA_CHAT_URL, data=json.dumps(payload).encode("utf-8"),
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=timeout) as response:

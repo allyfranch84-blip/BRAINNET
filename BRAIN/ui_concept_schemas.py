@@ -1,0 +1,156 @@
+"""Provisional visual-semantic schema memory; no actions or screen content saved.
+
+Functional concepts are distinct from native control types. The initial
+ontology is bounded; observations may extend evidence for a concept, not
+authorize a new operation. Retrieval predicts attention, not a click.
+"""
+import hashlib
+import json
+import os
+import tempfile
+from pathlib import Path
+from threading import RLock
+from statistics import median
+
+CONCEPTS=('message_composer','search_query','document_editor','form_field','other')
+CONTEXTS=('assistant_chat','human_messaging','search','document','form','other')
+RELATIONS=('conversation_history','send_control','attachment_control','search_results','search_control','document_canvas','form_label','none')
+ABSENCE=('not_visible','occluded','different_layout','ambiguous','unknown')
+MAX_RECORDS=96
+MIN_SUPPORT=3
+
+def concept_for(role,value):
+    return value if role=='text_entry' and value in CONCEPTS else 'other'
+
+def app_scope(window):
+    from app_identity import key
+    name=key(window.get('app',''))
+    return hashlib.sha256(name.encode()).hexdigest()[:24] if name else ''
+
+def signature(image):
+    """Coarse normalized edge densities, not a screenshot or text fingerprint."""
+    from PIL import Image,ImageFilter
+    gray=image.convert('L').resize((96,96),Image.Resampling.BILINEAR)
+    edges=gray.filter(ImageFilter.FIND_EDGES)
+    features=[]
+    for y in range(4):
+        for x in range(4):
+            tile=edges.crop((x*24+2,y*24+2,x*24+22,y*24+22))
+            hist=tile.histogram()
+            density=sum(hist[32:])/400
+            bucket=min(3,int(density*8))
+            features.append(f'edge:{x}:{y}:{bucket}')
+    return features
+
+def relative(box,region):
+    l,t,r,b=region;w=r-l;h=b-t
+    return [round((box[0]-l)/w*1000),round((box[1]-t)/h*1000),
+            round((box[2]-l)/w*1000),round((box[3]-t)/h*1000)]
+
+def project(box,region):
+    l,t,r,b=region;w=r-l;h=b-t
+    return (l+box[0]*w//1000,t+box[1]*h//1000,l+(box[2]*w+999)//1000,t+(box[3]*h+999)//1000)
+
+def valid_box(box):
+    return (isinstance(box,list) and len(box)==4 and all(type(x) is int and 0<=x<=1000 for x in box)
+            and box[0]<box[2] and box[1]<box[3])
+
+def valid_record(r):
+    if not isinstance(r,dict) or set(r)!={'app','episode','features','concept','context','relations','box','native'}:return False
+    def hashed(v):return isinstance(v,str) and len(v)==24 and all(c in '0123456789abcdef' for c in v)
+    vocabulary={f'edge:{x}:{y}:{n}' for x in range(4) for y in range(4) for n in range(4)}
+    return (hashed(r['app']) and hashed(r['episode']) and isinstance(r['features'],list)
+        and len(r['features'])==16 and all(isinstance(x,str) and x in vocabulary for x in r['features'])
+        and len({x.rsplit(':',1)[0] for x in r['features']})==16
+        and r['concept'] in CONCEPTS[:-1] and r['context'] in CONTEXTS
+        and isinstance(r['relations'],list) and 1<=len(r['relations'])<=5
+        and all(x in RELATIONS for x in r['relations']) and valid_box(r['box']) and type(r['native']) is bool)
+
+class UIConceptSchemas:
+    def __init__(self,path=None,*,engine=None):
+        from hyperdimensional import FHRRHyperdimensionalEngine
+        self.engine=engine or FHRRHyperdimensionalEngine(dimension=1024)
+        self.path=Path(path) if path is not None else None
+        self.lock=RLock();self.records=[];self.vectors={};self.steps=0
+        if self.path is not None:
+            try:
+                if self.path.stat().st_size<=256000:
+                    data=json.loads(self.path.read_text(encoding='utf-8'))
+                    if data.get('version')==1:self.records=[r for r in data['records'][-MAX_RECORDS:] if valid_record(r)]
+            except (OSError,ValueError,TypeError,KeyError,AttributeError):pass
+
+    @classmethod
+    def local(cls):
+        root=os.getenv('LOCALAPPDATA')
+        return cls(Path(root)/'BRAINNET'/'ui_concept_schemas_v1.json' if root else None)
+
+    def save(self):
+        if self.path is None:return
+        name=None
+        try:
+            self.path.parent.mkdir(parents=True,exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=self.path.parent,delete=False) as f:
+                name=f.name
+                json.dump({'version':1,'records':self.records},f,separators=(',',':'))
+            os.replace(name,self.path)
+        except OSError:pass
+        finally:
+            if name:
+                try:os.unlink(name)
+                except OSError:pass
+
+    def learn(self,window,episode,observation,*,native=False):
+        if not observation.get('pixel_stability_verified') or observation.get('attention_mode')!='EXPLORATION':return False
+        if observation.get('concept') not in CONCEPTS[:-1] or not isinstance(episode,str) or not episode:return False
+        record={'app':app_scope(window),'episode':hashlib.sha256(episode.encode()).hexdigest()[:24],
+            'features':observation.get('features'),'concept':observation['concept'],
+            'context':observation.get('context'),'relations':observation.get('relations'),
+            'box':relative(observation['box'],observation['roi']),'native':bool(native)}
+        if not valid_record(record):return False
+        with self.lock:
+            if any(r['episode']==record['episode'] for r in self.records):return False
+            self.records=(self.records+[record])[-MAX_RECORDS:]
+            self.save()
+        return True
+
+    def vector(self,features):
+        key=tuple(sorted(features))
+        if key not in self.vectors:
+            if len(self.vectors)>=MAX_RECORDS+8:self.vectors.pop(next(iter(self.vectors)))
+            self.vectors[key]=self.engine.bundle([self.engine.generate_vector('ui-layout:'+x) for x in key])
+        return self.vectors[key]
+
+    def predict(self,window,features,concept):
+        # Repeated model agreement remains provisional; never treated as
+        # independently confirmed semantics or myelinated executable skill.
+        with self.lock:
+            self.steps+=1
+            if concept not in CONCEPTS[:-1] or self.steps%5==0:return {'mode':'EXPLORATION'}
+            import numpy as np
+            query=self.vector(features);current=set(features);scope=app_scope(window)
+            matches=[]
+            for r in self.records:
+                if r['concept']!=concept:continue
+                overlap=len(current&set(r['features']))/len(current|set(r['features']))
+                score=float(np.real(np.vdot(query,self.vector(r['features'])))/self.engine.dim)
+                if overlap>=.5 and score>=.72:matches.append(r)
+            for scope_mode,group in [('INSTANCE_SCHEMA',[r for r in matches if r['app']==scope]),('TRANSFER_SCHEMA',matches)]:
+                if len(group)<MIN_SUPPORT:continue
+                # Context and layout consensus must agree; transfer needs
+                # more than one observed application identity.
+                contexts={r['context'] for r in group}
+                if len(contexts)!=1:continue
+                if scope_mode=='TRANSFER_SCHEMA' and len({r['app'] for r in group})<2:continue
+                box=[round(median(r['box'][i] for r in group)) for i in range(4)]
+                if not valid_box(box) or any(max(abs(r['box'][i]-box[i]) for i in range(4))>180 for r in group):continue
+                relations=[x for x in RELATIONS if sum(x in r['relations'] for r in group)/len(group)>=.67]
+                return {'mode':scope_mode,'box':box,'support':len(group),'native_support':sum(r['native'] for r in group),
+                        'context':next(iter(contexts)),'relations':relations,'requires_revalidation':True,
+                        'action_authorized':False,'semantic_verified':False}
+            return {'mode':'EXPLORATION'}
+
+    def summary(self):
+        with self.lock:
+            return {'episodes':len(self.records),'concepts':sorted({r['concept'] for r in self.records}),
+                    'native_corroborated':sum(r['native'] for r in self.records),
+                    'status':'PROVISIONAL_ATTENTION_MEMORY','action_authorized':False}
