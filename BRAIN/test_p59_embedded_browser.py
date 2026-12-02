@@ -28,3 +28,11 @@ def test_browser_chat_requests_tab_not_process(monkeypatch):
     assert result['browser_tab']['url']=='https://pt.wikipedia.org/'
     assert not result['dispatched']
     internal_browser.open_browser.assert_not_called()
+
+
+def test_close_is_idempotent_and_tombstones_identity():
+    browser=EmbeddedBrowser(None)
+    key='web-'+'a'*32
+    browser._close(key)
+    browser._close(key)
+    assert key in browser.closed and not browser.tabs

@@ -39,6 +39,7 @@ class EmbeddedBrowser:
     def __init__(self, window):
         self.window=window
         self.tabs={}
+        self.closed=set()
         self.active=None
         self.revision=-1
         self.resize_hook=False
@@ -74,6 +75,7 @@ class EmbeddedBrowser:
             row['control'].Visible=False
 
     def _close(self,key):
+        self.closed.add(key)
         row=self.tabs.pop(key,None)
         if row is not None:
             if self.active==key:self.active=None
@@ -179,6 +181,7 @@ class EmbeddedBrowser:
             self.revision=rev
             self._hide()
             if action=='hide':return {'ok':True}
+            if key in self.closed:return {'ok':False,'error':'Aba já fechada.'}
             main=form.webview
             l,t,w,h=viewport_bounds(payload.get('rect'),main.ClientSize.Width,main.ClientSize.Height)
             row=self.tabs.get(key)
@@ -213,4 +216,4 @@ class EmbeddedBrowser:
         core=row['control'].CoreWebView2 if row['ready'] else None
         return {'ok':True,'status':row['status'],'url':row['url'],'error':row['error'],
                 'can_back':bool(core and core.CanGoBack),'can_forward':bool(core and core.CanGoForward),
-                'ready':row['ready']}
+                'ready':row['ready'],'visible':bool(row['control'].Visible)}

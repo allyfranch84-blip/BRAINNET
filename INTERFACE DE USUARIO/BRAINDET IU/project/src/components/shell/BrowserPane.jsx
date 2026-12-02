@@ -35,7 +35,7 @@ export default function BrowserPane({tab,kernel,onTitle}){
    window.addEventListener('resize',schedule);
    const poll=setInterval(()=>{
      schedule();
-     kernel.call('browser_tab','status',tab.id,{}).then(r=>{if(alive&&r?.ok)apply(r)});
+     kernel.call('browser_tab','status',tab.id,{}).then(r=>{if(alive&&r?.ok){apply(r);if(r.visible===false&&r.status!=='UNAVAILABLE'){lastRect.current='';schedule();}}});
    },1200);
    lastRect.current='';schedule();
    return ()=>{
