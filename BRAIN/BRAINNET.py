@@ -1736,6 +1736,10 @@ class BrainnetBridge:
         with self._embedded_browser_lock:
             if self._embedded_browser is None:
                 self._embedded_browser=EmbeddedBrowser(self._window)
+                def local_ocr(image):
+                    self._kernel.get_foveal_attention()
+                    return self._kernel.vision.extrair_texto_e_coordenadas(image)
+                self._embedded_browser.ocr_provider=local_ocr
             host=self._embedded_browser
         return host.call(action,key,payload)
 

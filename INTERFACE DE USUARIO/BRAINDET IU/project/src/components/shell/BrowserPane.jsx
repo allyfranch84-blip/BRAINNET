@@ -109,6 +109,15 @@ export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recen
      <small>Somente página pública visível; não use em conteúdo privado. Sem gravação ou LLM.</small>
    </div>
    {visualPreview&&visualPreview.id===currentCaptureId&&<figure className="bn-native-capture"><img alt="Prévia da captura nativa do viewport no instante solicitado" src={'data:image/jpeg;base64,'+visualPreview.data}/><figcaption>Instantâneo anterior à abertura da prévia, não tela ao vivo. Expira em 60 segundos ou ao trocar de aba.</figcaption></figure>}
+   <div className="bn-browser-adapter">
+     <button type="button" disabled={state.status!=='LOADED'||state.fusion?.status==='PENDING'||capture?.status==='PENDING'} onClick={()=>command('fuse_viewport',{authorized:true})}>Analisar DOM + OCR</button>
+     <span>Fusão · {state.fusion?.status||'sem análise'} {state.fusion?.stage||''}</span>
+     {state.fusion?.ocr_calls!==undefined&&<span>{state.fusion.dom_count} caixas DOM · {state.fusion.ocr_calls} OCR · {state.fusion.ocr_pixels} pixels · {state.fusion.duplicates} duplicatas · 0 chamadas LLM</span>}
+   </div>
+   {state.fusion?.ocr_rows&&<section className="bn-fusion-result"><strong>Texto visual complementar · amostra</strong>
+      {state.fusion.ocr_rows.length?state.fusion.ocr_rows.map((r,i)=><div key={i}><small>OCR · {(r.confidence*100).toFixed(0)}% · [{r.rect.join(', ')}]</small><p>{r.text}</p></div>):<small>Nenhum texto complementar confirmado nesta amostra.</small>}
+      <small>Coordenadas da captura, não do desktop. DOM/OCR não verificam a verdade do conteúdo. UIA ainda não integrado.</small>
+   </section>}
    {preview&&observation?.status==='OBSERVED'&&<DocumentReader key={observation.observation_id} observation={observation} kernel={kernel} tabId={tab.id}/>}
    <div ref={area} className="bn-browser-slot"><p>{state.status==='UNAVAILABLE'||error?'Confira o estado do navegador.':'Inicializando área nativa do navegador…'}</p></div>
    </>}

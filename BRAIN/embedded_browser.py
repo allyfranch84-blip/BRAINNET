@@ -49,6 +49,8 @@ class EmbeddedBrowser:
         self.revision=-1
         self.resize_hook=False
         self._capture_job=None
+        self._fusion_job=None
+        self.ocr_provider=None
 
     def call(self, action, key=None, payload=None):
         # All WinForms/WebView2 operations run on the owning GUI thread.
@@ -101,6 +103,9 @@ class EmbeddedBrowser:
         # CapturePreviewAsync cannot be cancelled via this API. Do not dispose
         # its stream until the underlying task finishes. Late results are ignored.
         row['visual_capture']=None
+        row['fusion']=None
+        fusion=self._fusion_job
+        if fusion is not None and fusion['row'] is row:fusion['cancel'].set()
         job=self._capture_job
         if job is not None and job['row'] is row:
             job['discard']=True
@@ -180,6 +185,81 @@ class EmbeddedBrowser:
                 or row.get('generation')!=snap.get('generation')):
             return None
         return snap
+
+    def _start_fusion(self,key,row,payload):
+        from browser_perceptual_fusion import LAYOUT_SCRIPT,parse_layout,fuse_snapshot
+        from System.Windows.Forms import Timer
+        import threading
+        if payload.get('authorized') is not True:raise PermissionError('Autorize a análise da página pública visível.')
+        if self._fusion_job is not None or self._capture_job is not None:raise ValueError('Percepção já em andamento.')
+        if self.ocr_provider is None:raise ValueError('OCR local indisponível.')
+        control=row['control'];core=control.CoreWebView2
+        url=str(core.Source);generation=row['generation']
+        size=validate_dimensions(int(control.ClientSize.Width),int(control.ClientSize.Height))
+        if not allowed_navigation(url) or not same_capture_context(row=row,url=url,generation=generation,size=size,active=self.active,key=key):
+            raise ValueError('A página precisa estar carregada e visível.')
+        self._discard_capture(row)
+        job={'row':row,'cancel':threading.Event(),'result':None,'done':threading.Event()}
+        self._fusion_job=job;row['fusion']={'status':'PENDING','stage':'DOM_BEFORE'}
+        started=time.monotonic();phase='before';layout=None;capture_id=None
+        timer=Timer();timer.Interval=150
+        try:task=core.ExecuteScriptAsync(LAYOUT_SCRIPT)
+        except Exception:
+            timer.Dispose();self._fusion_job=None;row['fusion']={'status':'UNAVAILABLE'};return
+        def finish(status=None):
+            timer.Stop();timer.Dispose()
+            if self._fusion_job is job:self._fusion_job=None
+            if status and not job['cancel'].is_set() and self.tabs.get(key) is row:
+                row['fusion']={'status':status}
+        def collect(*_):
+            nonlocal phase,task,layout,capture_id
+            try:
+                if job['cancel'].is_set() or not same_capture_context(row=row,url=url,generation=generation,size=size,active=self.active,key=key):
+                    if phase=='ocr' and not job['done'].is_set():
+                        job['cancel'].set();return
+                    finish('TARGET_CHANGED');return
+                if time.monotonic()-started>35:
+                    if phase=='ocr' and not job['done'].is_set():
+                        row['fusion']={'status':'TIMEOUT'};job['cancel'].set();return
+                    finish('TIMEOUT');return
+                if phase=='before':
+                    if not task.IsCompleted:return
+                    if task.IsFaulted or task.IsCanceled:finish('UNAVAILABLE');return
+                    layout=parse_layout(str(task.Result),url)
+                    self._capture_viewport(key,row,{'authorized':True})
+                    phase='capture';row['fusion']={'status':'PENDING','stage':'CAPTURE'}
+                elif phase=='capture':
+                    snap=row.get('visual_capture') or {}
+                    if snap.get('status')=='PENDING':return
+                    if snap.get('status')!='OBSERVED':finish('INCONCLUSIVE');return
+                    capture_id=snap['capture_id']
+                    task=core.ExecuteScriptAsync(LAYOUT_SCRIPT)
+                    phase='after';row['fusion']={'status':'PENDING','stage':'DOM_AFTER'}
+                elif phase=='after':
+                    if not task.IsCompleted:return
+                    if task.IsFaulted or task.IsCanceled or parse_layout(str(task.Result),url)!=layout:
+                        finish('LAYOUT_CHANGED');return
+                    snap=self._visual_snapshot(key,row,capture_id)
+                    if snap is None:finish('TARGET_CHANGED');return
+                    def worker():
+                        try:job['result']=fuse_snapshot(snap,layout,self.ocr_provider,cancelled=job['cancel'].is_set)
+                        except Exception:job['result']={'status':'UNAVAILABLE'}
+                        finally:job['done'].set()
+                    phase='ocr';row['fusion']={'status':'PENDING','stage':'OCR'}
+                    threading.Thread(target=worker,daemon=True,name='BRAINNET-browser-ocr').start()
+                elif phase=='ocr' and job['done'].is_set():
+                    # Recheck layout after OCR; no claim of pixel-level stability.
+                    task=core.ExecuteScriptAsync(LAYOUT_SCRIPT)
+                    phase='verify';row['fusion']={'status':'PENDING','stage':'VERIFY'}
+                elif phase=='verify':
+                    if not task.IsCompleted:return
+                    if task.IsFaulted or task.IsCanceled or parse_layout(str(task.Result),url)!=layout or self._visual_snapshot(key,row,capture_id) is None:
+                        finish('LAYOUT_CHANGED');return
+                    row['fusion']=job['result'];finish()
+            except Exception:
+                finish('INCONCLUSIVE')
+        timer.Tick += collect
+        timer.Start()
 
     def _observe(self, key, row):
         # Never wait synchronously for ExecuteScriptAsync on the GUI thread.
@@ -360,12 +440,16 @@ class EmbeddedBrowser:
         if action=='capture_clear':
             self._discard_capture(row)
             return self._state(row)
-        if action not in ('navigate','back','forward','reload','stop','observe','observe_off','read_page','capture_viewport','capture_preview'):
+        if action not in ('navigate','back','forward','reload','stop','observe','observe_off','read_page','capture_viewport','capture_preview','fuse_viewport'):
             raise ValueError('Operação não permitida.')
         if self.active!=key or not row['ready']:
             return {'ok':False,'error':'Aba precisa estar ativa e inicializada.'}
         core=row['control'].CoreWebView2
+        if action=='fuse_viewport':
+            self._start_fusion(key,row,payload)
+            return self._state(row)
         if action=='capture_viewport':
+            if self._fusion_job is not None:raise ValueError('Fusão em andamento.')
             self._capture_viewport(key,row,payload)
             return self._state(row)
         if action=='capture_preview':
@@ -434,9 +518,10 @@ class EmbeddedBrowser:
 
     def _state(self,row):
         self._expire_capture(row)
+        if (row.get('visual_capture') or {}).get('status')=='EXPIRED':row['fusion']=None
         core=row['control'].CoreWebView2 if row['ready'] else None
         return {'ok':True,'status':row['status'],'url':row['url'],'error':row['error'],
                 'can_back':bool(core and core.CanGoBack),'can_forward':bool(core and core.CanGoForward),
                 'ready':row['ready'],'visible':bool(row['control'].Visible),
                 'observation':observation_summary(row.get('observation')),'auto_observe':bool(row.get('observe_url')),'adapter_version':VERSION,
-                'visual_capture':capture_summary(row.get('visual_capture'))}
+                'visual_capture':capture_summary(row.get('visual_capture')),'fusion':row.get('fusion')}
