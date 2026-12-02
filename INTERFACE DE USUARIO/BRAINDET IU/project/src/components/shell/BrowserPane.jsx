@@ -10,6 +10,8 @@ export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recen
  const [state,setState]=useState({status:tab.url?'INITIALIZING':'START'});
  const [error,setError]=useState('');
  const [preview,setPreview]=useState(false);
+ const [toolsOpen,setToolsOpen]=useState(false);
+ const [showFusion,setShowFusion]=useState(false);
  const [visualPreview,setVisualPreview]=useState(null);
  const [visualError,setVisualError]=useState('');
  const capture=state.visual_capture;
@@ -99,24 +101,36 @@ export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recen
    </form><button type="button" className="bn-back-chat" onClick={onBackChat}>Voltar à conversa</button><button type="button" className="bn-browser-close" aria-label="Fechar somente navegador" onClick={onClose}>×</button></div>
    <div className="bn-browser-state" role="status">{target?'Chromium · '+(state.status||'INITIALIZING'):'Nova aba · página inicial local'} {error||state.error?' — '+(error||state.error):''}</div>
    {!target?<div className="bn-browser-start"><h1>BRAINNET Web</h1><p>Pesquise na internet ou digite um endereço na barra acima.</p><div className="bn-browser-shortcuts">{fixedSites.map(([name,url])=><button key={name} onClick={()=>submit(url)}>{name}</button>)}</div><small>Nenhuma conexão é feita até você iniciar a navegação.</small><section className="bn-browser-recents"><header><strong>Acessos recentes</strong><button type="button" onClick={onClearRecent} disabled={!recentSites.length}>Limpar</button></header>{recentSites.length?<div className="bn-browser-shortcuts">{recentSites.map(site=><button key={site.url} onClick={()=>submit(site.url)}>{site.label}</button>)}</div>:<small>Nenhum acesso nesta sessão.</small>}<small>Somente domínios carregados nesta sessão; caminhos e pesquisas não são registrados.</small></section></div>:<>
-   <div className="bn-browser-adapter"><button type="button" disabled={state.status!=='LOADED'} onClick={()=>command('observe')}>Ler página pública</button><button type="button" disabled={!state.auto_observe} onClick={()=>command('observe_off')}>Parar leitura automática</button><span>Adaptador DOM {state.adapter_version||'—'} · {observation?.status||'sem leitura'}</span>{observation?.status==='OBSERVED'&&<><span>{observation.char_count} caracteres · {observation.block_count} blocos · {observation.link_count} links</span><button type="button" onClick={()=>setPreview(v=>!v)}>{preview?'Ocultar leitura':'Ver leitura'}</button></>}</div>
-   <div className="bn-browser-adapter bn-capture-toolbar">
-     <button type="button" disabled={state.status!=='LOADED'||capture?.status==='PENDING'} onClick={()=>{setVisualPreview(null);setVisualError('');command('capture_viewport',{authorized:true});}}>Capturar página visível</button>
-     <span>Captura nativa · {capture?.status||'sem captura'}</span>
-     {capture?.status==='OBSERVED'&&<><span>{capture.width} × {capture.height} · {capture.elapsed_ms} ms · {(capture.png_bytes/1024).toFixed(0)} KiB</span><button type="button" onClick={viewCapture}>{visualPreview?.id===currentCaptureId?'Ocultar captura':'Ver captura'}</button></>}
-     {capture&&<button type="button" onClick={()=>{setVisualPreview(null);command('capture_clear');}}>Descartar captura</button>}
-     {(capture?.error||visualError)&&<span role="alert">{capture?.error||visualError}</span>}
-     <small>Somente página pública visível; não use em conteúdo privado. Sem gravação ou LLM.</small>
+   <div className="bn-perception-summary">
+     <button type="button" aria-expanded={toolsOpen} onClick={()=>setToolsOpen(v=>!v)}>Percepção {toolsOpen?'▴':'▾'}</button>
+     <span>DOM: {observation?.status||'—'} · Visual: {capture?.status||'—'} · OCR: {state.fusion?.status||'—'}</span>
+     <small>{state.auto_perception?'Automática · página autorizada':'Manual'}</small>
    </div>
-   {visualPreview&&visualPreview.id===currentCaptureId&&<figure className="bn-native-capture"><img alt="Prévia da captura nativa do viewport no instante solicitado" src={'data:image/jpeg;base64,'+visualPreview.data}/><figcaption>Instantâneo anterior à abertura da prévia, não tela ao vivo. Expira em 60 segundos ou ao trocar de aba.</figcaption></figure>}
-   <div className="bn-browser-adapter">
-     <button type="button" disabled={state.status!=='LOADED'||state.fusion?.status==='PENDING'||capture?.status==='PENDING'} onClick={()=>command('fuse_viewport',{authorized:true})}>Analisar DOM + OCR</button>
-     <span>Fusão · {state.fusion?.status||'sem análise'} {state.fusion?.stage||''}</span>
-     {state.fusion?.ocr_calls!==undefined&&<span>{state.fusion.dom_count} caixas DOM · {state.fusion.ocr_calls} OCR · {state.fusion.ocr_pixels} pixels · {state.fusion.duplicates} duplicatas · 0 chamadas LLM</span>}
-   </div>
-   {state.fusion?.ocr_rows&&<section className="bn-fusion-result"><strong>Texto visual complementar · amostra</strong>
-      {state.fusion.ocr_rows.length?state.fusion.ocr_rows.map((r,i)=><div key={i}><small>OCR · {(r.confidence*100).toFixed(0)}% · [{r.rect.join(', ')}]</small><p>{r.text}</p></div>):<small>Nenhum texto complementar confirmado nesta amostra.</small>}
-      <small>Coordenadas da captura, não do desktop. DOM/OCR não verificam a verdade do conteúdo. UIA ainda não integrado.</small>
+   {toolsOpen&&<div className="bn-perception-menu">
+     <div className="bn-browser-adapter">
+       <button type="button" disabled={state.status!=='LOADED'||state.fusion?.status==='PENDING'||capture?.status==='PENDING'} onClick={()=>command('fuse_viewport',{authorized:true})}>Observar página (DOM + OCR)</button>
+       <button type="button" disabled={state.status!=='LOADED'&&!state.auto_perception} onClick={()=>command(state.auto_perception?'perception_auto_off':'perception_auto_on',{authorized:true})}>{state.auto_perception?'Parar percepção automática':'Ativar percepção automática'}</button>
+       <small>Somente esta URL pública. Atualiza a cada 30 s enquanto visível; sem LLM.</small>
+     </div>
+     <div className="bn-browser-adapter">
+       <button type="button" disabled={state.status!=='LOADED'} onClick={()=>command('observe')}>Apenas DOM</button>
+       {observation?.status==='OBSERVED'&&<><span>{observation.char_count} caracteres · {observation.block_count} blocos</span><button type="button" onClick={()=>setPreview(v=>!v)}>{preview?'Ocultar leitura':'Ver leitura'}</button></>}
+       <button type="button" disabled={state.status!=='LOADED'||capture?.status==='PENDING'||state.fusion?.status==='PENDING'} onClick={()=>command('capture_viewport',{authorized:true})}>Apenas captura</button>
+       {capture?.status==='OBSERVED'&&<><span>{capture.width} × {capture.height} · {capture.elapsed_ms} ms</span><button type="button" onClick={viewCapture}>{visualPreview?.id===currentCaptureId?'Ocultar captura':'Ver captura'}</button></>}
+       {capture&&<button type="button" onClick={()=>{setVisualPreview(null);command('capture_clear');}}>Descartar captura</button>}
+       {state.fusion?.ocr_rows&&<button type="button" onClick={()=>setShowFusion(v=>!v)}>{showFusion?'Ocultar OCR':'Ver OCR'}</button>}
+       <button type="button" disabled={!state.auto_observe} onClick={()=>command('observe_off')}>Revogar leitura</button>
+     </div>
+     <div className="bn-browser-adapter">
+       <small>DOM {state.adapter_version||'—'} · {state.fusion?.stage||state.fusion?.status||'sem análise'}</small>
+       {state.fusion?.ocr_calls!==undefined&&<span>{state.fusion.dom_count} caixas DOM · {state.fusion.ocr_calls} OCR · {state.fusion.ocr_pixels} pixels · {state.fusion.duplicates} duplicatas · 0 chamadas LLM</span>}
+       {(capture?.error||visualError||state.fusion?.error)&&<small role="alert">{capture?.error||visualError||state.fusion?.error}</small>}
+     </div>
+   </div>}
+   {visualPreview&&visualPreview.id===currentCaptureId&&<figure className="bn-native-capture"><img alt="Prévia da captura nativa do viewport no instante solicitado" src={'data:image/jpeg;base64,'+visualPreview.data}/><figcaption>Instantâneo anterior à abertura da prévia, não tela ao vivo.</figcaption></figure>}
+   {showFusion&&state.fusion?.ocr_rows&&<section className="bn-fusion-result"><strong>Texto visual complementar · amostra</strong>
+      {state.fusion.ocr_rows.length?state.fusion.ocr_rows.map((r,i)=><div key={i}><small>OCR · {(r.confidence*100).toFixed(0)}% · [{r.rect.join(', ')}]</small><p>{r.text}</p></div>):<small>Nenhum texto complementar nesta amostra.</small>}
+      <small>Coordenadas da captura, não do desktop. UIA ainda não integrado.</small>
    </section>}
    {preview&&observation?.status==='OBSERVED'&&<DocumentReader key={observation.observation_id} observation={observation} kernel={kernel} tabId={tab.id}/>}
    <div ref={area} className="bn-browser-slot"><p>{state.status==='UNAVAILABLE'||error?'Confira o estado do navegador.':'Inicializando área nativa do navegador…'}</p></div>

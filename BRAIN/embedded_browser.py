@@ -14,6 +14,7 @@ from browser_dom_adapter import READ_SCRIPT, parse_observation, observation_summ
 from uuid import uuid4
 
 MAX_TABS=3
+AUTO_PERCEPTION_INTERVAL=30
 
 def tab_id(value):
     if not isinstance(value,str) or not re.fullmatch(r'web-[a-f0-9-]{16,64}',value):
@@ -199,6 +200,8 @@ class EmbeddedBrowser:
         if not allowed_navigation(url) or not same_capture_context(row=row,url=url,generation=generation,size=size,active=self.active,key=key):
             raise ValueError('A página precisa estar carregada e visível.')
         self._discard_capture(row)
+        row['observe_url']=url
+        self._observe(key,row)
         job={'row':row,'cancel':threading.Event(),'result':None,'done':threading.Event()}
         self._fusion_job=job;row['fusion']={'status':'PENDING','stage':'DOM_BEFORE'}
         started=time.monotonic();phase='before';layout=None;capture_id=None
@@ -260,6 +263,22 @@ class EmbeddedBrowser:
                 finish('INCONCLUSIVE')
         timer.Tick += collect
         timer.Start()
+
+    def _auto_perception_tick(self,key,row,now=None):
+        """Opt-in for this exact URL; pause in hidden tabs, bounded cadence."""
+        now=time.monotonic() if now is None else now
+        if (self.active!=key or not row.get('ready') or row.get('status')!='LOADED'
+                or not row.get('auto_perception_url') or not row['control'].Visible
+                or str(row['control'].CoreWebView2.Source)!=row['auto_perception_url']
+                or self._fusion_job is not None or self._capture_job is not None
+                or row.get('observation_pending') or now<row.get('auto_perception_due',0)):
+            return False
+        row['auto_perception_due']=now+AUTO_PERCEPTION_INTERVAL
+        try:
+            self._start_fusion(key,row,{'authorized':True})
+        except Exception as exc:
+            row['fusion']={'status':'UNAVAILABLE','error':type(exc).__name__}
+        return True
 
     def _observe(self, key, row):
         # Never wait synchronously for ExecuteScriptAsync on the GUI thread.
@@ -345,6 +364,8 @@ class EmbeddedBrowser:
                         if timer is not None:timer.Stop();timer.Dispose();row['observation_timer']=None
                         row['observation_pending']=False
                         if str(e.Uri)!=row.get('observe_url'):row['observe_url']=None
+                        if str(e.Uri)!=row.get('auto_perception_url'):row['auto_perception_url']=None
+                        else:row['auto_perception_due']=0
                         row.update(status='LOADING',url=str(e.Uri),error='')
                 def completed(_,e):
                     row.update(status='LOADED' if e.IsSuccess else 'NAVIGATION_FAILED',
@@ -367,6 +388,7 @@ class EmbeddedBrowser:
                     e.Cancel=True
                 def source_changed(_,e):
                     self._discard_capture(row)
+                    if row.get('auto_perception_url') and str(core.Source)!=row['auto_perception_url']:row['auto_perception_url']=None
                     if row.get('observe_url') and str(core.Source)!=row['observe_url']:
                         row['observe_url']=None
                         row['observation']=None
@@ -426,6 +448,10 @@ class EmbeddedBrowser:
             if row is None:row=self._create(form,key,public_initial_url(payload.get('url')))
             self.active=key
             control=row['control']
+            if (int(control.Width),int(control.Height))!=(w,h):
+                was_pending=(row.get('fusion') or {}).get('status')=='PENDING'
+                self._discard_capture(row)
+                if was_pending:row['fusion']={'status':'LAYOUT_CHANGED','error':'Viewport redimensionado durante a análise.'}
             control.Bounds=Rectangle(main.Left+l,main.Top+t,w,h)
             if row['status']!='UNAVAILABLE':
                 control.Visible=True
@@ -436,15 +462,27 @@ class EmbeddedBrowser:
             return {'ok':True}
         row=self.tabs.get(key)
         if row is None:return {'ok':False,'error':'Aba não inicializada.'}
-        if action=='status':return self._state(row)
+        if action=='status':
+            self._auto_perception_tick(key,row)
+            return self._state(row)
         if action=='capture_clear':
             self._discard_capture(row)
             return self._state(row)
-        if action not in ('navigate','back','forward','reload','stop','observe','observe_off','read_page','capture_viewport','capture_preview','fuse_viewport'):
+        if action not in ('navigate','back','forward','reload','stop','observe','observe_off','read_page','capture_viewport','capture_preview','fuse_viewport','perception_auto_on','perception_auto_off'):
             raise ValueError('Operação não permitida.')
         if self.active!=key or not row['ready']:
             return {'ok':False,'error':'Aba precisa estar ativa e inicializada.'}
         core=row['control'].CoreWebView2
+        if action=='perception_auto_on':
+            if payload.get('authorized') is not True or row['status']!='LOADED' or not allowed_navigation(str(core.Source)):
+                raise PermissionError('Autorize a percepção desta página pública carregada.')
+            row['auto_perception_url']=str(core.Source)
+            row['auto_perception_due']=0
+            self._auto_perception_tick(key,row)
+            return self._state(row)
+        if action=='perception_auto_off':
+            row['auto_perception_url']=None
+            action='observe_off'
         if action=='fuse_viewport':
             self._start_fusion(key,row,payload)
             return self._state(row)
@@ -462,6 +500,7 @@ class EmbeddedBrowser:
                 return {'ok':False,'error':'Observação desatualizada; leia a página novamente.'}
             return {'ok':True,**observation_page(obs,payload.get('query',''),payload.get('section',''),payload.get('page',0))}
         if action=='observe_off':
+            row['auto_perception_url']=None
             self._discard_capture(row)
             row['observe_url']=None
             row['generation']+=1
@@ -524,4 +563,4 @@ class EmbeddedBrowser:
                 'can_back':bool(core and core.CanGoBack),'can_forward':bool(core and core.CanGoForward),
                 'ready':row['ready'],'visible':bool(row['control'].Visible),
                 'observation':observation_summary(row.get('observation')),'auto_observe':bool(row.get('observe_url')),'adapter_version':VERSION,
-                'visual_capture':capture_summary(row.get('visual_capture')),'fusion':row.get('fusion')}
+                'visual_capture':capture_summary(row.get('visual_capture')),'fusion':row.get('fusion'),'auto_perception':bool(row.get('auto_perception_url'))}

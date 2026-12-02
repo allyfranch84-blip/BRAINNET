@@ -32,3 +32,27 @@ def test_cancel_and_ocr_failure():
 def test_changed_url_and_zoom():
     with pytest.raises(ValueError):layout(url='https://example.org/other')
     with pytest.raises(ValueError):layout(visual=[0,0,2])
+
+
+def test_inline_dom_fragments_deduplicate_full_phrase():
+    from browser_perceptual_fusion import duplicate_dom_text
+    dom=[{'rect':(0,0,45,20),'text':'Neuro'},{'rect':(46,0,110,20),'text':'plasticidade'}]
+    assert duplicate_dom_text((0,0,110,20),'Neuro plasticidade',dom)
+    assert not duplicate_dom_text((0,0,110,20),'Neuro plasticidade adicional',dom)
+    assert not duplicate_dom_text((0,100,110,120),'Neuro plasticidade',dom)
+
+def test_auto_perception_scope_and_cadence():
+    from embedded_browser import EmbeddedBrowser
+    from unittest.mock import Mock
+    host=EmbeddedBrowser(None);key='web-'+'a'*32;host.active=key
+    control=Mock();control.Visible=True;control.CoreWebView2.Source=URL
+    row={'ready':True,'status':'LOADED','control':control,'auto_perception_url':URL}
+    host._start_fusion=Mock()
+    assert host._auto_perception_tick(key,row,now=100)
+    assert not host._auto_perception_tick(key,row,now=110)
+    assert host._auto_perception_tick(key,row,now=130)
+    control.CoreWebView2.Source='https://example.org/other'
+    assert not host._auto_perception_tick(key,row,now=200)
+    control.CoreWebView2.Source=URL;host.active=None
+    assert not host._auto_perception_tick(key,row,now=200)
+    assert host._start_fusion.call_count==2

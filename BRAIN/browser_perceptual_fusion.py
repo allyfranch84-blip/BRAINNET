@@ -76,6 +76,24 @@ def overlap(a,b):return area((max(a[0],b[0]),max(a[1],b[1]),min(a[2],b[2]),min(a
 
 def _fold(s):return ' '.join(''.join(c for c in unicodedata.normalize('NFKD',s.casefold()) if not unicodedata.combining(c)).split())
 
+def duplicate_dom_text(box,text,dom):
+    """Match nearby text, including phrases split across inline DOM nodes.
+    Do not discard an OCR line just because a short substring matches.
+    """
+    import re
+    def words(value):
+        return re.findall(r'\w+',_fold(value))
+    wanted=words(text)
+    if not wanted:return False
+    nearby=[r for r in dom if area(r['rect']) and
+            overlap(box,r['rect'])>=.45*min(area(box),area(r['rect']))]
+    nearby.sort(key=lambda r:(r['rect'][1]//max(1,(box[3]-box[1])//2),r['rect'][0]))
+    parts=[words(r['text']) for r in nearby]
+    combined=[w for part in parts for w in part]
+    def contains(seq):
+        return any(seq[i:i+len(wanted)]==wanted for i in range(len(seq)-len(wanted)+1))
+    return any(contains(part) for part in parts) or contains(combined)
+
 def plan_regions(layout,size):
     # Prioritize explicit visual-only boxes, not full-page OCR. If no visual
     # box and no usable text, sample viewport tiles. No claim of full coverage.
@@ -120,10 +138,10 @@ def fuse_snapshot(snapshot,layout,ocr,*,cancelled=lambda:False,clock=time.monoto
                     if not text or type(conf) not in (int,float) or not .65<=conf<=1 or any(type(z) is not int for z in (cx,cy,cw,ch)) or not (0<=cx<cx+cw<=r-x and 0<=cy<cy+ch<=b-y):continue
                     box=(x+cx,y+cy,x+cx+cw,y+cy+ch);norm=_fold(text)
                     if not norm:continue
-                    if any(overlap(box,t['rect'])>=.5*area(box) and norm in _fold(t['text']) for t in dom):
+                    if duplicate_dom_text(box,text,dom):
                         duplicates+=1;continue
                     key=(box,norm)
-                    if key in seen or len(rows)>=MAX_ROWS:continue
+                    if key in seen or any(_fold(r['text'])==norm and overlap(box,r['rect'])>=.65*min(area(box),area(r['rect'])) for r in rows) or len(rows)>=MAX_ROWS:continue
                     seen.add(key);rows.append({'text':text[:240],'rect':box,'confidence':conf,'source':'OCR'})
                 except (KeyError,TypeError,AttributeError,ValueError):continue
     return {'status':'PARTIAL' if failed else 'OBSERVED_SAMPLE' if rows or dom else 'EMPTY_SAMPLE',
