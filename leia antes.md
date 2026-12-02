@@ -684,3 +684,8 @@ Consulte o [estado atual, evidências operacionais, limitações e próximas pri
 ## Continuidade — Cognitive.2.6
 
 A validação local da Cognitive.2.5.1 registrou **74 testes aprovados em 2,77 s**. A Cognitive.2.6 introduz propriocepção global: monitores reais, identidade de cursores independentes, coordenadas, velocidade estimada e contexto espacial observável, sem inferência contínua por LLM. O registro em RAM é limitado ao estado mais recente. A implementação e seus limites estão documentados em [Cognitive.2.6 — propriocepção global](docs/reports/BRAINNET_P59_COGNITIVE_2_6_PROPRIOCEPTION.md). A nova etapa aguarda validação Windows. Próximas fases: primitivas motoras universais, aprendizagem por observação, atenção foveal e predição causal.
+
+
+## Continuidade — Cognitive.2.6.3
+
+A tradução situada de intenção é parte central da arquitetura: preservar o efeito desejado, vincular referências a entidades observadas, decompor objetivos, selecionar adaptadores, verificar e aprender com recibos reais. Não confundir menção a objeto existente com ordem de criação ou abertura. A etapa atual acrescenta seleção semântica de janelas/monitores, inspeção UIA focal e posicionamento do cursor próprio até controles, com foco de campos editáveis quando verificável. Consulte [Cognitive.2.6.3 — tradução situada](docs/reports/BRAINNET_P59_COGNITIVE_2_6_3_SITUATED_TRANSLATION.md). Ainda não há executor universal, aprendizagem abstrata consolidada ou verificação visual integral. Validação local pendente.

@@ -46,3 +46,55 @@ def test_target_path_crosses_monitors_without_assuming_resolution():
 def test_disconnected_or_outside_target_fails():
     _,m=fixture()
     with pytest.raises(ValueError):plan_point_path(list(m.values()),(2720,450),(9000,944))
+
+
+def integrated_bridge(monkeypatch,*,changed=False):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    import situated_desktop_intent as native
+    import uia_control_executor
+    from test_v97r22_production import make_bridge
+    w,m=fixture()
+    b=make_bridge();b._window=object()
+    b._kernel.perceptual_present=Mock()
+    b._kernel.perceptual_present.snapshot.return_value={'channels':{'windows':{'status':'OBSERVED'}},'windows':list(w.values())}
+    b._global_proprioception=Mock()
+    b._global_proprioception.snapshot.return_value={'status':'OBSERVED','monitors':list(m.values())}
+    b._kernel.eye=Mock()
+    b._kernel.eye.scan_uia_properties.return_value=[{'process_id':20,'is_enabled':True,'is_offscreen':False,
+       'control_type':'EditControl','runtime_id':(1,2),'rect':(500,900,1500,990),'name':'Mensagem'}]
+    b._budgeted_conversation=Mock(side_effect=[SimpleNamespace(text=goal(),finish_reason='stop'),
+                                           SimpleNamespace(text='{"control":"c0"}',finish_reason='stop')])
+    b._move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED'})
+    b._execute_semantic_motor=Mock(side_effect=AssertionError('no app opening or physical motor'))
+    monkeypatch.setattr(native,'same_geometry',Mock(return_value=not changed))
+    focus=Mock(side_effect=[{'status':'TARGET_OBSERVED'},{'status':'EFFECT_VERIFIED','effect_verified':True,'focus_requested':True}])
+    monkeypatch.setattr(native,'native_control',focus)
+    monkeypatch.setattr(uia_control_executor,'last_input_snapshot',lambda:{'tick':1,'idle_ms':900})
+    return b,focus
+
+def test_integration_existing_window_focus_never_calls_legacy_motor(monkeypatch):
+    from unittest.mock import Mock
+    from adaptive_resource_controller import current_task_budget
+    b,focus=integrated_bridge(monkeypatch)
+    token=current_task_budget.set(Mock(deadline_monotonic=10**12))
+    try:r=b._send_command_impl('no chat gpt aberto no monitor 1 vá até a barra de chat e clique nela')
+    finally:current_task_budget.reset(token)
+    assert r['status']=='EFFECT_VERIFIED'
+    assert r['situated_goal']['effect_verified'] and not r['situated_goal']['physical_input_dispatched']
+    b._move_desktop_cursor.assert_called_once_with('point',(999,944))
+    assert b._kernel.eye.scan_uia_properties.call_args.args==(10,)
+    assert focus.call_count==2 and focus.call_args.kwargs['focus']
+    b._execute_semantic_motor.assert_not_called()
+
+def test_integration_changed_window_blocks_without_opening_app(monkeypatch):
+    from unittest.mock import Mock
+    from adaptive_resource_controller import current_task_budget
+    b,focus=integrated_bridge(monkeypatch,changed=True)
+    token=current_task_budget.set(Mock(deadline_monotonic=10**12))
+    try:r=b._send_command_impl('no chat gpt aberto no monitor 1 vá até a barra de chat e clique nela')
+    finally:current_task_budget.reset(token)
+    assert r['status']=='TARGET_CHANGED'
+    b._move_desktop_cursor.assert_not_called()
+    b._execute_semantic_motor.assert_not_called()
+    focus.assert_not_called()

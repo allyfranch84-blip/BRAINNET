@@ -1492,7 +1492,7 @@ class BrainnetBridge:
             translated=self._translate_desktop_goal(prompt_raw)
             if translated is not None:
                 if translated.get('route')=='CONVERSATION':semantic_route='CONVERSATION'
-                elif translated.get('route')=='LEGACY':pass
+                elif translated.get('route')=='LEGACY':semantic_route='MOTOR'
                 elif translated.get('route')=='WEB':pass
                 else:return translated
             situated=self._situated_web_request(prompt_raw) if semantic_route is None and (translated is None or translated.get('route')!='LEGACY') else None
@@ -2071,6 +2071,11 @@ class BrainnetBridge:
             evidence['windows']=state
             if state in ('OBSERVED','PARTIAL'):
                 evidence['open_apps']=sorted({w['app'][:80] for w in snapshot.get('windows',[]) if isinstance(w.get('app'),str) and not w.get('owned')})[:24]
+                from situated_desktop_intent import window_inventory
+                windows,monitors=window_inventory(snapshot,self._get_global_proprioception().snapshot())
+                from monitor_navigation import monitor_label
+                evidence['observed_external_windows']=[{'app':w['app'],'monitors':[monitor_label(monitors[k]) for k in w['monitor_refs']]}
+                    for w in windows.values()][:24]
         except Exception:pass
         code=original.get('code')
         if code in ('APP_NOT_ENUMERATED','OPEN_APP_NOT_GROUNDED','APP_EXECUTABLE_MISSING','BROWSER_INVENTORY_EMPTY'):
@@ -2199,7 +2204,7 @@ class BrainnetBridge:
 
     def _translate_desktop_goal(self,text):
         """Semantic translation using the real perceptual present, then foveal UIA."""
-        from adaptive_resource_controller import current_task_budget
+        from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from inference_backend import InferenceError
         from situated_desktop_intent import (window_inventory,prompt_goal,parse_goal,candidates,
             prompt_control,parse_control,same_geometry,native_control)
@@ -2236,9 +2241,12 @@ class BrainnetBridge:
             target=windows[plan['window']]
             receipt={'goal':action,'window_app':target['app'],'target_reference':plan['target'],
                      'monitor':monitors[plan['monitor']]['id'] if plan['monitor'] else None,
-                     'window_verified':False,'control_verified':False,'position_verified':False,'effect_verified':False}
-            def incomplete(status,message):
-                return reply(status,message,situated_goal=receipt)
+                     'expected_effect':'keyboard_focus_on_observed_edit_control' if action=='focus_field' else 'owned_cursor_at_observed_control',
+                     'window_verified':False,'control_verified':False,'position_verified':False,'effect_verified':False,
+                     'physical_input_dispatched':False}
+            def incomplete(status,message,code=None):
+                return reply(status,message,situated_goal=receipt,
+                    code=code or 'SITUATED_TARGET_UNCONFIRMED',dispatched=bool(receipt.get('focus_requested')))
             if not same_geometry(target):
                 return incomplete('TARGET_CHANGED','A janela observada mudou antes da inspeção.')
             receipt['window_verified']=True
@@ -2262,15 +2270,19 @@ class BrainnetBridge:
             if movement.get('status')!='EFFECT_VERIFIED':
                 return incomplete('GOAL_UNVERIFIED','Localizei o controle, mas ainda não confirmei a chegada do meu cursor.')
             receipt['position_verified']=True
-            if action=='move_to_control':
-                return reply('EFFECT_VERIFIED','Posicionei meu cursor próprio no controle observado de '+target['app']+'. Não movi o seu mouse.',situated_goal=receipt)
             budget.check_active()
+            if action=='move_to_control':
+                if native_control(target,control).get('status')!='TARGET_OBSERVED':
+                    return incomplete('GOAL_UNVERIFIED','O cursor chegou à posição, mas o controle mudou ou ficou encoberto.')
+                receipt['effect_verified']=True
+                return reply('EFFECT_VERIFIED','Posicionei meu cursor próprio no controle observado de '+target['app']+'. Não movi o seu mouse.',situated_goal=receipt)
             outcome=native_control(target,control,focus=True,baseline=baseline,deadline=budget.deadline_monotonic)
             receipt['effect_verified']=bool(outcome.get('effect_verified'))
             receipt['focus_requested']=bool(outcome.get('focus_requested'))
             if receipt['effect_verified']:
-                return reply('EFFECT_VERIFIED','Levei meu cursor até o campo e confirmei seu foco de teclado por UIA em '+target['app']+'. Não movi seu mouse nem digitei texto.',situated_goal=receipt)
-            return incomplete('GOAL_UNVERIFIED','Posicionei meu cursor no controle de '+target['app']+', mas não confirmei o foco do campo ('+str(outcome.get('status'))+'). Não repeti nem usei o mouse físico.')
+                return reply('EFFECT_VERIFIED','Levei meu cursor até o campo e confirmei seu foco de teclado por UIA em '+target['app']+'. Não movi seu mouse nem digitei texto.',situated_goal=receipt,dispatched=True)
+            return incomplete('GOAL_UNVERIFIED','Posicionei meu cursor no controle de '+target['app']+', mas não confirmei o foco do campo ('+str(outcome.get('status'))+'). Não repeti nem usei o mouse físico.','SITUATED_FOCUS_UNVERIFIED')
+        except BudgetExhausted:raise
         except (InferenceError,ValueError,RuntimeError,AttributeError,OSError) as exc:
             return reply('UNAVAILABLE','A tradução situada ainda não foi concluída ('+type(exc).__name__+'). Não recorri ao mouse físico.')
 
