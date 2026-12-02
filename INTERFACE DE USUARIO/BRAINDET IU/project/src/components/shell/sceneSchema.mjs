@@ -5,7 +5,7 @@ const c=x=>colors.includes(x);
 const pt=(x,y)=>n(x,0,1000)&&n(y,0,700);
 export function validScene(v){
  if(!Array.isArray(v.shapes)||v.shapes.length<1||v.shapes.length>64)return false;
- return v.shapes.some(a=>Array.isArray(a)&&a[0]!=='text')&&v.shapes.every(a=>{
+ return v.shapes.some(a=>Array.isArray(a)&&a[0]!=='text'&&a.at(-1)!=='none')&&v.shapes.every(a=>{
   if(!Array.isArray(a))return false;
   const [t,x,y,r,b,col,z,last]=a;
   if(['rect','ellipse'].includes(t))return a.length===6&&pt(x,y)&&n(r,1,1000-x)&&n(b,1,700-y)&&c(col);

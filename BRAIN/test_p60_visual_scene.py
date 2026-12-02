@@ -15,6 +15,8 @@ def test_visual_intent(q):
 def test_data_chart_and_motor_not_intercepted():
     assert not is_explanatory_visual('Crie um gráfico do PIB do Brasil')
     assert not is_explanatory_visual('abra o Paint')
+    assert not is_explanatory_visual('Desenhe um círculo no Paint')
+    assert not is_explanatory_visual('Crie um desenho no Paint')
     assert not is_explanatory_visual('Não crie um diagrama')
 
 def test_scene_and_invalid_geometry():
@@ -29,9 +31,8 @@ def test_no_generated_factual_chart():
     with pytest.raises(ValueError):parse_generated_visual(json.dumps(obj))
 
 def test_optional_block_preserves_normal_code():
-    raw='Explicação.\\n'.replace('\\\\n','\\n')
     fence='\x60'*3
-    raw='Explicação.\\n'.replace('\\\\n','\\n')+fence+'brainnet-viz\\n'.replace('\\\\n','\\n')+json.dumps(payload())+'\\n'.replace('\\\\n','\\n')+fence
+    raw='Explicação.\n'+fence+'brainnet-viz\n'+json.dumps(payload())+'\n'+fence
     text,spec=extract_optional_visual(raw)
     assert spec['type']=='scene' and text=='Explicação.'
     assert extract_optional_visual(fence+'python\nprint(1)\n'+fence)[1] is None
@@ -45,3 +46,10 @@ def test_explicit_route_uses_model_then_validated_renderer():
     b._budgeted_conversation.assert_called_once()
     b._budgeted_conversation.return_value=SimpleNamespace(text='não posso desenhar',finish_reason='stop')
     assert b._send_command_impl('Crie um diagrama da sinapse')['status']=='VISUAL_INVALID'
+
+
+def test_conversation_prompt_contains_valid_json_example():
+    from conversation_router import conversation_prompt
+    prompt=conversation_prompt('Explique um processo',[])
+    _,spec=extract_optional_visual(prompt)
+    assert spec['type']=='diagram'

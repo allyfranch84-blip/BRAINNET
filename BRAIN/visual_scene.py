@@ -47,7 +47,7 @@ def validate_scene(data):
             _,x,y,label,c,sz=a
             out.append([t,_number(x,0,W),_number(y,0,H),_label(label,90),_color(c),_number(sz,14,42)])
         else:raise ValueError('Primitiva visual não suportada.')
-    if not any(a[0]!='text' for a in out):raise ValueError('Cena sem formas.')
+    if not any(a[0]!='text' and a[-1]!='none' for a in out):raise ValueError('Cena sem formas visíveis.')
     return {'version':1,'type':'scene','title':_label(data.get('title'),100),'shapes':out}
 
 def is_explanatory_visual(text):
@@ -55,6 +55,8 @@ def is_explanatory_visual(text):
     q=' '.join(''.join(c for c in unicodedata.normalize('NFKD',text.casefold()) if not unicodedata.combining(c)).split())
     if q.startswith('/visual criar '):return True
     if q.startswith('/') or re.match(r'^(?:nao|nunca|evite)\b',q):return False
+    # Do not steal explicit physical creation or external application requests.
+    if re.search(r'\b(?:no|na|usando o|usando a|pelo|pela)\s+(?:paint|krita|gimp|inkscape|blender|photoshop|powerpoint|canva|mouse|desktop|tela)\b',q):return False
     if re.match(r'^(?:explique|me explique|ensine|ilustre|represente)\s+visualmente\b',q):return True
     if re.match(r'^(?:explique|me explique|ensine|mostre|como funciona)\b',q) and re.search(r'\b(?:com|usando|por meio de)\s+(?:(?:um|uma)\s+)?(?:diagrama|esquema visual|ilustracao|desenho|representacao visual|grafico conceitual)\b',q):return True
     return bool(re.match(r'^(?:(?:por favor[, ]+)?(?:crie|criar|faca|fazer|gere|gerar|mostre|exiba|desenhe|monte|quero(?: ver)?)\s+(?:(?:um|uma|o|a)\s+)?(?:diagrama|esquema visual|ilustracao|desenho|representacao visual|grafico conceitual)|(?:diagrama|representacao visual|esquema visual)\s+(?:de|do|da|sobre))\b',q))
@@ -87,5 +89,5 @@ def extract_optional_visual(reply):
     try:
         _,spec=parse_generated_visual(m[1])
     except (ValueError,TypeError,OverflowError):
-        return reply[:m.start()].rstrip()+'\n\nRepresentação visual não validada.',None
+        return (reply[:m.start()]+reply[m.end():]).strip()+'\n\nRepresentação visual não validada.',None
     return (reply[:m.start()]+reply[m.end():]).strip() or spec['title'],spec

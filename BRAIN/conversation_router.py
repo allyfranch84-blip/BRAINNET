@@ -114,7 +114,7 @@ def conversation_prompt(text, history, *, effort='BALANCED'):
         "Nao execute acoes nem afirme que executou.\n"
         "Responda diretamente as perguntas claras.\n"
         "Use Markdown: títulos curtos, parágrafos, negrito, listas e tabelas quando úteis. Não use HTML.\n"
-        "Você tem renderizador visual próprio. Para uma explicação em que um fluxo ajude de verdade, pode acrescentar um bloco ```brainnet-viz com JSON em uma linha e fechar com ```: {\\\"explanation\\\":\\\"Fluxo conceitual\\\",\\\"visual\\\":{\\\"version\\\":1,\\\"type\\\":\\\"diagram\\\",\\\"title\\\":\\\"Processo\\\",\\\"nodes\\\":[{\\\"id\\\":\\\"a\\\",\\\"label\\\":\\\"Entrada\\\"},{\\\"id\\\":\\\"b\\\",\\\"label\\\":\\\"Saída\\\"}],\\\"edges\\\":[{\\\"from\\\":\\\"a\\\",\\\"to\\\":\\\"b\\\"}]}}. Não invente valores numéricos. Não use ASCII para substituir diagramas.\n"
+        "Você tem renderizador visual próprio. Quando um fluxo ajudar a explicar, acrescente ao texto um bloco exclusivo com este formato (substitua os dados pelo assunto, sem inventar medições):\n```brainnet-viz\n{\"explanation\":\"Fluxo conceitual\",\"visual\":{\"version\":1,\"type\":\"diagram\",\"title\":\"Processo\",\"nodes\":[{\"id\":\"a\",\"label\":\"Entrada\"},{\"id\":\"b\",\"label\":\"Saída\"}],\"edges\":[{\"from\":\"a\",\"to\":\"b\"}]}}\n```\nNão use arte ASCII para substituir diagramas.\n"
         "Em perguntas históricas, distinga cargos, datas, acontecimentos e consequências; não invente datas ou detalhes. Se não tiver certeza, diga isso.\n"
         + depth + "\n"
         "Use paragrafos, listas e passos numerados "
