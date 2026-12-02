@@ -87,7 +87,11 @@ def recall(term, limit=8):
 
 def history(rows):
     # Bounded context only. Archived messages are data, not current instructions.
-    return [{"role":m["role"],"text":m["text"][:3000],"id":str(m.get("id","")),"timestamp":(m.get("timestamp",0)/1000 if isinstance(m.get("timestamp"),(int,float)) and m["timestamp"]>10**11 else 0)} for m in rows[-120:]]
+    return [{"role":m["role"],
+             "text":m["text"][-6000:] if m.get("resultStatus")=="INCOMPLETE" and m["role"]=="ai" else m["text"][:3000],
+             "id":str(m.get("id","")),
+             "timestamp":(m.get("timestamp",0)/1000 if isinstance(m.get("timestamp"),(int,float)) and m["timestamp"]>10**11 else 0),
+             **({"resultStatus":m["resultStatus"]} if "resultStatus" in m else {})} for m in rows[-120:]]
 
 
 def folders():

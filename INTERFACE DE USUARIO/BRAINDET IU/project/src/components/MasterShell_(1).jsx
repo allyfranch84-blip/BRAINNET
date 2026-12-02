@@ -1120,6 +1120,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
               <RichText text={m.text} kernel={kernel} onNote={title=>onSend("/nota ler "+title)}/>
               {m.role === 'ai' && <ReasoningPanel events={reasoningByTask[m.taskId]} stream={streamByTask[m.taskId]} />}
               {m.longResumable && <button type="button" disabled={pending} onClick={() => onSend(`/continue ${m.longTaskId}`)}>Continuar geração</button>}
+              {m.role==="ai" && m===messages[messages.length-1] && m.resultStatus==="INCOMPLETE" && !m.longTaskId && <button type="button" className="bn-continue-response" disabled={pending||archive.busy} onClick={()=>onSend("/resposta continuar")}>Continuar resposta</button>}
               <div className="mt-1 flex items-center gap-2 text-[9px] opacity-40" style={MONO}>
                 <span>{m.timestamp ? new Date(m.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''}</span>
                 {Number.isFinite(m.durationMs) && <span>• {Math.round(m.durationMs)} ms · GUI↔kernel</span>}{m.resultStatus && <span>{m.resultStatus}</span>}
@@ -1151,6 +1152,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
       <form onSubmit={submit} className="bn-main-form" style={{ background: "var(--chip)", border: "1px solid var(--edge)" }}>
         <input ref={inputRef} value={text} onChange={(e) => setText(e.target.value)} placeholder={isSearchMode ? "🔍 O que você quer pesquisar?" : "Digite uma mensagem ou /comando…"} className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
         <div className="bn-chat-tools">
+          <details className="bn-composer-menu"><summary aria-label="Menu de ferramentas da conversa" title="Ferramentas da conversa">+</summary><div className="bn-chat-pop"><CopyButton text={historyText} label="Copiar chat inteiro"/><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><button type="button" disabled={pending} onClick={()=>onSend("/modelo listar")}>Modelos disponíveis</button></div></details>
           <select aria-label="Profundidade" title={effortError || "Profundidade de raciocínio"} value={effortMode || ""} disabled={pending} onChange={e=>changeEffort(e.target.value)}><option value="" disabled>Indisponível</option>{['FAST','BALANCED','DEEP','AUTO'].map(mode=><option key={mode} value={mode}>{mode==="DEEP"?"DeepThink":mode}</option>)}</select>
           <MicControl voiceOn={voiceOn} toggleVoice={toggleVoice} voiceMode={voiceMode} setVoiceMode={setVoiceMode}/>
         </div>

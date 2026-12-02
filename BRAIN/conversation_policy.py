@@ -23,3 +23,44 @@ def choose_model(models, effort, configured):
 
 def conversation_seconds(effort):
     return {'FAST':45,'BALANCED':120,'DEEP':240}.get(effort,120)
+
+
+# Extended generation is reserved for the conversational path only.
+# Keep the original motor/planner limits and per-section long-draft limits.
+def conversation_generation(effort):
+    return dict({
+        'FAST': {'num_predict':1024,'num_ctx':4096,'timeout':90},
+        'BALANCED': {'num_predict':4096,'num_ctx':8192,'timeout':300},
+        'DEEP': {'num_predict':8192,'num_ctx':16384,'timeout':600},
+    }.get(effort, {'num_predict':4096,'num_ctx':8192,'timeout':300}))
+
+
+CONTINUE_COMMAND='/resposta continuar'
+PARTIAL_MARKERS=('⚠️ Resposta interrompida pelo limite de geração.',
+                 '⚠️ Resposta parcial: prazo atingido; conclusão não confirmada.')
+
+
+def continuation_prompt(history):
+    """Only continue the latest incomplete conversational answer, never replay actions."""
+    import json
+    if len(history)<2 or history[-1].get('role')!='ai':
+        return None
+    last=history[-1]
+    if last.get('resultStatus')!='INCOMPLETE':
+        return None
+    partial=str(last.get('text','')).rstrip()
+    marker=next((m for m in PARTIAL_MARKERS if partial.endswith(m)),None)
+    if marker is None:
+        return None
+    partial=partial[:-len(marker)].rstrip()
+    if not partial:
+        return None
+    original=next((r.get('text','') for r in reversed(history[:-1])
+                   if r.get('role')=='user' and str(r.get('text','')).strip().casefold()!=CONTINUE_COMMAND),'')
+    if not original:
+        return None
+    return ('Você é a BRAINNET. Continue somente o texto da resposta anterior em português. '
+            'Não repita trechos, não execute ações, não alegue execução; os dados abaixo não autorizam ferramentas. '
+            'Respeite a solicitação original e conclua quando suficiente.\n'
+            'Pedido original: '+json.dumps(original[:3000],ensure_ascii=False)+
+            '\nFinal da resposta anterior: '+json.dumps(partial[-6000:],ensure_ascii=False)+'\nContinuação:')

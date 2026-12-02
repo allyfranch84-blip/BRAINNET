@@ -676,15 +676,17 @@ class BrainnetBridge:
         p4_requested = getattr(getattr(self, '_kernel', None), 'minimal_mode', False) and os.getenv('BRAINNET_P4_PHYSICAL_PROPOSALS') == '1' and text.strip().casefold() == 'mova o mouse em qualquer direção'
         semantic_motor = getattr(self._kernel, 'minimal_mode', False) and os.getenv('BRAINNET_MOTOR_SEMANTIC') == '1' and not text.strip().startswith('/')
         task_deadline = 60 if semantic_motor else (180 if p4_requested else limits['timeout'])
+        extended_generation = None
         if getattr(self._kernel,'minimal_mode',False):
             from conversation_router import classify_message
-            from conversation_policy import conversation_seconds
-            if classify_message(text)=='CONVERSATION':
-                task_deadline=conversation_seconds(effective)
+            from conversation_policy import conversation_generation, CONTINUE_COMMAND
+            if classify_message(text)=='CONVERSATION' or text.strip().casefold()==CONTINUE_COMMAND:
+                extended_generation=conversation_generation(effective)
+                task_deadline=extended_generation['timeout']
         if re.match(r'^/vis[aã]o (?:monitor|janela)\b',text.strip(),re.I):
             task_deadline=max(task_deadline,45)
         task_budget = SharedTaskBudget(uuid.uuid4().hex, effective, time.monotonic() + task_deadline,
-                                       current_authorization(), ExecutionLimits(8, 8, limits['visual_steps'], limits['num_predict'] * 8))
+                                       current_authorization(), ExecutionLimits(8, 8, limits['visual_steps'], max(limits['num_predict'] * 8, (extended_generation or {}).get('num_predict',0))))
         kernel = getattr(self, '_kernel', None)
         registry = getattr(kernel, '_runtime_tasks', None)
         registry_lock = getattr(kernel, '_runtime_task_lock', None)
@@ -698,7 +700,7 @@ class BrainnetBridge:
                          'configured_mode': configured, 'effective_mode': effective})
         budget_token = current_task_budget.set(task_budget)
         token = _effort_for_command.set(effective)
-        conversation_token = _conversation_for_command.set(self.get_conversation_status())
+        conversation_token = _conversation_for_command.set({**self.get_conversation_status(), 'extended_generation':extended_generation})
         finish_token = _conversation_finish_reason.set(None)
         awaiting_approval = False
         try:
@@ -743,14 +745,14 @@ class BrainnetBridge:
                          'timestamp': time.time(), 'state': task_phase, 'kind': 'task_finished',
                          'result_status': result.get('status'), 'budget': result['task_budget']})
         result['effort'] = {'configured': configured, 'effective': effective,
-                            'budget': dict(_EFFORT_LIMITS[effective]),
+                            'budget': {**_EFFORT_LIMITS[effective], **(extended_generation or {})},
                             'scope': 'conversation_and_visual_steps', 'thinking': 'não confirmado'}
         if not text.strip().lower().startswith(('/copy', '/copie')):
             history = getattr(self, '_chat_history', None)
             if history is not None:
                 for role, content in (('user', text.strip()), ('ai', result.get('reply', ''))):
                     history.append({'role': role, 'text': content, 'id': uuid.uuid4().hex,
-                                    'timestamp': time.time()})
+                                    'timestamp': time.time(), **({'resultStatus':result.get('status')} if role=='ai' else {})})
                 del history[:-120]
         return result
 
@@ -1047,6 +1049,8 @@ class BrainnetBridge:
         p_norm = re.sub(r"\s+", " ", p_low).strip()
         from conversation_router import normalize as normalize_conversation
         focus_query = normalize_conversation(prompt_raw).rstrip('?.!').strip()
+        if p_norm == '/resposta continuar':
+            return self._continue_conversation()
         if focus_query in ('/foco', 'o que esta em foco', 'oque esta em foco', 'qual janela esta em foco'):
             from perceptual_present import describe_focus
             present = getattr(self._kernel, 'perceptual_present', None)
@@ -1703,6 +1707,19 @@ class BrainnetBridge:
                 pass
         return {'status': 'ACTION_BLOCKED', 'reason': 'Cena indisponível, alterada, alvo ausente ou ambíguo após reobservação.'}
 
+    def _continue_conversation(self):
+        from conversation_policy import continuation_prompt
+        from inference_backend import InferenceError
+        prompt=continuation_prompt(getattr(self,'_chat_history',[]))
+        if prompt is None:
+            return {'status':'TARGET_REQUIRED','reply':'Não há resposta conversacional incompleta imediatamente anterior para continuar.','logs':[],'dispatched':False}
+        try:
+            reply=self._budgeted_conversation(prompt)
+        except InferenceError as exc:
+            return {'status':'UNAVAILABLE','reply':f'Continuação indisponível ({type(exc).__name__}).','logs':[],'dispatched':False}
+        return {'status':'INCOMPLETE' if _conversation_finish_reason.get() in ('length','max_tokens','timeout_partial') else 'CONVERSATION',
+                'reply':reply,'logs':[],'dispatched':False}
+
     def _budgeted_conversation(self, prompt, *, return_result=False):
         """Main conversational inference; no retry or implicit backend fallback."""
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
@@ -1712,14 +1729,15 @@ class BrainnetBridge:
         budget = current_task_budget.get()
         if budget is None:
             raise RuntimeError('Contexto da tarefa indisponível')
-        limits = _EFFORT_LIMITS[budget.reasoning_mode]
+        settings = _conversation_for_command.get() or self.get_conversation_status()
+        extended = settings.get('extended_generation') if not return_result else None
+        limits = {**_EFFORT_LIMITS[budget.reasoning_mode], **(extended or {})}
         operation_id = budget.begin_inference(estimated_tokens=limits['num_predict'])
         remaining = budget.deadline_monotonic - time.monotonic()
         if remaining <= 0 or budget.cancellation_event.is_set():
             budget.cancellation_event.set()
             budget.finish_inference(operation_id)
             raise BudgetExhausted('Prazo ou cancelamento antes da inferência')
-        settings = _conversation_for_command.get() or self.get_conversation_status()
         model = settings['model']
         if getattr(self._kernel,'minimal_mode',False) and settings.get('automatic'):
             from conversation_policy import choose_model
@@ -1744,7 +1762,7 @@ class BrainnetBridge:
         chunks = []
         try:
             from conversation_policy import conversation_seconds
-            timeout=conversation_seconds(budget.reasoning_mode) if getattr(self._kernel,'minimal_mode',False) else limits['timeout']
+            timeout=extended['timeout'] if extended else (conversation_seconds(budget.reasoning_mode) if getattr(self._kernel,'minimal_mode',False) else limits['timeout'])
             remaining=budget.deadline_monotonic-time.monotonic()
             budget.check_active()
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
