@@ -167,3 +167,13 @@
 .bn-dock-local-overlay .bn-browser-chat-dock{position:absolute;right:0;top:0;bottom:0;width:min(340px,36%);z-index:4}
 .bn-dock-local-overlay .bn-dock-divider{position:absolute;right:min(340px,36%);top:0;bottom:0;width:12px;z-index:5}
 @media(max-width:760px){.bn-browser-workspace{flex-direction:column}.bn-dock-divider{display:none}.bn-dock-split .bn-browser-chat-dock,.bn-dock-compact .bn-browser-chat-dock{flex:0 0 44%;width:100%;min-height:150px}.bn-dock-local-overlay .bn-browser-chat-dock{position:static;width:100%}}
+
+/* Keep native WebView2 geometry stable while dragging; commit width once. */
+.bn-dock-drag-preview{position:absolute;top:0;bottom:0;width:3px;background:var(--cyan);pointer-events:none;z-index:9}
+.bn-dock-divider{flex-basis:16px}
+.bn-dock-divider span{width:4px}
+.bn-dock-compact .bn-chat-messages{gap:8px}
+.bn-chat-peek .bn-main-form{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+.bn-chat-peek .bn-main-form>input{flex:1 0 100%;min-width:0}
+.bn-chat-peek .bn-chat-tools{flex:1;min-width:0}
+.bn-chat-peek .bn-message{max-height:36vh}

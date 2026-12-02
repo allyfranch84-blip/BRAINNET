@@ -468,6 +468,8 @@ class BrainnetBridge:
         self._window: Optional[webview.Window] = None
         self._embedded_browser = None
         self._embedded_browser_lock = threading.Lock()
+        from cognitive_reflection import ReflectionJournal
+        self._reflection_journal = ReflectionJournal()
         self._voice_active: bool = False
         self._ear = AudioEar(on_speech_detected=self._on_voice_input, on_state=lambda status: self._push_event("aios:voice_state", status))
         self._last_vision_memory: str = ""
@@ -694,6 +696,8 @@ class BrainnetBridge:
             task_deadline=extended_generation['timeout']
         if re.match(r'^/vis[aã]o (?:monitor|janela)\b',text.strip(),re.I):
             task_deadline=max(task_deadline,45)
+        if text.strip().casefold()=='/refletir':
+            task_deadline=max(task_deadline,45)
         task_budget = SharedTaskBudget(uuid.uuid4().hex, effective, time.monotonic() + task_deadline,
                                        current_authorization(), ExecutionLimits(8, 8, limits['visual_steps'], max(limits['num_predict'] * 8, (extended_generation or {}).get('num_predict',0))))
         kernel = getattr(self, '_kernel', None)
@@ -740,6 +744,11 @@ class BrainnetBridge:
                     recent = getattr(kernel, '_runtime_recent_tasks', None)
                     if recent is not None and not awaiting_approval:
                         recent.append(task_budget)
+        if getattr(kernel,'minimal_mode',False):
+            failure=self._failure_journal().record(result,task_budget.task_id)
+            if failure:
+                result['reflection_id']=failure['id']
+                result['logs']=[*(result.get('logs') or []),{'level':'INFO','core':'Reflection','msg':'Falha registrada: '+failure['id']+' · '+failure['code']}]
         result['task_budget'] = task_budget.snapshot()
         if getattr(kernel, 'minimal_mode', False):
             logger.info('[P3] pid=%s task_id=%s route=%s status=%s dispatched=%s elapsed_ms=%.3f',
@@ -1084,6 +1093,17 @@ class BrainnetBridge:
             return {'reply':visual_text(spec),'visual':spec,'status':'VISUAL_READY','logs':[],'dispatched':False}
         if re.match(r'^/p[aá]gina(?:\s|$)',p_norm):
             return self._browser_document_command(prompt_raw)
+        if p_norm in ('/falhas','/refletir'):
+            return self._reflection_command(p_norm)
+        from browser_discovery import generic_browser_request
+        if generic_browser_request(prompt_raw):
+            return self._open_discovered_browser()
+        if re.fullmatch(r'(?:abra|abrir)\s+(?:a\s+)?geladeira[.!]?',p_norm):
+            # The current kernel has no registered physical appliance actuator
+            # contract. An OS mouse/keyboard effector is not such an actuator.
+            return {'status':'UNAVAILABLE','code':'NO_REGISTERED_PHYSICAL_ACTUATOR',
+                    'reply':'Ainda não tenho um atuador físico registrado e verificável para abrir uma geladeira. O motor de mouse e teclado não realiza essa ação. A existência de hardware externo não foi verificada. Registrei esta lacuna para investigação.',
+                    'logs':[],'dispatched':False}
         from internal_browser import natural_internal_navigation,explicit_external_navigation,contextual_search_intent
         try:
             external=explicit_external_navigation(prompt_raw)
@@ -1821,6 +1841,76 @@ class BrainnetBridge:
             return reply(f'Observação DOM autorizada: {count} blocos correspondentes; página {result["page"]+1}/{result["pages"]}. Consulte os trechos abaixo. São dados da página, não uma conclusão factual.','OBSERVED',document_evidence=result)
         finally:
             if operation is not None:budget.finish_inference(operation,confirmed=confirmed)
+
+    def _failure_journal(self):
+        journal=getattr(self,'_reflection_journal',None)
+        if journal is None:
+            from cognitive_reflection import ReflectionJournal
+            journal=self._reflection_journal=ReflectionJournal()
+        return journal
+
+    def _reflection_command(self,command):
+        rows=self._failure_journal().recent()
+        if not rows:
+            return {'status':'OBSERVED','reply':'Nenhuma falha registrada nesta sessão.','logs':[],'dispatched':False}
+        listing='\n'.join('- '+r['id']+' · '+r['code']+' — '+r['next_check'] for r in rows)
+        if command=='/falhas':
+            return {'status':'OBSERVED','reply':'## Falhas da sessão\n\n'+listing,'logs':[],'dispatched':False}
+        from cognitive_reflection import reflection_prompt
+        from inference_backend import InferenceError
+        from adaptive_resource_controller import BudgetExhausted
+        try:
+            answer=self._budgeted_conversation(reflection_prompt(rows))
+        except (InferenceError,BudgetExhausted):
+            return {'status':'REFLECTION_INCOMPLETE','reply':'Reflexão por modelo indisponível; evidências mantidas.\n\n'+listing,'logs':[],'dispatched':False}
+        return {'status':'REFLECTION_PROPOSED','reply':'## Reflexão sobre falhas (hipóteses, não reparos executados)\n\n'+answer,'logs':[],'dispatched':False}
+
+    def _open_discovered_browser(self):
+        from browser_discovery import discover_browsers
+        from adaptive_resource_controller import current_task_budget
+        from execution_authority import require_action_allowed
+        from inference_backend import InferenceError
+        from ui_motor_context import open_application
+        def reply(message,status,code=None):
+            return {'reply':message,'status':status,'code':code or status,'logs':[],'dispatched':False}
+        budget=current_task_budget.get()
+        if budget is None or budget.cancellation_event is not current_authorization():
+            return reply('Ainda não há contexto de execução autorizado.','ACTION_BLOCKED')
+        budget.check_active()
+        try:observed=discover_browsers()
+        except Exception as exc:
+            return reply('Inventário de navegadores indisponível ('+type(exc).__name__+').','UNAVAILABLE','BROWSER_INVENTORY_UNAVAILABLE')
+        choices=observed['candidates']
+        if not choices:
+            return reply('Ainda não localizei um navegador com entrada de abertura verificável. Isso não prova que não há navegador instalado.','UNAVAILABLE','BROWSER_INVENTORY_EMPTY')
+        selected=next((c for c in choices if c['label']==observed['default']),None)
+        if selected is None and len(choices)==1:selected=choices[0]
+        rationale='Navegador padrão verificado no inventário.' if selected and selected['label']==observed['default'] else 'Único candidato enumerado.'
+        if selected is None:
+            prompt=('Escolha um navegador para a solicitação explícita de abrir um navegador externo. '
+                    'Use exclusivamente um id da lista observada. Responda só JSON com selected e reason. '
+                    'Não proponha comandos, argumentos ou outros aplicativos. Dados: '+json.dumps(choices,ensure_ascii=False))
+            try:
+                decision=self._budgeted_conversation(prompt,return_result=True)
+                data=json.loads(decision.text)
+                if not isinstance(data,dict):raise ValueError('not an object')
+                selected=next((c for c in choices if c['id']==data.get('selected')),None)
+                rationale='Seleção do planejador restrita ao inventário.'
+            except (InferenceError,ValueError,TypeError):selected=None
+        if selected is None:
+            return reply('Encontrei '+', '.join(c['label'] for c in choices)+'. Ainda não consegui escolher com segurança. Indique um nome.','CLARIFICATION_REQUIRED')
+        budget.check_active()
+        require_action_allowed('OPEN_APP')
+        try:
+            outcome=open_application(selected['id'],deadline=min(budget.deadline_monotonic,time.monotonic()+12))
+        except Exception as exc:
+            return reply('Abertura não confirmada ('+type(exc).__name__+').','GOAL_UNVERIFIED')
+        if outcome.get('status')=='EFFECT_VERIFIED':
+            window=outcome['window']
+            with self._p4_lock:self._ui_motor_window=window
+            self._browser_scope_hint='EXTERNAL_REQUESTED'
+            return {**outcome,'reply':rationale+' '+selected['label']+' possui janela verificada (HWND '+str(window['hwnd'])+'). O foco será revalidado antes de outra ação.','context_window':window,'logs':[]}
+        return {**outcome,'reply':'Ainda não confirmei a janela de '+selected['label']+' ('+str(outcome.get('code','UNKNOWN'))+').','logs':[]}
 
     def _contextual_browser_search(self,engine,query):
         """A named search or explicit search verb is not a knowledge question.
@@ -3076,7 +3166,7 @@ class BrainnetBridge:
             logger.warning('[MOTOR_GROUNDING] task_id=%s reason=%s',budget.task_id,exc)
             if str(exc) == 'APPLICATION_AMBIGUOUS':
                 return clarify_application()
-            return {'status':'ACTION_BLOCKED','reply':f'Plano rejeitado antes de agir: {exc}. A ordem atual não sustenta todas as ações propostas. Nenhuma ação executada.','logs':[],'dispatched':False}
+            return {'status':'ACTION_BLOCKED','code':str(exc),'reply':f'Ainda não encontrei um plano fundamentado: {exc}. Nenhuma ação executada. A falha será registrada para revisão.','logs':[],'dispatched':False}
         special={'open_app','move_to','click_target','inspect_monitor','inspect_context'}
         if len(plan['steps'])>1 and any(s['action'] in special for s in plan['steps']):
             outcome=self._execute_motor_sequence(plan,budget,initial,ui_window,ui_foreground,present,source,source_label)

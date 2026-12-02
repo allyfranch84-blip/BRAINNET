@@ -135,6 +135,10 @@ def contextual_search_intent(text):
     if not match:return None
     engine=match[1].casefold() if match[1] else None
     query=match[2].strip()
+    prefix=re.fullmatch(r'(?:no|na)\s+(google|duckduckgo)\s+(.+)',query,re.I)
+    if prefix:
+        if engine and engine!=prefix[1].casefold():return None
+        engine=prefix[1].casefold();query=prefix[2].strip()
     suffix=re.fullmatch(r'(.+?)\s+(?:no|na)\s+(google|duckduckgo)[.!]?',query,re.I)
     if suffix:
         if engine and engine!=suffix[2].casefold():return None
