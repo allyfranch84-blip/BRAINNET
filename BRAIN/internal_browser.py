@@ -124,3 +124,41 @@ def active_navigation_intent(text):
     match=re.fullmatch(r'/navegador\s+ir\s+(.+)',raw,re.I)
     if match:return 'navigate',{'url':navigation_target(match[1])}
     return None
+
+
+def contextual_search_intent(text):
+    """Explicit search verbs; never turn an ordinary question into navigation."""
+    if not isinstance(text,str) or len(text)>1800 or any(ord(c)<32 for c in text):
+        return None
+    raw=text.strip()
+    match=re.fullmatch(r'(?:(?:no|na)\s+(google|duckduckgo)\s+)?(?:pesquise|pesquisar|busque|buscar|procure|procurar)\s+(.+)',raw,re.I)
+    if not match:return None
+    engine=match[1].casefold() if match[1] else None
+    query=match[2].strip()
+    suffix=re.fullmatch(r'(.+?)\s+(?:no|na)\s+(google|duckduckgo)[.!]?',query,re.I)
+    if suffix:
+        if engine and engine!=suffix[2].casefold():return None
+        engine=suffix[2].casefold();query=suffix[1].strip()
+    if not query or re.search(r'[;]|\b(?:depois|em seguida|e (?:clique|digite|envie|abra|acesse|pesquise))\b',query,re.I):return None
+    if re.search(r'\b(?:navegador (?:interno|externo)|nesta aba|na atual aba)\b',query,re.I):return None
+    return engine,query
+
+def search_engine_for_url(url):
+    try:host=urlsplit(url).hostname or ''
+    except (TypeError,ValueError):return None
+    if host in ('google.com','www.google.com','google.com.br','www.google.com.br'):return 'google'
+    if host in ('duckduckgo.com','www.duckduckgo.com'):return 'duckduckgo'
+    return None
+
+def search_url(engine,query):
+    from urllib.parse import urlencode
+    roots={'google':'https://www.google.com/search?','duckduckgo':'https://duckduckgo.com/?'}
+    if engine not in roots or not isinstance(query,str) or not query.strip() or len(query)>1600 or any(ord(c)<32 for c in query):
+        raise ValueError('Pesquisa ou mecanismo inválido.')
+    return public_initial_url(roots[engine]+urlencode({'q':query.strip()}))
+
+def explicit_external_navigation(text):
+    if not isinstance(text,str) or len(text)>1800 or any(ord(c)<32 for c in text):return None
+    match=re.fullmatch(r'(?:abra|abrir|acesse|acessar)\s+(?:(?:o|a)\s+)?(.+?)\s+no navegador externo[.!]?',text.strip(),re.I)
+    if not match or re.search(r'[;]|\b(?:depois|em seguida|e (?:clique|digite|envie|abra|acesse))\b',match[1],re.I):return None
+    return navigation_target(match[1].strip())

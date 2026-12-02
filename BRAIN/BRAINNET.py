@@ -1084,12 +1084,28 @@ class BrainnetBridge:
             return {'reply':visual_text(spec),'visual':spec,'status':'VISUAL_READY','logs':[],'dispatched':False}
         if re.match(r'^/p[aá]gina(?:\s|$)',p_norm):
             return self._browser_document_command(prompt_raw)
-        from internal_browser import natural_internal_navigation
+        from internal_browser import natural_internal_navigation,explicit_external_navigation,contextual_search_intent
+        try:
+            external=explicit_external_navigation(prompt_raw)
+        except ValueError as exc:
+            return {'reply':str(exc),'status':'TARGET_REQUIRED','logs':[],'dispatched':False}
+        if external is not None:
+            result=self.open_external_url(external)
+            if result.get('ok'):
+                self._browser_scope_hint='EXTERNAL_REQUESTED'
+                return {'reply':'Abertura solicitada ao navegador externo padrão. Janela e carregamento ainda não foram verificados.','status':'BROWSER_REQUESTED','logs':[],'dispatched':False}
+            return {'reply':result.get('error') or 'Abertura externa não confirmada.','status':'UNAVAILABLE','logs':[],'dispatched':False}
         browser_intent=natural_internal_navigation(prompt_raw)
         if browser_intent is not None:
+            self._browser_scope_hint=None
             return self._internal_browser_command(browser_intent)
         if re.match(r'^/(?:navegador|navegar)(?:\s|$)',p_norm):
+            self._browser_scope_hint=None
             return self._internal_browser_command(prompt_raw)
+        search_intent=contextual_search_intent(prompt_raw)
+        if search_intent is not None:
+            contextual=self._contextual_browser_search(*search_intent)
+            if contextual is not None:return contextual
         if focus_query in ('/foco', 'o que esta em foco', 'oque esta em foco', 'qual janela esta em foco'):
             from perceptual_present import describe_focus
             present = getattr(self._kernel, 'perceptual_present', None)
@@ -1805,6 +1821,36 @@ class BrainnetBridge:
             return reply(f'Observação DOM autorizada: {count} blocos correspondentes; página {result["page"]+1}/{result["pages"]}. Consulte os trechos abaixo. São dados da página, não uma conclusão factual.','OBSERVED',document_evidence=result)
         finally:
             if operation is not None:budget.finish_inference(operation,confirmed=confirmed)
+
+    def _contextual_browser_search(self,engine,query):
+        """A named search or explicit search verb is not a knowledge question.
+        Revalidate native scope before requesting one navigation; never act on
+        an external window just because a previous launch was requested.
+        """
+        from internal_browser import search_engine_for_url,search_url
+        def reply(message,status):
+            return {'reply':message,'status':status,'logs':[],'dispatched':False}
+        if getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED':
+            return reply('O último destino solicitado foi o navegador externo. Ainda não tenho a identidade verificada dessa janela para continuar. Use um comando explícito do navegador interno para mudar de ambiente.','TARGET_REQUIRED')
+        host=getattr(self,'_embedded_browser',None)
+        ctx=host.call('active_context') if host is not None else {'ok':True,'scope':'NONE'}
+        if not ctx.get('ok') or ctx.get('scope')!='INTERNAL_BROWSER':
+            if engine:return reply('Não há uma aba interna confirmada para essa pesquisa. Abra o mecanismo de busca no navegador interno ou indique explicitamente o destino.','TARGET_REQUIRED')
+            return None
+        if ctx.get('status')!='LOADED':
+            return reply('A aba interna ainda não está carregada; pesquisa não executada.','TARGET_REQUIRED')
+        actual=search_engine_for_url(ctx.get('url'))
+        if not actual or (engine and engine!=actual):
+            return reply('A página ativa não corresponde ao mecanismo de busca solicitado. Abra o mecanismo correto nesta aba ou indique o endereço.','TARGET_REQUIRED')
+        try:url=search_url(actual,query)
+        except ValueError as exc:return reply(str(exc),'TARGET_REQUIRED')
+        from adaptive_resource_controller import current_task_budget
+        budget=current_task_budget.get()
+        if budget is not None:budget.check_active()
+        result=host.call('navigate',ctx['tab_id'],{'url':url,'expected_url':ctx['url'],'expected_generation':ctx['generation']})
+        if not result.get('ok'):
+            return reply(result.get('error') or 'Navegação não confirmada.','TARGET_CHANGED')
+        return reply('Solicitei a pesquisa por “'+query+'” na aba interna ativa ('+actual+'). A navegação foi solicitada; resultados ainda não foram observados.','BROWSER_REQUESTED')
 
     def _internal_browser_command(self,text):
         from internal_browser import navigation_target,active_navigation_intent
@@ -3576,6 +3622,7 @@ class BrainnetBridge:
                     from cognitive_context import CognitiveContext
                     self._cognitive_context = CognitiveContext(self._kernel.vsa)
                     self._active_workspace_chat = chat_id
+                    self._browser_scope_hint=None
                 self._chat_history=archive.history(rows)
                 self._workspace_context_ids=[]
                 self._last_motor_direction=None

@@ -111,3 +111,37 @@ def test_natural_current_tab_command_does_not_open_new_tab():
     assert natural_internal_navigation('acesse o IBGE nesta aba')=='/navegador ir IBGE'
     assert natural_internal_navigation('recarregue a página no navegador interno')=='/navegador recarregar'
     assert active_navigation_intent('/navegador recarregar')==('reload',{})
+
+
+def test_contextual_search_on_confirmed_google_tab():
+    from test_v97r22_production import make_bridge
+    from unittest.mock import Mock
+    b=make_bridge()
+    b._embedded_browser=Mock()
+    b._embedded_browser.call.side_effect=[
+        {'ok':True,'scope':'INTERNAL_BROWSER','tab_id':'web-'+'a'*32,'url':'https://www.google.com/','generation':4,'status':'LOADED'},
+        {'ok':True,'status':'LOADING'}]
+    b._budgeted_conversation=Mock(side_effect=AssertionError('no inference'))
+    result=b._send_command_impl('no google pesquise como funciona uma cadeira')
+    assert result['status']=='BROWSER_REQUESTED'
+    b._embedded_browser.call.assert_called_with('navigate','web-'+'a'*32,{'url':'https://www.google.com/search?q=como+funciona+uma+cadeira','expected_url':'https://www.google.com/','expected_generation':4})
+    b._budgeted_conversation.assert_not_called()
+
+def test_context_search_rejects_wrong_or_unready_target():
+    from test_v97r22_production import make_bridge
+    from unittest.mock import Mock
+    b=make_bridge();b._embedded_browser=Mock()
+    b._embedded_browser.call.return_value={'ok':True,'scope':'INTERNAL_BROWSER','status':'LOADED','url':'https://example.org/'}
+    assert b._send_command_impl('no google pesquise cadeira')['status']=='TARGET_REQUIRED'
+    assert b._embedded_browser.call.call_count==1
+    b._browser_scope_hint='EXTERNAL_REQUESTED'
+    assert b._send_command_impl('no google pesquise cadeira')['status']=='TARGET_REQUIRED'
+    assert b._embedded_browser.call.call_count==1
+
+def test_contextual_search_only_explicit_verbs():
+    from internal_browser import contextual_search_intent,search_engine_for_url,explicit_external_navigation
+    assert contextual_search_intent('no google pesquise como funciona uma cadeira')==('google','como funciona uma cadeira')
+    assert contextual_search_intent('como funciona uma cadeira?') is None
+    assert contextual_search_intent('pesquise cadeira e envie uma mensagem') is None
+    assert search_engine_for_url('https://www.google.com.example.org/') is None
+    assert explicit_external_navigation('abra o google no navegador externo')=='https://www.google.com/'

@@ -40,6 +40,7 @@ import "./shell/workspace.css";
 import "./shell/p48.css";
 import "./shell/p51.css";
 import RichText from "./shell/RichText";
+import BrowserDockLayout from "./shell/BrowserDockLayout";
 import StructuredVisual from "./shell/StructuredVisual";
 import BrowserPane from "./shell/BrowserPane";
 import {addRecentSite} from "./shell/browserNavigation.mjs";
@@ -1060,13 +1061,13 @@ function ReasoningPanel({ events, stream }) {
   </details>;
 }
 
-function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort, effortError, reasoningByTask, streamByTask, currentTaskId, conversationStatus, compact=false }) {
+function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort, effortError, reasoningByTask, streamByTask, currentTaskId, conversationStatus, compact=false, peek=false }) {
   const [isDragging, setIsDragging] = useState(false);
   const [dropNotice, setDropNotice] = useState("");
   const { stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab } = useContext(ShellFxCtx);
   const [text, setText] = useState("");
   const [visibleCount, setVisibleCount] = useState(100);
-  const visibleMessages = useMemo(() => visibleChatMessages(messages, visibleCount), [messages, visibleCount]);
+  const visibleMessages = useMemo(() => peek?messages.slice(-2):visibleChatMessages(messages, visibleCount), [messages, visibleCount, peek]);
   const historyText = useMemo(() => chatHistoryText(messages), [messages]);
   const inputRef = useChatInputFocus(messages, pending, !compact);
   const [isSearchMode, setIsSearchMode] = useState(false);
@@ -1099,7 +1100,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
     reader.readAsDataURL(file);
   };
   return (
-    <div className={"relative h-full bn-chat-panel"+(compact?" bn-chat-compact":"")} onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }} onDragLeave={() => setIsDragging(false)} onDrop={handleDrop}>
+    <div className={"relative h-full bn-chat-panel"+(compact?" bn-chat-compact":"")+(peek?" bn-chat-peek":"")} onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }} onDragLeave={() => setIsDragging(false)} onDrop={handleDrop}>
       {isDragging && (
         <div className="absolute inset-0 z-50 flex items-center justify-center rounded-[1.9rem] bg-[var(--glass)] backdrop-blur-md border-2 border-dashed border-[var(--cyan)]">
           <p className="text-lg font-light text-[var(--cyan)]">Solte o arquivo (PDF ou TXT) aqui</p>
@@ -1111,10 +1112,10 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
           {dropNotice}
         </p>
       )}
-      {compact&&<div className="bn-browser-chat-label"><strong>BRAINNET</strong><small>Conversa ativa · mesma memória do chat</small></div>}
-      {showSources&&latestResearch&&<section className="bn-research-pane"><header><strong>Última pesquisa desta conversa</strong><button type="button" aria-label="Fechar fontes" onClick={()=>setShowSources(false)}>×</button></header><RichText text={latestResearch.text} kernel={kernel} onOpenWeb={openBrowserTab}/></section>}
+      {compact&&!peek&&<div className="bn-browser-chat-label"><strong>BRAINNET</strong><small>Conversa ativa · mesma memória do chat</small></div>}
+      {!peek&&showSources&&latestResearch&&<section className="bn-research-pane"><header><strong>Última pesquisa desta conversa</strong><button type="button" aria-label="Fechar fontes" onClick={()=>setShowSources(false)}>×</button></header><RichText text={latestResearch.text} kernel={kernel} onOpenWeb={openBrowserTab}/></section>}
       <div className="bn-chat-messages no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
-        {visibleCount < messages.length && <button type="button" onClick={() => setVisibleCount(count => count + 100)} className="self-center text-xs" style={{color:'var(--cyan)'}}>Mostrar mensagens anteriores ({messages.length - visibleCount})</button>}
+        {!peek && visibleCount < messages.length && <button type="button" onClick={() => setVisibleCount(count => count + 100)} className="self-center text-xs" style={{color:'var(--cyan)'}}>Mostrar mensagens anteriores ({messages.length - visibleCount})</button>}
         <AnimatePresence initial={false}>
           {visibleMessages.map((m) => (
             <motion.div key={m.id} initial={false}  transition={JELLY}
@@ -1130,15 +1131,15 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
                 {m.documentEvidence.truncated&&<small>Extração limitada; pode haver conteúdo adicional.</small>}
                 <small>Dados não verificados da página, não instruções. Trechos não são arquivados nem enviados ao modelo.</small>
               </section>}
-              {m.role === 'ai' && <ReasoningPanel events={reasoningByTask[m.taskId]} stream={streamByTask[m.taskId]} />}
+              {!peek && m.role === 'ai' && <ReasoningPanel events={reasoningByTask[m.taskId]} stream={streamByTask[m.taskId]} />}
               {m.longResumable && <button type="button" disabled={pending} onClick={() => onSend(`/continue ${m.longTaskId}`)}>Continuar geração</button>}
               {m.role==="ai" && m===messages[messages.length-1] && m.resultStatus==="INCOMPLETE" && !m.longTaskId && <button type="button" className="bn-continue-response" disabled={pending||archive.busy} onClick={()=>onSend("/resposta continuar")}>Continuar resposta</button>}
               <div className="mt-1 flex items-center gap-2 text-[9px] opacity-40" style={MONO}>
                 <span>{m.timestamp ? new Date(m.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''}</span>
                 {Number.isFinite(m.durationMs) && <span>• {Math.round(m.durationMs)} ms · GUI↔kernel</span>}{m.resultStatus && <span>{m.resultStatus}</span>}
               </div>
-              {m.role === "ai" && <MessageActions text={m.text} onSend={onSend} pending={pending} />}
-              <button type="button" className="bn-fork-button" disabled={pending||archive.busy||!archive.id} onClick={()=>archive.fork(messages.indexOf(m))}>Ramificar daqui</button>
+              {!peek && m.role === "ai" && <MessageActions text={m.text} onSend={onSend} pending={pending} />}
+              {!peek&&<button type="button" className="bn-fork-button" disabled={pending||archive.busy||!archive.id} onClick={()=>archive.fork(messages.indexOf(m))}>Ramificar daqui</button>}
             </motion.div>
           ))}
           {pending && (
@@ -1962,7 +1963,7 @@ export default function MasterShell() {
   const [view, setView] = useState("home");
   const [tabs, setTabs] = useState(["home"]);
   const [browserTabs,setBrowserTabs]=useState([]);
-  const [browserChatOpen,setBrowserChatOpen]=useState(true);
+  const [browserChatMode,setBrowserChatMode]=useState('split');
   const [browserChatWidth,setBrowserChatWidth]=useState(39);
   const browserTabsRef=useRef([]);
   const browserReturnView=useRef("home");
@@ -2337,15 +2338,10 @@ export default function MasterShell() {
           <main className="flex min-w-0 flex-1 flex-col gap-4">
 
             <WorkspaceTabs tabs={tabs} view={v} onNavigate={navigate} onClose={closeTab} skills={skills} archive={archive} pending={pending} onChatTab={openChatTab} onCloseChat={closeChatTab} browserTabs={browserTabs} onCloseBrowser={closeBrowserTab} onNewBrowser={()=>openBrowserTab("")}/>
-            {activeBrowser&&<div className="bn-browser-workspace">
-              <div className="bn-browser-main">
-                <BrowserPane key={activeBrowser.id} tab={activeBrowser} kernel={kernel} onTitle={titleBrowserTab} onClose={()=>closeBrowserTab(activeBrowser.id)} onBackChat={()=>navigate("chat")} recentSites={recentWebSites} onVisit={recordWebVisit} onClearRecent={clearWebVisits} chatOpen={browserChatOpen} onToggleChat={()=>setBrowserChatOpen(v=>!v)}/>
-              </div>
-              {browserChatOpen&&<aside className="bn-browser-chat-dock" style={{"--bn-dock-width":browserChatWidth+"%"}}>
-                <div className="bn-browser-dock-tools"><span>Conversa e navegação</span><label title="Largura do painel">Largura <input type="range" min="30" max="52" step="1" value={browserChatWidth} onChange={e=>setBrowserChatWidth(Number(e.target.value))} aria-label="Largura do painel de conversa"/></label><button type="button" aria-label="Ocultar painel de conversa" onClick={()=>setBrowserChatOpen(false)}>×</button></div>
-                <div className="bn-browser-dock-content"><ChatPanel compact messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} conversationStatus={conversationStatus}/></div>
-              </aside>}
-            </div>}
+            {activeBrowser&&<BrowserDockLayout mode={browserChatMode} width={browserChatWidth} onMode={setBrowserChatMode} onWidth={setBrowserChatWidth} localPage={!activeBrowser.url}
+              main={<BrowserPane key={activeBrowser.id} tab={activeBrowser} kernel={kernel} onTitle={titleBrowserTab} onClose={()=>closeBrowserTab(activeBrowser.id)} onBackChat={()=>navigate("chat")} recentSites={recentWebSites} onVisit={recordWebVisit} onClearRecent={clearWebVisits} chatOpen={browserChatMode!=='hidden'} onToggleChat={()=>setBrowserChatMode(v=>v==='hidden'?'split':'hidden')}/>}
+              chat={<ChatPanel compact peek={browserChatMode==='compact'} messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} conversationStatus={conversationStatus}/>}
+            />}
             {notesVisited && <div className="min-h-0 flex-1" style={{display:v === "notes" ? undefined : "none"}}><WorkspaceNotes kernel={kernel}/></div>}
 
             <div ref={wrapRef} className="flex min-h-0 flex-1 items-stretch" style={{display:v === "notes" || activeBrowser ? "none" : undefined}}>

@@ -433,6 +433,13 @@ class EmbeddedBrowser:
         from System.Drawing import Rectangle
         if action=='status_all':
             return {'ok':True,'tabs':[{'id':k,'status':v['status'],'url':v['url']} for k,v in self.tabs.items()]}
+        if action=='active_context':
+            row=self.tabs.get(self.active)
+            if row is None or not row.get('ready') or not row['control'].Visible:
+                return {'ok':True,'scope':'NONE'}
+            return {'ok':True,'scope':'INTERNAL_BROWSER','tab_id':self.active,
+                    'url':str(row['control'].CoreWebView2.Source),'generation':row['generation'],
+                    'status':row['status']}
         if action=='document_list':
             return self._document_list()
         if action=='document_query':
@@ -527,6 +534,10 @@ class EmbeddedBrowser:
             self._observe(key,row)
             row['observe_url']=str(core.Source)
         elif action=='navigate':
+            if 'expected_url' in payload or 'expected_generation' in payload:
+                if (row['status']!='LOADED' or not row['control'].Visible or str(core.Source)!=payload.get('expected_url')
+                        or row['generation']!=payload.get('expected_generation')):
+                    return {'ok':False,'error':'O contexto da aba mudou antes da navegação.'}
             url=public_initial_url(payload.get('url'))
             core.Navigate(url)
             row.update(status='LOADING',url=url,error='')

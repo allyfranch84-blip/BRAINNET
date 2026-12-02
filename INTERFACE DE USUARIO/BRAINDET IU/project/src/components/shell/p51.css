@@ -148,3 +148,22 @@
 .bn-chat-compact .bn-main-form{gap:5px}
 .bn-chat-compact .bn-main-form .bn-chat-tools{flex-wrap:wrap}
 @media(max-width:760px){.bn-browser-workspace{flex-direction:column}.bn-browser-chat-dock{flex:0 0 44%;width:100%;min-height:150px}.bn-browser-dock-tools label{display:none}.bn-browser-main{min-height:100px}}
+
+/* Native WebView2 is a sibling HWND: never put HTML over its rectangle. */
+.bn-browser-workspace{position:relative;gap:0}
+.bn-browser-chat-dock[hidden]{display:none!important}
+.bn-dock-divider{flex:0 0 12px;align-self:stretch;display:flex;align-items:center;justify-content:center;cursor:col-resize;touch-action:none;user-select:none;outline-offset:-2px}
+.bn-dock-divider span{height:44px;width:3px;border-radius:3px;background:var(--edge);transition:background .15s}
+.bn-dock-divider:hover span,.bn-dock-divider:focus-visible span{background:var(--cyan)}
+.bn-dock-split .bn-browser-chat-dock{flex-basis:clamp(220px,var(--bn-dock-width,39%),62%)}
+.bn-dock-compact .bn-browser-chat-dock{flex-basis:clamp(220px,25%,340px);background:transparent;border-color:transparent}
+.bn-dock-compact .bn-browser-dock-tools{background:transparent}
+.bn-browser-dock-tools>div{display:flex;gap:4px;align-items:center}
+.bn-chat-peek>div:not([role]){background:transparent!important;border-color:transparent!important;box-shadow:none!important;animation:none!important}
+.bn-chat-peek>div>span[aria-hidden],.bn-chat-peek>div>.aios-iris{display:none!important}
+.bn-chat-peek .bn-message{background:color-mix(in srgb,var(--chip) 68%,transparent)!important;box-shadow:none!important;max-height:48vh;overflow:auto}
+.bn-chat-peek .bn-chat-composer{background:transparent!important}
+.bn-chat-peek .bn-main-form{background:color-mix(in srgb,var(--chip) 75%,transparent)!important}
+.bn-dock-local-overlay .bn-browser-chat-dock{position:absolute;right:0;top:0;bottom:0;width:min(340px,36%);z-index:4}
+.bn-dock-local-overlay .bn-dock-divider{position:absolute;right:min(340px,36%);top:0;bottom:0;width:12px;z-index:5}
+@media(max-width:760px){.bn-browser-workspace{flex-direction:column}.bn-dock-divider{display:none}.bn-dock-split .bn-browser-chat-dock,.bn-dock-compact .bn-browser-chat-dock{flex:0 0 44%;width:100%;min-height:150px}.bn-dock-local-overlay .bn-browser-chat-dock{position:static;width:100%}}
