@@ -1523,21 +1523,21 @@ class BrainnetBridge:
                     'active_workers': active_workers, 'direct_move_enabled': direct}
         semantic_route=None
         if not physical_lab and not prompt_raw.startswith('/'):
-            translated=self._translate_desktop_goal(prompt_raw)
-            if translated is not None:
-                if translated.get('route')=='CONVERSATION':semantic_route='CONVERSATION'
-                elif translated.get('route')=='LEGACY':semantic_route='MOTOR'
-                elif translated.get('route')=='WEB':pass
-                else:return translated
-            situated=self._situated_web_request(prompt_raw) if semantic_route is None and (translated is None or translated.get('route')!='LEGACY') else None
-            if translated is not None and translated.get('route')=='WEB' and situated is None:
-                return {'status':'TARGET_REQUIRED','reply':'Identifiquei um objetivo de navegação, mas ainda não confirmei uma superfície interna selecionada.','logs':[],'dispatched':False}
-            if situated is not None:
-                if situated.get('route')=='CONVERSATION':
-                    semantic_route='CONVERSATION'
-                elif situated.get('route')=='OTHER_ACTION':
-                    semantic_route='MOTOR'
+            # The selected browser is the situated environment. An incomplete
+            # web plan must never fall through to an unrelated desktop window.
+            situated=self._situated_web_request(prompt_raw)
+            if situated is not None and situated.get('route')!='OTHER_ACTION':
+                if situated.get('route')=='CONVERSATION':semantic_route='CONVERSATION'
                 else:return situated
+            if semantic_route is None:
+                translated=self._translate_desktop_goal(prompt_raw)
+                if translated is not None:
+                    if translated.get('route')=='CONVERSATION':semantic_route='CONVERSATION'
+                    elif translated.get('route')=='LEGACY':semantic_route='MOTOR'
+                    elif translated.get('route')=='WEB':
+                        return {'status':'TARGET_REQUIRED','reply':'Identifiquei um objetivo de navegação, mas ainda não confirmei uma superfície interna utilizável.','logs':[],'dispatched':False}
+                    else:return translated
+                elif situated is not None:semantic_route='MOTOR'
         if (not physical_lab and getattr(self._kernel, 'minimal_mode', False)
                 and os.getenv('BRAINNET_MOTOR_SEMANTIC') == '1' and not prompt_raw.startswith('/')):
             from conversation_router import classify_message, conversation_prompt
@@ -2287,7 +2287,7 @@ class BrainnetBridge:
         receipt['visual_status']=observation['status']
         logger.info('[SITUATED_VISUAL] status=%s role=%s',observation['status'],plan['target_role'])
         if observation['status']!='VISUAL_CANDIDATE':
-            diagnostic={k:observation[k] for k in ('stage','error','http_status','transport_reason','absence_hypothesis','attention_mode') if k in observation}
+            diagnostic={k:observation[k] for k in ('stage','error','http_status','transport_reason','absence_hypothesis','attention_mode','inference_elapsed_s','inference_timeout_s') if k in observation}
             receipt['visual_diagnostic']=diagnostic
             from vision_eye import MODELO_VISAO
             logger.info('[SITUATED_VISUAL] model=%s diagnostic=%s',MODELO_VISAO,diagnostic)
@@ -2514,7 +2514,14 @@ class BrainnetBridge:
             if not still_matches(context,shell,native):
                 return reply('TARGET_CHANGED','O ambiente mudou antes de confirmar a aba.')
             return reply('OBSERVED','O navegador interno já está selecionado.',situated_intent={'action':action,'source':'SEMANTIC_MODEL'})
-        if action=='navigate':
+        if context['kind']=='SELECTED_TAB_UNCONFIRMED':
+            return reply('A aba interna está selecionada, mas a observação nativa ainda não foi confirmada. Não transferi o pedido para outra janela.','TARGET_REQUIRED',code='BROWSER_CONTEXT_UNCONFIRMED')
+        if action=='navigate_search':
+            from internal_browser import search_url
+            try:url=search_url(intent['engine'].casefold(),intent['target'])
+            except ValueError:return reply('Ainda não confirmei um adaptador de pesquisa para o mecanismo solicitado.','TARGET_REQUIRED')
+            result=self._contextual_site_navigation(url,semantic_context=context)
+        elif action=='navigate':
             try:goal=resolve_web_goal(intent)
             except ValueError as exc:return reply('TARGET_REQUIRED',str(exc))
             result=self._contextual_site_navigation(goal.url,goal=goal,semantic_context=context)
