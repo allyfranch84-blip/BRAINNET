@@ -37,6 +37,18 @@ def validate_visual(data):
             if type(v) not in (int,float) or not 0<=v<=1e12 or not math.isfinite(v):
                 raise ValueError('Valor deve ser finito e não negativo, até 10^12.')
             out['data'].append({'label':label(row.get('label'),72),'value':v})
+    elif kind=='line_chart':
+        out['unit']=label(data.get('unit') or 'valor',24)
+        out['data']=[]
+        for row in items(data.get('data'),2,40):
+            v=row.get('value')
+            if v is not None and (type(v) not in (int,float) or not -1e16<=v<=1e16 or not math.isfinite(v)):
+                raise ValueError('Valor de série inválido.')
+            out['data'].append({'label':label(row.get('label'),72),'value':v})
+        if len({r['label'] for r in out['data']})!=len(out['data']) or not any(r['value'] is not None for r in out['data']):
+            raise ValueError('Série sem valores ou com períodos repetidos.')
+        if 'source' in data:
+            out['source']=label(data['source'],180)
     elif kind=='diagram':
         nodes=[{'id':label(n.get('id'),32),'label':label(n.get('label'),72)} for n in items(data.get('nodes'),1,12)]
         ids={n['id'] for n in nodes}
@@ -107,6 +119,13 @@ def parse_visual(command):
                 raise ValueError('Formato esperado: nome=valor.')
             rows.append({'label':name.strip(),'value':float(value.strip().replace(',','.'))})
         data={'version':1,'type':'bar_chart','title':'Dados informados','unit':'valor','data':rows}
+    elif kind=='linha':
+        rows=[]
+        for pair in body.split(';'):
+            name,sep,value=pair.rpartition('=')
+            if not sep:raise ValueError('Formato esperado: período=valor.')
+            rows.append({'label':name.strip(),'value':float(value.strip().replace(',','.'))})
+        data={'version':1,'type':'line_chart','title':'Dados informados','unit':'valor','data':rows}
     elif kind=='diagrama':
         nodes=[{'id':str(i),'label':s.strip()} for i,s in enumerate(body.split('->'))]
         data={'version':1,'type':'diagram','title':'Fluxo informado','nodes':nodes,
@@ -126,6 +145,8 @@ def visual_text(spec):
     title=esc(spec['title'])
     if spec['type']=='bar_chart':
         return title+'\n\n'+'\n'.join('- '+esc(r['label'])+': '+format(r['value'],'.12g')+' '+esc(spec['unit']) for r in spec['data'])
+    if spec['type']=='line_chart':
+        return title+'\n\n'+'\n'.join('- '+esc(r['label'])+': '+('sem dado publicado' if r['value'] is None else format(r['value'],'.12g')+' '+esc(spec['unit'])) for r in spec['data'])+ ('\n\nFonte: '+esc(spec['source']) if 'source' in spec else '')
     if spec['type']=='diagram':
         names={n['id']:esc(n['label']) for n in spec['nodes']}
         return title+'\n\n'+'\n'.join('- '+names[e['from']]+' → '+names[e['to']] for e in spec['edges'])+'\n\nEtapas: '+', '.join(names.values())

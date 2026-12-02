@@ -84,3 +84,5 @@
 .bn-visual-window-list{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}
 .bn-visual-window-list span{border:1px solid var(--edge);border-radius:6px;padding:2px 6px;font-size:11px}
 .bn-structured-visual small{color:var(--muted);font-size:11px}
+
+.bn-visual-window-list button{border:1px solid var(--edge);border-radius:6px;padding:4px 7px;font-size:11px;background:var(--chip);color:var(--text)}.bn-visual-window-list button[aria-pressed=true]{outline:2px solid var(--cyan)}.bn-visual-toggle select{background:var(--chip);color:var(--text);border:1px solid var(--edge);border-radius:6px;padding:3px}

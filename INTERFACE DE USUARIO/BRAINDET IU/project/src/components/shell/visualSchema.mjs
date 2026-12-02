@@ -5,6 +5,7 @@ const rect=v=>Array.isArray(v)&&v.length===4&&v.every(x=>Number.isInteger(x)&&Ma
 export function validVisual(v){
   if(!v||v.version!==1||!str(v.title))return false;
   if(v.type==='bar_chart')return str(v.unit,24)&&list(v.data,1,12)&&v.data.every(x=>str(x.label,72)&&typeof x.value==='number'&&Number.isFinite(x.value)&&x.value>=0&&x.value<=1e12);
+  if(v.type==='line_chart')return str(v.unit,24)&&list(v.data,2,40)&&new Set(v.data.map(x=>x.label)).size===v.data.length&&v.data.some(x=>x.value!==null)&&v.data.every(x=>str(x.label,72)&&(x.value===null||(typeof x.value==='number'&&Number.isFinite(x.value)&&Math.abs(x.value)<=1e16)))&&(v.source===undefined||str(v.source,180));
   if(v.type==='diagram'){
     if(!list(v.nodes,1,12)||!list(v.edges,0,16)||!v.nodes.every(x=>str(x.id,32)&&str(x.label,72)))return false;
     const ids=new Set(v.nodes.map(x=>x.id));

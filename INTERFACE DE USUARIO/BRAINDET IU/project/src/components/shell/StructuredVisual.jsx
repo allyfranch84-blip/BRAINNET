@@ -12,6 +12,26 @@ function Bars({data}){
  </div>)}</div>;
 }
 
+function LineChart({data}){
+ const [selected,setSelected]=useState(null);
+ const values=data.data.filter(r=>r.value!==null).map(r=>r.value);
+ let lo=Math.min(0,...values),hi=Math.max(0,...values);
+ if(hi===lo)hi=lo+1;
+ const x=i=>65+i*610/(data.data.length-1),y=v=>22+(hi-v)*230/(hi-lo);
+ const segments=[];let part=[];
+ data.data.forEach((r,i)=>{if(r.value===null){if(part.length)segments.push(part);part=[];}else part.push([x(i),y(r.value)]);});if(part.length)segments.push(part);
+ const step=Math.ceil(data.data.length/10);
+ return <><svg viewBox="0 0 720 300" role="img" aria-label={data.title} className="bn-visual-svg">
+ {Array.from({length:5},(_,i)=>lo+(hi-lo)*i/4).map((v,i)=><g key={i}><line x1="65" y1={y(v)} x2="675" y2={y(v)} stroke="currentColor" strokeOpacity=".15"/><text x="58" y={y(v)+4} textAnchor="end" fontSize="10" fill="currentColor">{Intl.NumberFormat('pt-BR',{notation:'compact',maximumFractionDigits:2}).format(v)}</text></g>)}
+ <line x1="65" y1={y(0)} x2="675" y2={y(0)} stroke="currentColor" strokeOpacity=".5"/>
+ {segments.map((p,i)=><polyline key={i} points={p.map(q=>q.join(',')).join(' ')} fill="none" stroke="var(--cyan)" strokeWidth="3" strokeLinejoin="round"/>)}
+ {data.data.map((r,i)=><g key={i}>{r.value!==null&&<circle cx={x(i)} cy={y(r.value)} r={selected===i?6:3.5} fill="var(--cyan)"><title>{r.label}: {fmt(r.value)} {data.unit}</title></circle>}
+ {(i%step===0||i===data.data.length-1)&&<text x={x(i)} y="273" fontSize="10" textAnchor="middle" fill="currentColor">{short(r.label,12)}</text>}</g>)}
+ </svg><label className="bn-visual-toggle">Consultar ponto <select value={selected??''} onChange={e=>setSelected(e.target.value===''?null:Number(e.target.value))}><option value="">Selecione</option>{data.data.map((r,i)=><option key={i} value={i}>{r.label}</option>)}</select></label>
+ {selected!==null&&<div>{data.data[selected].label}: {data.data[selected].value===null?'sem dado publicado':fmt(data.data[selected].value)+' '+data.unit}</div>}
+ <small>Unidade: {data.unit}{data.source?' · '+data.source:''}. Lacunas não são interpoladas.</small></>;
+}
+
 function Diagram({data}){
  const id=useId().replace(/:/g,'');
  const pos=new Map(data.nodes.map((n,i)=>[n.id,25+i*66]));
@@ -27,24 +47,30 @@ function Diagram({data}){
 
 function Desktop({data}){
  const [showWindows,setShowWindows]=useState(true);
+ const [selected,setSelected]=useState(null);
+ const [system,setSystem]=useState(false);
+ const palette=['#487fc1','#a56ac5','#07968a','#c27a35','#6e8b43'];
+ const isSystem=win=>/^(explorer|textinputhost)\.exe$/i.test(win.label)&&!win.focused;
+ const entries=data.windows.map((win,i)=>({win,i})).filter(({win})=>system||!isSystem(win));
  const uid=useId().replace(/:/g,'');
  const [x,y,w,h]=desktopBounds(data.monitors);
  const scale=Math.min(700/w,330/h);
  const vx=n=>(n-x)*scale+15,vy=n=>(n-y)*scale+25;
  const box=r=>({x:vx(r[0]),y:vy(r[1]),width:(r[2]-r[0])*scale,height:(r[3]-r[1])*scale});
  return <>
-   <label className="bn-visual-toggle"><input type="checkbox" checked={showWindows} onChange={e=>setShowWindows(e.target.checked)}/> Mostrar contornos das janelas</label>
+   <label className="bn-visual-toggle"><input type="checkbox" checked={showWindows} onChange={e=>setShowWindows(e.target.checked)}/> Mostrar contornos das janelas</label><label className="bn-visual-toggle"><input type="checkbox" checked={system} onChange={e=>{setSystem(e.target.checked);setSelected(null)}}/> Incluir Explorer e TextInputHost</label>
    <svg className="bn-visual-svg" viewBox={'0 0 '+(w*scale+30)+' '+(h*scale+52)} role="img" aria-label="Geometria dos monitores, não screenshot">
     <defs>{data.monitors.map((m,i)=><clipPath key={i} id={uid+i}><rect {...box(m.rect)}/></clipPath>)}</defs>
-    {data.monitors.map((m,i)=><g key={i}><rect {...box(m.rect)} rx="3" fill="var(--cell)" stroke="currentColor" strokeOpacity=".8"/>
-      <g clipPath={'url(#'+uid+i+')'}>{showWindows&&data.windows.map((win,j)=><g key={j}>
-        <rect {...box(win.rect)} fill="none" stroke={win.focused?'var(--cyan)':'currentColor'} strokeOpacity={win.focused?1:.38} strokeDasharray={win.focused?undefined:'4 3'} strokeWidth={win.focused?2:1}/>
+    {data.monitors.map((m,i)=><g key={i}><rect {...box(m.rect)} rx="5" fill="#7789a0" fillOpacity=".13" stroke="currentColor" strokeOpacity=".65" strokeWidth="2"/>
+      <g clipPath={'url(#'+uid+i+')'}>{showWindows&&entries.slice().reverse().map(({win,i})=><g key={i}>
+        <rect {...box(win.rect)} rx="3" fill={palette[i%palette.length]} fillOpacity={selected===i?.25:.07} stroke={palette[i%palette.length]} strokeOpacity={selected===null||selected===i?1:.2} strokeDasharray={win.focused||selected===i?undefined:'4 3'} strokeWidth={selected===i?3:win.focused?2:1}/>
         <title>{win.label}</title>
-      </g>)}</g>
-      <text x={vx(m.rect[0])+5} y={vy(m.rect[1])-5} fontSize="10" fill="currentColor">{m.label.replace(/^.*DISPLAY/,'Monitor ')}</text>
+      </g>)}
+      {showWindows&&selected!==null&&data.windows[selected]&&<rect {...box(data.windows[selected].rect)} fill="none" stroke="var(--cyan)" strokeWidth="3"/>}</g>
+      <text x={vx(m.rect[0])+5} y={vy(m.rect[1])-5} fontSize="10" fill="currentColor">{m.label.replace(/^.*DISPLAY/,'Monitor ')} · {m.rect[2]-m.rect[0]} × {m.rect[3]-m.rect[1]}</text>
     </g>)}
    </svg>
-   {showWindows&&<div className="bn-visual-window-list">{data.windows.map((win,i)=><span key={i}>{win.label}{win.focused?' · foco':''}</span>)}</div>}
+   {showWindows&&<div className="bn-visual-window-list">{entries.map(({win,i})=><button type="button" key={i} aria-pressed={selected===i} onClick={()=>setSelected(v=>v===i?null:i)} style={{borderLeft:'4px solid '+palette[i%palette.length]}}>{win.label}{win.focused?' · foco':''}</button>)}</div>}{showWindows&&selected!==null&&<small>{data.windows[selected].label} · [{data.windows[selected].rect.join(', ')}]</small>}
    <small>Inventário: {data.inventory_state||'UNKNOWN'}. Contornos de janelas no inventário; não representam conteúdo nem oclusão real. Dados armazenados correspondem ao instante da solicitação.</small>
  </>;
 }
@@ -53,6 +79,6 @@ export default function StructuredVisual({data}){
  if(!validVisual(data))return <small>Representação visual indisponível; consulte o texto da resposta.</small>;
  return <figure className="bn-structured-visual">
   <figcaption>{data.title}</figcaption>
-  {data.type==='bar_chart'?<Bars data={data}/>:data.type==='diagram'?<Diagram data={data}/>:<Desktop data={data}/>}
+  {data.type==='bar_chart'?<Bars data={data}/>:data.type==='line_chart'?<LineChart data={data}/>:data.type==='diagram'?<Diagram data={data}/>:<Desktop data={data}/>}
  </figure>;
 }

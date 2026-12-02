@@ -1053,6 +1053,9 @@ class BrainnetBridge:
             return self._continue_conversation()
         if p_norm == '/visual' or p_norm.startswith('/visual ') or focus_query in ('mostre o mapa dos monitores','mostre um mapa dos monitores','mostre o grafico de memoria'):
             return self._visual_representation(prompt_raw, focus_query)
+        from visual_data_sources import is_chart_request
+        if is_chart_request(prompt_raw):
+            return self._natural_chart(prompt_raw)
         if focus_query in ('/foco', 'o que esta em foco', 'oque esta em foco', 'qual janela esta em foco'):
             from perceptual_present import describe_focus
             present = getattr(self._kernel, 'perceptual_present', None)
@@ -1708,6 +1711,37 @@ class BrainnetBridge:
             except Exception:
                 pass
         return {'status': 'ACTION_BLOCKED', 'reason': 'Cena indisponível, alterada, alvo ausente ou ambíguo após reobservação.'}
+
+    def _natural_chart(self, text):
+        from visual_data_sources import query_plan, supplied_chart, fetch_series
+        from visual_representation import visual_text
+        from adaptive_resource_controller import current_task_budget
+        try:
+            spec=supplied_chart(text)
+            if spec is not None:
+                return {'reply':visual_text(spec),'visual':spec,'status':'VISUAL_READY','logs':[],'dispatched':False}
+            plan=query_plan(text)
+        except (ValueError,TypeError,OverflowError):
+            return {'reply':'Dados fornecidos inválidos; informe pares período=valor.','status':'TARGET_REQUIRED','logs':[],'dispatched':False}
+        if plan is None:
+            return {'reply':'Ainda não localizei uma série numérica adequada para esse pedido. Não vou inventar valores. Posso gerar gráficos de dados fornecidos (ex.: crie um gráfico: A=10; B=20) ou consultar séries anuais do catálogo público para economia, população, inflação, desemprego, expectativa de vida e internet. Indique indicador, país e período.','status':'SOURCE_REQUIRED','logs':[],'dispatched':False}
+        budget=current_task_budget.get()
+        if budget is None:
+            return {'reply':'Contexto de pesquisa indisponível.','status':'UNAVAILABLE','logs':[],'dispatched':False}
+        operation=budget.begin_tool('world_bank_series')
+        confirmed=False
+        try:
+            spec,url=fetch_series(plan,timeout=max(.001,min(12,budget.deadline_monotonic-time.monotonic())))
+            budget.check_active()
+            confirmed=True
+        except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):
+            return {'reply':'A série pública não pôde ser recuperada ou validada. Nenhum número foi inventado.','status':'SOURCE_UNAVAILABLE','logs':[],'dispatched':False}
+        finally:
+            budget.finish_inference(operation,confirmed=confirmed)
+        reply=visual_text(spec)+'\n\n[Dados originais — Banco Mundial]('+url+')'
+        if any(r['value'] is None for r in spec['data']):
+            reply+='\n\nPeríodos sem dado publicado permanecem vazios; não foram interpolados.'
+        return {'reply':reply,'visual':spec,'status':'SOURCES_FOUND','goal_verified':False,'logs':[],'dispatched':False}
 
     def _visual_representation(self, text, normalized):
         from visual_representation import parse_visual, monitor_visual, validate_visual, visual_text
