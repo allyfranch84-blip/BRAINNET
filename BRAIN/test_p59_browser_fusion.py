@@ -56,3 +56,38 @@ def test_auto_perception_scope_and_cadence():
     control.CoreWebView2.Source=URL;host.active=None
     assert not host._auto_perception_tick(key,row,now=200)
     assert host._start_fusion.call_count==2
+
+
+def test_controls_snapshot_hit_and_ambiguity():
+    from browser_perceptual_fusion import hit_test_sample
+    l=layout(controls=[{'rect':[10,10,110,40],'role':'textbox','name':'Pergunte','enabled':True,'center_hit':True},
+                       {'rect':[80,10,130,40],'role':'button','name':'Enviar','enabled':True,'center_hit':False}])
+    r=fuse_snapshot(snap(),l,lambda _:[])
+    assert len(r['controls'])==2
+    assert hit_test_sample(r,20,20)['status']=='CANDIDATE'
+    assert hit_test_sample(r,90,20)['status']=='AMBIGUOUS'
+    assert not hit_test_sample(r,90,20)['action_authorized']
+    assert hit_test_sample(r,300,300)['status']=='EMPTY_SAMPLE'
+    with pytest.raises(ValueError):hit_test_sample(r,640,10)
+
+def test_nested_scroll_changes_fingerprint():
+    from browser_perceptual_fusion import layout_fingerprint
+    a=layout(scroll_regions=[{'rect':[0,0,200,200],'scroll':[0,0]}])
+    b=layout(scroll_regions=[{'rect':[0,0,200,200],'scroll':[0,70]}])
+    assert layout_fingerprint(a)!=layout_fingerprint(b)
+    assert a!=b
+
+def test_exact_reuse_no_new_ocr():
+    from browser_perceptual_fusion import reusable_fusion,layout_fingerprint
+    l=layout()
+    previous={'snapshot_sha':'abc','layout_fingerprint':layout_fingerprint(l),
+              'result':{'status':'OBSERVED_SAMPLE','ocr_calls':4,'ocr_pixels':1000,'capture_id':'old'}}
+    s={'sha256':'abc','capture_id':'new'}
+    r=reusable_fusion(previous,s,l)
+    assert r['capture_id']=='new' and r['ocr_calls']==0 and r['reused_exact']
+    assert reusable_fusion(previous,dict(s,sha256='different'),l) is None
+    assert reusable_fusion(previous,s,layout(scroll=[0,10])) is None
+
+def test_reject_invalid_control_and_nested_scroll():
+    with pytest.raises(ValueError):layout(controls=[{'rect':[0,0,10,10],'role':'password','name':'secret','enabled':True,'center_hit':True}])
+    with pytest.raises(ValueError):layout(scroll_regions=[{'rect':[0,0,20,20],'scroll':[0,'bad']}])

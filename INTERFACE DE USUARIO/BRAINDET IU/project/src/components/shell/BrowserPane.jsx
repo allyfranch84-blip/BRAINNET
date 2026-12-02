@@ -1,6 +1,7 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {addressTarget,fixedSites} from './browserNavigation.mjs';
 import DocumentReader from './DocumentReader';
+import PerceptionMap from './PerceptionMap';
 let revision=0;
 
 export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recentSites=[],onVisit,onClearRecent}){
@@ -12,6 +13,7 @@ export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recen
  const [preview,setPreview]=useState(false);
  const [toolsOpen,setToolsOpen]=useState(false);
  const [showFusion,setShowFusion]=useState(false);
+ const [showMap,setShowMap]=useState(false);
  const [visualPreview,setVisualPreview]=useState(null);
  const [visualError,setVisualError]=useState('');
  const capture=state.visual_capture;
@@ -110,7 +112,7 @@ export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recen
      <div className="bn-browser-adapter">
        <button type="button" disabled={state.status!=='LOADED'||state.fusion?.status==='PENDING'||capture?.status==='PENDING'} onClick={()=>command('fuse_viewport',{authorized:true})}>Observar página (DOM + OCR)</button>
        <button type="button" disabled={state.status!=='LOADED'&&!state.auto_perception} onClick={()=>command(state.auto_perception?'perception_auto_off':'perception_auto_on',{authorized:true})}>{state.auto_perception?'Parar percepção automática':'Ativar percepção automática'}</button>
-       <small>Somente esta URL pública. Atualiza a cada 30 s enquanto visível; sem LLM.</small>
+       <small>Somente esta URL pública. Atualiza a cada 30 s enquanto visível; reutiliza OCR apenas em capturas idênticas.</small>
      </div>
      <div className="bn-browser-adapter">
        <button type="button" disabled={state.status!=='LOADED'} onClick={()=>command('observe')}>Apenas DOM</button>
@@ -119,14 +121,16 @@ export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recen
        {capture?.status==='OBSERVED'&&<><span>{capture.width} × {capture.height} · {capture.elapsed_ms} ms</span><button type="button" onClick={viewCapture}>{visualPreview?.id===currentCaptureId?'Ocultar captura':'Ver captura'}</button></>}
        {capture&&<button type="button" onClick={()=>{setVisualPreview(null);command('capture_clear');}}>Descartar captura</button>}
        {state.fusion?.ocr_rows&&<button type="button" onClick={()=>setShowFusion(v=>!v)}>{showFusion?'Ocultar OCR':'Ver OCR'}</button>}
+       <button type="button" onClick={()=>setShowMap(v=>!v)}>{showMap?'Ocultar mapa':'Mapa de controles'}</button>
        <button type="button" disabled={!state.auto_observe} onClick={()=>command('observe_off')}>Revogar leitura</button>
      </div>
      <div className="bn-browser-adapter">
        <small>DOM {state.adapter_version||'—'} · {state.fusion?.stage||state.fusion?.status||'sem análise'}</small>
-       {state.fusion?.ocr_calls!==undefined&&<span>{state.fusion.dom_count} caixas DOM · {state.fusion.ocr_calls} OCR · {state.fusion.ocr_pixels} pixels · {state.fusion.duplicates} duplicatas · 0 chamadas LLM</span>}
+       {state.fusion?.ocr_calls!==undefined&&<span>{state.fusion.dom_count} caixas DOM · {state.fusion.ocr_calls} OCR · {state.fusion.ocr_pixels} pixels · {state.fusion.duplicates} duplicatas · {state.fusion.controls?.length||0} controles · {state.fusion.reused_exact?'OCR reutilizado · ':''}0 chamadas LLM</span>}
        {(capture?.error||visualError||state.fusion?.error)&&<small role="alert">{capture?.error||visualError||state.fusion?.error}</small>}
      </div>
    </div>}
+   {showMap&&<PerceptionMap fusion={state.fusion} kernel={kernel} tabId={tab.id}/>}
    {visualPreview&&visualPreview.id===currentCaptureId&&<figure className="bn-native-capture"><img alt="Prévia da captura nativa do viewport no instante solicitado" src={'data:image/jpeg;base64,'+visualPreview.data}/><figcaption>Instantâneo anterior à abertura da prévia, não tela ao vivo.</figcaption></figure>}
    {showFusion&&state.fusion?.ocr_rows&&<section className="bn-fusion-result"><strong>Texto visual complementar · amostra</strong>
       {state.fusion.ocr_rows.length?state.fusion.ocr_rows.map((r,i)=><div key={i}><small>OCR · {(r.confidence*100).toFixed(0)}% · [{r.rect.join(', ')}]</small><p>{r.text}</p></div>):<small>Nenhum texto complementar nesta amostra.</small>}

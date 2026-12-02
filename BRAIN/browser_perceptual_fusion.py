@@ -14,7 +14,7 @@ LAYOUT_SCRIPT=r"""(()=>{
  const v=window.visualViewport;
  const out={url:location.href,viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],
    dpr:devicePixelRatio,visual:[v?.offsetLeft||0,v?.offsetTop||0,v?.scale||1],
-   text:[],visual_regions:[],truncated:false};
+   text:[],visual_regions:[],controls:[],scroll_regions:[],truncated:false};
  const root=document.body;if(!root)return out;
  const walker=document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT);
  const excluded='script,style,noscript,template,form,input,textarea,select,[contenteditable=true],[hidden],[aria-hidden=true]';
@@ -24,7 +24,38 @@ LAYOUT_SCRIPT=r"""(()=>{
  while(n=walker.nextNode()){
    if(++count>20000){out.truncated=true;break;}
    const e=n.nodeType===3?n.parentElement:n;
-   if(!e||e.closest(excluded))continue;
+   if(!e)continue;
+   // Inspect control geometry, never input values or editable content.
+   if(n.nodeType===1){
+     const b=rect(e.getBoundingClientRect());
+     if(b){
+       const tag=e.tagName,explicit=e.getAttribute('role')||'';
+       const type=(e.getAttribute('type')||'text').toLowerCase();
+       const role=['button','link','textbox','searchbox','combobox','checkbox','radio','slider','tab','menuitem'].includes(explicit)?explicit:
+         tag==='BUTTON'?'button':tag==='A'&&e.hasAttribute('href')?'link':
+         tag==='TEXTAREA'||e.isContentEditable?'textbox':tag==='SELECT'?'combobox':
+         tag==='INPUT'&&['button','submit','reset'].includes(type)?'button':
+         tag==='INPUT'&&['checkbox','radio','range'].includes(type)?({checkbox:'checkbox',radio:'radio',range:'slider'})[type]:
+         tag==='INPUT'&&!['hidden','password','file'].includes(type)?'textbox':'';
+       const cs=getComputedStyle(e);
+       if(role&&cs.visibility==='visible'&&cs.display!=='none'&&cs.opacity!=='0'&&
+          !e.closest('[hidden],[aria-hidden=true]')&&!(tag==='INPUT'&&['password','file','hidden'].includes(type))){
+         if(out.controls.length<80){
+           const cx=(b[0]+b[2])/2,cy=(b[1]+b[3])/2,hit=document.elementFromPoint(cx,cy);
+           const name=(e.getAttribute('aria-label')||e.getAttribute('title')||
+             (role==='button'||role==='link'?e.textContent:'')||e.getAttribute('placeholder')||'').trim().slice(0,100);
+           out.controls.push({rect:b,role,name,center_hit:!!hit&&(hit===e||e.contains(hit)),
+             enabled:!e.disabled&&e.getAttribute('aria-disabled')!=='true'&&!e.closest('[inert]')});
+         }else out.truncated=true;
+       }
+       if((e.scrollHeight>e.clientHeight+2||e.scrollWidth>e.clientWidth+2)&&
+          /auto|scroll/.test(cs.overflowX+' '+cs.overflowY)){
+         if(out.scroll_regions.length<80)out.scroll_regions.push({rect:b,scroll:[e.scrollLeft,e.scrollTop]});
+         else out.truncated=true;
+       }
+     }
+   }
+   if(e.closest(excluded))continue;
    const s=getComputedStyle(e);
    if(s.visibility!=='visible'||s.display==='none'||s.opacity==='0')continue;
    if(n.nodeType===3&&n.nodeValue.trim()){
@@ -63,7 +94,19 @@ def parse_layout(raw,url):
             if not 0<=x<r<=w+.1 or not 0<=y<b<=h+.1:raise ValueError('Caixa fora do viewport.')
             if key=='text' and (not isinstance(row.get('text'),str) or len(row['text'])>240):raise ValueError('Texto inválido.')
             if key=='visual_regions' and row.get('kind') not in ('IMG','CANVAS','SVG','VIDEO','IFRAME','OBJECT','EMBED'):raise ValueError('Tipo inválido.')
-    return {key:d[key] for key in ('url','viewport','scroll','dpr','visual','text','visual_regions')}|{'truncated':d.get('truncated') is True}
+    for key,limit in [('controls',80),('scroll_regions',80)]:
+        rows=d.get(key,[])
+        if not isinstance(rows,list) or len(rows)>limit:raise ValueError('Regiões adicionais inválidas.')
+        for row in rows:
+            if not isinstance(row,dict) or not _numbers(row.get('rect'),4):raise ValueError('Caixa adicional inválida.')
+            x,y,r,b=row['rect']
+            if not 0<=x<r<=w+.1 or not 0<=y<b<=h+.1:raise ValueError('Caixa adicional fora do viewport.')
+            if key=='controls':
+                if row.get('role') not in ('button','link','textbox','searchbox','combobox','checkbox','radio','slider','tab','menuitem') or not isinstance(row.get('name'),str) or len(row['name'])>100 or type(row.get('center_hit')) is not bool or type(row.get('enabled')) is not bool:
+                    raise ValueError('Controle inválido.')
+            elif not _numbers(row.get('scroll'),2):raise ValueError('Rolagem inválida.')
+        d[key]=rows
+    return {key:d[key] for key in ('url','viewport','scroll','dpr','visual','text','visual_regions','controls','scroll_regions')}|{'truncated':d.get('truncated') is True}
 
 def pixel_rect(rect,layout,size):
     w,h=size;cw,ch=layout['viewport']
@@ -88,7 +131,13 @@ def duplicate_dom_text(box,text,dom):
     nearby=[r for r in dom if area(r['rect']) and
             overlap(box,r['rect'])>=.45*min(area(box),area(r['rect']))]
     nearby.sort(key=lambda r:(r['rect'][1]//max(1,(box[3]-box[1])//2),r['rect'][0]))
-    parts=[words(r['text']) for r in nearby]
+    # A wrapped text node can appear once per line; collapse only identical
+    # adjacent fragments with overlapping vertical positions.
+    parts=[];last=None
+    for r in nearby:
+        part=words(r['text'])
+        if last and part==last[0] and overlap(last[1],r['rect'])>=.5*min(area(last[1]),area(r['rect'])):continue
+        parts.append(part);last=(part,r['rect'])
     combined=[w for part in parts for w in part]
     def contains(seq):
         return any(seq[i:i+len(wanted)]==wanted for i in range(len(seq)-len(wanted)+1))
@@ -117,6 +166,44 @@ def plan_regions(layout,size):
         if used+area(t)>MAX_OCR_PIXELS:continue
         chosen.append({'rect':t,'kind':kind});used+=area(t)
     return dom,chosen
+
+
+def layout_fingerprint(layout):
+    """Exact observed geometry/text identity, not a proof of pixel stability."""
+    import hashlib
+    return hashlib.sha256(json.dumps(layout,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
+
+def snapshot_controls(layout,size):
+    from ui_scene_graph import build_scene_graph
+    reg='browser_capture_pixels'
+    dom=[{'role':r['role'],'name':r['name'],'bbox':pixel_rect(r['rect'],layout,size),
+          'state':{'enabled':r['enabled'],'center_hit':r['center_hit'],'offscreen':False},
+          'coordinate_space':'browser_capture_pixels','registration_id':reg}
+         for r in layout.get('controls',[]) if area(pixel_rect(r['rect'],layout,size))>0]
+    graph=build_scene_graph(app={'process_name':'WebView2'},frame={'coordinate_space':'browser_capture_pixels','registration_id':reg},dom=dom)
+    return [{'id':e.element_id,'role':e.role,'name':e.name,'rect':e.bbox,
+             'enabled':e.evidence[0].state['enabled'],'center_hit':e.evidence[0].state['center_hit'],
+             'source':'DOM','action_authorized':False} for e in graph.elements]
+
+def hit_test_sample(result,x,y):
+    """Historical screenshot coordinates, never a live pointer or click."""
+    if result.get('status') not in ('OBSERVED_SAMPLE','PARTIAL','EMPTY_SAMPLE'):
+        return {'status':'UNAVAILABLE','candidates':[],'action_authorized':False}
+    if type(x) not in (int,float) or type(y) not in (int,float) or not math.isfinite(x) or not math.isfinite(y) or not 0<=x<result['width'] or not 0<=y<result['height']:
+        raise ValueError('Ponto fora da captura.')
+    hits=[r for r in result.get('controls',[]) if r['rect'][0]<=x<r['rect'][2] and r['rect'][1]<=y<r['rect'][3]]
+    hits.sort(key=lambda r:(not r['center_hit'],area(r['rect'])))
+    return {'status':'AMBIGUOUS' if len(hits)>1 else 'CANDIDATE' if hits else 'EMPTY_SAMPLE',
+            'candidates':hits[:8],'action_authorized':False,'scope':'HISTORICAL_SNAPSHOT'}
+
+def reusable_fusion(previous,snapshot,layout):
+    """Exact same bytes and layout only; no fuzzy cache and no cross-document reuse."""
+    if not previous or not snapshot.get('sha256') or previous.get('snapshot_sha')!=snapshot['sha256'] or previous.get('layout_fingerprint')!=layout_fingerprint(layout):
+        return None
+    old=previous.get('result') or {}
+    if old.get('status') not in ('OBSERVED_SAMPLE','EMPTY_SAMPLE'):return None
+    return {**old,'capture_id':snapshot['capture_id'],'ocr_calls':0,'ocr_pixels':0,
+            'elapsed_ms':0,'reused_exact':True,'original_ocr_calls':old.get('ocr_calls',0)}
 
 def fuse_snapshot(snapshot,layout,ocr,*,cancelled=lambda:False,clock=time.monotonic,deadline_seconds=20):
     size=(snapshot['width'],snapshot['height'])
@@ -148,4 +235,5 @@ def fuse_snapshot(snapshot,layout,ocr,*,cancelled=lambda:False,clock=time.monoto
         'capture_id':snapshot['capture_id'],'dom_count':len(dom),'ocr_calls':calls,'ocr_pixels':pixels,
         'ocr_rows':rows,'duplicates':duplicates,'regions':regions,'width':size[0],'height':size[1],
         'elapsed_ms':round((clock()-start)*1000),'sampled_only':True,'layout_truncated':layout['truncated'],
-        'uia_status':'NOT_INTEGRATED','inference_calls':0,'action_authorized':False}
+        'controls':snapshot_controls(layout,size),'scroll_regions_count':len(layout.get('scroll_regions',[])),
+        'uia_status':'NOT_INTEGRATED','inference_calls':0,'action_authorized':False,'reused_exact':False}

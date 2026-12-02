@@ -105,6 +105,7 @@ class EmbeddedBrowser:
         # its stream until the underlying task finishes. Late results are ignored.
         row['visual_capture']=None
         row['fusion']=None
+        row['fusion_cache']=None
         fusion=self._fusion_job
         if fusion is not None and fusion['row'] is row:fusion['cancel'].set()
         job=self._capture_job
@@ -188,7 +189,7 @@ class EmbeddedBrowser:
         return snap
 
     def _start_fusion(self,key,row,payload):
-        from browser_perceptual_fusion import LAYOUT_SCRIPT,parse_layout,fuse_snapshot
+        from browser_perceptual_fusion import LAYOUT_SCRIPT,parse_layout,fuse_snapshot,layout_fingerprint,reusable_fusion
         from System.Windows.Forms import Timer
         import threading
         if payload.get('authorized') is not True:raise PermissionError('Autorize a análise da página pública visível.')
@@ -199,6 +200,7 @@ class EmbeddedBrowser:
         size=validate_dimensions(int(control.ClientSize.Width),int(control.ClientSize.Height))
         if not allowed_navigation(url) or not same_capture_context(row=row,url=url,generation=generation,size=size,active=self.active,key=key):
             raise ValueError('A página precisa estar carregada e visível.')
+        previous=row.get('fusion_cache')
         self._discard_capture(row)
         row['observe_url']=url
         self._observe(key,row)
@@ -245,7 +247,8 @@ class EmbeddedBrowser:
                     snap=self._visual_snapshot(key,row,capture_id)
                     if snap is None:finish('TARGET_CHANGED');return
                     def worker():
-                        try:job['result']=fuse_snapshot(snap,layout,self.ocr_provider,cancelled=job['cancel'].is_set)
+                        try:
+                            job['result']=reusable_fusion(previous,snap,layout) or fuse_snapshot(snap,layout,self.ocr_provider,cancelled=job['cancel'].is_set)
                         except Exception:job['result']={'status':'UNAVAILABLE'}
                         finally:job['done'].set()
                     phase='ocr';row['fusion']={'status':'PENDING','stage':'OCR'}
@@ -258,7 +261,12 @@ class EmbeddedBrowser:
                     if not task.IsCompleted:return
                     if task.IsFaulted or task.IsCanceled or parse_layout(str(task.Result),url)!=layout or self._visual_snapshot(key,row,capture_id) is None:
                         finish('LAYOUT_CHANGED');return
-                    row['fusion']=job['result'];finish()
+                    result=job['result']
+                    row['fusion']=result
+                    current=self._visual_snapshot(key,row,capture_id)
+                    if current and result.get('status') in ('OBSERVED_SAMPLE','EMPTY_SAMPLE'):
+                        row['fusion_cache']={'snapshot_sha':current.get('sha256'),'layout_fingerprint':layout_fingerprint(layout),'result':result}
+                    finish()
             except Exception:
                 finish('INCONCLUSIVE')
         timer.Tick += collect
@@ -468,11 +476,18 @@ class EmbeddedBrowser:
         if action=='capture_clear':
             self._discard_capture(row)
             return self._state(row)
-        if action not in ('navigate','back','forward','reload','stop','observe','observe_off','read_page','capture_viewport','capture_preview','fuse_viewport','perception_auto_on','perception_auto_off'):
+        if action not in ('navigate','back','forward','reload','stop','observe','observe_off','read_page','capture_viewport','capture_preview','fuse_viewport','perception_auto_on','perception_auto_off','hit_test_sample'):
             raise ValueError('Operação não permitida.')
         if self.active!=key or not row['ready']:
             return {'ok':False,'error':'Aba precisa estar ativa e inicializada.'}
         core=row['control'].CoreWebView2
+        if action=='hit_test_sample':
+            from browser_perceptual_fusion import hit_test_sample
+            capture_id=payload.get('capture_id')
+            fusion=row.get('fusion') or {}
+            if fusion.get('capture_id')!=capture_id or self._visual_snapshot(key,row,capture_id) is None:
+                return {'ok':False,'error':'Observação indisponível ou expirada.'}
+            return {'ok':True,**hit_test_sample(fusion,payload.get('x'),payload.get('y'))}
         if action=='perception_auto_on':
             if payload.get('authorized') is not True or row['status']!='LOADED' or not allowed_navigation(str(core.Source)):
                 raise PermissionError('Autorize a percepção desta página pública carregada.')
@@ -557,7 +572,9 @@ class EmbeddedBrowser:
 
     def _state(self,row):
         self._expire_capture(row)
-        if (row.get('visual_capture') or {}).get('status')=='EXPIRED':row['fusion']=None
+        if (row.get('visual_capture') or {}).get('status')=='EXPIRED':
+            row['fusion']=None
+            row['fusion_cache']=None
         core=row['control'].CoreWebView2 if row['ready'] else None
         return {'ok':True,'status':row['status'],'url':row['url'],'error':row['error'],
                 'can_back':bool(core and core.CanGoBack),'can_forward':bool(core and core.CanGoForward),
