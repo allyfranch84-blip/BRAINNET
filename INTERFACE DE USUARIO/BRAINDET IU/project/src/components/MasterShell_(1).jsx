@@ -684,7 +684,7 @@ function SectionTitle({ children, count }) {
 function Omnibar({ messages, pending, onSend, voice }) {
   const { stopExecution, isStopping } = useContext(ShellFxCtx);
   const [text, setText] = useState("");
-  const inputRef = useChatInputFocus(messages, pending, !compact);
+  const inputRef = useChatInputFocus(messages, pending);
   const [isSearchMode, setIsSearchMode] = useState(false);
   const [toast, setToast] = useState(null);
   const last = messages[messages.length - 1];
@@ -1068,7 +1068,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
   const [visibleCount, setVisibleCount] = useState(100);
   const visibleMessages = useMemo(() => visibleChatMessages(messages, visibleCount), [messages, visibleCount]);
   const historyText = useMemo(() => chatHistoryText(messages), [messages]);
-  const inputRef = useChatInputFocus(messages, pending);
+  const inputRef = useChatInputFocus(messages, pending, !compact);
   const [isSearchMode, setIsSearchMode] = useState(false);
   const [showSources,setShowSources]=useState(false);
   const latestResearch=[...messages].reverse().find(x=>x.role==="ai"&&x.resultStatus==="SOURCES_FOUND");

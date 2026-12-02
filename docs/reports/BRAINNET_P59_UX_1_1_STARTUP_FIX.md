@@ -1,0 +1,3 @@
+# P59 UX.1.1 — fix blank GUI on startup
+
+User reports successful Vite build but blank window. Reviewed source at 195bec5e81b30cc8b84b82a741d800ac6c9c7ae8: Omnibar (initial Home view) incorrectly references undeclared compact variable when calling useChatInputFocus. ChatPanel declares compact but did not pass it. Scope correction only: Omnibar uses default autofocus; ChatPanel passes !compact. Added two focused source regression tests. Source assertions passed in author review; Node test runner, npm build and Windows runtime not executed here. No database, configuration, backend or operational data changes. No evidence of additional runtime errors until local launch.
