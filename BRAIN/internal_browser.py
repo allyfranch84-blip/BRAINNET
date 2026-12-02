@@ -66,3 +66,23 @@ def run_worker(url, *, webview_module=None):
 if __name__=='__main__':
     if len(sys.argv)!=2:raise SystemExit(2)
     run_worker(sys.argv[1])
+
+
+# Explicit user navigation only. Never infer a destination from an assistant reply.
+def navigation_target(value):
+    import unicodedata
+    from urllib.parse import urlencode
+    if not isinstance(value,str) or not value.strip() or len(value)>1800 or any(ord(c)<32 for c in value):
+        raise ValueError('Informe um endereço ou termo de pesquisa.')
+    value=value.strip()
+    name=' '.join(''.join(c for c in unicodedata.normalize('NFKD',value.casefold()) if not unicodedata.combining(c)).split())
+    sites={'google':'https://www.google.com/','duckduckgo':'https://duckduckgo.com/',
+           'dukdukgo':'https://duckduckgo.com/','wikipedia':'https://pt.wikipedia.org/',
+           'wikihow':'https://pt.wikihow.com/','youtube':'https://www.youtube.com/',
+           'ibge':'https://www.ibge.gov.br/'}
+    if name in sites:return sites[name]
+    if re.match(r'^[a-z][a-z0-9+.-]*:',value,re.I):
+        return public_initial_url(value)
+    if re.match(r'^(?:[a-z0-9-]+\.)+[a-z]{2,63}(?:[/?#]|$)',value,re.I):
+        return public_initial_url('https://'+value)
+    return 'https://www.google.com/search?'+urlencode({'q':value})

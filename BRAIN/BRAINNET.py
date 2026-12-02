@@ -1068,7 +1068,7 @@ class BrainnetBridge:
             except ValueError:
                 return {'reply':'Simuladores disponíveis: /simular juros, /simular lancamento, /simular workflow.','status':'TARGET_REQUIRED','logs':[],'dispatched':False}
             return {'reply':visual_text(spec),'visual':spec,'status':'VISUAL_READY','logs':[],'dispatched':False}
-        if p_norm=='/navegador' or p_norm=='/navegador status' or p_norm=='/navegador abrir' or p_norm.startswith('/navegador abrir '):
+        if re.match(r'^/(?:navegador|navegar)(?:\s|$)',p_norm):
             return self._internal_browser_command(prompt_raw)
         if focus_query in ('/foco', 'o que esta em foco', 'oque esta em foco', 'qual janela esta em foco'):
             from perceptual_present import describe_focus
@@ -1738,18 +1738,19 @@ class BrainnetBridge:
         return host.call(action,key,payload)
 
     def _internal_browser_command(self,text):
-        from internal_browser import public_initial_url
-        if text.strip().casefold()=='/navegador status':
+        from internal_browser import navigation_target
+        if text.strip().casefold() in ('/navegador status','/navegar status'):
             host=getattr(self,'_embedded_browser',None)
             state=host.call('status_all') if host is not None else {'ok':True,'tabs':[]}
             return {'reply':'Abas do navegador: '+str(state)+'. LOADED indica conclusão da navegação, não leitura do conteúdo.','status':'OBSERVED' if state.get('ok') else 'UNAVAILABLE','logs':[],'dispatched':False}
-        parts=text.strip().split(None,2)
-        if text.strip().casefold() in ('/navegador','/navegador abrir'):
+        parts=text.strip().split(None,1)
+        target=parts[1].strip() if len(parts)>1 else ''
+        if target.casefold()=='abrir':target=''
+        elif re.match(r'^abrir\s+',target,re.I):target=target.split(None,1)[1]
+        if not target:
             return {'reply':'Nova aba local solicitada. Digite um endereço ou pesquisa.','browser_tab':{'url':''},'status':'TAB_REQUESTED','logs':[],'dispatched':False}
-        if len(parts)!=3:
-            return {'reply':'Use /navegador, /navegador abrir https://example.com/ ou /navegador status.','status':'TARGET_REQUIRED','logs':[],'dispatched':False}
         try:
-            url=public_initial_url(parts[2])
+            url=navigation_target(target)
         except ValueError as exc:
             return {'reply':str(exc),'status':'TARGET_REQUIRED','logs':[],'dispatched':False}
         return {'reply':'Abertura de aba solicitada na interface. O carregamento ainda não foi confirmado.','browser_tab':{'url':url},'status':'TAB_REQUESTED','logs':[],'dispatched':False}

@@ -42,6 +42,7 @@ import "./shell/p51.css";
 import RichText from "./shell/RichText";
 import StructuredVisual from "./shell/StructuredVisual";
 import BrowserPane from "./shell/BrowserPane";
+import {addRecentSite} from "./shell/browserNavigation.mjs";
 import {useChatArchive,MicControl,LiveTask} from "./shell/ChatWorkspace";
 import SemanticTrainer from "./SemanticTrainer";
 import VoiceToast from "./VoiceToast";
@@ -1062,7 +1063,7 @@ function ReasoningPanel({ events, stream }) {
 function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort, effortError, reasoningByTask, streamByTask, currentTaskId, conversationStatus }) {
   const [isDragging, setIsDragging] = useState(false);
   const [dropNotice, setDropNotice] = useState("");
-  const { stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive } = useContext(ShellFxCtx);
+  const { stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab } = useContext(ShellFxCtx);
   const [text, setText] = useState("");
   const [visibleCount, setVisibleCount] = useState(100);
   const visibleMessages = useMemo(() => visibleChatMessages(messages, visibleCount), [messages, visibleCount]);
@@ -1111,7 +1112,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
         </p>
       )}
       <header className="bn-chat-header"><div><h2 className="text-xl font-medium">Conversa</h2><small>{conversationStatus?.automatic ? "Modelo automático" : conversationStatus?.model || "Modelo não confirmado"} · {effortMode || "Modo não confirmado"}</small></div><div className="bn-chat-header-actions">{latestResearch&&<button type="button" className="bn-source-toggle" aria-expanded={showSources} onClick={()=>setShowSources(v=>!v)}>Fontes da pesquisa</button>}<CopyButton text={historyText} label="Copiar chat inteiro"/><details><summary aria-label="Menu do chat">☰ Menu</summary><div className="bn-chat-pop"><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><button type="button" disabled={pending} onClick={()=>onSend("/modelo listar")}>Modelos disponíveis</button></div></details></div></header>
-      {showSources&&latestResearch&&<section className="bn-research-pane"><header><strong>Última pesquisa desta conversa</strong><button type="button" aria-label="Fechar fontes" onClick={()=>setShowSources(false)}>×</button></header><RichText text={latestResearch.text} kernel={kernel}/></section>}
+      {showSources&&latestResearch&&<section className="bn-research-pane"><header><strong>Última pesquisa desta conversa</strong><button type="button" aria-label="Fechar fontes" onClick={()=>setShowSources(false)}>×</button></header><RichText text={latestResearch.text} kernel={kernel} onOpenWeb={openBrowserTab}/></section>}
       <div className="bn-chat-messages no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
         {visibleCount < messages.length && <button type="button" onClick={() => setVisibleCount(count => count + 100)} className="self-center text-xs" style={{color:'var(--cyan)'}}>Mostrar mensagens anteriores ({messages.length - visibleCount})</button>}
         <AnimatePresence initial={false}>
@@ -1119,7 +1120,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
             <motion.div key={m.id} initial={false}  transition={JELLY}
               className={`bn-message ${m.role === "user" ? "max-w-[86%] self-end items-end rounded-[1.9rem] rounded-br-lg" : "bn-answer self-start items-start rounded-xl"} px-5 py-3 text-sm leading-relaxed whitespace-pre-wrap flex flex-col`}
               style={{ background: m.role === "user" ? "var(--bubble-user)" : "var(--chip)", border: `1px solid ${m.role === "user" ? "var(--violet)" : "var(--edge)"}`, boxShadow: m.role === "user" ? "0 0 22px -8px var(--violet)" : "none" }}>
-              <RichText text={m.text} kernel={kernel} onNote={title=>onSend("/nota ler "+title)}/>
+              <RichText text={m.text} kernel={kernel} onOpenWeb={openBrowserTab} onNote={title=>onSend("/nota ler "+title)}/>
               {m.role==="ai"&&m.visual&&<StructuredVisual data={m.visual}/> }
               {m.role === 'ai' && <ReasoningPanel events={reasoningByTask[m.taskId]} stream={streamByTask[m.taskId]} />}
               {m.longResumable && <button type="button" disabled={pending} onClick={() => onSend(`/continue ${m.longTaskId}`)}>Continuar geração</button>}
@@ -1138,7 +1139,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
             </motion.div>
           )}
         </AnimatePresence>
-        {pending && <div className="bn-live-message"><ReasoningPanel events={reasoningByTask[currentTaskId]} stream={streamByTask[currentTaskId]}/>{streamByTask[currentTaskId]?.content&&<RichText text={streamByTask[currentTaskId].content} kernel={kernel}/>}</div>}
+        {pending && <div className="bn-live-message"><ReasoningPanel events={reasoningByTask[currentTaskId]} stream={streamByTask[currentTaskId]}/>{streamByTask[currentTaskId]?.content&&<RichText text={streamByTask[currentTaskId].content} kernel={kernel} onOpenWeb={openBrowserTab}/>}</div>}
         <div ref={endRef} />
       </div>
       {messages.length <= 1 && (
@@ -1955,7 +1956,11 @@ export default function MasterShell() {
   const [browserTabs,setBrowserTabs]=useState([]);
   const browserTabsRef=useRef([]);
   const browserReturnView=useRef("home");
+  const [recentWebSites,setRecentWebSites]=useState([]);
+  const recordWebVisit=useCallback(url=>setRecentWebSites(old=>addRecentSite(old,url)),[]);
+  const clearWebVisits=useCallback(()=>setRecentWebSites([]),[]);
   const openBrowserTab=useCallback((url="")=>{
+    if(url){try{const u=new URL(url);if(u.protocol!=="https:"||u.username||u.password||u.port)return false;url=u.href;}catch{return false;}}
     if(browserTabsRef.current.length>=3)return false;
     let title="Nova aba web";try{if(url)title=new URL(url).hostname;}catch{}
     const item={id:"web-"+crypto.randomUUID(),url,title};
@@ -2225,8 +2230,8 @@ export default function MasterShell() {
   const v = known ? view : "home";
   const activeSkill = skills.find((s) => s.id === v) || null;
   const activity = Math.min(1, 0.22 + (voiceOn ? 0.35 : 0) + (pending ? 0.4 : 0));
-  const navigate = useCallback((id) => { setView(id); if (id === "home") setOpenFolder(null); }, []);
-  const openChatTab=async id=>{if(await archive.open(id))navigate("chat");};
+  const navigate = useCallback((id) => { setView(old=>{if(id.startsWith("web-")&&!old.startsWith("web-"))browserReturnView.current=old;return id;}); if (id === "home") setOpenFolder(null); }, []);
+  const openChatTab=async id=>{if(id===archive.id||await archive.open(id))navigate("chat");};
   const closeChatTab=async id=>{
     const last=archive.openIds.length===1&&archive.openIds[0]===id;
     // Leave the chat view before removing the last tab, otherwise its
@@ -2292,7 +2297,7 @@ export default function MasterShell() {
   }, [dynamicSchema, kernel, pushLog]);
 
   return (
-    <ShellFxCtx.Provider value={{ lite: lite || widgetMode, stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive }}>
+    <ShellFxCtx.Provider value={{ lite: lite || widgetMode, stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab }}>
       <style>{`
         @keyframes aios-iris{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
         @keyframes aios-breathe{0%,100%{opacity:.5}50%{opacity:1}}
@@ -2322,7 +2327,7 @@ export default function MasterShell() {
           <main className="flex min-w-0 flex-1 flex-col gap-4">
 
             <WorkspaceTabs tabs={tabs} view={v} onNavigate={navigate} onClose={closeTab} skills={skills} archive={archive} pending={pending} onChatTab={openChatTab} onCloseChat={closeChatTab} browserTabs={browserTabs} onCloseBrowser={closeBrowserTab} onNewBrowser={()=>openBrowserTab("")}/>
-            {activeBrowser&&<BrowserPane key={activeBrowser.id} tab={activeBrowser} kernel={kernel} onTitle={titleBrowserTab} onClose={()=>closeBrowserTab(activeBrowser.id)}/>}
+            {activeBrowser&&<BrowserPane key={activeBrowser.id} tab={activeBrowser} kernel={kernel} onTitle={titleBrowserTab} onClose={()=>closeBrowserTab(activeBrowser.id)} onBackChat={()=>navigate("chat")} recentSites={recentWebSites} onVisit={recordWebVisit} onClearRecent={clearWebVisits}/>}
             {notesVisited && <div className="min-h-0 flex-1" style={{display:v === "notes" ? undefined : "none"}}><WorkspaceNotes kernel={kernel}/></div>}
 
             <div ref={wrapRef} className="flex min-h-0 flex-1 items-stretch" style={{display:v === "notes" || activeBrowser ? "none" : undefined}}>

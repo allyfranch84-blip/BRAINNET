@@ -53,3 +53,23 @@ def test_adapter_parses_only_current_document():
     result=parse_observation(raw,url)
     assert result['status']=='OBSERVED' and len(result['links'])==1
     with pytest.raises(ValueError):parse_observation(raw,'https://other.example.com/')
+
+
+@pytest.mark.parametrize('command,url',[
+    ('/navegar IBGE','https://www.ibge.gov.br/'),
+    ('/navegar wikipédia','https://pt.wikipedia.org/'),
+    ('/navegador google','https://www.google.com/'),
+    ('/navegador duckduckgo','https://duckduckgo.com/'),
+    ('/navegar economia brasileira','https://www.google.com/search?q=economia+brasileira')])
+def test_navigation_aliases_route_without_external_browser(command,url):
+    from test_v97r22_production import make_bridge
+    b=make_bridge()
+    result=b._send_command_impl(command)
+    assert result['status']=='TAB_REQUESTED' and result['browser_tab']['url']==url
+    assert not result['dispatched']
+
+def test_invalid_navigation_scheme_is_not_external_fallback():
+    from test_v97r22_production import make_bridge
+    b=make_bridge()
+    result=b._send_command_impl('/navegar file:///C:/secret')
+    assert result['status']=='TARGET_REQUIRED' and 'browser_tab' not in result

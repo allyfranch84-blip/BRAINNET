@@ -19,7 +19,7 @@ function wikiLinks() {
     walk(tree);
   };
 }
-export default function RichText({text,kernel,onNote}) {
+export default function RichText({text,kernel,onNote,onOpenWeb}) {
   const [error,setError]=React.useState("");
   return <div className="bn-rich"><ReactMarkdown skipHtml remarkPlugins={[remarkGfm,remarkBreaks,wikiLinks]}
     components={{a:({href,children})=>{
@@ -31,7 +31,7 @@ export default function RichText({text,kernel,onNote}) {
         return onNote ? <button type="button" className="bn-link" onClick={()=>onNote(title)}>{children}</button> : <span>{children}</span>;
       }
       if(!["http:","https:"].includes(url.protocol))return <span>{children}</span>;
-      return <a href={url.href} onClick={async e=>{e.preventDefault();try{const r=await kernel.call("open_external_url",url.href);setError(r?.ok?"":r?.error||"Não foi possível abrir o link.");}catch{setError("Ponte indisponível.");}}}>{children}</a>;
+      return <a href={url.href} onClick={async e=>{e.preventDefault();try{if(onOpenWeb){if(url.protocol!=="https:"){setError("O navegador interno aceita somente HTTPS.");return;}setError(onOpenWeb(url.href)?"":"Não foi possível abrir a aba interna. Verifique o endereço e o limite de três abas.");return;}const r=await kernel.call("open_external_url",url.href);setError(r?.ok?"":r?.error||"Não foi possível abrir o link.");}catch{setError("Ponte indisponível.");}}}>{children}</a>;
     },img:({alt})=><span>{alt||"[Imagem externa não carregada]"}</span>}}
     >{String(text||"")}</ReactMarkdown>{error&&<small role="alert">{error}</small>}</div>;
 }
