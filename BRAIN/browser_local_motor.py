@@ -174,6 +174,8 @@ def script_for(mode,url,data):
             raise ValueError('Pesquisa não fundamentada.')
         return SEARCH_SCRIPT.replace('__ARGS__',json.dumps({'mode':'submit','url':url,'query':query,'signature':sig},ensure_ascii=True))
     if mode=='viewport':return VIEWPORT_SCRIPT
+    if mode=='marker_clear':
+        return "(()=>{const e=document.getElementById('__brainnet_local_cursor_v1');if(e&&e.dataset.brainnetCursor==='1')e.remove();return {status:'MARKER_CLEARED'};})()"
     if mode=='marker':
         if not valid_point(data):raise ValueError('Coordenadas inválidas.')
         return MARKER_SCRIPT.replace('__ARGS__',json.dumps({'url':url,**{k:data[k] for k in ('x','y','width','height')}},ensure_ascii=True))
@@ -186,16 +188,21 @@ def valid_point(data):
         0<=data['x']<data['width'] and 0<=data['y']<data['height'])
 
 
-def next_point(width,height,previous,direction):
+def next_point(width,height,previous,direction,distance=None):
     if type(width) is not int or type(height) is not int or not 32<=width<=8192 or not 32<=height<=8192:
         raise ValueError('Viewport indisponível.')
     x,y=width//2,height//2
     if isinstance(previous,dict) and valid_point(previous) and previous['width']==width and previous['height']==height:
         x,y=previous['x'],previous['y']
-    distance=max(8,min(80,min(width,height)//5))
+    requested=distance
+    if requested is not None and (type(requested) is not int or not 1<=requested<=1200):
+        raise ValueError('Distância inválida.')
+    distance=max(8,min(80,min(width,height)//5)) if requested is None else requested
     if direction=='any':direction='right' if x+distance<width-12 else 'left'
     dx,dy={'direita':(1,0),'right':(1,0),'esquerda':(-1,0),'left':(-1,0),'cima':(0,-1),'baixo':(0,1)}[direction]
     nx=max(12,min(width-12,x+dx*distance));ny=max(12,min(height-12,y+dy*distance))
+    if requested is not None and (nx,ny)!=(x+dx*distance,y+dy*distance):
+        raise ValueError('Deslocamento solicitado sai da área visível.')
     if (nx,ny)==(x,y):raise ValueError('Limite da direção solicitada.')
     return {'x':nx,'y':ny,'width':width,'height':height,'before':[x,y]}
 

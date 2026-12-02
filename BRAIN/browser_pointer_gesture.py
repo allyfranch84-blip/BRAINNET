@@ -26,11 +26,11 @@ def gesture_intent(text):
     if match:return 'scroll_'+match[1]
     return None
 
-def path_for(width,height,previous,gesture):
+def path_for(width,height,previous,gesture,distance=None):
     if gesture not in SHAPES:
-        point=next_point(width,height,previous,gesture)
+        point=next_point(width,height,previous,gesture,distance=distance)
         sx,sy=point['before'];ex,ey=point['x'],point['y']
-        vertices=[(sx,sy),(ex,ey)];frames=20
+        vertices=[(sx,sy),(ex,ey)];frames=max(20,min(100,math.ceil(math.dist(vertices[0],vertices[1])/15)))
     else:
         if type(width) is not int or type(height) is not int or min(width,height)<96 or max(width,height)>8192:
             raise ValueError('Viewport pequeno ou inválido.')

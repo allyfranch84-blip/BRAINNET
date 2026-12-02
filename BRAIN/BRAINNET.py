@@ -678,7 +678,7 @@ class BrainnetBridge:
         effective = _effective_effort(configured, text)
         limits = _EFFORT_LIMITS[effective]
         command_started = time.perf_counter()
-        p4_requested = getattr(getattr(self, '_kernel', None), 'minimal_mode', False) and os.getenv('BRAINNET_P4_PHYSICAL_PROPOSALS') == '1' and text.strip().casefold() == 'mova o mouse em qualquer direção'
+        p4_requested = getattr(getattr(self, '_kernel', None), 'minimal_mode', False) and os.getenv('BRAINNET_P4_PHYSICAL_PROPOSALS') == '1' and text.strip().casefold() == '/mouse fisico mova o mouse em qualquer direção'
         semantic_motor = getattr(self._kernel, 'minimal_mode', False) and os.getenv('BRAINNET_MOTOR_SEMANTIC') == '1' and not text.strip().startswith('/')
         task_deadline = 60 if semantic_motor else (180 if p4_requested else limits['timeout'])
         extended_generation = None
@@ -1072,8 +1072,13 @@ class BrainnetBridge:
         return {'status':result['status'],'reply':reply+' Somente leitura.', 'foveal_result':result,
                 'logs':[], 'dispatched':False}
 
-    def _send_command_impl(self, text: str) -> Dict[str, Any]:
+    def _send_command_impl(self, text: str, *, physical_lab=False) -> Dict[str, Any]:
         from parser_contract import analyze_literal_intent, parse_supervised_mouse_move
+        if text.strip().casefold().startswith('/mouse fisico '):
+            command=text.strip()[len('/mouse fisico '):]
+            if os.getenv('BRAINNET_P4_PHYSICAL_PROPOSALS')=='1' and parse_supervised_mouse_move(command):
+                return self._send_command_impl(command,physical_lab=True)
+            return {'status':'ACTION_BLOCKED','reply':'Rota física reservada ao laboratório P4 supervisionado.','logs':[],'dispatched':False}
         prompt_raw = text.strip()
         p_low = prompt_raw.lower()
         p_norm = re.sub(r"\s+", " ", p_low).strip()
@@ -1103,18 +1108,12 @@ class BrainnetBridge:
             return self._browser_document_command(prompt_raw)
         if p_norm in ('/falhas','/refletir'):
             return self._reflection_command(p_norm)
-        from browser_local_motor import cursor_intent
-        from browser_pointer_gesture import gesture_intent
-        local_cursor=gesture_intent(prompt_raw) or cursor_intent(prompt_raw)
-        if local_cursor and local_cursor.startswith(('click_','scroll_')):
-            # Preserve existing desktop motor routing outside the browser.
-            # An explicit own-cursor command must never fall back to Windows.
-            own_scope=bool(re.search(r'\b(?:proprio|virtual|interno|seu|brainnet|navegador|nesta aba)\b',focus_query))
-            host=getattr(self,'_embedded_browser',None)
-            if not own_scope and not _shell_browser_for_command.get() and not getattr(host,'active',None):
-                local_cursor=None
-        if local_cursor is not None:
-            return self._move_browser_cursor(local_cursor)
+        from own_cursor import own_cursor_intent
+        own=own_cursor_intent(prompt_raw)
+        if own is not None and not physical_lab:
+            return self._route_own_cursor(own)
+        if not physical_lab and re.match(r'^(?:mova|mover|movimente|desloque|clique|clicar|click|role|rolar|scroll)\b',focus_query) and re.search(r'\b(?:mouse|cursor|ponteiro)\b',focus_query) and re.search(r'\b(?:fisico|do usuario|meu mouse|meu cursor)\b',focus_query):
+            return {'status':'ACTION_BLOCKED','reply':'Não usarei o ponteiro físico do usuário em um comando comum. O cursor da BRAINNET é independente.','logs':[],'dispatched':False}
         from browser_discovery import generic_browser_request
         if generic_browser_request(prompt_raw):
             return self._open_discovered_browser()
@@ -1539,7 +1538,7 @@ class BrainnetBridge:
             if not self._semantic_sequence_lock.acquire(blocking=False):
                 return {'status':'BUSY','reply':'Uma tarefa motora já está em execução.','logs':[],'dispatched':False}
             try:
-                return self._execute_semantic_motor(prompt_raw)
+                return self._execute_semantic_motor(prompt_raw,physical_lab=physical_lab)
             finally:
                 self._semantic_sequence_lock.release()
         if getattr(self._kernel, 'minimal_mode', False) and not (p_norm.startswith('/uia scan') or p_norm.startswith('/uia world') or parse_supervised_mouse_move(prompt_raw)):
@@ -1863,6 +1862,10 @@ class BrainnetBridge:
                 'active_native_status':ctx.get('status','UNKNOWN') if matching else 'NOT_CONFIRMED',
                 'external_scope_requested':getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED',
                 'read_methods':['DOM viewport','native capture and OCR fallback'],
+                'own_cursor_identity':'brainnet',
+                'own_cursor_screen_position':getattr(self,'_own_pointer_position',None),
+                'desktop_cursor_movement_implemented':True,
+                'desktop_cursor_native_click_scroll':'ADAPTER_REQUIRED',
                 'browser_local_cursor_implemented':True,
                 'browser_local_cursor_scope':'active native Chromium viewport; not a second Windows pointer',
                 'browser_local_pointer_methods':['smooth movement','circle','square','triangle','left click','right click','scroll'],
@@ -2215,7 +2218,58 @@ class BrainnetBridge:
         track(ctx['tab_id'],ctx['generation'])
         return reply(requested_message('Solicitei a navegação na aba interna ativa.'),'BROWSER_REQUESTED')
 
-    def _move_browser_cursor(self,direction):
+    def _route_own_cursor(self,intent):
+        gesture=intent['gesture'];scope=intent.get('scope','auto');distance=intent.get('distance')
+        if gesture=='invalid':
+            return {'status':'TARGET_REQUIRED','reply':'Deslocamento fora do limite de 1 a 1200 pixels.','logs':[],'dispatched':False}
+        shell=_shell_browser_for_command.get()
+        host=getattr(self,'_embedded_browser',None)
+        browser_selected=bool((shell and not shell['local_start']) or (not shell and host is not None and getattr(host,'active',None)))
+        if scope=='browser' or (scope=='auto' and browser_selected and getattr(self,'_browser_scope_hint',None)!='EXTERNAL_REQUESTED'):
+            if distance is None:return self._move_browser_cursor(gesture)
+            return self._move_browser_cursor(gesture,distance=distance)
+        return self._move_desktop_cursor(gesture,distance)
+
+    def _move_desktop_cursor(self,gesture,distance=None):
+        from adaptive_resource_controller import current_task_budget
+        from desktop_own_cursor import DesktopOwnCursor
+        def reply(status,message,**extra):
+            return {'status':status,'reply':message,'logs':[],'dispatched':False,**extra}
+        if gesture.startswith(('click_','scroll_')):
+            return reply('TARGET_REQUIRED','Meu cursor já pode se mover pelo desktop sem usar o seu mouse. Ainda preciso de um adaptador de controle nativo verificado para clicar ou rolar nesse aplicativo.')
+        window=getattr(self,'_window',None)
+        if window is None:return reply('TARGET_REQUIRED','O host visual do cursor próprio não está disponível. Não usei o cursor físico.')
+        budget=current_task_budget.get()
+        if budget is not None:
+            budget.check_active()
+            from execution_authority import require_action_allowed
+            require_action_allowed('DESKTOP_OWN_CURSOR')
+        controller=getattr(self,'_desktop_own_cursor',None)
+        if controller is None:
+            self._desktop_own_cursor=controller=DesktopOwnCursor(window)
+        host=getattr(self,'_embedded_browser',None)
+        if host is not None:
+            try:
+                context=host.call('active_context')
+                if context.get('ok') and context.get('scope')=='INTERNAL_BROWSER' and context.get('status')=='LOADED':
+                    from browser_local_motor import run_local_operation
+                    run_local_operation(host,context,'marker_clear',budget=budget)
+            except Exception:pass
+        token=budget.cancellation_event if budget is not None else threading.Event()
+        deadline=min(time.monotonic()+6,budget.deadline_monotonic) if budget is not None else time.monotonic()+6
+        result=controller.run(gesture,distance,getattr(self,'_own_pointer_position',None),token,deadline)
+        observed=result.get('trajectory') or []
+        if observed:self._own_pointer_position=tuple(observed[-1])
+        verified=result.get('status')=='PATH_OBSERVED' and len(set(tuple(p) for p in observed))>1
+        return reply('EFFECT_VERIFIED' if verified else result.get('status','GOAL_UNVERIFIED'),
+            f'Movi meu cursor próprio de {observed[0]} para {observed[-1]} no desktop Windows, sem movimentar seu ponteiro.' if verified else
+            'Ainda não confirmei o deslocamento completo do cursor próprio: '+str(result.get('error') or result.get('status'))+'.',
+            own_cursor={'identity':'brainnet','adapter':'WINDOWS_VISUAL','coordinate_space':'WIN32_SCREEN',
+                        'before':observed[0] if observed else None,'after':observed[-1] if observed else None,
+                        'trajectory':observed,'physical_input_dispatched':False,'window_position_verified':bool(verified),
+                        'pixels_verified':False})
+
+    def _move_browser_cursor(self,direction,*,distance=None):
         from adaptive_resource_controller import current_task_budget
         from browser_local_motor import run_local_operation,valid_point
         from browser_pointer_gesture import path_for
@@ -2240,14 +2294,24 @@ class BrainnetBridge:
         import threading
         width,height=viewport.get('width'),viewport.get('height')
         previous=viewport.get('previous')
+        from own_cursor import screen_to_browser,browser_to_screen
+        screen_rect=ctx.get('screen_rect')
+        canonical=getattr(self,'_own_pointer_position',None)
+        projection=screen_to_browser(canonical,screen_rect,width,height) if type(width) is int and type(height) is int else None
         is_event=direction.startswith(('click_','scroll_'))
+        if canonical is not None and screen_rect:
+            if is_event and (projection is None or not previous or abs(projection['x']-previous['x'])>2 or abs(projection['y']-previous['y'])>2):
+                return reply('TARGET_REQUIRED','Meu cursor geral ainda não está sincronizado com o ponto do navegador. Mova-o primeiro nesse ambiente.')
+            if not is_event:previous=projection
+        controller=getattr(self,'_desktop_own_cursor',None)
+        if controller is not None:controller.hide()
         try:
             if is_event:
                 if not isinstance(previous,dict) or not valid_point(previous) or previous['width']!=width or previous['height']!=height:
                     return reply('TARGET_REQUIRED','Primeiro mova meu cursor interno até o ponto desejado.')
                 data={**previous,'gesture':direction,'mode':'pointer_event'}
             else:
-                points=path_for(width,height,previous,direction)
+                points=path_for(width,height,previous,direction,distance=distance)
                 data={'points':points,'width':width,'height':height,'mode':'pointer_path'}
         except (ValueError,KeyError,TypeError):
             return reply('TARGET_REQUIRED','Não encontrei uma trajetória válida dentro da área visível.')
@@ -2274,6 +2338,12 @@ class BrainnetBridge:
                  if sent else 'Não confirmei a execução completa do evento interno; não repeti a ação.'),
                 browser_cursor={'gesture':direction,'physical_input_dispatched':False,'event_dispatched':bool(sent),'goal_verified':False})
         observed=result.get('trajectory') or []
+        if observed and screen_rect:
+            try:
+                live=host.call('active_context')
+                if all(live.get(k)==ctx.get(k) for k in ('tab_id','url','generation','screen_rect')):
+                    self._own_pointer_position=browser_to_screen(observed[-1],screen_rect,width,height)
+            except Exception:pass
         verified=(result.get('ok') and result.get('status')=='PATH_OBSERVED' and len(observed)==len(points)
                   and all(abs(a[0]-b[0])<=2 and abs(a[1]-b[1])<=2 for a,b in zip(observed,points))
                   and len({tuple(x) for x in observed})>1)
@@ -3482,7 +3552,7 @@ class BrainnetBridge:
         finally:
             self._semantic_sequence_lock.release()
 
-    def _execute_semantic_motor(self, text):
+    def _execute_semantic_motor(self, text, *, physical_lab=False):
         """Interpret language once, then execute only validated native motor primitives."""
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from assistant_prompts import MODELO_PARSER
@@ -3586,6 +3656,23 @@ class BrainnetBridge:
             if str(exc) == 'APPLICATION_AMBIGUOUS':
                 return clarify_application()
             return {'status':'ACTION_BLOCKED','code':str(exc),'reply':f'Ainda não encontrei um plano fundamentado: {exc}. Nenhuma ação executada. A falha será registrada para revisão.','logs':[],'dispatched':False}
+        # Never let a semantic plan silently select the user's physical mouse.
+        # The explicit P4 laboratory route is separate from ordinary agency.
+        pointer_steps={'move','click','scroll','move_to','click_target'}
+        if not physical_lab and any(s['action'] in pointer_steps for s in plan['steps']):
+            if all(s['action']=='move' for s in plan['steps']):
+                outcomes=[]
+                for step in plan['steps']:
+                    budget.check_active()
+                    result=self._route_own_cursor({'gesture':step['direction'],'distance':step['distance'],'scope':'desktop'})
+                    outcomes.append(result)
+                    if result['status']!='EFFECT_VERIFIED':break
+                verified=len(outcomes)==len(plan['steps']) and all(r['status']=='EFFECT_VERIFIED' for r in outcomes)
+                return {'status':'EFFECT_VERIFIED' if verified else 'GOAL_UNVERIFIED',
+                        'reply':'Trajetória do cursor próprio concluída.' if verified else outcomes[-1]['reply'],
+                        'motor_results':outcomes,'motor_source':source,'logs':[],'dispatched':False}
+            return {'status':'TARGET_REQUIRED','code':'INDEPENDENT_TARGET_ADAPTER_REQUIRED',
+                    'reply':'O plano exige atuação em um alvo; ainda não confirmei um adaptador independente para todas as etapas. Não movi nem cliquei com o mouse do usuário.','logs':[],'dispatched':False}
         special={'open_app','move_to','click_target','inspect_monitor','inspect_context'}
         if len(plan['steps'])>1 and any(s['action'] in special for s in plan['steps']):
             outcome=self._execute_motor_sequence(plan,budget,initial,ui_window,ui_foreground,present,source,source_label)

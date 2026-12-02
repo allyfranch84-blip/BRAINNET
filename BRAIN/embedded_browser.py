@@ -473,9 +473,15 @@ class EmbeddedBrowser:
             row=self.tabs.get(self.active)
             if row is None or not row.get('ready') or not row['control'].Visible:
                 return {'ok':True,'scope':'NONE'}
-            return {'ok':True,'scope':'INTERNAL_BROWSER','tab_id':self.active,
+            result={'ok':True,'scope':'INTERNAL_BROWSER','tab_id':self.active,
                     'url':str(row['control'].CoreWebView2.Source),'generation':row['generation'],
                     'status':row['status']}
+            try:
+                from System.Drawing import Point
+                control=row['control'];p=control.PointToScreen(Point(0,0))
+                result['screen_rect']=[int(p.X),int(p.Y),int(p.X)+int(control.ClientSize.Width),int(p.Y)+int(control.ClientSize.Height)]
+            except Exception:pass
+            return result
         if action in ('pointer_job_start','pointer_job_poll'):
             from browser_pointer_gesture import PointerJob
             row=self.tabs.get(self.active)

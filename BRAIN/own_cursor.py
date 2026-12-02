@@ -1,0 +1,95 @@
+"""Brainnet-owned pointer identity and desktop-independent trajectory geometry.
+
+The screen position is the canonical representation when the host can map it.
+Native Windows has one system cursor. This module never sets it or injects
+global mouse input. Browser CDP is a specialised adapter, not the identity.
+"""
+import math
+import re
+import unicodedata
+from browser_pointer_gesture import SHAPES, gesture_intent, path_for
+from browser_local_motor import cursor_intent
+
+DIRECTIONS={'direita':(1,0),'esquerda':(-1,0),'cima':(0,-1),'baixo':(0,1),
+            'right':(1,0),'left':(-1,0),'up':(0,-1),'down':(0,1)}
+
+def fold(text):
+    return ' '.join(''.join(c for c in unicodedata.normalize('NFKD',text.casefold())
+                       if not unicodedata.combining(c)).split()).rstrip('.!')
+
+def own_cursor_intent(text):
+    if not isinstance(text,str) or len(text)>300:return None
+    s=fold(text)
+    if '?' in s:return None
+    scope='auto'
+    match=re.search(r' (no windows|na area de trabalho|no desktop|no sistema|no navegador(?: interno)?|nesta aba)$',s)
+    if match:
+        scope='browser' if 'navegador' in match[1] or match[1]=='nesta aba' else 'desktop'
+        s=s[:match.start()]
+    # Physical input remains accessible only through explicit legacy lab
+    # commands, not ordinary cursor language.
+    if re.search(r'\b(?:fisico|do usuario|meu mouse|meu cursor)\b',s):return None
+    gesture=gesture_intent(s) or cursor_intent(s)
+    if gesture:return {'gesture':gesture,'distance':None,'scope':scope}
+    own=r'(?:(?:o|seu|o seu|um) )?(?:proprio )?(?:mouse|cursor|ponteiro)(?: (?:proprio|virtual|da brainnet|interno))?'
+    prefix=r'(?:mova|mover|movimente|desloque) '+own+r' (?:lentamente )?'
+    unit=r'(?:pixels?|pixeis|px)'
+    direction=r'(direita|esquerda|cima|baixo)'
+    suffix=r'(?:,? sem clicar)?'
+    m=re.fullmatch(prefix+r'(\d{1,4}) '+unit+r' para (?:a )?'+direction+suffix,s)
+    if m:
+        distance=int(m[1]);gesture=m[2]
+    else:
+        m=re.fullmatch(prefix+r'para (?:a )?'+direction+r'(?: (\d{1,4}) '+unit+r')?'+suffix,s)
+        if m:gesture=m[1];distance=int(m[2]) if m[2] else None
+        elif re.fullmatch(prefix+r'em qualquer direcao'+suffix,s):gesture='any';distance=None
+        else:return None
+    if distance is not None and not 1<=distance<=1200:
+        return {'gesture':'invalid','distance':distance,'scope':scope}
+    return {'gesture':gesture,'distance':distance,'scope':scope}
+
+def contains(rect,point):
+    return rect[0]<=point[0]<rect[2] and rect[1]<=point[1]<rect[3]
+
+def screen_to_browser(position,rect,width,height):
+    if not position or not rect or not contains(rect,position):return None
+    l,t,r,b=rect
+    if min(r-l,b-t,width,height)<=0:return None
+    return {'x':min(width-1,round((position[0]-l)*width/(r-l))),
+            'y':min(height-1,round((position[1]-t)*height/(b-t))),
+            'width':width,'height':height}
+
+def browser_to_screen(point,rect,width,height):
+    if not rect or min(rect[2]-rect[0],rect[3]-rect[1],width,height)<=0:return None
+    return (rect[0]+round(point[0]*(rect[2]-rect[0])/width),
+            rect[1]+round(point[1]*(rect[3]-rect[1])/height))
+
+def desktop_path(rects,position,gesture,distance=None):
+    rects=[tuple(r) for r in rects if len(r)==4 and r[0]<r[2] and r[1]<r[3]]
+    if not rects:raise ValueError('Monitores não identificados.')
+    if position is None:
+        l,t,r,b=next((r for r in rects if contains(r,(0,0))),rects[0])
+        position=((l+r)//2,(t+b)//2)
+    if not any(contains(r,position) for r in rects):raise ValueError('Cursor fora dos monitores atuais.')
+    if gesture in SHAPES:
+        l,t,r,b=next(rect for rect in rects if contains(rect,position))
+        local={'x':position[0]-l,'y':position[1]-t,'width':r-l,'height':b-t}
+        return [(x+l,y+t) for x,y in path_for(r-l,b-t,local,gesture)]
+    distance=100 if distance is None else distance
+    if type(distance) is not int or not 1<=distance<=1200:raise ValueError('Distância inválida.')
+    directions=('direita','esquerda','baixo','cima') if gesture=='any' else (gesture,)
+    for direction in directions:
+        if direction not in DIRECTIONS:continue
+        dx,dy=DIRECTIONS[direction]
+        # Validate every pixel against the union of real monitors, including
+        # gaps in an irregular multi-monitor desktop.
+        if not all(any(contains(rect,(position[0]+dx*i,position[1]+dy*i)) for rect in rects)
+                   for i in range(distance+1)):continue
+        steps=max(10,min(100,math.ceil(distance/8)))
+        points=[tuple(position)]
+        for i in range(1,steps+1):
+            u=i/steps;u=u*u*(3-2*u)
+            xy=(position[0]+round(dx*distance*u),position[1]+round(dy*distance*u))
+            if xy!=points[-1]:points.append(xy)
+        return points
+    raise ValueError('Trajetória sai dos monitores disponíveis.')

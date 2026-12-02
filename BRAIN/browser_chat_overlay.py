@@ -126,6 +126,12 @@ class NativeChatOverlay:
             self.owner=owner
             if not self.hwnd:raise OSError(C.get_last_error(),'CreateWindowExW')
         image=render_messages(messages,width,height)
+        self.present_image(image,x,y)
+        self.signature=signature
+        return 'VISIBLE'
+
+    def present_image(self,image,x,y):
+        width,height=image.size
         # UpdateLayeredWindow requires premultiplied BGRA.
         raw=bytearray(image.tobytes('raw','BGRA'))
         for i in range(0,len(raw),4):
@@ -147,8 +153,6 @@ class NativeChatOverlay:
             if not self.u.UpdateLayeredWindow(self.hwnd,screen,C.byref(pos),C.byref(size),dc,C.byref(src),0,C.byref(blend),2):
                 raise OSError(C.get_last_error(),'UpdateLayeredWindow')
             self.u.ShowWindow(self.hwnd,4) # SW_SHOWNOACTIVATE
-            self.signature=signature
-            return 'VISIBLE'
         finally:
             if old and dc:self.g.SelectObject(dc,old)
             if bitmap:self.g.DeleteObject(bitmap)
