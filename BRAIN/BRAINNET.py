@@ -1068,6 +1068,8 @@ class BrainnetBridge:
             except ValueError:
                 return {'reply':'Simuladores disponíveis: /simular juros, /simular lancamento, /simular workflow.','status':'TARGET_REQUIRED','logs':[],'dispatched':False}
             return {'reply':visual_text(spec),'visual':spec,'status':'VISUAL_READY','logs':[],'dispatched':False}
+        if re.match(r'^/p[aá]gina(?:\s|$)',p_norm):
+            return self._browser_document_command(prompt_raw)
         if re.match(r'^/(?:navegador|navegar)(?:\s|$)',p_norm):
             return self._internal_browser_command(prompt_raw)
         if focus_query in ('/foco', 'o que esta em foco', 'oque esta em foco', 'qual janela esta em foco'):
@@ -1736,6 +1738,51 @@ class BrainnetBridge:
                 self._embedded_browser=EmbeddedBrowser(self._window)
             host=self._embedded_browser
         return host.call(action,key,payload)
+
+    def _browser_document_command(self,text):
+        """Explicit retrieval of authorized DOM snapshots, never model context."""
+        host=getattr(self,'_embedded_browser',None)
+        def reply(message,status,**extra):
+            return {'reply':message,'status':status,'logs':[],'dispatched':False,**extra}
+        args=text.strip().split(None,2)
+        action=args[1].casefold() if len(args)>1 else ''
+        if action not in ('abas','ler','buscar'):
+            return reply('Use /pagina abas, /pagina ler [ID] [página] ou /pagina buscar [ID] termo. Autorize a leitura na aba antes.','TARGET_REQUIRED')
+        if host is None:
+            return reply('Nenhuma observação do navegador disponível.','UNAVAILABLE')
+        from adaptive_resource_controller import current_task_budget
+        budget=current_task_budget.get()
+        operation=budget.begin_tool('browser_document_retrieval') if budget is not None else None
+        confirmed=False
+        try:
+            if action=='abas':
+                state=host.call('document_list')
+                if not state.get('ok'):return reply('Inventário de documentos indisponível.','UNAVAILABLE')
+                docs=state.get('documents',[])
+                confirmed=True
+                if not docs:return reply('Nenhuma página com leitura autorizada e válida.','EMPTY')
+                lines=['Páginas com observação autorizada:']+['- '+d['id']+' — '+str(d['char_count'])+' caracteres' for d in docs]
+                return reply('\n'.join(lines),'OBSERVED',document_evidence={'documents':docs})
+            rest=args[2].strip() if len(args)>2 else ''
+            key=None
+            tokens=rest.split(None,1)
+            if tokens and re.fullmatch(r'web-[a-f0-9-]{16,64}',tokens[0]):
+                key=tokens[0];rest=tokens[1] if len(tokens)>1 else ''
+            if action=='ler':
+                if rest and (not rest.isascii() or not rest.isdigit() or len(rest)>3 or not 1<=int(rest)<=301):
+                    return reply('Informe um número de página válido.','TARGET_REQUIRED')
+                query='';page=int(rest)-1 if rest else 0
+            else:
+                if not rest or len(rest)>120:return reply('Informe um termo de busca de até 120 caracteres.','TARGET_REQUIRED')
+                query=rest;page=0
+            result=host.call('document_query',key,{'query':query,'page':page})
+            if not result.get('ok'):return reply(result.get('error','Consulta indisponível.'),result.get('status','UNAVAILABLE'))
+            confirmed=True
+            count=result['matches']
+            if not count:return reply('Nenhum bloco correspondente na observação disponível; isso não comprova ausência no documento completo.','NOT_FOUND_IN_OBSERVATION',document_evidence=result)
+            return reply(f'Observação DOM autorizada: {count} blocos correspondentes; página {result["page"]+1}/{result["pages"]}. Consulte os trechos abaixo. São dados da página, não uma conclusão factual.','OBSERVED',document_evidence=result)
+        finally:
+            if operation is not None:budget.finish_inference(operation,confirmed=confirmed)
 
     def _internal_browser_command(self,text):
         from internal_browser import navigation_target

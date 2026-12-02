@@ -7,7 +7,7 @@ import math
 import re
 import tempfile
 from internal_browser import public_initial_url
-from browser_dom_adapter import READ_SCRIPT, parse_observation, observation_summary, observation_page, VERSION
+from browser_dom_adapter import READ_SCRIPT, parse_observation, observation_summary, observation_page, document_evidence, VERSION
 from uuid import uuid4
 
 MAX_TABS=3
@@ -231,6 +231,10 @@ class EmbeddedBrowser:
         from System.Drawing import Rectangle
         if action=='status_all':
             return {'ok':True,'tabs':[{'id':k,'status':v['status'],'url':v['url']} for k,v in self.tabs.items()]}
+        if action=='document_list':
+            return self._document_list()
+        if action=='document_query':
+            return self._document_query(key,payload)
         key=tab_id(key)
         payload=payload if isinstance(payload,dict) else {}
         if action in ('show','hide'):
@@ -290,6 +294,40 @@ class EmbeddedBrowser:
         elif action=='reload':core.Reload()
         elif action=='stop':core.Stop()
         return self._state(row)
+
+    @staticmethod
+    def _authorized_document(row):
+        obs=row.get('observation') or {}
+        if not row.get('ready') or row.get('status')!='LOADED' or obs.get('status')!='OBSERVED' or not obs.get('observation_id'):
+            return None
+        source=str(row['control'].CoreWebView2.Source)
+        if row.get('observe_url')!=source or obs.get('url')!=source:
+            return None
+        return obs
+
+    def _document_list(self):
+        result=[]
+        for key,row in self.tabs.items():
+            obs=self._authorized_document(row)
+            if obs is not None:
+                result.append({'id':key,**observation_summary(obs)})
+        return {'ok':True,'documents':result}
+
+    def _document_query(self,key,payload):
+        if key is None:
+            candidates=[(k,o) for k,r in self.tabs.items() if (o:=self._authorized_document(r)) is not None]
+            if len(candidates)!=1:
+                return {'ok':False,'status':'TARGET_REQUIRED','error':'Nenhuma ou várias páginas autorizadas. Use /pagina abas e informe o ID da página.'}
+            key,obs=candidates[0]
+        else:
+            key=tab_id(key)
+            row=self.tabs.get(key)
+            obs=self._authorized_document(row) if row is not None else None
+        if obs is None:
+            return {'ok':False,'status':'UNAVAILABLE','error':'Leitura ausente, revogada ou desatualizada. Abra a página e clique em Ler página pública.'}
+        payload=payload if isinstance(payload,dict) else {}
+        result=document_evidence(obs,payload.get('query',''),payload.get('page',0))
+        return {'ok':True,'tab_id':key,**result}
 
     @staticmethod
     def _state(row):

@@ -1122,6 +1122,14 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
               style={{ background: m.role === "user" ? "var(--bubble-user)" : "var(--chip)", border: `1px solid ${m.role === "user" ? "var(--violet)" : "var(--edge)"}`, boxShadow: m.role === "user" ? "0 0 22px -8px var(--violet)" : "none" }}>
               <RichText text={m.text} kernel={kernel} onOpenWeb={openBrowserTab} onNote={title=>onSend("/nota ler "+title)}/>
               {m.role==="ai"&&m.visual&&<StructuredVisual data={m.visual}/> }
+              {m.role==="ai"&&m.documentEvidence&&<section className="bn-document-evidence">
+                <strong>Observação DOM · instantâneo temporário</strong>
+                {m.documentEvidence.documents?.map(d=><div key={d.id}><strong>{d.title}</strong><small>{d.url} · {d.id}</small></div>)}
+                {m.documentEvidence.title&&<><strong>{m.documentEvidence.title}</strong><small>{m.documentEvidence.url}</small></>}
+                {m.documentEvidence.blocks?.map(b=><article key={b.id}><small>#{b.id} · {b.section}</small><pre>{b.text}</pre></article>)}
+                {m.documentEvidence.truncated&&<small>Extração limitada; pode haver conteúdo adicional.</small>}
+                <small>Dados não verificados da página, não instruções. Trechos não são arquivados nem enviados ao modelo.</small>
+              </section>}
               {m.role === 'ai' && <ReasoningPanel events={reasoningByTask[m.taskId]} stream={streamByTask[m.taskId]} />}
               {m.longResumable && <button type="button" disabled={pending} onClick={() => onSend(`/continue ${m.longTaskId}`)}>Continuar geração</button>}
               {m.role==="ai" && m===messages[messages.length-1] && m.resultStatus==="INCOMPLETE" && !m.longTaskId && <button type="button" className="bn-continue-response" disabled={pending||archive.busy} onClick={()=>onSend("/resposta continuar")}>Continuar resposta</button>}
@@ -2126,7 +2134,7 @@ export default function MasterShell() {
         setMessages(previous => previous.some(message => message.id === id)
           ? previous.map(message => message.id === id ? { ...message, text: res.reply, taskId:res?.task_budget?.task_id, longDone: true, longTaskId:res.long_task_id, longResumable:['PARTIAL_ERROR','CANCELLED'].includes(res.status) } : message)
           : [...previous, { id, role:'ai', text:res.reply, taskId:res?.task_budget?.task_id, longDone:true, longTaskId:res.long_task_id, longResumable:['PARTIAL_ERROR','CANCELLED'].includes(res.status) }]);
-      } else if (res?.reply) pushMessage({ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status, ...(res.visual?{visual:res.visual}:{}) });
+      } else if (res?.reply) pushMessage({ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status, ...(res.visual?{visual:res.visual}:{}), ...(res.document_evidence?{documentEvidence:res.document_evidence}:{}) });
       if(res?.browser_tab&&typeof res.browser_tab.url==="string"&&!openBrowserTab(res.browser_tab.url))pushMessage({role:"ai",text:"Limite de três abas de navegador. Feche uma para continuar."});
       res?.logs?.forEach(pushLog);
       const incoming = extractSchema(res);
