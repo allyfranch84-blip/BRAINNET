@@ -694,3 +694,35 @@ A tradução situada de intenção é parte central da arquitetura: preservar o 
 ## Continuidade — Cognitive.2.6.8
 
 A ausência de controles na UIA não equivale à ausência visual do objeto. A tradução situada passa a investigar a janela por visão local quando a evidência estrutural falha, propor uma região e tentar recuperar a identidade nativa mediante hit-test focal. Consulte [Cognitive.2.6.8 — grounding visual](docs/reports/BRAINNET_P59_COGNITIVE_2_6_8_VISUAL_GROUNDING.md). Localização, função e efeito permanecem evidências distintas. A fusão integral OCR/DOM/UIA/VLM, aprendizagem transferível consolidada e atuação universal continuam pendentes.
+
+
+# Cognitive.2.7 — Arquitetura cognitiva integrada e transferência de aprendizagem
+
+O LLM é um componente da BRAINNET, não o cérebro inteiro. O propósito é uma identidade cognitiva independente do corpo, capaz de observar, compreender, prever, agir, verificar, aprender, transferir habilidades e investigar suas próprias limitações. A economia cognitiva decorre da aprendizagem e da escolha adaptativa dos meios, não da supressão de raciocínio necessário.
+
+## Espaço cognitivo compartilhado
+
+Reutilizar os subsistemas existentes antes de criar novos: presente perceptivo e propriocepção fornecem fatos com origem, validade temporal e incerteza; UIA/DOM/OCR/OpenCV/VLM fornecem observações complementares; grafo de cenas e conhecimento representam entidades, relações e funções; FHRR recupera conceitos, H-MEM preserva episódios e conhecimento com proveniência, P-DAG consolida procedimentos verificados. O núcleo cognitivo traduz intenções, decompõe objetivos, avalia hipóteses e escolhe adaptadores. Um modelo de si mesmo mantém sensores, efetores, habilidades, limitações e recursos disponíveis. Um modelo temporal e causal acompanha estados antes/depois, previsões, divergências e alternativas. Verificação externa distingue execução motora, efeito observado e satisfação do objetivo. A reflexão deve preservar a intenção original e investigar a causa de falha, sem confundir ausência de evidência com incapacidade permanente.
+
+## Formação de conceitos e aprendizagem entre modelos
+
+Separar esquema específico de interface (estrutura, variantes responsivas, relações espaciais) do conceito funcional transferível (finalidade, propriedades, relações, consequências, exemplos positivos e negativos). Uma barra de busca e um compositor podem parecer iguais e produzir efeitos distintos; uma porta pode apresentar formas muito diferentes e ainda permitir passagem. Coordenadas relativas e previsões orientam atenção; nunca substituem observação atual. A formação autônoma de conceitos deve comparar exemplos, formular hipóteses, procurar contraexemplos e atualizar a confiança. Observação sem ação é a primeira etapa; testes seguros e autorização explícita precedem experimentação com efeitos reais.
+
+Professor (7B/8B/14B+ ou VLM conforme tarefa) investiga situações novas e fornece decisões, representações e trajetórias observáveis. O aluno (1.5B–3B) recebe objetivos compactos, conceitos recuperados e habilidades verificadas. Transferência em três níveis: (1) memória e recuperação FHRR/H-MEM, sem alterar pesos; (2) compilação causal em P-DAG, reutilizando primitivas parametrizadas, precondições, alternativas e verificadores; (3) destilação de conhecimento, imitação e fine-tuning/LoRA opcionais, offline, sobre exemplos filtrados e autorizados. Não registrar raciocínio privado de modelos, segredos, dados brutos de usuários ou credenciais em material compartilhado; usar decisões, evidências, explicações concisas e efeitos. Incluir falhas, correções e estados produzidos pelo aluno; professor não é verificador de realidade. A equivalência de precisão é hipótese mensurável por tarefa e não garantia geral. Avaliar sucesso factual, erros, abstensão, generalização a aplicativos/estados inéditos, latência e custo com conjunto de teste separado; regressões ou incerteza acionam professor, não desativam verificadores. Referências: Hinton et al., https://arxiv.org/abs/1503.02531; AgentTuning, https://aclanthology.org/2024.findings-acl.181/; Sumers et al., https://proceedings.mlr.press/v202/sumers23a.html.
+
+## Aplicações e capacidades a desenvolver
+
+Edição de código: representação de arquivos, AST/LSP, dependências, logs e testes; planejar hipóteses, modificar incrementalmente, validar regressões; UI é uma via de interação, não a única. Aprendizagem de vídeo: áudio/transcrição temporal, mudanças de cena, rastreamento, OCR e quadros seletivos, alinhamento entre modalidades, revisão de lacunas e aplicação a problemas novos; resumo não comprova compreensão. Autodesenvolvimento supervisionado: inventariar capacidades, experimentar novas extensões isoladas, comparar métricas e validar em sandbox/branch com rollback e revisão antes de integração. Não modificar mecanismos de autorização/verificação para fabricar sucesso. Curiosidade bounded, objetivos e recursos explícitos; distinguir conhecimento recebido, hipótese e fato verificado; explorar sem atuação inicialmente. A rede distribuída compartilha conceitos e habilidades abstraídas, não dados pessoais ou experiências privadas.
+
+## Sequência incremental
+
+1. Cognitive.2.7.1: integrar grafo hierárquico e relações espaciais ao tradutor situado, sem inferência extra.
+2. Cognitive.2.7.2: estado compartilhado versionado, identidades temporais, evidência e relações funcionais.
+3. Cognitive.2.7.3: exploração perceptiva passiva e formação de conceitos por contraste.
+4. Cognitive.2.7.4: predição de layouts, atenção seletiva e revalidação.
+5. Cognitive.2.7.5: episódios causais e registro professor/aluno, incluindo falhas verificadas.
+6. Cognitive.2.7.6: compilação e consolidação P-DAG, execução parametrizada e replanejamento.
+7. Cognitive.2.7.7: avaliação comparativa e destilação/LoRA opcional, sem treinamento em produção.
+8. Cognitive.2.7.8+: vídeo multimodal, conhecimento verificável, programação e autodesenvolvimento supervisionado, simulação/REM e cooperação entre corpos.
+
+Estado implementado nesta revisão: primeiro contexto relacional compacto a partir dos controles UIA já observados, incorporado à seleção semântica situada. Reutiliza ui_scene_graph e ui_knowledge_graph; nenhuma nova captura ou inferência, nenhuma aprendizagem motora ou treinamento de pesos. Validação Windows pendente. Consulte [relatório Cognitive.2.7.1](docs/reports/BRAINNET_P59_COGNITIVE_2_7_1_SHARED_SCENE.md).

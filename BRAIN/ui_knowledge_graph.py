@@ -271,7 +271,9 @@ def build_knowledge_graph(scene: UISceneGraph) -> UIKnowledgeGraph:
                 continue
             if candidate.bbox and node.bbox and _contains(candidate.bbox, node.bbox):
                 area = _area(candidate.bbox)
-                if area < smallest:
+                # Equal-area overlapping controls cannot parent one another:
+                # native accessibility providers often expose identical boxes.
+                if area > _area(node.bbox) and area < smallest:
                     smallest = area
                     parent = candidate
         parent.children.append(node)

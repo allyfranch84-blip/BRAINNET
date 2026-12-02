@@ -2399,7 +2399,14 @@ class BrainnetBridge:
                 controls=candidates(rows,target,monitors,plan['monitor'],action,plan['target_role'])
                 if not controls:
                     return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline)
-                control=parse_control(infer(prompt_control(plan,target,controls)),controls,plan['target_role'])
+                from situated_scene_context import scene_context
+                context=scene_context(target,rows,controls)
+                if context is not None:
+                    receipt['scene_observation']={'id':context['observation_id'],'counts':context['counts'],
+                                                  'partial':context['partial'],'source':context['source']}
+                    logger.info('[SITUATED_SCENE] nodes=%d relations=%d partial=%s',
+                                len(context['nodes']),len(context['relations']),context['partial'])
+                control=parse_control(infer(prompt_control(plan,target,controls,scene_context=context)),controls,plan['target_role'])
             if control is None:
                 return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline)
             if not matches_role(control,plan['target_role']):
