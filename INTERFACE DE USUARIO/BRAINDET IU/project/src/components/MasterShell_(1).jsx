@@ -40,6 +40,7 @@ import "./shell/workspace.css";
 import "./shell/p48.css";
 import "./shell/p51.css";
 import RichText from "./shell/RichText";
+import StructuredVisual from "./shell/StructuredVisual";
 import {useChatArchive,MicControl,LiveTask} from "./shell/ChatWorkspace";
 import SemanticTrainer from "./SemanticTrainer";
 import VoiceToast from "./VoiceToast";
@@ -1118,6 +1119,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
               className={`bn-message ${m.role === "user" ? "max-w-[86%] self-end items-end rounded-[1.9rem] rounded-br-lg" : "bn-answer self-start items-start rounded-xl"} px-5 py-3 text-sm leading-relaxed whitespace-pre-wrap flex flex-col`}
               style={{ background: m.role === "user" ? "var(--bubble-user)" : "var(--chip)", border: `1px solid ${m.role === "user" ? "var(--violet)" : "var(--edge)"}`, boxShadow: m.role === "user" ? "0 0 22px -8px var(--violet)" : "none" }}>
               <RichText text={m.text} kernel={kernel} onNote={title=>onSend("/nota ler "+title)}/>
+              {m.role==="ai"&&m.visual&&<StructuredVisual data={m.visual}/> }
               {m.role === 'ai' && <ReasoningPanel events={reasoningByTask[m.taskId]} stream={streamByTask[m.taskId]} />}
               {m.longResumable && <button type="button" disabled={pending} onClick={() => onSend(`/continue ${m.longTaskId}`)}>Continuar geração</button>}
               {m.role==="ai" && m===messages[messages.length-1] && m.resultStatus==="INCOMPLETE" && !m.longTaskId && <button type="button" className="bn-continue-response" disabled={pending||archive.busy} onClick={()=>onSend("/resposta continuar")}>Continuar resposta</button>}
@@ -1152,7 +1154,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
       <form onSubmit={submit} className="bn-main-form" style={{ background: "var(--chip)", border: "1px solid var(--edge)" }}>
         <input ref={inputRef} value={text} onChange={(e) => setText(e.target.value)} placeholder={isSearchMode ? "🔍 O que você quer pesquisar?" : "Digite uma mensagem ou /comando…"} className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
         <div className="bn-chat-tools">
-          <details className="bn-composer-menu"><summary aria-label="Menu de ferramentas da conversa" title="Ferramentas da conversa">+</summary><div className="bn-chat-pop"><CopyButton text={historyText} label="Copiar chat inteiro"/><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><button type="button" disabled={pending} onClick={()=>onSend("/modelo listar")}>Modelos disponíveis</button></div></details>
+          <details className="bn-composer-menu"><summary aria-label="Menu de ferramentas da conversa" title="Ferramentas da conversa">+</summary><div className="bn-chat-pop"><CopyButton text={historyText} label="Copiar chat inteiro"/><button type="button" disabled={pending} onClick={()=>onSend("/visual monitores")}>Mapa dos monitores</button><button type="button" disabled={pending} onClick={()=>onSend("/visual memoria")}>Gráfico de memória</button><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><button type="button" disabled={pending} onClick={()=>onSend("/modelo listar")}>Modelos disponíveis</button></div></details>
           <select aria-label="Profundidade" title={effortError || "Profundidade de raciocínio"} value={effortMode || ""} disabled={pending} onChange={e=>changeEffort(e.target.value)}><option value="" disabled>Indisponível</option>{['FAST','BALANCED','DEEP','AUTO'].map(mode=><option key={mode} value={mode}>{mode==="DEEP"?"DeepThink":mode}</option>)}</select>
           <MicControl voiceOn={voiceOn} toggleVoice={toggleVoice} voiceMode={voiceMode} setVoiceMode={setVoiceMode}/>
         </div>
@@ -2108,7 +2110,7 @@ export default function MasterShell() {
         setMessages(previous => previous.some(message => message.id === id)
           ? previous.map(message => message.id === id ? { ...message, text: res.reply, taskId:res?.task_budget?.task_id, longDone: true, longTaskId:res.long_task_id, longResumable:['PARTIAL_ERROR','CANCELLED'].includes(res.status) } : message)
           : [...previous, { id, role:'ai', text:res.reply, taskId:res?.task_budget?.task_id, longDone:true, longTaskId:res.long_task_id, longResumable:['PARTIAL_ERROR','CANCELLED'].includes(res.status) }]);
-      } else if (res?.reply) pushMessage({ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status });
+      } else if (res?.reply) pushMessage({ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status, ...(res.visual?{visual:res.visual}:{}) });
       res?.logs?.forEach(pushLog);
       const incoming = extractSchema(res);
       if (incoming) { setDynamicSchema(incoming); setView("schema"); }

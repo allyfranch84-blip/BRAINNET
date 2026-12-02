@@ -33,7 +33,14 @@ def save(chat_id, messages):
             raise ValueError("Mensagem inválida")
         if len(m["text"]) > 500000:
             raise ValueError("Mensagem excede o limite do arquivo")
-        rows.append({k:m[k] for k in ("id","role","text","durationMs","timestamp","taskId","resultStatus") if k in m})
+        row={k:m[k] for k in ("id","role","text","durationMs","timestamp","taskId","resultStatus") if k in m}
+        if m["role"]=="ai" and "visual" in m:
+            from visual_representation import validate_visual
+            try:
+                row["visual"]=validate_visual(m["visual"])
+            except (ValueError,TypeError,OverflowError):
+                pass  # Keep textual fallback; never archive invalid visual data.
+        rows.append(row)
     raw = json.dumps(rows, ensure_ascii=False)
     if len(raw.encode("utf-8")) > 16*1024*1024:
         raise ValueError("Conversa excede 16 MiB; crie outra")

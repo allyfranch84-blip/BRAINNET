@@ -1051,6 +1051,8 @@ class BrainnetBridge:
         focus_query = normalize_conversation(prompt_raw).rstrip('?.!').strip()
         if p_norm == '/resposta continuar':
             return self._continue_conversation()
+        if p_norm == '/visual' or p_norm.startswith('/visual ') or focus_query in ('mostre o mapa dos monitores','mostre um mapa dos monitores','mostre o grafico de memoria'):
+            return self._visual_representation(prompt_raw, focus_query)
         if focus_query in ('/foco', 'o que esta em foco', 'oque esta em foco', 'qual janela esta em foco'):
             from perceptual_present import describe_focus
             present = getattr(self._kernel, 'perceptual_present', None)
@@ -1706,6 +1708,30 @@ class BrainnetBridge:
             except Exception:
                 pass
         return {'status': 'ACTION_BLOCKED', 'reason': 'Cena indisponível, alterada, alvo ausente ou ambíguo após reobservação.'}
+
+    def _visual_representation(self, text, normalized):
+        from visual_representation import parse_visual, monitor_visual, validate_visual, visual_text
+        try:
+            if normalized in ('/visual monitores','mostre o mapa dos monitores','mostre um mapa dos monitores'):
+                present=getattr(self._kernel,'perceptual_present',None)
+                if present is None:
+                    raise ValueError('Presente perceptivo indisponível.')
+                spec=monitor_visual(present.snapshot())
+                status='OBSERVED'
+            elif normalized in ('/visual memoria','mostre o grafico de memoria'):
+                import psutil
+                rss=psutil.Process(os.getpid()).memory_info().rss/1048576
+                available=psutil.virtual_memory().available/1048576
+                spec=validate_visual({'version':1,'type':'bar_chart','title':'Memória medida nesta tarefa','unit':'MiB',
+                    'data':[{'label':'RAM do processo BRAINNET','value':round(rss,1)},
+                            {'label':'RAM disponível no sistema','value':round(available,1)}]})
+                status='OBSERVED'
+            else:
+                spec=parse_visual(text)
+                status='VISUAL_READY'
+            return {'reply':visual_text(spec),'visual':spec,'status':status,'logs':[],'dispatched':False}
+        except (ValueError,TypeError,KeyError,OverflowError,OSError) as exc:
+            return {'reply':str(exc)[:240], 'status':'UNAVAILABLE' if normalized in ('/visual monitores','/visual memoria','mostre o mapa dos monitores','mostre um mapa dos monitores','mostre o grafico de memoria') else 'TARGET_REQUIRED','logs':[],'dispatched':False}
 
     def _continue_conversation(self):
         from conversation_policy import continuation_prompt

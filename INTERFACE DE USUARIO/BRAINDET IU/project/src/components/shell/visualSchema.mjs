@@ -1,0 +1,19 @@
+// Pure data validation; no HTML, script, URLs, CSS from payload or action callbacks.
+const str=(v,n=100)=>typeof v==='string'&&v.trim().length>0&&v.length<=n&&!/[\u0000-\u001f]/.test(v);
+const list=(v,min,max)=>Array.isArray(v)&&v.length>=min&&v.length<=max&&v.every(x=>x!==null&&typeof x==='object'&&!Array.isArray(x));
+const rect=v=>Array.isArray(v)&&v.length===4&&v.every(x=>Number.isInteger(x)&&Math.abs(x)<=100000)&&v[2]>v[0]&&v[3]>v[1];
+export function validVisual(v){
+  if(!v||v.version!==1||!str(v.title))return false;
+  if(v.type==='bar_chart')return str(v.unit,24)&&list(v.data,1,12)&&v.data.every(x=>str(x.label,72)&&typeof x.value==='number'&&Number.isFinite(x.value)&&x.value>=0&&x.value<=1e12);
+  if(v.type==='diagram'){
+    if(!list(v.nodes,1,12)||!list(v.edges,0,16)||!v.nodes.every(x=>str(x.id,32)&&str(x.label,72)))return false;
+    const ids=new Set(v.nodes.map(x=>x.id));
+    return ids.size===v.nodes.length&&v.edges.every(e=>ids.has(e.from)&&ids.has(e.to)&&e.from!==e.to);
+  }
+  if(v.type==='monitor_layout')return list(v.monitors,1,8)&&list(v.windows,0,40)&&v.monitors.every(x=>str(x.label,72)&&rect(x.rect))&&v.windows.every(x=>str(x.label,72)&&rect(x.rect)&&typeof x.focused==='boolean');
+  return false;
+}
+export function desktopBounds(monitors){
+  const x=Math.min(...monitors.map(m=>m.rect[0])),y=Math.min(...monitors.map(m=>m.rect[1]));
+  return [x,y,Math.max(...monitors.map(m=>m.rect[2]))-x,Math.max(...monitors.map(m=>m.rect[3]))-y];
+}
