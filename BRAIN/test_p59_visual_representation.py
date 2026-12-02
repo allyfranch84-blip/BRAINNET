@@ -44,3 +44,11 @@ def test_visual_route_is_readonly_without_llm():
     assert result['status']=='VISUAL_READY' and result['dispatched'] is False
     assert result['visual']['data'][1]['value']==2
     b._budgeted_conversation.assert_not_called()
+
+
+def test_monitor_layout_does_not_equate_unavailable_inventory_with_empty_desktop():
+    snap={'channels':{'spatial':{'status':'OBSERVED','value':{'monitors':[{'device':'DISPLAY1','rect':(0,0,1920,1080)}]}},
+                      'windows':{'status':'UNAVAILABLE'}},'windows':[]}
+    s=monitor_visual(snap)
+    assert s['inventory_state']=='UNAVAILABLE'
+    assert 'UNAVAILABLE' in visual_text(s)

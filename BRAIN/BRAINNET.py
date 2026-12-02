@@ -1717,7 +1717,7 @@ class BrainnetBridge:
                 if present is None:
                     raise ValueError('Presente perceptivo indisponível.')
                 spec=monitor_visual(present.snapshot())
-                status='OBSERVED'
+                status='OBSERVED' if spec['inventory_state']=='OBSERVED' else 'PARTIAL'
             elif normalized in ('/visual memoria','mostre o grafico de memoria'):
                 import psutil
                 rss=psutil.Process(os.getpid()).memory_info().rss/1048576

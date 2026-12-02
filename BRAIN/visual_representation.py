@@ -53,7 +53,10 @@ def validate_visual(data):
         monitors=[{'label':label(n.get('label'),72),'rect':rect(n.get('rect'))} for n in items(data.get('monitors'),1,8)]
         windows=[{'label':label(n.get('label'),72),'rect':rect(n.get('rect')),
                   'focused':n.get('focused') is True} for n in items(data.get('windows'),0,40)]
-        out.update(monitors=monitors,windows=windows)
+        state=data.get('inventory_state','UNKNOWN')
+        if state not in ('OBSERVED','PARTIAL','UNAVAILABLE','UNKNOWN','STALE'):
+            raise ValueError('Estado de inventário inválido.')
+        out.update(monitors=monitors,windows=windows,inventory_state=state)
     else:
         raise ValueError('Tipo visual não suportado.')
     return out
@@ -85,7 +88,8 @@ def monitor_visual(snapshot):
             if len(windows)>=40:
                 break
     return validate_visual({'version':1,'type':'monitor_layout','title':'Geometria observada do desktop',
-                            'monitors':monitors,'windows':windows})
+                            'monitors':monitors,'windows':windows,
+                            'inventory_state':inventory.get('status') if inventory.get('status') in ('OBSERVED','PARTIAL','STALE','UNAVAILABLE') else 'UNKNOWN'})
 
 def parse_visual(command):
     """Explicit user-supplied data, not an inferred fact or generated code."""
@@ -125,4 +129,4 @@ def visual_text(spec):
     if spec['type']=='diagram':
         names={n['id']:esc(n['label']) for n in spec['nodes']}
         return title+'\n\n'+'\n'.join('- '+names[e['from']]+' → '+names[e['to']] for e in spec['edges'])+'\n\nEtapas: '+', '.join(names.values())
-    return title+'\n\n'+'\n'.join('- '+esc(m['label'])+': '+str(m['rect'][2]-m['rect'][0])+' × '+str(m['rect'][3]-m['rect'][1]) for m in spec['monitors'])+'\n\nJanelas elegíveis: '+str(len(spec['windows']))+'. Contornos geométricos, não captura de tela; conteúdo e oclusão não verificados.'
+    return title+'\n\n'+'\n'.join('- '+esc(m['label'])+': '+str(m['rect'][2]-m['rect'][0])+' × '+str(m['rect'][3]-m['rect'][1]) for m in spec['monitors'])+'\n\nInventário de janelas: '+spec['inventory_state']+'; contornos elegíveis: '+str(len(spec['windows']))+'.\n'+'\n'.join('- '+esc(w['label'])+(' (foco)' if w['focused'] else '')+' — '+str(w['rect']) for w in spec['windows'])+'\n\nContornos geométricos, não captura de tela; conteúdo e oclusão não verificados.'

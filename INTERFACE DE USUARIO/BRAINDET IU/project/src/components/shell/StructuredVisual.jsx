@@ -45,7 +45,7 @@ function Desktop({data}){
     </g>)}
    </svg>
    {showWindows&&<div className="bn-visual-window-list">{data.windows.map((win,i)=><span key={i}>{win.label}{win.focused?' · foco':''}</span>)}</div>}
-   <small>Contornos de janelas no inventário; não representam conteúdo nem oclusão real. Dados armazenados correspondem ao instante da solicitação.</small>
+   <small>Inventário: {data.inventory_state||'UNKNOWN'}. Contornos de janelas no inventário; não representam conteúdo nem oclusão real. Dados armazenados correspondem ao instante da solicitação.</small>
  </>;
 }
 

@@ -10,7 +10,7 @@ export function validVisual(v){
     const ids=new Set(v.nodes.map(x=>x.id));
     return ids.size===v.nodes.length&&v.edges.every(e=>ids.has(e.from)&&ids.has(e.to)&&e.from!==e.to);
   }
-  if(v.type==='monitor_layout')return list(v.monitors,1,8)&&list(v.windows,0,40)&&v.monitors.every(x=>str(x.label,72)&&rect(x.rect))&&v.windows.every(x=>str(x.label,72)&&rect(x.rect)&&typeof x.focused==='boolean');
+  if(v.type==='monitor_layout')return ['OBSERVED','PARTIAL','UNAVAILABLE','STALE','UNKNOWN'].includes(v.inventory_state??'UNKNOWN')&&list(v.monitors,1,8)&&list(v.windows,0,40)&&v.monitors.every(x=>str(x.label,72)&&rect(x.rect))&&v.windows.every(x=>str(x.label,72)&&rect(x.rect)&&typeof x.focused==='boolean');
   return false;
 }
 export function desktopBounds(monitors){
