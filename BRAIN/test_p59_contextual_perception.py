@@ -74,7 +74,7 @@ def test_bridge_reads_page_instead_of_guessing_from_chat():
     ctx=context()
     b._embedded_browser.call.side_effect=[ctx,{'ok':True,'status':'PENDING','request_id':'r'},
         {'ok':True,'status':'OBSERVED','source':'DOM_VIEWPORT','blocks':[{'id':'1','section':'DOM','text':'Uma caneta'}]}]
-    b._budgeted_conversation=Mock(return_value=SimpleNamespace(text='A página menciona uma caneta.',finish_reason='stop'))
+    b._budgeted_conversation=Mock(return_value=SimpleNamespace(text='{"answer":"A página menciona uma caneta.","situation":"other","evidence_ids":["1"]}',finish_reason='stop'))
     token=_shell_browser_for_command.set({'tab_id':ctx['tab_id'],'local_start':False})
     try:r=b._send_command_impl('o que está escrito?')
     finally:_shell_browser_for_command.reset(token)

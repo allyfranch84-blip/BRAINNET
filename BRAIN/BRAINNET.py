@@ -1845,7 +1845,9 @@ class BrainnetBridge:
     def _read_contextual_browser(self,question):
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from inference_backend import InferenceError
-        from browser_context_read import read_active_browser, interpretation_prompt, extractive_reply
+        from browser_context_read import (read_active_browser, interpretation_prompt, extractive_reply,
+            prepare_attention, parse_interpretation)
+        from browser_attention_memory import BrowserAttentionMemory, episode_key
         shell=_shell_browser_for_command.get()
         host=getattr(self,'_embedded_browser',None)
         def reply(status,message,**extra):
@@ -1862,15 +1864,37 @@ class BrainnetBridge:
             return reply('TARGET_REQUIRED','A aba mudou ou a página ainda não está pronta para leitura. Não posso afirmar que ela esteja vazia.')
         result=read_active_browser(host,ctx,current_task_budget.get())
         if result.get('ok') and result.get('status')=='OBSERVED' and result.get('blocks'):
-            evidence={k:v for k,v in result.items() if k!='ok'}
+            scene=result.get('_attention_scene')
+            evidence={k:v for k,v in result.items() if k not in ('ok','_attention_scene')}
             evidence['presentation']='interpretation'
             evidence['local_model_used']=False
+            memory=None
+            episode=episode_key(ctx['tab_id'],ctx['generation'])
+            try:
+                if scene:
+                    memory=getattr(self,'_browser_attention_memory',None)
+                    if memory is None:
+                        self._browser_attention_memory=memory=BrowserAttentionMemory.local()
+                evidence['attention']=prepare_attention(evidence,scene,memory,episode,question)
+            except Exception:
+                evidence['attention']={'mode':'EXPLORATION','reason':'MEMORY_UNAVAILABLE'}
             try:
                 output=self._budgeted_conversation(interpretation_prompt(question,evidence),return_result=True)
                 if getattr(output,'finish_reason',None) in ('length','max_tokens','timeout_partial') or not isinstance(output.text,str) or not output.text.strip():
                     raise ValueError('Interpretação incompleta')
-                answer=output.text.strip()
-                evidence['local_model_used']=True
+                parsed=parse_interpretation(output.text,evidence)
+                if parsed is None:
+                    answer=extractive_reply(evidence)
+                    evidence['attention']['annotation']='INVALID_OR_MISSING'
+                else:
+                    answer=parsed['answer']
+                    evidence['local_model_used']=True
+                    evidence['attention']['observed_situation_hypothesis']=parsed['situation']
+                    if memory is not None and evidence['attention']['mode']=='EXPLORATION':
+                        try:
+                            evidence['attention']['candidate_learned']=memory.learn(scene,episode=episode,
+                                kind=parsed['situation'],zones=parsed['zones'])
+                        except Exception:evidence['attention']['candidate_learned']=False
             except (InferenceError,BudgetExhausted,ValueError,RuntimeError,AttributeError):
                 answer=extractive_reply(evidence)
             return reply('OBSERVED',answer,document_evidence=evidence)
