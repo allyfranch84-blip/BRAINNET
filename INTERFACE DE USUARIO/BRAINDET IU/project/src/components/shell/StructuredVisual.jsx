@@ -1,5 +1,6 @@
 import React,{useId,useState} from 'react';
 import {validVisual,desktopBounds} from './visualSchema.mjs';
+import Simulation from './Simulation';
 
 const short=(s,n)=>s.length>n?s.slice(0,n-1)+'…':s;
 const fmt=v=>v.toLocaleString('pt-BR',{maximumFractionDigits:4});
@@ -79,6 +80,6 @@ export default function StructuredVisual({data}){
  if(!validVisual(data))return <small>Representação visual indisponível; consulte o texto da resposta.</small>;
  return <figure className="bn-structured-visual">
   <figcaption>{data.title}</figcaption>
-  {data.type==='bar_chart'?<Bars data={data}/>:data.type==='line_chart'?<LineChart data={data}/>:data.type==='diagram'?<Diagram data={data}/>:<Desktop data={data}/>}
+  {data.type==='simulation'?<Simulation data={data}/>:data.type==='bar_chart'?<Bars data={data}/>:data.type==='line_chart'?<LineChart data={data}/>:data.type==='diagram'?<Diagram data={data}/>:<Desktop data={data}/>}
  </figure>;
 }

@@ -29,6 +29,9 @@ def validate_visual(data):
         raise ValueError('Versão visual inválida.')
     kind=data.get('type')
     out={'version':1,'type':kind,'title':label(data.get('title'))}
+    if kind=='simulation':
+        from visual_simulation import simulation_spec
+        return simulation_spec(data.get('model'),data.get('params'))
     if kind=='bar_chart':
         out['unit']=label(data.get('unit') or 'valor',24)
         out['data']=[]
@@ -143,6 +146,10 @@ def visual_text(spec):
     def esc(s):
         return re.sub(r'([\\\x60*_\[\]<>#|])',r'\\\1',s)
     title=esc(spec['title'])
+    if spec['type']=='simulation':
+        from visual_simulation import simulation_result
+        values=simulation_result(spec)
+        return title+'\n\nModelo matemático ilustrativo; não é previsão nem medição. Parâmetros iniciais: '+', '.join(k+'='+str(v) for k,v in spec['params'].items())+'\n\nResultados iniciais: '+', '.join(k+'='+format(v,'.6g') for k,v in values.items())+'. Ajustes interativos são locais ao componente.'
     if spec['type']=='bar_chart':
         return title+'\n\n'+'\n'.join('- '+esc(r['label'])+': '+format(r['value'],'.12g')+' '+esc(spec['unit']) for r in spec['data'])
     if spec['type']=='line_chart':

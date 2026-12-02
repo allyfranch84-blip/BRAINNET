@@ -1056,6 +1056,18 @@ class BrainnetBridge:
         from visual_data_sources import is_chart_request
         if is_chart_request(prompt_raw):
             return self._natural_chart(prompt_raw)
+        from visual_simulation import simulation_request
+        simulation_model=simulation_request(prompt_raw)
+        if simulation_model is not None:
+            from visual_simulation import simulation_spec
+            from visual_representation import visual_text
+            try:
+                spec=simulation_spec(simulation_model)
+            except ValueError:
+                return {'reply':'Simuladores disponíveis: /simular juros, /simular lancamento, /simular workflow.','status':'TARGET_REQUIRED','logs':[],'dispatched':False}
+            return {'reply':visual_text(spec),'visual':spec,'status':'VISUAL_READY','logs':[],'dispatched':False}
+        if p_norm=='/navegador' or p_norm=='/navegador status' or p_norm.startswith('/navegador abrir '):
+            return self._internal_browser_command(prompt_raw)
         if focus_query in ('/foco', 'o que esta em foco', 'oque esta em foco', 'qual janela esta em foco'):
             from perceptual_present import describe_focus
             present = getattr(self._kernel, 'perceptual_present', None)
@@ -1711,6 +1723,27 @@ class BrainnetBridge:
             except Exception:
                 pass
         return {'status': 'ACTION_BLOCKED', 'reason': 'Cena indisponível, alterada, alvo ausente ou ambíguo após reobservação.'}
+
+    def _internal_browser_command(self,text):
+        from internal_browser import open_browser,browser_status
+        from adaptive_resource_controller import current_task_budget
+        if text.strip().casefold()=='/navegador status':
+            rows=browser_status()
+            return {'reply':'Processos de navegador solicitados: '+str(rows)+'. Processo ativo não comprova carregamento da página.','status':'OBSERVED','logs':[],'dispatched':False}
+        parts=text.strip().split(None,2)
+        if len(parts)!=3:
+            return {'reply':'Use /navegador abrir https://pt.wikipedia.org/ ou /navegador status. Janela isolada experimental, navegação manual.','status':'TARGET_REQUIRED','logs':[],'dispatched':False}
+        budget=current_task_budget.get()
+        if budget is None:
+            return {'reply':'Contexto de tarefa indisponível.','status':'UNAVAILABLE','logs':[],'dispatched':False}
+        op=budget.begin_tool('internal_browser_launch')
+        try:
+            pid=open_browser(parts[2])
+            return {'reply':f'Processo do navegador solicitado (PID {pid}). Confira a janela; carregamento da página ainda não confirmado. Feche-a manualmente quando terminar.','status':'LAUNCH_REQUESTED','logs':[],'dispatched':True}
+        except (OSError,ValueError) as exc:
+            return {'reply':str(exc)[:240],'status':'UNAVAILABLE','logs':[],'dispatched':False}
+        finally:
+            budget.finish_inference(op,confirmed=True)
 
     def _natural_chart(self, text):
         from visual_data_sources import query_plan, supplied_chart, fetch_series

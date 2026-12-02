@@ -86,3 +86,5 @@
 .bn-structured-visual small{color:var(--muted);font-size:11px}
 
 .bn-visual-window-list button{border:1px solid var(--edge);border-radius:6px;padding:4px 7px;font-size:11px;background:var(--chip);color:var(--text)}.bn-visual-window-list button[aria-pressed=true]{outline:2px solid var(--cyan)}.bn-visual-toggle select{background:var(--chip);color:var(--text);border:1px solid var(--edge);border-radius:6px;padding:3px}
+
+.bn-simulation{display:grid;gap:12px}.bn-simulation-field{display:grid;gap:4px;font-size:12px}.bn-simulation-field span{display:flex;justify-content:space-between}.bn-simulation-field input{width:100%;accent-color:var(--cyan)}.bn-simulation-metrics{display:flex;gap:8px;flex-wrap:wrap}.bn-simulation-metrics>div{flex:1;min-width:100px;border:1px solid var(--edge);border-radius:8px;padding:8px;display:grid;gap:4px}.bn-simulation>button{justify-self:start;border:1px solid var(--edge);padding:5px 8px;border-radius:6px}
