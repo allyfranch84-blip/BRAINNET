@@ -41,3 +41,52 @@ def test_local_metadata_survives_restart_without_raw_reply(tmp_path):
     reopened=ReflectionJournal(path)
     assert reopened.recent()[0]['id']==row['id']
     assert b'private content' not in path.read_bytes()
+
+
+def test_motor_open_failure_keeps_structured_code(monkeypatch):
+    from test_v97r22_production import make_bridge
+    import ui_motor_context
+    b=make_bridge();budget=Mock(deadline_monotonic=10**12)
+    opening=Mock(return_value={'status':'ACTION_BLOCKED','code':'APP_NOT_ENUMERATED','dispatched':False})
+    monkeypatch.setattr(ui_motor_context,'open_application',opening)
+    result=b._execute_motor_plan({'steps':[{'action':'open_app','target':'google'}]},budget,{},None,None,None,'SEMANTIC_MODEL','modelo',key='abra o google')
+    assert result['code']=='APP_NOT_ENUMERATED' and not result['dispatched']
+
+def test_review_uses_intent_and_observations_then_grounded_alternative(monkeypatch):
+    from types import SimpleNamespace
+    from test_v97r22_production import make_bridge
+    from BRAINNET import _shell_browser_for_command
+    import causal_trajectory
+    import threading,time
+    b=make_bridge()
+    monkeypatch.setattr(causal_trajectory,'DynamicAppInventory',lambda:Mock(refresh_inventory=Mock(return_value={'chrome':{},'edge':{}})))
+    b._reflection_journal=ReflectionJournal()
+    b._budgeted_conversation=Mock(return_value=SimpleNamespace(text='{"next_step":"navigate_original_site","reason":"A aba interna é o alvo."}',finish_reason='stop'))
+    budget=Mock(task_id='test',cancellation_event=threading.Event(),deadline_monotonic=time.monotonic()+60)
+    token=_shell_browser_for_command.set({'tab_id':'web-'+'a'*32,'local_start':True})
+    try:r=b._review_action_failure('abra o google',{'status':'ACTION_BLOCKED','code':'APP_NOT_ENUMERATED','reply':'falha','logs':[],'dispatched':False},budget)
+    finally:_shell_browser_for_command.reset(token)
+    assert r['status']=='BROWSER_REQUESTED' and r['browser_navigation']['url']=='https://www.google.com/'
+    assert r['action_review']['status']=='ALTERNATIVE_REQUESTED'
+    assert b._reflection_journal.recent()[0]['code']=='APP_NOT_ENUMERATED'
+    prompt=b._budgeted_conversation.call_args.args[0]
+    assert 'abra o google' in prompt and 'shell_local_start' in prompt and 'app_inventory' in prompt
+
+def test_review_does_not_retry_dispatched_or_unknown_action(monkeypatch):
+    from types import SimpleNamespace
+    from test_v97r22_production import make_bridge
+    import causal_trajectory
+    import threading,time
+    b=make_bridge()
+    monkeypatch.setattr(causal_trajectory,'DynamicAppInventory',lambda:Mock(refresh_inventory=Mock(return_value={})))
+    b._budgeted_conversation=Mock(return_value=SimpleNamespace(text='{"next_step":"navigate_original_site","reason":"inventado"}',finish_reason='stop'))
+    b._contextual_site_navigation=Mock(side_effect=AssertionError('no ungrounded retry'))
+    budget=Mock(task_id='test',cancellation_event=threading.Event(),deadline_monotonic=time.monotonic()+60)
+    r=b._review_action_failure('abra aplicativo desconhecido',{'status':'ACTION_BLOCKED','code':'APP_NOT_ENUMERATED','reply':'falha','logs':[],'dispatched':True},budget)
+    assert r['status']=='ACTION_BLOCKED' and r['action_review']['status']=='PLANNER_UNAVAILABLE'
+    b._contextual_site_navigation.assert_not_called()
+
+def test_review_parser_rejects_unavailable_method():
+    from cognitive_reflection import parse_review
+    with pytest.raises(ValueError):
+        parse_review('{"next_step":"arbitrary_command","reason":"execute"}',[{'id':'clarify_target'}])

@@ -728,8 +728,10 @@ class BrainnetBridge:
                     from visual_scene import extract_optional_visual
                     result['reply'],spec=extract_optional_visual(result.get('reply',''))
                     if spec is not None:result['visual']=spec
-                if getattr(kernel,'minimal_mode',False) and result.get('code') in ('OPEN_APP_NOT_GROUNDED','NO_REGISTERED_PHYSICAL_ACTUATOR','BROWSER_INVENTORY_EMPTY','APP_NOT_ENUMERATED'):
-                    self._diagnose_failure(result,task_budget)
+                if getattr(kernel,'minimal_mode',False):
+                    from cognitive_reflection import REVIEW_CODES
+                    if result.get('code') in REVIEW_CODES:
+                        result=self._review_action_failure(text,result,task_budget)
                 awaiting_approval = result.get('status') in ('AUTHORIZATION_REQUIRED', 'PENDING_APPROVAL') and result.get('pending_operation_id') is not None
             except BudgetExhausted as exc:
                 result = {'reply': str(exc), 'logs': [], 'status': 'BUDGET_EXHAUSTED', 'sucesso_real': False}
@@ -1862,20 +1864,106 @@ class BrainnetBridge:
             journal=self._reflection_journal=ReflectionJournal.local()
         return journal
 
-    def _diagnose_failure(self,result,budget):
-        from cognitive_reflection import receipt,reflection_prompt
+    def _review_action_failure(self,text,result,budget):
+        """Inspect actual capabilities, then ask for at most one bounded replan.
+        Only a fully grounded, originally requested website may be recovered
+        automatically. All other alternatives are proposals, never motor input.
+        """
+        from cognitive_reflection import review_prompt,parse_review
         from inference_backend import InferenceError
         from adaptive_resource_controller import BudgetExhausted
-        row=receipt(result,budget.task_id)
-        if row is None or budget.cancellation_event.is_set() or budget.deadline_monotonic-time.monotonic()<5:return
+        from internal_browser import contextual_site_intent
+        original=dict(result)
+        result={**original,'logs':list(original.get('logs') or [])}
+        review={'status':'NOT_RUN','initial_code':original.get('code'),'action_authorized':False}
+        result['action_review']=review
+        if budget.cancellation_event.is_set() or budget.deadline_monotonic-time.monotonic()<5:
+            review['status']='BUDGET_UNAVAILABLE'
+            result['reply']+='\n\nA revisão ficou pendente por falta de orçamento ou cancelamento.'
+            return result
+        try:budget.check_active()
+        except BudgetExhausted:
+            review['status']='BUDGET_UNAVAILABLE';return result
+        shell=_shell_browser_for_command.get()
+        evidence={'shell_browser_selected':bool(shell),'shell_local_start':bool(shell and shell['local_start']),
+                  'external_scope_requested':getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED',
+                  'native_browser':'UNAVAILABLE','windows':'UNAVAILABLE','open_apps':[],
+                  'app_inventory':'NOT_CHECKED','matching_app_names':[]}
+        host=getattr(self,'_embedded_browser',None)
+        ctx={}
+        if host is not None:
+            try:
+                ctx=host.call('active_context')
+                if not isinstance(ctx,dict):ctx={}
+                evidence['native_browser']=ctx.get('status','NONE') if ctx.get('ok') and ctx.get('scope')=='INTERNAL_BROWSER' else 'UNAVAILABLE'
+            except Exception:ctx={}
         try:
-            diagnostic=self._budgeted_conversation(reflection_prompt([row]),return_result=True)
-            if getattr(diagnostic,'finish_reason',None) in ('length','max_tokens','timeout_partial'):return
-            text=getattr(diagnostic,'text','')
-            if isinstance(text,str) and text.strip():
-                result['reply'] += '\n\n**Hipótese diagnóstica do modelo (não verificada):**\n'+text.strip()[:1800]
-        except (InferenceError,BudgetExhausted,ValueError,TypeError):
-            pass
+            present=getattr(self._kernel,'perceptual_present',None)
+            snapshot=present.snapshot() if present is not None else {}
+            state=snapshot.get('channels',{}).get('windows',{}).get('status','UNAVAILABLE')
+            evidence['windows']=state
+            if state in ('OBSERVED','PARTIAL'):
+                evidence['open_apps']=sorted({w['app'][:80] for w in snapshot.get('windows',[]) if isinstance(w.get('app'),str) and not w.get('owned')})[:24]
+        except Exception:pass
+        code=original.get('code')
+        if code in ('APP_NOT_ENUMERATED','OPEN_APP_NOT_GROUNDED','APP_EXECUTABLE_MISSING','BROWSER_INVENTORY_EMPTY'):
+            try:
+                budget.check_active()
+                from causal_trajectory import DynamicAppInventory
+                inv=DynamicAppInventory().refresh_inventory(force=True)
+                words=set(re.findall(r'\w+',text.casefold()))-{'abra','abrir','o','a','um','uma','no','na','de','do','da','por','favor','navegador','externo','interno'}
+                evidence['app_inventory']='ENUMERATED'
+                evidence['app_count']=len(inv)
+                evidence['matching_app_names']=[name[:80] for name in sorted(inv) if isinstance(name,str) and words.intersection(re.findall(r'\w+',name.casefold()))][:16]
+            except BudgetExhausted:
+                review['status']='BUDGET_UNAVAILABLE';return result
+            except Exception:evidence['app_inventory']='UNAVAILABLE'
+        methods=[{'id':'clarify_target','description':'Solicitar a informação faltante, sem executar outra ação.'},
+                 {'id':'investigate_capability','description':'Propor a próxima inspeção ou método que falta, sem afirmar que ele funciona.'}]
+        try:site=contextual_site_intent(text)
+        except ValueError:site=None
+        native_ok=ctx.get('ok') and ctx.get('scope')=='INTERNAL_BROWSER' and ctx.get('status')=='LOADED' and (not shell or shell['tab_id']==ctx.get('tab_id'))
+        local_ok=bool(shell and shell['local_start'])
+        if (code in ('APP_NOT_ENUMERATED','OPEN_APP_NOT_GROUNDED','BROWSER_CONTEXT_UNCONFIRMED')
+                and original.get('dispatched') is False and site and not evidence['external_scope_requested']
+                and (native_ok or local_ok)):
+            methods.append({'id':'navigate_original_site','description':'Usar o navegador interno já identificado; endereço derivado da intenção original, revalidado antes de solicitar.'})
+        review.update(status='OBSERVED',evidence=evidence,methods=[m['id'] for m in methods])
+        result['logs'].append({'level':'INFO','core':'Reflection','msg':'Revisão contextual: '+str(code)+' · '+evidence['native_browser']+' · inventário '+evidence['app_inventory']})
+        if budget.cancellation_event.is_set() or budget.deadline_monotonic-time.monotonic()<5:
+            review['status']='BUDGET_UNAVAILABLE'
+            result['reply']+='\n\nObservei o contexto; não restou orçamento para o planejador.'
+            return result
+        try:
+            budget.check_active()
+            output=self._budgeted_conversation(review_prompt(text,original,evidence,methods),return_result=True)
+            budget.check_active()
+            if getattr(output,'finish_reason',None) in ('length','max_tokens','timeout_partial'):raise ValueError('Revisão incompleta')
+            decision=parse_review(output.text,methods)
+        except (InferenceError,BudgetExhausted,ValueError,TypeError,AttributeError):
+            review['status']='PLANNER_UNAVAILABLE'
+            result['reply']+='\n\nRevisei as capacidades observáveis, mas não obtive um plano alternativo válido do modelo dentro do orçamento. A limitação continua em investigação.'
+            return result
+        review.update(status='PLAN_PROPOSED',decision=decision)
+        if decision['next_step']=='navigate_original_site':
+            try:
+                budget.check_active()
+                # Reuse existing contextual navigation; independently checked
+                # source intent and target. No model-produced URL or mouse action.
+                recovered=self._contextual_site_navigation(site)
+            except BudgetExhausted:
+                review['status']='BUDGET_UNAVAILABLE';return result
+            if recovered.get('status')=='BROWSER_REQUESTED':
+                failure=self._failure_journal().record(original,budget.task_id)
+                review['status']='ALTERNATIVE_REQUESTED'
+                if failure:review['initial_failure_id']=failure['id']
+                recovered['action_review']=review
+                recovered['logs']=[*result['logs'],*(recovered.get('logs') or [])]
+                recovered['reply']='A primeira rota falhou ('+str(code)+'). Reavaliei o contexto e encontrei uma alternativa compatível.\n\n'+recovered['reply']
+                return recovered
+            review['status']='ALTERNATIVE_NOT_CONFIRMED'
+        result['reply']+='\n\n**Revisão contextual (plano proposto, não executado):** '+decision['reason']
+        return result
 
     def _reflection_command(self,command):
         rows=self._failure_journal().recent()
@@ -1958,9 +2046,9 @@ class BrainnetBridge:
                          browser_navigation={'tab_id':shell['tab_id'],'url':public_initial_url(url),'expected_local_start':True})
         ctx=host.call('active_context') if host is not None else {'ok':True,'scope':'NONE'}
         if not ctx.get('ok') or ctx.get('scope')!='INTERNAL_BROWSER':
-            return reply('Identifiquei um endereço web, não um aplicativo Windows. Abra uma aba interna ou indique o navegador desejado.','TARGET_REQUIRED')
+            return reply('Identifiquei um endereço web, não um aplicativo Windows. Abra uma aba interna ou indique o navegador desejado.','TARGET_REQUIRED',code='BROWSER_CONTEXT_UNCONFIRMED')
         if (shell and ctx.get('tab_id')!=shell['tab_id']) or ctx.get('status')!='LOADED':
-            return reply('A aba selecionada não coincide com a observação nativa ou ainda não está carregada. Nenhuma navegação executada.','TARGET_REQUIRED')
+            return reply('A aba selecionada não coincide com a observação nativa ou ainda não está carregada. Nenhuma navegação executada.','TARGET_REQUIRED',code='BROWSER_CONTEXT_UNCONFIRMED')
         if budget is not None:budget.check_active()
         result=host.call('navigate',ctx['tab_id'],{'url':public_initial_url(url),'expected_url':ctx['url'],'expected_generation':ctx['generation']})
         if not result.get('ok'):
@@ -3220,7 +3308,7 @@ class BrainnetBridge:
         if plan['status'] != 'execute':
             reply = ('Ainda não consigo localizar esse alvo ou executar todas as ações pedidas.' if plan['status']=='unsupported'
                      else 'Não identifiquei uma ordem motora explícita.')
-            return {'status':'UNAVAILABLE','reply':reply,'logs':[], 'dispatched':False}
+            return {'status':'UNAVAILABLE','code':'MOTOR_PLAN_UNSUPPORTED','reply':reply,'logs':[], 'dispatched':False}
         try:
             plan=ground_plan(text,plan,reference=reference)
         except ValueError as exc:
@@ -3359,7 +3447,7 @@ class BrainnetBridge:
                 with self._p4_lock:
                     self._ui_motor_window=window
                 return {'status':'EFFECT_VERIFIED','reply':f"{window['app']} aberto e verificado; contexto definido automaticamente (HWND {window['hwnd']}, PID {window['pid']}). Use /ui controls.",'logs':[],'dispatched':outcome['dispatched'],'context_window':window}
-            return {'status':outcome['status'],'reply':f"Abertura de {app}: {outcome['code']}.",'logs':[],'dispatched':outcome['dispatched']}
+            return {'status':outcome['status'],'code':outcome['code'],'reply':f"Abertura de {app}: {outcome['code']}.",'logs':[],'dispatched':outcome['dispatched']}
         if plan['steps'][0]['action'] in ('move_to','click_target'):
             step = plan['steps'][0]
             if step.get('app'):
