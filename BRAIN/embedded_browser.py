@@ -440,6 +440,44 @@ class EmbeddedBrowser:
             return {'ok':True,'scope':'INTERNAL_BROWSER','tab_id':self.active,
                     'url':str(row['control'].CoreWebView2.Source),'generation':row['generation'],
                     'status':row['status']}
+        if action in ('visible_read_start','visible_read_poll'):
+            # A fresh, read-only viewport sample. No synchronous wait on GUI thread.
+            row=self.tabs.get(self.active)
+            args=payload if isinstance(payload,dict) else {}
+            if (row is None or key!=self.active or not row.get('ready')
+                    or row.get('status')!='LOADED' or not row['control'].Visible):
+                return {'ok':False,'status':'TARGET_CHANGED','error':'A aba visível mudou ou não está pronta.'}
+            core=row['control'].CoreWebView2
+            url=str(core.Source)
+            generation=row['generation']
+            if (not allowed_navigation(url) or args.get('expected_url')!=url
+                    or args.get('expected_generation')!=generation):
+                return {'ok':False,'status':'TARGET_CHANGED','error':'A identidade da página mudou.'}
+            if action=='visible_read_start':
+                if args.get('authorized') is not True:
+                    return {'ok':False,'status':'AUTHORIZATION_REQUIRED'}
+                from browser_perceptual_fusion import LAYOUT_SCRIPT
+                request_id=uuid4().hex
+                row['visible_read_job']={'id':request_id,'url':url,'generation':generation,
+                    'started':time.monotonic(),'task':core.ExecuteScriptAsync(LAYOUT_SCRIPT)}
+                return {'ok':True,'status':'PENDING','request_id':request_id}
+            job=row.get('visible_read_job')
+            if (not job or job['id']!=args.get('request_id') or job['url']!=url
+                    or job['generation']!=generation):
+                return {'ok':False,'status':'TARGET_CHANGED'}
+            task=job['task']
+            if time.monotonic()-job['started']>8:
+                row.pop('visible_read_job',None)
+                return {'ok':False,'status':'TIMEOUT'}
+            if not task.IsCompleted:
+                return {'ok':True,'status':'PENDING'}
+            row.pop('visible_read_job',None)
+            if task.IsFaulted or task.IsCanceled:
+                return {'ok':False,'status':'UNAVAILABLE'}
+            from browser_perceptual_fusion import parse_layout
+            from browser_context_read import viewport_evidence
+            layout=parse_layout(str(task.Result),url)
+            return {'ok':True,**viewport_evidence(layout,url)}
         if action=='document_list':
             return self._document_list()
         if action=='document_query':
@@ -506,6 +544,9 @@ class EmbeddedBrowser:
             row['auto_perception_url']=None
             action='observe_off'
         if action=='fuse_viewport':
+            if 'expected_url' in payload or 'expected_generation' in payload:
+                if str(core.Source)!=payload.get('expected_url') or row['generation']!=payload.get('expected_generation'):
+                    return {'ok':False,'status':'TARGET_CHANGED'}
             self._start_fusion(key,row,payload)
             return self._state(row)
         if action=='capture_viewport':

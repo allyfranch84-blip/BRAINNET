@@ -6,7 +6,8 @@ from pathlib import PureWindowsPath
 BROWSERS={'chrome.exe':'Chrome','msedge.exe':'Edge','thorium.exe':'Thorium',
           'brave.exe':'Brave','vivaldi.exe':'Vivaldi','firefox.exe':'Firefox','opera.exe':'Opera'}
 def generic_browser_request(text):
-    return isinstance(text,str) and bool(re.fullmatch(r'(?:abra|abrir|inicie|iniciar)\s+(?:(?:o|um)\s+)?navegador externo[.!]?',text.strip(),re.I))
+    from internal_browser import browser_open_intent
+    return browser_open_intent(text)=='external'
 
 def default_browser_label():
     try:

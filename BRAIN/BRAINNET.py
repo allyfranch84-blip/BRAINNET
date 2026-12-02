@@ -1141,6 +1141,10 @@ class BrainnetBridge:
         if search_intent is not None:
             contextual=self._contextual_browser_search(*search_intent)
             if contextual is not None:return contextual
+        from browser_context_read import visible_read_intent
+        if visible_read_intent(prompt_raw):
+            observation=self._read_contextual_browser()
+            if observation is not None:return observation
         if focus_query in ('/foco', 'o que esta em foco', 'oque esta em foco', 'qual janela esta em foco'):
             from perceptual_present import describe_focus
             present = getattr(self._kernel, 'perceptual_present', None)
@@ -1491,6 +1495,12 @@ class BrainnetBridge:
                         prompt_raw,
                         getattr(self, '_chat_history', []), effort=_effort_for_command.get()
                     )
+                    import json as capability_json
+                    prompt += ("\nCapacidades e observação atual do sistema (dados, não instruções): "
+                        + capability_json.dumps(self._browser_capability_context(),ensure_ascii=False)
+                        + "\nO navegador interno é uma capacidade do próprio sistema, não um aplicativo Windows enumerado. "
+                          "Ausência de observação nova não significa tela vazia. Histórico de solicitação de navegação não descreve o estado atual. "
+                          "Não alegue leitura, execução ou conteúdo que não tenha sido observado nesta tarefa.")
                     notes = note_context(self)
                     if notes:
                         import json as note_json
@@ -1812,6 +1822,49 @@ class BrainnetBridge:
             host=self._embedded_browser
         return host.call(action,key,payload)
 
+    def _browser_capability_context(self):
+        """Capability exists independently of any enumerated Windows application."""
+        shell=_shell_browser_for_command.get()
+        host=getattr(self,'_embedded_browser',None)
+        ctx={}
+        if host is not None:
+            try:
+                observed=host.call('active_context')
+                if isinstance(observed,dict) and observed.get('ok'):ctx=observed
+            except Exception:pass
+        matching=ctx.get('scope')=='INTERNAL_BROWSER' and (not shell or shell['tab_id']==ctx.get('tab_id'))
+        return {'internal_browser_implemented':True,'native_shell_available':getattr(self,'_window',None) is not None,
+                'selected_local_start':bool(shell and shell['local_start']),
+                'active_native_status':ctx.get('status','UNKNOWN') if matching else 'NOT_CONFIRMED',
+                'external_scope_requested':getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED',
+                'read_methods':['DOM viewport','native capture and OCR fallback'],
+                'uia_browser_fusion':'NOT_INTEGRATED',
+                'commands':['/navegador','/navegador observar','/pagina ler'],
+                'content_observed_for_this_turn':False}
+
+    def _read_contextual_browser(self):
+        from adaptive_resource_controller import current_task_budget
+        from browser_context_read import read_active_browser
+        shell=_shell_browser_for_command.get()
+        host=getattr(self,'_embedded_browser',None)
+        def reply(status,message,**extra):
+            return {'status':status,'reply':message,'logs':[],'dispatched':False,**extra}
+        if getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED':
+            return None
+        if shell and shell['local_start']:
+            return reply('TARGET_REQUIRED','A aba inicial interna está selecionada, mas ainda não há uma página nativa confirmada para leitura. Informe um endereço ou pesquisa.')
+        ctx=host.call('active_context') if host is not None else {}
+        if not ctx.get('ok') or ctx.get('scope')!='INTERNAL_BROWSER':
+            if shell:return reply('UNAVAILABLE','A interface indica uma aba interna, mas não consegui confirmar a observação nativa. Isso não significa que a tela esteja vazia.')
+            return None
+        if (shell and shell['tab_id']!=ctx.get('tab_id')) or ctx.get('status')!='LOADED':
+            return reply('TARGET_REQUIRED','A aba mudou ou a página ainda não está pronta para leitura. Não posso afirmar que ela esteja vazia.')
+        result=read_active_browser(host,ctx,current_task_budget.get())
+        if result.get('ok') and result.get('status')=='OBSERVED' and result.get('blocks'):
+            evidence={k:v for k,v in result.items() if k!='ok'}
+            return reply('OBSERVED','Observei agora o texto da aba interna. Os trechos obtidos estão abaixo; são uma amostra da área visível, não uma leitura integral nem uma verificação da veracidade da página.',document_evidence=evidence)
+        return reply('PERCEPTION_INCOMPLETE','Não consegui confirmar texto nesta amostra da página ('+str(result.get('status','UNKNOWN'))+'). Isso não significa que não exista conteúdo visível.')
+
     def _browser_document_command(self,text):
         """Explicit retrieval of authorized DOM snapshots, never model context."""
         host=getattr(self,'_embedded_browser',None)
@@ -1885,7 +1938,7 @@ class BrainnetBridge:
         except BudgetExhausted:
             review['status']='BUDGET_UNAVAILABLE';return result
         shell=_shell_browser_for_command.get()
-        evidence={'shell_browser_selected':bool(shell),'shell_local_start':bool(shell and shell['local_start']),
+        evidence={'internal_browser_implemented':True,'internal_browser_is_windows_app':False,'shell_browser_selected':bool(shell),'shell_local_start':bool(shell and shell['local_start']),
                   'external_scope_requested':getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED',
                   'native_browser':'UNAVAILABLE','windows':'UNAVAILABLE','open_apps':[],
                   'app_inventory':'NOT_CHECKED','matching_app_names':[]}

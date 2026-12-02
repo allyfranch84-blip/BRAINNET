@@ -88,10 +88,43 @@ def navigation_target(value):
     return 'https://www.google.com/search?'+urlencode({'q':value})
 
 
+def _one_edit_word(value, target):
+    """One insertion, deletion, substitution or adjacent transposition."""
+    if value == target:
+        return True
+    if abs(len(value)-len(target))>1:
+        return False
+    if len(value)==len(target):
+        diffs=[i for i,(a,b) in enumerate(zip(value,target)) if a!=b]
+        return len(diffs)==1 or (len(diffs)==2 and diffs[1]==diffs[0]+1
+            and value[diffs[0]]==target[diffs[1]] and value[diffs[1]]==target[diffs[0]])
+    short,long=sorted((value,target),key=len)
+    return any(long[:i]+long[i+1:]==short for i in range(len(long)))
+
+
+def browser_open_intent(text):
+    """Recognize only simple browser-opening requests; preserve other targets."""
+    if not isinstance(text,str) or len(text)>180 or any(ord(c)<32 for c in text):
+        return None
+    match=re.fullmatch(r'(?:por favor,\s*)?(?:abra|abre|abrir|inicie|iniciar|pode abrir)\s+(?:(?:o|um)\s+)?([a-z]+)(?:\s+([a-z]+))?[.!]?',text.strip().casefold())
+    if not match or not _one_edit_word(match[1],'navegador'):
+        return None
+    if not match[2]:
+        return 'internal'
+    scopes=[scope for scope in ('interno','externo') if _one_edit_word(match[2],scope)]
+    if len(scopes)!=1:
+        return None
+    # Do not infer an external launch from a misspelled qualifier.
+    if scopes[0]=='externo' and match[2]!='externo':
+        return None
+    return 'internal' if scopes[0]=='interno' else 'external'
+
+
 def natural_internal_navigation(text):
     """Conservative, explicit browser intent; never execute compound instructions."""
     if not isinstance(text,str) or len(text)>1900 or any(ord(c)<32 for c in text):
         return None
+    if browser_open_intent(text)=='internal':return '/navegador'
     raw=text.strip()
     # Explicit scope: stay in the visible tab; no implicit page selection.
     match=re.fullmatch(r'(?:navegue para|acesse|abra|v[aá] para)\s+(?:(?:o|a)\s+)?(.+?)\s+(?:nesta|na atual)\s+aba[.!]?',raw,re.I)

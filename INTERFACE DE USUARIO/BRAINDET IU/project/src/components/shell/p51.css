@@ -67,7 +67,9 @@
 
 /* Composer tools open upwards so they do not leave the window. */
 .bn-composer-menu{position:relative}
-.bn-composer-menu>summary{display:grid;place-items:center;width:30px;height:30px;border:1px solid var(--edge);border-radius:50%;font-size:20px;cursor:pointer;list-style:none}
+.bn-composer-menu>summary{position:relative;display:grid;place-items:center;width:30px;height:30px;padding:0;box-sizing:border-box;border:1px solid var(--edge);border-radius:50%;font-size:0;cursor:pointer;list-style:none}
+.bn-composer-menu>summary::before,.bn-composer-menu>summary::after{content:"";position:absolute;left:50%;top:50%;width:12px;height:1.5px;border-radius:1px;background:currentColor;transform:translate(-50%,-50%);pointer-events:none}
+.bn-composer-menu>summary::after{transform:translate(-50%,-50%) rotate(90deg)}
 .bn-composer-menu>summary::-webkit-details-marker{display:none}
 .bn-composer-menu>.bn-chat-pop{position:absolute;bottom:calc(100% + 8px);top:auto;left:0;right:auto;min-width:200px;z-index:50}
 .bn-composer-menu>.bn-chat-pop>span{display:block}
