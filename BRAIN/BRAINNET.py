@@ -780,7 +780,9 @@ class BrainnetBridge:
         result['effort'] = {'configured': configured, 'effective': effective,
                             'budget': {**_EFFORT_LIMITS[effective], **(extended_generation or {})},
                             'scope': 'conversation_and_visual_steps', 'thinking': 'não confirmado'}
-        if not text.strip().lower().startswith(('/copy', '/copie')):
+        history_command=text.strip().lower()
+        if history_command.startswith('/'):history_command='/'+history_command[1:].lstrip()
+        if not history_command.startswith(('/copy', '/copie')):
             history = getattr(self, '_chat_history', None)
             if history is not None:
                 for role, content in (('user', text.strip()), ('ai', result.get('reply', ''))):
@@ -1083,6 +1085,8 @@ class BrainnetBridge:
                 return self._send_command_impl(command,physical_lab=True)
             return {'status':'ACTION_BLOCKED','reply':'Rota física reservada ao laboratório P4 supervisionado.','logs':[],'dispatched':False}
         prompt_raw = text.strip()
+        if prompt_raw.startswith('/'):
+            prompt_raw='/'+prompt_raw[1:].lstrip()
         p_low = prompt_raw.lower()
         p_norm = re.sub(r"\s+", " ", p_low).strip()
         from conversation_router import normalize as normalize_conversation
@@ -2213,6 +2217,35 @@ class BrainnetBridge:
         topology=self._get_global_proprioception().snapshot()
         return answer(query,snapshot,topology)
 
+    def _visual_desktop_target(self,target,monitors,plan,receipt,budget):
+        """Visual grounding and owned marker placement, never a physical click."""
+        from desktop_visual_grounding import locate,revalidate
+        def reply(status,message,**extra):
+            return {'status':status,'reply':message,'logs':[],'dispatched':False,
+                    'situated_goal':receipt,**extra}
+        vision=getattr(self._kernel,'vision',None)
+        if vision is None:return reply('UNAVAILABLE','O sensor visual local não está disponível.',situated_stage='VISUAL')
+        observation=locate(target,monitors,plan,vision,budget)
+        receipt['visual_status']=observation['status']
+        logger.info('[SITUATED_VISUAL] status=%s role=%s',observation['status'],plan['target_role'])
+        if observation['status']!='VISUAL_CANDIDATE':
+            return reply('TARGET_REQUIRED','Investiguei a janela de '+target['app']+' pela rota visual, mas ainda não confirmei o alvo ('+observation['status']+'). Nenhum clique executado.',situated_stage='VISUAL')
+        receipt.update(semantic_grounding='VISUAL_HYPOTHESIS',visual_candidate=True,
+                       pixel_stability_verified=True,visual_box=observation['box'],
+                       goal_verified=False)
+        budget.check_active()
+        if not revalidate(target,observation):
+            return reply('TARGET_CHANGED','A região visual mudou antes do movimento. Não executei entrada.',situated_stage='VISUAL_REVALIDATION')
+        movement=self._move_desktop_cursor('point',observation['point'])
+        receipt['position_verified']=movement.get('status')=='EFFECT_VERIFIED'
+        budget.check_active()
+        receipt['visual_geometry_revalidated']=revalidate(target,observation,check_pixels=False)
+        if not receipt['position_verified'] or not receipt['visual_geometry_revalidated']:
+            return reply('GOAL_UNVERIFIED','Encontrei um candidato visual, mas não confirmei a chegada do cursor à região atual.',situated_stage='MOTOR')
+        if plan['action']=='move_to_control':
+            return reply('GOAL_UNVERIFIED','Posicionei meu cursor próprio na região candidata localizada visualmente em '+target['app']+'. A chegada foi verificada; a identidade funcional ainda é hipótese. Não movi seu mouse.',situated_stage='VISUAL_POSITION')
+        return reply('GOAL_UNVERIFIED','Levei meu cursor à região candidata em '+target['app']+', mas ainda não confirmei um adaptador independente para clicar ou dar foco nesse objeto. Não executei clique nem usei seu mouse.',situated_stage='ADAPTER')
+
     def _translate_desktop_goal(self,text):
         """Semantic translation using the real perceptual present, then foveal UIA."""
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
@@ -2306,17 +2339,17 @@ class BrainnetBridge:
                 receipt['translation']='PERCEPTION_ASSISTED'
             else:
                 eye=getattr(self._kernel,'eye',None)
-                if eye is None:return incomplete('UNAVAILABLE','A janela foi localizada, mas o sensor de controles não está disponível.')
+                if eye is None:return self._visual_desktop_target(target,monitors,plan,receipt,budget)
                 rows=eye.scan_uia_properties(target['hwnd'],max_controls=1200,max_depth=24)
                 budget.check_active()
                 if not same_geometry(target):
                     return incomplete('TARGET_CHANGED','A janela mudou durante a inspeção.')
                 controls=candidates(rows,target,monitors,plan['monitor'],action,plan['target_role'])
                 if not controls:
-                    return incomplete('TARGET_REQUIRED','Localizei a janela existente de '+target['app']+', mas ainda não observei um controle compatível. Não abri outra janela.')
+                    return self._visual_desktop_target(target,monitors,plan,receipt,budget)
                 control=parse_control(infer(prompt_control(plan,target,controls)),controls,plan['target_role'])
             if control is None:
-                return incomplete('TARGET_REQUIRED','Localizei a janela de '+target['app']+', mas não consegui identificar com segurança o controle pedido.')
+                return self._visual_desktop_target(target,monitors,plan,receipt,budget)
             if not matches_role(control,plan['target_role']):
                 return incomplete('TARGET_REQUIRED','O controle candidato não possui a função solicitada. Não movi o cursor.','SITUATED_AFFORDANCE_MISMATCH')
             control={**control,'target_role':plan['target_role']}
@@ -2329,11 +2362,13 @@ class BrainnetBridge:
                 # Translate the desired interaction only after grounding the
                 # actual UI object. Never substitute focus for a button click.
                 if plan['target_role']!='text_entry' or not text_entry_supported(control):
-                    return incomplete('TARGET_REQUIRED','Identifiquei o controle de '+target['app']+', mas ainda não tenho um adaptador de interação verificado para esse tipo. Não executei um clique físico.','SITUATED_ADAPTER_UNAVAILABLE')
+                    return self._visual_desktop_target(target,monitors,plan,receipt,budget)
                 receipt['expected_effect']='keyboard_focus_on_observed_edit_control'
             live=native_control(target,control)
             if live.get('status')!='TARGET_OBSERVED':
-                return incomplete(live.get('status','TARGET_REQUIRED'),'O controle candidato não foi confirmado no ponto visível. Não fiz clique físico.')
+                if live.get('status')=='TARGET_CHANGED':
+                    return incomplete('TARGET_CHANGED','A janela ou controle mudou antes da ação.')
+                return self._visual_desktop_target(target,monitors,plan,receipt,budget)
             receipt['control_verified']=True
             movement=self._move_desktop_cursor('point',control['point'])
             if movement.get('status')!='EFFECT_VERIFIED':

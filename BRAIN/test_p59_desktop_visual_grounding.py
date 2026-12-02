@@ -1,0 +1,77 @@
+from unittest.mock import Mock
+import time
+import pytest
+from PIL import Image
+from desktop_visual_grounding import locate,parse_proposal,region_for,revalidate
+
+WINDOW={'app':'Unknown.exe','hwnd':10,'pid':20,'rect':(-1200,0,0,900)}
+MONITORS={'m0':{'rect':(-1600,0,0,900)},'m1':{'rect':(0,0,1920,1080)}}
+PLAN={'action':'move_to_control','target':'campo de mensagem','target_role':'text_entry','monitor':''}
+PROPOSAL={'found':True,'role':'text_entry','box':[200,800,800,950],'description':'campo de composição'}
+
+def mock_vision():
+    vision=Mock();vision._consultar_visual_json.return_value=PROPOSAL
+    return vision
+
+def budget():
+    return Mock(deadline_monotonic=time.monotonic()+60)
+
+def capture(box):
+    return Image.new('RGB',(box[2]-box[0],box[3]-box[1]),'white')
+
+def test_normalized_box_maps_negative_monitor_coordinates():
+    value=parse_proposal(PROPOSAL,'text_entry',WINDOW['rect'])
+    assert value['box']==(-960,720,-240,855)
+    assert value['point']==(-601,787)
+    assert parse_proposal({**PROPOSAL,'role':'button'},'text_entry',WINDOW['rect']) is None
+    assert parse_proposal({**PROPOSAL,'box':[0,0,1000,1000]},'text_entry',WINDOW['rect']) is None
+    assert parse_proposal({**PROPOSAL,'box':[0,0,1100,20]},'text_entry',WINDOW['rect']) is None
+
+def test_no_implicit_capture_of_multiple_monitors():
+    w={**WINDOW,'rect':(-1200,0,800,900)}
+    assert region_for(w,MONITORS,'') is None
+    assert region_for(w,MONITORS,'m1')==(0,0,800,900)
+
+def test_local_visual_candidate_is_bounded_and_not_goal_verified():
+    vision=mock_vision();b=budget()
+    r=locate(WINDOW,MONITORS,PLAN,vision,b,capture=capture,owner=lambda *_:True,valid=lambda _:True)
+    assert r['status']=='VISUAL_CANDIDATE' and r['pixel_stability_verified'] and not r['semantic_verified']
+    assert r['point']==(-601,787)
+    b.reserve.assert_called_once_with('visual')
+    b.begin_inference.assert_called_once_with(estimated_tokens=192)
+    assert vision._consultar_visual_json.call_count==1
+    assert vision._consultar_visual_json.call_args.kwargs['timeout']<=35
+    assert revalidate(WINDOW,r,capture=capture,owner=lambda *_:True,valid=lambda _:True)
+
+def test_occluded_window_does_not_capture_or_infer():
+    vision=mock_vision();cap=Mock(side_effect=capture)
+    r=locate(WINDOW,MONITORS,PLAN,vision,budget(),capture=cap,owner=lambda *_:False,valid=lambda _:True)
+    assert r['status']=='VISUAL_WINDOW_OCCLUDED_OR_CHANGED'
+    cap.assert_not_called();vision._consultar_visual_json.assert_not_called()
+
+def test_changed_pixels_prevent_movement_candidate():
+    vision=mock_vision()
+    cap=Mock(side_effect=[capture(WINDOW['rect']),Image.new('RGB',(720,135),'black')])
+    r=locate(WINDOW,MONITORS,PLAN,vision,budget(),capture=cap,owner=lambda *_:True,valid=lambda _:True)
+    assert r['status']=='VISUAL_TARGET_CHANGED'
+
+def test_expiring_budget_never_starts_model():
+    vision=mock_vision()
+    r=locate(WINDOW,MONITORS,PLAN,vision,Mock(deadline_monotonic=time.monotonic()+3),
+             capture=capture,owner=lambda *_:True,valid=lambda _:True)
+    assert r['status']=='VISUAL_BUDGET_INSUFFICIENT'
+    vision._consultar_visual_json.assert_not_called()
+
+@pytest.mark.parametrize('action',['move_to_control','interact_control'])
+def test_visual_fallback_moves_only_owned_marker_never_claims_click(monkeypatch,action):
+    import desktop_visual_grounding as visual
+    from test_v97r22_production import make_bridge
+    b=make_bridge();b._kernel.vision=Mock()
+    b._move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED'})
+    monkeypatch.setattr(visual,'locate',Mock(return_value={'status':'VISUAL_CANDIDATE',
+        'box':(-960,720,-240,855),'point':(-601,787)}))
+    monkeypatch.setattr(visual,'revalidate',Mock(return_value=True))
+    r=b._visual_desktop_target(WINDOW,MONITORS,{**PLAN,'action':action},{},budget())
+    assert r['status']=='GOAL_UNVERIFIED' and not r['dispatched']
+    assert r['situated_goal']['position_verified'] and not r['situated_goal']['goal_verified']
+    b._move_desktop_cursor.assert_called_once_with('point',(-601,787))

@@ -307,7 +307,7 @@ class RealVisionEngine:
         action["original_size"] = screenshot.size
         return action
 
-    def _consultar_visual_json(self, image, prompt, schema, tokens=160):
+    def _consultar_visual_json(self, image, prompt, schema, tokens=160, *, timeout=130):
         """Consulta somente visual; nunca interpreta a resposta como codigo ou acao."""
         keep_alive = os.getenv("BRAINNET_VISION_KEEP_ALIVE", "5m").strip() or "5m"
         payload = {"model": MODELO_VISAO, "stream": False, "keep_alive": 0 if keep_alive == "0" else keep_alive, "format": schema,
@@ -316,7 +316,7 @@ class RealVisionEngine:
                    "options": {"temperature": 0, "num_ctx": 2048, "num_predict": tokens, "num_thread": 14}}
         request = urllib.request.Request(OLLAMA_CHAT_URL, data=json.dumps(payload).encode("utf-8"),
                                          headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(request, timeout=130) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             envelope = json.loads(response.read().decode("utf-8"))
         if envelope.get("done") is not True:
             raise RuntimeError("Resposta visual incompleta")
