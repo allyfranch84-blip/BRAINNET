@@ -40,7 +40,7 @@ def test_exact_delegated_command_dispatches_one_bounded_physical_operation():
     bridge, kernel, patches = _bridge(obs)
     try:
         with patch('BRAINNET.asyncio.run_coroutine_threadsafe', side_effect=_success_submit((100,50),(250,50))) as submit:
-            result = bridge.send_command('mova o mouse em qualquer direção')
+            result = bridge.send_command('/mouse fisico mova o mouse em qualquer direção')
         assert result['status'] == 'EFFECT_VERIFIED'
         assert result['before'] == (100,50) and result['target'] == (250,50)
         assert 'Movi o mouse 150 pixels para a direita.' == result['reply']
@@ -66,7 +66,7 @@ def test_boundary_uses_left_direction_without_expanding_the_limit():
     bridge, kernel, patches = _bridge(obs)
     try:
         with patch('BRAINNET.asyncio.run_coroutine_threadsafe', side_effect=_success_submit((495,50),(345,50))):
-            result = bridge.send_command('mova o mouse em qualquer direção')
+            result = bridge.send_command('/mouse fisico mova o mouse em qualquer direção')
         assert result['target'] == (345,50)
         assert 'esquerda' in result['reply']
     finally:
@@ -78,7 +78,7 @@ def test_bad_observation_never_dispatches():
     bridge, kernel, patches = _bridge(obs)
     try:
         with patch.object(bridge, '_dispatch_direct_p4_move') as dispatch:
-            result = bridge.send_command('mova o mouse em qualquer direção')
+            result = bridge.send_command('/mouse fisico mova o mouse em qualquer direção')
         dispatch.assert_not_called()
         assert result['status'] == 'ACTION_BLOCKED'
     finally:
@@ -94,7 +94,7 @@ def test_stop_during_observation_revokes_original_command():
             return {'interactive_desktop_verified':True}
         with patch('capability_lab.observe_cursor_monitors', side_effect=stop_before_dispatch), \
              patch('BRAINNET.asyncio.run_coroutine_threadsafe') as submit:
-            result = bridge.send_command('mova o mouse em qualquer direção')
+            result = bridge.send_command('/mouse fisico mova o mouse em qualquer direção')
         assert result['code'] == 'COMMAND_REVOKED'
         assert result['dispatched'] is False
         submit.assert_not_called()
@@ -121,7 +121,7 @@ def test_direct_move_proposal_has_visible_distance_and_bound():
     bridge, kernel, patches = _bridge(obs)
     try:
         with patch.object(bridge, '_dispatch_direct_p4_move', return_value={'status':'SIMULATED','reply':'test'}) as dispatch:
-            bridge.send_command('mova o mouse em qualquer direção')
+            bridge.send_command('/mouse fisico mova o mouse em qualquer direção')
         proposal, approval, budget = dispatch.call_args.args
         assert proposal.start == (100,50)
         assert proposal.target == (250,50)

@@ -64,7 +64,7 @@ def test_chat_blocks_when_no_independently_verified_region():
  obs={'status':'OBSERVED','cursor':(200,200),'monitor':'DISPLAY1','monitor_rect':(0,0,1000,1000),'coordinate_space':'PHYSICAL'}
  try:
   with patch('capability_lab.observe_physical_monitor',return_value=obs),patch('capability_lab.observe_cursor_monitors',return_value={'interactive_desktop_verified':True}):
-   result=b.send_command('mova o mouse em qualquer direção')
+   result=b.send_command('/mouse fisico mova o mouse em qualquer direção')
   assert result['status']=='ACTION_BLOCKED' and result['code']=='SAFE_REGION_UNVERIFIED'
   assert result['dispatched'] is False
   k.bridge.dispatch.assert_not_called()

@@ -32,26 +32,23 @@ def test_invalid_actions_and_nonexecution_are_rejected():
         parse_response('not json')
 
 
-def test_semantic_plan_executes_multiple_observed_movements_and_reuses_verified_plan():
+def test_semantic_plan_uses_owned_cursor_never_physical_dispatch():
     from test_p44_direct_move import _bridge
     state = {'status':'OBSERVED','coordinate_space':'PHYSICAL','cursor':(200,200),'monitor':'DISPLAY','monitor_rect':(0,0,800,800)}
     bridge,kernel,patches = _bridge(state)
-    def perform(proposal, approval, budget):
-        assert approval.consume(proposal,state)
-        state['cursor'] = proposal.target
-        return {'status':'EFFECT_VERIFIED','after':proposal.target}
     response = SimpleNamespace(text='{"intent_type":"composite","steps":[{"action":"move","direction":"up","distance":50},{"action":"move","direction":"left","distance":30}]}',finish_reason='stop',output_tokens=60)
     try:
         with patch.dict('os.environ',{'BRAINNET_MOTOR_SEMANTIC':'1'}), \
-             patch('capability_lab.observe_physical_monitor',side_effect=lambda: dict(state)), \
-             patch('inference_backend.HTTPInferenceBackend.chat',return_value=response) as model, \
-             patch.object(bridge,'_dispatch_direct_p4_move',side_effect=perform):
-            first=bridge.send_command('suba um pouco e vá para a esquerda')
-            second=bridge.send_command('suba um pouco e vá para a esquerda')
-        assert first['status']==second['status']=='EFFECT_VERIFIED'
-        assert state['cursor']==(140,100)
-        assert model.call_count==1
-        assert second['motor_source']=='VERIFIED_SESSION_CACHE'
+             patch('inference_backend.HTTPInferenceBackend.chat',return_value=response), \
+             patch.object(bridge,'_route_own_cursor',return_value={'status':'EFFECT_VERIFIED','reply':'ok'}) as owned, \
+             patch.object(bridge,'_dispatch_direct_p4_move') as physical:
+            result=bridge.send_command('suba um pouco e vá para a esquerda')
+        assert result['status']=='EFFECT_VERIFIED'
+        assert [c.args[0] for c in owned.call_args_list]==[
+            {'gesture':'up','distance':50,'scope':'desktop'},
+            {'gesture':'left','distance':30,'scope':'desktop'}]
+        physical.assert_not_called()
+        assert state['cursor']==(200,200)
     finally:
         for p in reversed(patches):p.stop()
 
@@ -95,26 +92,21 @@ def test_contaminated_atomic_model_response_is_rejected_before_dispatch():
         for p in reversed(patches):p.stop()
 
 
-def test_backend_unavailable_preserves_delegated_move_without_model():
+def test_delegated_move_uses_owned_cursor_without_model():
     from test_p44_direct_move import _bridge
-    from inference_backend import BackendUnavailable
     state = {'status':'OBSERVED','coordinate_space':'PHYSICAL','cursor':(200,200),'monitor':'DISPLAY','monitor_rect':(0,0,800,800)}
     bridge,kernel,patches = _bridge(state)
-    def perform(proposal, approval, budget):
-        assert approval.consume(proposal,state)
-        state['cursor'] = proposal.target
-        return {'status':'EFFECT_VERIFIED','after':proposal.target}
     try:
         with patch.dict('os.environ',{'BRAINNET_MOTOR_SEMANTIC':'1'}), \
-             patch('capability_lab.observe_physical_monitor',side_effect=lambda: dict(state)), \
-             patch('inference_backend.HTTPInferenceBackend.chat',side_effect=BackendUnavailable('offline')), \
-             patch.object(bridge,'_dispatch_direct_p4_move',side_effect=perform) as dispatch:
+             patch('inference_backend.HTTPInferenceBackend.chat') as model, \
+             patch.object(bridge,'_move_desktop_cursor',return_value={'status':'EFFECT_VERIFIED','reply':'ok','dispatched':False}) as owned, \
+             patch.object(bridge,'_dispatch_direct_p4_move') as physical:
             result=bridge.send_command('mova o mouse em qualquer direção')
-            assert result['status']=='EFFECT_VERIFIED'
-            assert result['motor_source']=='BUILTIN_VERIFIED_CAPABILITY'
-            assert state['cursor']!=(200,200)
-            assert bridge.send_command('como mover o mouse?')['dispatched'] is False
-            assert dispatch.call_count==1
+        assert result['status']=='EFFECT_VERIFIED'
+        owned.assert_called_once_with('any',None)
+        model.assert_not_called()
+        physical.assert_not_called()
+        assert state['cursor']==(200,200)
     finally:
         for p in reversed(patches):p.stop()
 

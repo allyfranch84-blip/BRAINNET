@@ -11,7 +11,7 @@ def test_p4_chat_proposal_and_invalid_approval_does_not_dispatch():
       patch('capability_lab.observe_cursor_monitors',return_value={'interactive_desktop_verified':True}):
   k=BrainnetKernel();b=BrainnetBridge(k)
   with patch.object(b,'get_effort_mode',return_value={'mode':'FAST'}),patch.object(b,'get_conversation_status',return_value={}):
-   r=b.send_command('mova o mouse em qualquer direção')
+   r=b.send_command('/mouse fisico mova o mouse em qualquer direção')
   assert r['status']=='PENDING_APPROVAL' and not r['dispatched']
   assert r['task_id']==r['task_budget']['task_id']
   assert b.approve_p4_physical('/aprovar algo')['status']=='ACTION_BLOCKED'
@@ -25,7 +25,7 @@ def test_p4_observation_failure_blocks():
       patch('capability_lab.observe_cursor_monitors',return_value={'interactive_desktop_verified':True}):
   k=BrainnetKernel();b=BrainnetBridge(k)
   with patch.object(b,'get_effort_mode',return_value={'mode':'FAST'}),patch.object(b,'get_conversation_status',return_value={}):
-   r=b.send_command('mova o mouse em qualquer direção')
+   r=b.send_command('/mouse fisico mova o mouse em qualquer direção')
   assert r['status']=='ACTION_BLOCKED' and not r['dispatched']
 
 def test_p4_confirmation_exact_and_replay_blocked_without_real_motor():
@@ -38,7 +38,7 @@ def test_p4_confirmation_exact_and_replay_blocked_without_real_motor():
       patch('capability_lab.observe_cursor_monitors',return_value={'interactive_desktop_verified':True}):
   k=BrainnetKernel();k.loop=Mock();k.loop.is_running.return_value=True;b=BrainnetBridge(k)
   with patch.object(b,'get_effort_mode',return_value={'mode':'FAST'}),patch.object(b,'get_conversation_status',return_value={}):
-   r=b.send_command('mova o mouse em qualquer direção')
+   r=b.send_command('/mouse fisico mova o mouse em qualquer direção')
   task,op=r['task_id'],r['pending_operation_id']
   assert b.approve_p4_physical(f'/aprovar {task} {op} 200 200 211 200 DISPLAY1 0')['status']=='ACTION_BLOCKED'
   future=Future();future.set_result(SimpleNamespace(result={'status':'EFFECT_UNVERIFIED'},status='completed'))
