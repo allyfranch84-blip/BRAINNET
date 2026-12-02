@@ -1472,7 +1472,7 @@ class BrainnetBridge:
                     'reply': f"Kernel real: {'pronto' if ready else 'indisponível'}; PID {os.getpid()}; perfil {'mínimo' if minimal else 'completo'}; workers ativos: {active_workers}; movimento direto configurado: {'sim' if direct else 'não'}.",
                     'logs': [], 'pid': os.getpid(), 'minimal': minimal,
                     'active_workers': active_workers, 'direct_move_enabled': direct}
-        if (getattr(self._kernel, 'minimal_mode', False)
+        if (not physical_lab and getattr(self._kernel, 'minimal_mode', False)
                 and os.getenv('BRAINNET_MOTOR_SEMANTIC') == '1' and not prompt_raw.startswith('/')):
             from conversation_router import classify_message, conversation_prompt
 
@@ -2560,13 +2560,16 @@ class BrainnetBridge:
     def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False):
         """Main conversational inference; no retry or implicit backend fallback."""
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
-        from inference_backend import HTTPInferenceBackend, InferenceRequest, InferenceResult, InvalidResponse
+        from inference_backend import HTTPInferenceBackend, InferenceRequest, InferenceResult, InvalidResponse, ConfigurationError
         if not isinstance(prompt, str) or not prompt.strip():
             raise InvalidResponse('Prompt conversacional vazio')
         budget = current_task_budget.get()
         if budget is None:
             raise RuntimeError('Contexto da tarefa indisponível')
         settings = _conversation_for_command.get() or self.get_conversation_status()
+        model = settings.get('model') if isinstance(settings,dict) else None
+        if not isinstance(model,str) or not model.strip() or settings.get('profile') not in ('PADRAO','LIVRE'):
+            raise ConfigurationError('Modelo ou perfil conversacional indisponível', budget.task_id)
         extended = settings.get('extended_generation') if not return_result or visual_generation else None
         limits = {**_EFFORT_LIMITS[budget.reasoning_mode], **(extended or {})}
         operation_id = budget.begin_inference(estimated_tokens=limits['num_predict'])
@@ -2575,7 +2578,6 @@ class BrainnetBridge:
             budget.cancellation_event.set()
             budget.finish_inference(operation_id)
             raise BudgetExhausted('Prazo ou cancelamento antes da inferência')
-        model = settings['model']
         if getattr(self._kernel,'minimal_mode',False) and settings.get('automatic'):
             from conversation_policy import choose_model
             try:

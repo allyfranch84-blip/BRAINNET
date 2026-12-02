@@ -56,13 +56,15 @@ def test_semantic_plan_uses_owned_cursor_never_physical_dispatch():
 def test_semantic_question_does_not_execute():
     from test_p44_direct_move import _bridge
     bridge,kernel,patches = _bridge({})
-    response = SimpleNamespace(text='{"intent_type":"none"}',finish_reason='stop',output_tokens=12)
     try:
         with patch.dict('os.environ',{'BRAINNET_MOTOR_SEMANTIC':'1'}), \
-             patch('inference_backend.HTTPInferenceBackend.chat',return_value=response), \
+             patch.object(bridge,'_budgeted_conversation',return_value='Explicação simulada.') as conversation, \
+             patch.object(bridge,'_route_own_cursor') as owned, \
              patch.object(bridge,'_dispatch_direct_p4_move') as dispatch:
             result=bridge.send_command('como mover o mouse?')
-        assert result['dispatched'] is False
+        assert result['status']=='CONVERSATION' and result['dispatched'] is False
+        conversation.assert_called_once()
+        owned.assert_not_called()
         dispatch.assert_not_called()
     finally:
         for p in reversed(patches):p.stop()
@@ -138,3 +140,22 @@ def test_monitor_query_can_be_composed_but_never_carries_native_input():
     assert validate_plan({'status':'execute','steps':[{'action':'inspect_monitor','monitor':2},{'action':'open_app','target':'paint'}]})
     with pytest.raises(ValueError):
         validate_plan({'status':'execute','steps':[{'action':'inspect_monitor','monitor':2,'button':'left'}]})
+
+
+def test_missing_conversation_settings_returns_unavailable_without_motor():
+    from test_p44_direct_move import _bridge
+    bridge,kernel,patches = _bridge({})
+    try:
+        with patch.dict('os.environ',{'BRAINNET_MOTOR_SEMANTIC':'1'}), \
+             patch.object(bridge,'get_conversation_status',return_value={}), \
+             patch('inference_backend.HTTPInferenceBackend') as backend, \
+             patch.object(bridge,'_route_own_cursor') as owned, \
+             patch.object(bridge,'_dispatch_direct_p4_move') as physical:
+            result=bridge.send_command('como mover o mouse?')
+        assert result['status']=='UNAVAILABLE' and result['dispatched'] is False
+        assert 'ConfigurationError' in result['reply']
+        backend.assert_not_called()
+        owned.assert_not_called()
+        physical.assert_not_called()
+    finally:
+        for item in reversed(patches):item.stop()

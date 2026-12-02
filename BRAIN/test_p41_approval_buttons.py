@@ -4,7 +4,7 @@ import time
 from BRAINNET import BrainnetKernel,BrainnetBridge
 
 def setup():
- env=patch.dict('os.environ',{'BRAINNET_MINIMAL':'1','BRAINNET_P4_PHYSICAL_PROPOSALS':'1'})
+ env=patch.dict('os.environ',{'BRAINNET_MINIMAL':'1','BRAINNET_P4_PHYSICAL_PROPOSALS':'1','BRAINNET_P4_DIRECT_MOVE':'0','BRAINNET_MOTOR_SEMANTIC':'0'})
  patches=[env]+[patch('BRAINNET.'+name) for name in ['FHRRHyperdimensionalEngine','ContextCapture','PerceptionEye','Effector','ActuatorBridge','DigitalProprioceptionGate','TheoryOfMindEngine']]
  for p in patches:p.start()
  k=BrainnetKernel();k.loop=Mock();k.loop.is_running.return_value=True;b=BrainnetBridge(k)
@@ -15,7 +15,7 @@ def proposal(b):
  obs={'status':'OBSERVED','cursor':(200,200),'monitor':'DISPLAY1','monitor_rect':(0,0,1000,1000),'coordinate_space':'PHYSICAL'}
  region={'status':'VERIFIED','coordinate_space':'PHYSICAL','safe_rect':(100,100,900,900),'lab_hwnd':10,'lab_pid':20}
  with patch('capability_lab.observe_physical_monitor',return_value=obs),patch('capability_lab.observe_cursor_monitors',return_value={'interactive_desktop_verified':True}),patch('capability_lab.find_verified_safe_region',return_value=region):
-  return b.send_command('mova o mouse em qualquer direção')
+  return b.send_command('/mouse fisico mova o mouse em qualquer direção')
 
 def test_button_uses_backend_proposal_once():
  k,b,patches=setup()

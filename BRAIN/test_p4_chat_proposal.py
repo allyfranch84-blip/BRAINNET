@@ -1,50 +1,53 @@
+"""Physical lab approval integration: all evidence and dispatch are mocked."""
 from types import SimpleNamespace
-from unittest.mock import Mock,patch
-from BRAINNET import BrainnetKernel,BrainnetBridge
+from unittest.mock import AsyncMock,patch
+from concurrent.futures import Future
+from test_p41_approval_buttons import setup,proposal
+
 
 def test_p4_chat_proposal_and_invalid_approval_does_not_dispatch():
- obs={'status':'OBSERVED','cursor':(200,200),'monitor':'DISPLAY1','monitor_rect':(0,0,1000,1000),'coordinate_space':'PHYSICAL'}
- with patch.dict('os.environ',{'BRAINNET_MINIMAL':'1','BRAINNET_P4_PHYSICAL_PROPOSALS':'1'}), \
-      patch('BRAINNET.FHRRHyperdimensionalEngine'),patch('BRAINNET.ContextCapture'),patch('BRAINNET.PerceptionEye'), \
-      patch('BRAINNET.Effector'),patch('BRAINNET.ActuatorBridge'),patch('BRAINNET.DigitalProprioceptionGate'), \
-      patch('BRAINNET.TheoryOfMindEngine'),patch('capability_lab.observe_physical_monitor',return_value=obs), \
-      patch('capability_lab.observe_cursor_monitors',return_value={'interactive_desktop_verified':True}):
-  k=BrainnetKernel();b=BrainnetBridge(k)
-  with patch.object(b,'get_effort_mode',return_value={'mode':'FAST'}),patch.object(b,'get_conversation_status',return_value={}):
-   r=b.send_command('/mouse fisico mova o mouse em qualquer direção')
-  assert r['status']=='PENDING_APPROVAL' and not r['dispatched']
-  assert r['task_id']==r['task_budget']['task_id']
-  assert b.approve_p4_physical('/aprovar algo')['status']=='ACTION_BLOCKED'
-  k.bridge.dispatch.assert_not_called()
+    k,b,patches=setup()
+    try:
+        r=proposal(b)
+        assert r['status']=='PENDING_APPROVAL' and not r['dispatched']
+        assert r['task_id']==r['task_budget']['task_id']
+        assert b.approve_p4_proposal('invalid',r['pending_operation_id'])['status']=='ACTION_BLOCKED'
+        k.bridge.dispatch.assert_not_called()
+    finally:
+        for item in reversed(patches):item.stop()
+
 
 def test_p4_observation_failure_blocks():
- with patch.dict('os.environ',{'BRAINNET_MINIMAL':'1','BRAINNET_P4_PHYSICAL_PROPOSALS':'1'}), \
-      patch('BRAINNET.FHRRHyperdimensionalEngine'),patch('BRAINNET.ContextCapture'),patch('BRAINNET.PerceptionEye'), \
-      patch('BRAINNET.Effector'),patch('BRAINNET.ActuatorBridge'),patch('BRAINNET.DigitalProprioceptionGate'), \
-      patch('BRAINNET.TheoryOfMindEngine'),patch('capability_lab.observe_physical_monitor',return_value={'status':'ERROR'}), \
-      patch('capability_lab.observe_cursor_monitors',return_value={'interactive_desktop_verified':True}):
-  k=BrainnetKernel();b=BrainnetBridge(k)
-  with patch.object(b,'get_effort_mode',return_value={'mode':'FAST'}),patch.object(b,'get_conversation_status',return_value={}):
-   r=b.send_command('/mouse fisico mova o mouse em qualquer direção')
-  assert r['status']=='ACTION_BLOCKED' and not r['dispatched']
+    k,b,patches=setup()
+    try:
+        with patch('capability_lab.observe_physical_monitor',return_value={'status':'ERROR'}), \
+             patch('capability_lab.observe_cursor_monitors',return_value={'interactive_desktop_verified':True}):
+            r=b.send_command('/mouse fisico mova o mouse em qualquer direção')
+        assert r['status']=='ACTION_BLOCKED' and not r['dispatched']
+        k.bridge.dispatch.assert_not_called()
+    finally:
+        for item in reversed(patches):item.stop()
+
 
 def test_p4_confirmation_exact_and_replay_blocked_without_real_motor():
- from concurrent.futures import Future
- obs={'status':'OBSERVED','cursor':(200,200),'monitor':'DISPLAY1','monitor_rect':(0,0,1000,1000),'coordinate_space':'PHYSICAL'}
- with patch.dict('os.environ',{'BRAINNET_MINIMAL':'1','BRAINNET_P4_PHYSICAL_PROPOSALS':'1'}), \
-      patch('BRAINNET.FHRRHyperdimensionalEngine'),patch('BRAINNET.ContextCapture'),patch('BRAINNET.PerceptionEye'), \
-      patch('BRAINNET.Effector'),patch('BRAINNET.ActuatorBridge'),patch('BRAINNET.DigitalProprioceptionGate'), \
-      patch('BRAINNET.TheoryOfMindEngine'),patch('capability_lab.observe_physical_monitor',return_value=obs), \
-      patch('capability_lab.observe_cursor_monitors',return_value={'interactive_desktop_verified':True}):
-  k=BrainnetKernel();k.loop=Mock();k.loop.is_running.return_value=True;b=BrainnetBridge(k)
-  with patch.object(b,'get_effort_mode',return_value={'mode':'FAST'}),patch.object(b,'get_conversation_status',return_value={}):
-   r=b.send_command('/mouse fisico mova o mouse em qualquer direção')
-  task,op=r['task_id'],r['pending_operation_id']
-  assert b.approve_p4_physical(f'/aprovar {task} {op} 200 200 211 200 DISPLAY1 0')['status']=='ACTION_BLOCKED'
-  future=Future();future.set_result(SimpleNamespace(result={'status':'EFFECT_UNVERIFIED'},status='completed'))
-  def fake_submit(coro,loop): coro.close();return future
-  with patch('BRAINNET.asyncio.run_coroutine_threadsafe',side_effect=fake_submit):
-   text=f'/aprovar {task} {op} 200 200 210 200 DISPLAY1 0'
-   assert b.approve_p4_physical(text)['status']=='EFFECT_UNVERIFIED'
-   assert b.approve_p4_physical(text)['status']=='ACTION_BLOCKED'
-  k.bridge.dispatch.assert_not_called()
+    k,b,patches=setup()
+    try:
+        r=proposal(b)
+        assert r['status']=='PENDING_APPROVAL'
+        task,op=r['task_id'],r['pending_operation_id']
+        k.bridge.dispatch=AsyncMock(return_value=SimpleNamespace(result={'status':'EFFECT_UNVERIFIED'},status='completed'))
+        def submit(coro,loop):
+            future=Future()
+            try:coro.send(None)
+            except StopIteration as value:future.set_result(value.value)
+            return future
+        with patch('BRAINNET.asyncio.run_coroutine_threadsafe',side_effect=submit):
+            assert b.approve_p4_proposal(task,'wrong-operation')['status']=='ACTION_BLOCKED'
+            assert b.approve_p4_proposal(task,op)['status']=='EFFECT_UNVERIFIED'
+            assert b.approve_p4_proposal(task,op)['status']=='ACTION_BLOCKED'
+        k.bridge.dispatch.assert_awaited_once()
+        action,payload=k.bridge.dispatch.call_args.args
+        assert action=='mouse_move_relative'
+        assert (payload['proposal'].dx,payload['proposal'].dy)==(10,0)
+    finally:
+        for item in reversed(patches):item.stop()
