@@ -2516,7 +2516,19 @@ class BrainnetBridge:
             return reply('OBSERVED','O navegador interno já está selecionado.',situated_intent={'action':action,'source':'SEMANTIC_MODEL'})
         if context['kind']=='SELECTED_TAB_UNCONFIRMED':
             return reply('A aba interna está selecionada, mas a observação nativa ainda não foi confirmada. Não transferi o pedido para outra janela.','TARGET_REQUIRED',code='BROWSER_CONTEXT_UNCONFIRMED')
-        if action=='navigate_search':
+        if action in ('follow_link','follow_result'):
+            from browser_link_grounding import resolve_visible_link
+            observed=resolve_visible_link(host,context,intent['rank'],results_only=action=='follow_result',budget=budget)
+            if observed['status']!='OBSERVED':
+                return reply(observed['status'],observed['reply'],situated_intent={'action':action,'surface':context['kind']})
+            target=observed['target']
+            result=self._contextual_site_navigation(target['url'],semantic_context=context)
+            result['browser_link']={'rank':intent['rank'],'source':'REVALIDATED_VISIBLE_DOM_LINK',
+                                    'label':target['label'],'physical_input_dispatched':False,
+                                    'official_identity_verified':False}
+            if result.get('status')=='BROWSER_REQUESTED':
+                result['reply']='Solicitei a navegação pelo link visível '+str(intent['rank'])+' (“'+target['label']+'”). Carregamento ainda não confirmado.'
+        elif action=='navigate_search':
             from internal_browser import search_url
             try:url=search_url(intent['engine'].casefold(),intent['target'])
             except ValueError:return reply('Ainda não confirmei um adaptador de pesquisa para o mecanismo solicitado.','TARGET_REQUIRED')

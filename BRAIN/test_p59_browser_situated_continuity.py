@@ -44,3 +44,30 @@ def test_explicit_desktop_goal_delegated_to_desktop_translator():
     try:r=b._send_command_impl('no Paint do Windows clique no pincel')
     finally:_shell_browser_for_command.reset(token)
     assert r['reply']=='desktop'
+
+
+def test_ordinal_link_selection_uses_literal_rank():
+    from situated_web_intent import parse_intent
+    p={'action':'follow_result','target':'primeiro link','domain':'','engine':'','rank':'1'}
+    assert parse_intent(json.dumps(p),'clique no primeiro link')['rank']==1
+    assert parse_intent(json.dumps({**p,'rank':'2'}),'clique no primeiro link') is None
+
+def observed_links():
+    return {'ok':True,'status':'OBSERVED','scroll':[0,0],'links':[
+        {'url':'https://first.example.org/','label':'First','box':[10,100,300,140]},
+        {'url':'https://second.example.org/','label':'Second','box':[10,200,300,240]}]}
+
+def test_link_resolution_requires_two_equal_observations():
+    from browser_link_grounding import resolve_visible_link
+    ctx={'kind':'NATIVE_TAB','tab_id':TAB,'url':'https://example.org/','generation':1,'status':'LOADED'}
+    op=Mock(return_value=observed_links())
+    r=resolve_visible_link(Mock(),ctx,1,results_only=True,operation=op)
+    assert r['status']=='OBSERVED' and not r['action_authorized']
+    assert r['target']['url']=='https://first.example.org/' and op.call_count==2
+    a=observed_links();b=observed_links();b['links'][0]['url']='https://changed.example.org/'
+    assert resolve_visible_link(Mock(),ctx,1,results_only=True,operation=Mock(side_effect=[a,b]))['status']=='TARGET_CHANGED'
+
+def test_unsafe_first_link_is_not_silently_replaced():
+    from browser_link_grounding import select_link
+    a=observed_links();a['links'][0]['url']='javascript:alert(1)'
+    assert select_link(a,1) is None

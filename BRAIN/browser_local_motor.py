@@ -167,6 +167,9 @@ MARKER_SCRIPT=r"""((args)=>{
 
 
 def script_for(mode,url,data):
+    if mode=='link_probe':
+        from browser_link_grounding import LINK_SCRIPT
+        return LINK_SCRIPT.replace('__ARGS__',json.dumps({'url':url,'results_only':data.get('results_only') is True},ensure_ascii=True))
     if mode=='search_probe':return SEARCH_SCRIPT.replace('__ARGS__',json.dumps({'mode':'probe','url':url},ensure_ascii=True))
     if mode=='search_submit':
         query=data.get('query');sig=data.get('signature')

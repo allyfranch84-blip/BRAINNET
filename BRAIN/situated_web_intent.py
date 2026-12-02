@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from browser_goal_planner import WebGoal
 from internal_browser import navigation_target, public_initial_url, search_url
 
-ACTIONS=frozenset(('navigate','search','open_browser','read','conversation','no_action','ambiguous','other_action','desktop_action','navigate_search'))
+ACTIONS=frozenset(('navigate','search','open_browser','read','conversation','no_action','ambiguous','other_action','desktop_action','navigate_search','follow_link','follow_result'))
 
 def normalized_words(value):
     text=unicodedata.normalize('NFKD',value.casefold())
@@ -74,14 +74,17 @@ def intent_prompt(request,context,history):
         'Quando o usuário pede para colocar o navegador em um serviço web, o objetivo é navegar para esse serviço, '
         'não explicar passos nem abrir aplicativo Windows. Não confunda pesquisar em uma página com responder por conhecimento próprio. '
         'Se o usuário pede abrir um mecanismo de busca e pesquisar um termo, use navigate_search, com engine explicitamente mencionado e target apenas a consulta. '
-        'Um pedido de clicar em link na página selecionada é uma ação web, não um controle de outra janela. '
-        'Não transforme pedido de login em envio de credenciais; não faça login, preenchimento, clique, compra, download ou outra ação composta. '
+        'Um pedido de seguir link ordinal na página selecionada é uma ação web, não um controle de outra janela. '
+        'Use follow_result para link ordinal no contexto de resultados de pesquisa, follow_link para link ordinal em conteúdo geral. '
+        'Para os dois, target é a expressão ordinal literal da mensagem e rank é sua ordem como string de 1 a 10. '
+        'Não transforme pedido de login em envio de credenciais; não faça login, preenchimento, outros cliques, compra, download ou outra ação composta. '
         'Para uma ação explicitamente dirigida a um aplicativo ou objeto do desktop (fora da página), use desktop_action. '
         'Se houver ação web não suportada ou pedido composto use other_action; se objetivo incerto use ambiguous. '
         'Para perguntas informativas use conversation; para ordem negada ou apenas citada use no_action. '
-        'Responda exclusivamente JSON, exatamente as chaves action,target,domain,engine. '
-        'action: navigate|search|navigate_search|open_browser|read|conversation|no_action|ambiguous|other_action|desktop_action. '
-        'target: trecho literal do pedido atual com nome do site público ou consulta; vazio nas demais ações. '
+        'Responda exclusivamente JSON, exatamente as chaves action,target,domain,engine,rank. '
+        'action: navigate|search|navigate_search|follow_link|follow_result|open_browser|read|conversation|no_action|ambiguous|other_action|desktop_action. '
+        'target: trecho literal do pedido atual com nome do site público, consulta ou referência ordinal; vazio nas demais ações. '
+        'rank: string de 1 a 10 somente para follow_link/follow_result, vazio nos demais casos. '
         'domain: para navigate apenas, domínio público raiz que você conhece para esse nome; vazio se incerto. '
         'Não invente domínio ou use URL com caminho, parâmetros ou credenciais. '
         'engine: para search ou navigate_search, site explicitamente nomeado na mensagem; vazio para página atual somente em search. '
@@ -91,10 +94,21 @@ def parse_intent(raw,request):
     if not isinstance(raw,str) or len(raw)>4000:return None
     try:value=json.loads(raw)
     except (TypeError,ValueError):return None
-    if not isinstance(value,dict) or set(value)!={'action','target','domain','engine'}:return None
+    if not isinstance(value,dict) or set(value) not in ({'action','target','domain','engine'},{'action','target','domain','engine','rank'}):return None
     if any(not isinstance(v,str) for v in value.values()):return None
     action,target,domain,engine=(value[k].strip() for k in ('action','target','domain','engine'))
+    rank=value.get('rank','').strip()
     if action not in ACTIONS or len(domain)>253 or len(engine)>80:return None
+    if action in ('follow_link','follow_result'):
+        if domain or engine or not literal_target(target,request):return None
+        words=normalized_words(target)
+        ordinals=('primeiro','segundo','terceiro','quarto','quinto','sexto','setimo','oitavo','nono','decimo')
+        if rank not in tuple(str(i) for i in range(1,11)):return None
+        n=int(rank)
+        matches={i for i,word in enumerate(ordinals,1) if word in words or word[:-1]+'a' in words or str(i) in words}
+        if matches!={n}:return None
+        return {'action':action,'target':target,'domain':'','engine':'','rank':n}
+    if rank:return None
     if action in ('navigate','search','navigate_search'):
         if not literal_target(target,request):return None
         if action=='navigate' and (engine or len(target)>120):return None
