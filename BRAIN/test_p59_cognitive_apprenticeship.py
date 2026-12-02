@@ -82,3 +82,11 @@ def test_bridge_routes_collaboration_without_inference_or_motor():
     assert r['status']=='OBSERVED' and not r['dispatched']
     b._budgeted_conversation.assert_not_called()
     b._execute_semantic_motor.assert_not_called()
+
+
+def test_http_error_is_not_proof_of_missing_model():
+    import urllib.error
+    opener=Mock()
+    opener.open.side_effect=urllib.error.HTTPError('http://127.0.0.1:11435/api/tags',404,'not found',{},None)
+    result=visual_model_inventory(endpoint='http://127.0.0.1:11435/api/chat',model='example',opener=opener)
+    assert result['status']=='UNKNOWN'

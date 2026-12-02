@@ -97,11 +97,11 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def visual_model_inventory(*,endpoint=None,model=None,timeout=2,opener=None):
     """Read only the configured local Ollama catalogue; never load a model."""
-    if endpoint is None or model is None:
-        from vision_eye import OLLAMA_CHAT_URL,MODELO_VISAO
-        endpoint=OLLAMA_CHAT_URL if endpoint is None else endpoint
-        model=MODELO_VISAO if model is None else model
     try:
+        if endpoint is None or model is None:
+            from vision_eye import OLLAMA_CHAT_URL,MODELO_VISAO
+            endpoint=OLLAMA_CHAT_URL if endpoint is None else endpoint
+            model=MODELO_VISAO if model is None else model
         url=urlsplit(endpoint)
         if (url.scheme!='http' or url.hostname not in ('127.0.0.1','localhost','::1')
                 or url.username or url.password or url.path!='/api/chat' or url.query or url.fragment
@@ -122,9 +122,11 @@ def visual_model_inventory(*,endpoint=None,model=None,timeout=2,opener=None):
         names={normalized(x.get('name',x.get('model'))) for x in items}
         return {'status':'MODEL_PRESENT' if normalized(model) in names else 'MODEL_MISSING',
                 'model_count':len(items),'source':'LOCAL_OLLAMA_TAGS'}
+    except urllib.error.HTTPError:
+        return {'status':'UNKNOWN','reason':'CATALOG_HTTP_ERROR'}
     except (urllib.error.URLError,TimeoutError,ConnectionError):
         return {'status':'CATALOG_UNREACHABLE','source':'LOCAL_OLLAMA_TAGS'}
-    except (ValueError,TypeError,OSError,AttributeError):
+    except (ImportError,ValueError,TypeError,OSError,AttributeError):
         return {'status':'UNKNOWN','reason':'CATALOG_READ_FAILED'}
 
 class Apprenticeship:
@@ -170,6 +172,7 @@ class Apprenticeship:
     def get(self,ident=None):
         with self.lock:return deepcopy(self._find(ident))
     def propose(self,raw):
+        if not isinstance(raw,str) or len(raw)>1000:raise ValueError('proposta inválida')
         try:ident=json.loads(raw)['case']
         except (ValueError,TypeError,KeyError):raise ValueError('informe caso válido') from None
         with self.lock:
@@ -237,7 +240,14 @@ def command(store,text,*,probe=visual_model_inventory):
             p=store.propose(arg)
             return reply('PROPOSAL_RECORDED','Hipótese recebida, ainda não validada: '+p['hypothesis']+'.',collaboration=p)
         if op=='verificar':
-            case=store.investigate(arg or None,probe=probe)
+            from adaptive_resource_controller import current_task_budget
+            budget=current_task_budget.get()
+            def bounded_probe():
+                if budget is not None:budget.check_active()
+                result=probe()
+                if budget is not None:budget.check_active()
+                return result
+            case=store.investigate(arg or None,probe=bounded_probe)
             data={'case':case['id'],'experiment':case['experiment'],'proposals':case['proposals']}
             return reply('OBSERVED','Resultado do teste local (não confirma a causa completa nem corrige o código):\n'+json.dumps(data,ensure_ascii=False,indent=2),collaboration=data)
         if op=='caso':

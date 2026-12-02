@@ -764,7 +764,7 @@ class BrainnetBridge:
         # a teacher claim or the mere success status of a motor operation.
         if getattr(kernel,'minimal_mode',False) and isinstance(result.get('situated_goal'),dict):
             try:
-                from cognitive_apprenticeship import abstract_receipt
+                from cognitive_apprenticeship import abstract_receipt,eligible_checks
                 store=self._apprenticeship()
                 evidence=abstract_receipt(result)
                 hints=store.hints(evidence) if evidence is not None else []
@@ -774,8 +774,11 @@ class BrainnetBridge:
                     result['logs']=[*(result.get('logs') or []),{'level':'INFO','core':'Apprenticeship','msg':'Experiência situada: '+case_id}]
                     if hints:
                         result['historical_learning_hints']=hints
+                        result['reply']+='\n\nPista histórica (não é diagnóstico atual): '+hints[0]['historical_status']+'. Precisa de nova verificação.'
                     if evidence and evidence.get('visual_status')=='VISUAL_UNAVAILABLE':
-                        result['reply']+='\n\nExperiência registrada: '+case_id+'. Use /colaboracao verificar para investigar o catálogo visual local ou /colaboracao pacote para obter evidências de revisão.'
+                        result['reply']+='\n\nExperiência registrada: '+case_id+'. Use /colaboracao pacote '+case_id+' para obter evidências de revisão.'
+                        if eligible_checks(evidence):
+                            result['reply']+=' Teste local disponível: /colaboracao verificar '+case_id+'.'
             except Exception as exc:logger.warning('[APPRENTICESHIP] receipt: %s',type(exc).__name__)
         result['task_budget'] = task_budget.snapshot()
         if getattr(kernel, 'minimal_mode', False):
