@@ -1,0 +1,216 @@
+"""Native, non-privileged Chromium controls inside the existing WinForms host.
+
+Only the trusted local shell calls this API. No remote page receives js_api,
+host objects, web messaging handlers or arbitrary script evaluation.
+"""
+import math
+import re
+import tempfile
+from internal_browser import public_initial_url
+
+MAX_TABS=3
+
+def tab_id(value):
+    if not isinstance(value,str) or not re.fullmatch(r'web-[a-f0-9-]{16,64}',value):
+        raise ValueError('Identificador de aba inválido.')
+    return value
+
+def viewport_bounds(rect, width, height):
+    """Convert CSS viewport fractions to native control pixels, including DPI."""
+    if not isinstance(rect,list) or len(rect)!=4 or any(type(v) not in (int,float) or not math.isfinite(v) for v in rect):
+        raise ValueError('Geometria inválida.')
+    x,y,r,b=rect
+    if not (0<=x<r<=1 and 0<=y<b<=1) or width<1 or height<1:
+        raise ValueError('Geometria fora do viewport.')
+    l,t=math.ceil(x*width),math.ceil(y*height)
+    rr,bb=math.floor(r*width),math.floor(b*height)
+    if rr-l<24 or bb-t<24:
+        raise ValueError('Área de navegação pequena demais.')
+    return l,t,rr-l,bb-t
+
+def allowed_navigation(uri):
+    try:
+        public_initial_url(str(uri))
+        return True
+    except (ValueError,TypeError):
+        return False
+
+class EmbeddedBrowser:
+    def __init__(self, window):
+        self.window=window
+        self.tabs={}
+        self.active=None
+        self.revision=-1
+        self.resize_hook=False
+
+    def call(self, action, key=None, payload=None):
+        # All WinForms/WebView2 operations run on the owning GUI thread.
+        try:
+            form=getattr(self.window,'native',None)
+            if form is None or form.IsDisposed:
+                raise RuntimeError('Host WinForms não disponível.')
+            from System import Action
+            from Microsoft.Web.WebView2.WinForms import WebView2
+            if not isinstance(form.webview,WebView2):
+                raise RuntimeError('Backend principal não é EdgeChromium.')
+            result={}
+            def work():
+                try:
+                    result.update(self._on_ui(form,action,key,payload))
+                except Exception as exc:
+                    self._hide()
+                    result.update(ok=False,error=f'{type(exc).__name__}: {str(exc)[:180]}')
+            if form.InvokeRequired:
+                form.Invoke(Action(work))
+            else:
+                work()
+            return result
+        except Exception as exc:
+            return {'ok':False,'error':f'{type(exc).__name__}: {str(exc)[:180]}'}
+
+    def _hide(self):
+        self.active=None
+        for row in self.tabs.values():
+            row['control'].Visible=False
+
+    def _close(self,key):
+        row=self.tabs.pop(key,None)
+        if row is not None:
+            if self.active==key:self.active=None
+            control=row['control']
+            control.Visible=False
+            if control.Parent is not None:
+                control.Parent.Controls.Remove(control)
+            control.Dispose()
+        # WebView2 can hold profile files after Dispose. Never delete a directory
+        # that was not created here; leave the generated temporary profile to OS cleanup.
+
+    def _create(self,form,key,url):
+        from Microsoft.Web.WebView2.WinForms import WebView2,CoreWebView2CreationProperties
+        from Microsoft.Web.WebView2.Core import CoreWebView2PermissionState,CoreWebView2WebResourceContext
+        from System.Windows.Forms import DockStyle
+        if len(self.tabs)>=MAX_TABS:
+            raise ValueError('Limite de três abas de navegador.')
+        if not self.resize_hook:
+            form.Resize += lambda *_: self._hide()
+            self.resize_hook=True
+        control=WebView2()
+        props=CoreWebView2CreationProperties()
+        props.UserDataFolder=tempfile.mkdtemp(prefix='brainnet-webtab-')
+        props.set_IsInPrivateModeEnabled(True)
+        control.CreationProperties=props
+        control.Dock=getattr(DockStyle,'None')
+        control.Visible=False
+        row={'control':control,'status':'INITIALIZING','url':url,'ready':False,'error':''}
+        self.tabs[key]=row
+        def initialized(sender,args):
+            if self.tabs.get(key) is not row:return
+            if not args.IsSuccess:
+                row.update(status='UNAVAILABLE',error='Falha de inicialização do WebView2.')
+                control.Visible=False
+                return
+            try:
+                core=control.CoreWebView2
+                settings=core.Settings
+                settings.AreHostObjectsAllowed=False
+                settings.IsWebMessageEnabled=False
+                settings.AreDevToolsEnabled=False
+                settings.AreDefaultContextMenusEnabled=False
+                settings.IsPasswordAutosaveEnabled=False
+                settings.IsGeneralAutofillEnabled=False
+                def starting(_,e):
+                    if not allowed_navigation(e.Uri):
+                        e.Cancel=True
+                        row.update(status='BLOCKED',error='Navegação fora da política HTTPS.')
+                    else:
+                        row.update(status='LOADING',url=str(e.Uri),error='')
+                def completed(_,e):
+                    row.update(status='LOADED' if e.IsSuccess else 'NAVIGATION_FAILED',
+                               url=str(core.Source),error='' if e.IsSuccess else str(e.WebErrorStatus))
+                def resource(_,e):
+                    # Block syntactically non-public targets, including local shell.
+                    # This is not a DNS/IP firewall; network isolation is still pending.
+                    uri=str(e.Request.Uri)
+                    if not allowed_navigation(uri) and not uri.startswith(('data:','blob:')):
+                        e.Response=core.Environment.CreateWebResourceResponse(None,403,'Blocked','Content-Type: text/plain')
+                def popup(_,e):
+                    e.Handled=True
+                def permission(_,e):
+                    e.State=CoreWebView2PermissionState.Deny
+                def download(_,e):
+                    e.Cancel=True
+                def external(_,e):
+                    e.Cancel=True
+                core.NavigationStarting += starting
+                core.FrameNavigationStarting += lambda _,e: setattr(e,'Cancel',True) if not allowed_navigation(e.Uri) else None
+                core.NavigationCompleted += completed
+                core.AddWebResourceRequestedFilter('*',CoreWebView2WebResourceContext.All)
+                core.WebResourceRequested += resource
+                core.NewWindowRequested += popup
+                core.PermissionRequested += permission
+                core.DownloadStarting += download
+                core.LaunchingExternalUriScheme += external
+                row['ready']=True
+                core.Navigate(row['url'])
+            except Exception as exc:
+                row.update(status='UNAVAILABLE',error='Falha ao configurar isolamento: '+type(exc).__name__)
+                control.Visible=False
+                row['ready']=False
+        control.CoreWebView2InitializationCompleted += initialized
+        try:
+            form.Controls.Add(control)
+            control.EnsureCoreWebView2Async(None)
+        except Exception:
+            self._close(key)
+            raise
+        return row
+
+    def _on_ui(self,form,action,key,payload):
+        from System.Drawing import Rectangle
+        if action=='status_all':
+            return {'ok':True,'tabs':[{'id':k,'status':v['status'],'url':v['url']} for k,v in self.tabs.items()]}
+        key=tab_id(key)
+        payload=payload if isinstance(payload,dict) else {}
+        if action in ('show','hide'):
+            rev=payload.get('revision')
+            if type(rev) is not int or not 0<=rev<=2**53-1:
+                raise ValueError('Revisão inválida.')
+            if rev<=self.revision:return {'ok':True,'stale':True}
+            self.revision=rev
+            self._hide()
+            if action=='hide':return {'ok':True}
+            main=form.webview
+            l,t,w,h=viewport_bounds(payload.get('rect'),main.ClientSize.Width,main.ClientSize.Height)
+            row=self.tabs.get(key)
+            if row is None:row=self._create(form,key,public_initial_url(payload.get('url')))
+            self.active=key
+            control=row['control']
+            control.Bounds=Rectangle(main.Left+l,main.Top+t,w,h)
+            if row['status']!='UNAVAILABLE':
+                control.Visible=True
+                control.BringToFront()
+            return self._state(row)
+        if action=='close':
+            self._close(key)
+            return {'ok':True}
+        row=self.tabs.get(key)
+        if row is None:return {'ok':False,'error':'Aba não inicializada.'}
+        if action=='status':return self._state(row)
+        if action not in ('navigate','back','forward','reload','stop'):
+            raise ValueError('Operação não permitida.')
+        if self.active!=key or not row['ready']:
+            return {'ok':False,'error':'Aba precisa estar ativa e inicializada.'}
+        core=row['control'].CoreWebView2
+        if action=='navigate':core.Navigate(public_initial_url(payload.get('url')))
+        elif action=='back' and core.CanGoBack:core.GoBack()
+        elif action=='forward' and core.CanGoForward:core.GoForward()
+        elif action=='reload':core.Reload()
+        elif action=='stop':core.Stop()
+        return self._state(row)
+
+    @staticmethod
+    def _state(row):
+        core=row['control'].CoreWebView2 if row['ready'] else None
+        return {'ok':True,'status':row['status'],'url':row['url'],'error':row['error'],
+                'can_back':bool(core and core.CanGoBack),'can_forward':bool(core and core.CanGoForward),
+                'ready':row['ready']}

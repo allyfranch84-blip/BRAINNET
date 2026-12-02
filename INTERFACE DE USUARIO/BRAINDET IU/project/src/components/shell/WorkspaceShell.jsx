@@ -18,12 +18,14 @@ export function WorkspaceSidebar({expanded,onToggle,view,onNavigate,skills,voice
     <div style={{marginTop:'auto'}}><button disabled={voice.busy} aria-pressed={voice.active} onClick={voice.onToggle}>{voice.active?<Mic size={17}/>:<MicOff size={17}/>} {expanded&&(voice.active?'Desligar mic':'Ligar mic')}</button></div>
   </aside>;
 }
-export function WorkspaceTabs({tabs,view,onNavigate,onClose,skills,archive,pending,onChatTab,onCloseChat}){
+export function WorkspaceTabs({tabs,view,onNavigate,onClose,skills,archive,pending,onChatTab,onCloseChat,browserTabs=[],onCloseBrowser,onNewBrowser}){
  const blocked=pending||archive?.busy;
  return <nav className="bn-tabs" aria-label="Abas do workspace">
  {tabs.filter(id=>id!=='chat').map(id=><div key={id} className="bn-tab" data-active={view===id}><button onClick={()=>onNavigate(id)} aria-current={view===id?'page':undefined}>{names(id,skills)}</button>{id!=='home'&&<button aria-label={'Fechar '+names(id,skills)} onClick={()=>onClose(id)}>×</button>}</div>)}
  {archive?.openIds.map(id=>{const label=archive.rows.find(x=>x.id===id)?.title||'Nova conversa';const selected=view==='chat'&&archive.id===id;
  return <div key={id} className="bn-tab bn-conversation-tab" data-active={selected}><button type="button" title={label} disabled={blocked} aria-current={selected?'page':undefined} onClick={()=>onChatTab(id)}>{label}</button><button type="button" disabled={blocked} title="Fechar aba (não remove conversa)" aria-label={'Fechar aba '+label} onClick={()=>onCloseChat(id)}>×</button></div>;})}
+ {browserTabs.map(t=><div key={t.id} className="bn-tab bn-conversation-tab" data-active={view===t.id}><button type="button" title={t.title} onClick={()=>onNavigate(t.id)}>🌐 {t.title}</button><button type="button" title="Fechar aba web" aria-label={'Fechar '+t.title} onClick={()=>onCloseBrowser(t.id)}>×</button></div>)}
+ <button className="bn-new-tab" type="button" title="Nova aba de navegador" aria-label="Nova aba de navegador" disabled={browserTabs.length>=3} onClick={onNewBrowser}>🌐+</button>
  <button className="bn-new-tab" type="button" title="Nova conversa" aria-label="Nova conversa" disabled={blocked||!archive?.id} onClick={async()=>{if(await archive.create())onNavigate('chat');}}>+</button>
  </nav>;
 }

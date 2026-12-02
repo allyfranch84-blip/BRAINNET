@@ -466,6 +466,8 @@ class BrainnetBridge:
     def __init__(self, kernel: BrainnetKernel) -> None:
         self._kernel = kernel
         self._window: Optional[webview.Window] = None
+        self._embedded_browser = None
+        self._embedded_browser_lock = threading.Lock()
         self._voice_active: bool = False
         self._ear = AudioEar(on_speech_detected=self._on_voice_input, on_state=lambda status: self._push_event("aios:voice_state", status))
         self._last_vision_memory: str = ""
@@ -1724,26 +1726,31 @@ class BrainnetBridge:
                 pass
         return {'status': 'ACTION_BLOCKED', 'reason': 'Cena indisponível, alterada, alvo ausente ou ambíguo após reobservação.'}
 
+    def browser_tab(self, action, key=None, payload=None):
+        """Trusted shell only; remote native WebView2 has no application API."""
+        from embedded_browser import EmbeddedBrowser
+        if self._window is None:
+            return {'ok':False,'error':'Interface nativa indisponível.'}
+        with self._embedded_browser_lock:
+            if self._embedded_browser is None:
+                self._embedded_browser=EmbeddedBrowser(self._window)
+            host=self._embedded_browser
+        return host.call(action,key,payload)
+
     def _internal_browser_command(self,text):
-        from internal_browser import open_browser,browser_status
-        from adaptive_resource_controller import current_task_budget
+        from internal_browser import public_initial_url
         if text.strip().casefold()=='/navegador status':
-            rows=browser_status()
-            return {'reply':'Processos de navegador solicitados: '+str(rows)+'. Processo ativo não comprova carregamento da página.','status':'OBSERVED','logs':[],'dispatched':False}
+            host=getattr(self,'_embedded_browser',None)
+            state=host.call('status_all') if host is not None else {'ok':True,'tabs':[]}
+            return {'reply':'Abas do navegador: '+str(state)+'. LOADED indica conclusão da navegação, não leitura do conteúdo.','status':'OBSERVED' if state.get('ok') else 'UNAVAILABLE','logs':[],'dispatched':False}
         parts=text.strip().split(None,2)
         if len(parts)!=3:
-            return {'reply':'Use /navegador abrir https://pt.wikipedia.org/ ou /navegador status. Janela isolada experimental, navegação manual.','status':'TARGET_REQUIRED','logs':[],'dispatched':False}
-        budget=current_task_budget.get()
-        if budget is None:
-            return {'reply':'Contexto de tarefa indisponível.','status':'UNAVAILABLE','logs':[],'dispatched':False}
-        op=budget.begin_tool('internal_browser_launch')
+            return {'reply':'Use /navegador abrir https://pt.wikipedia.org/ ou /navegador status.','status':'TARGET_REQUIRED','logs':[],'dispatched':False}
         try:
-            pid=open_browser(parts[2])
-            return {'reply':f'Processo do navegador solicitado (PID {pid}). Confira a janela; carregamento da página ainda não confirmado. Feche-a manualmente quando terminar.','status':'LAUNCH_REQUESTED','logs':[],'dispatched':True}
-        except (OSError,ValueError) as exc:
-            return {'reply':str(exc)[:240],'status':'UNAVAILABLE','logs':[],'dispatched':False}
-        finally:
-            budget.finish_inference(op,confirmed=True)
+            url=public_initial_url(parts[2])
+        except ValueError as exc:
+            return {'reply':str(exc),'status':'TARGET_REQUIRED','logs':[],'dispatched':False}
+        return {'reply':'Abertura de aba solicitada na interface. O carregamento ainda não foi confirmado.','browser_tab':{'url':url},'status':'TAB_REQUESTED','logs':[],'dispatched':False}
 
     def _natural_chart(self, text):
         from visual_data_sources import query_plan, supplied_chart, fetch_series

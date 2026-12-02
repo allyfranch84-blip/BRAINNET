@@ -1,0 +1,30 @@
+import pytest
+from unittest.mock import Mock
+from embedded_browser import viewport_bounds,allowed_navigation,tab_id,EmbeddedBrowser
+
+def test_native_bounds_respect_dpi_and_viewport():
+    assert viewport_bounds([.2,.15,.9,.95],1600,900)==(320,135,1120,720)
+    with pytest.raises(ValueError):viewport_bounds([0,0,1.1,1],1600,900)
+    with pytest.raises(ValueError):viewport_bounds([0,0,.001,.001],1600,900)
+
+@pytest.mark.parametrize('url',['http://example.com','http://127.0.0.1:5198/','https://localhost/','file:///C:/x','https://192.168.1.1/','javascript:alert(1)'])
+def test_block_nonpublic_navigation(url):
+    assert not allowed_navigation(url)
+
+def test_public_https_navigation():
+    assert allowed_navigation('https://pt.wikipedia.org/wiki/Brasil')
+
+def test_tab_id():
+    assert tab_id('web-'+'a'*32)
+    with pytest.raises(ValueError):tab_id('../other')
+
+def test_browser_chat_requests_tab_not_process(monkeypatch):
+    from test_v97r22_production import make_bridge
+    import internal_browser
+    monkeypatch.setattr(internal_browser,'open_browser',Mock(side_effect=AssertionError('no separate process')))
+    b=make_bridge()
+    result=b._send_command_impl('/navegador abrir https://pt.wikipedia.org/')
+    assert result['status']=='TAB_REQUESTED'
+    assert result['browser_tab']['url']=='https://pt.wikipedia.org/'
+    assert not result['dispatched']
+    internal_browser.open_browser.assert_not_called()

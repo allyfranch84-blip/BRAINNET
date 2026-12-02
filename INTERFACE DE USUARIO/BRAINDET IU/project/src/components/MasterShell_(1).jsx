@@ -41,6 +41,7 @@ import "./shell/p48.css";
 import "./shell/p51.css";
 import RichText from "./shell/RichText";
 import StructuredVisual from "./shell/StructuredVisual";
+import BrowserPane from "./shell/BrowserPane";
 import {useChatArchive,MicControl,LiveTask} from "./shell/ChatWorkspace";
 import SemanticTrainer from "./SemanticTrainer";
 import VoiceToast from "./VoiceToast";
@@ -1951,9 +1952,17 @@ export default function MasterShell() {
   // 3. ESTADOS NUCLEARES
   const [view, setView] = useState("home");
   const [tabs, setTabs] = useState(["home"]);
+  const [browserTabs,setBrowserTabs]=useState([]);
+  const browserTabsRef=useRef([]);
+  const openBrowserTab=useCallback(url=>{
+    if(browserTabsRef.current.length>=3)return false;
+    const item={id:"web-"+crypto.randomUUID(),url,title:"Navegador"};
+    browserTabsRef.current=[...browserTabsRef.current,item];setBrowserTabs(browserTabsRef.current);setView(item.id);return true;
+  },[]);
+  const titleBrowserTab=useCallback((id,title)=>setBrowserTabs(old=>old.map(t=>t.id===id&&t.title!==title?{...t,title}:t)),[]);
   const [notesVisited, setNotesVisited] = useState(false);
   useEffect(() => {
-    setTabs(old => old.includes(view) ? old : [...old, view]);
+    if(!view.startsWith("web-"))setTabs(old => old.includes(view) ? old : [...old, view]);
     if (view === "notes") setNotesVisited(true);
   }, [view]);
   const closeTab = id => {
@@ -2111,6 +2120,7 @@ export default function MasterShell() {
           ? previous.map(message => message.id === id ? { ...message, text: res.reply, taskId:res?.task_budget?.task_id, longDone: true, longTaskId:res.long_task_id, longResumable:['PARTIAL_ERROR','CANCELLED'].includes(res.status) } : message)
           : [...previous, { id, role:'ai', text:res.reply, taskId:res?.task_budget?.task_id, longDone:true, longTaskId:res.long_task_id, longResumable:['PARTIAL_ERROR','CANCELLED'].includes(res.status) }]);
       } else if (res?.reply) pushMessage({ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status, ...(res.visual?{visual:res.visual}:{}) });
+      if(res?.browser_tab?.url&&!openBrowserTab(res.browser_tab.url))pushMessage({role:"ai",text:"Limite de três abas de navegador. Feche uma para continuar."});
       res?.logs?.forEach(pushLog);
       const incoming = extractSchema(res);
       if (incoming) { setDynamicSchema(incoming); setView("schema"); }
@@ -2125,7 +2135,7 @@ export default function MasterShell() {
         setIsProcessing(false);
       }
     }
-  }, [kernel.call, pushLog, pushMessage, archive.ready]);
+  }, [kernel.call, pushLog, pushMessage, archive.ready,openBrowserTab]);
 
   useEffect(() => {
     const selectNote = e => {
@@ -2200,7 +2210,14 @@ export default function MasterShell() {
   }, [drag]);
 
   const groups = useMemo(() => groupSkills(skills), [skills]);
-  const known = view === "notes" || view === "automations" || view === "home" || view === "chat" || view === "semantic" || view === "telemetry" || view === "schema" || skills.some((s) => s.id === view);
+  const activeBrowser=browserTabs.find(t=>t.id===view);
+  const closeBrowserTab=async id=>{
+    const result=await kernel.call("browser_tab","close",id,{});
+    if(!result?.ok&&kernel.bridge==="pywebview"){pushLog({level:"ERROR",core:"Browser",msg:result?.error||"Falha ao fechar aba"});return;}
+    browserTabsRef.current=browserTabsRef.current.filter(t=>t.id!==id);setBrowserTabs(old=>old.filter(t=>t.id!==id));
+    setView(old=>old===id?"home":old);
+  };
+  const known = !!activeBrowser || view === "notes" || view === "automations" || view === "home" || view === "chat" || view === "semantic" || view === "telemetry" || view === "schema" || skills.some((s) => s.id === view);
   const v = known ? view : "home";
   const activeSkill = skills.find((s) => s.id === v) || null;
   const activity = Math.min(1, 0.22 + (voiceOn ? 0.35 : 0) + (pending ? 0.4 : 0));
@@ -2300,10 +2317,11 @@ export default function MasterShell() {
 
           <main className="flex min-w-0 flex-1 flex-col gap-4">
 
-            <WorkspaceTabs tabs={tabs} view={v} onNavigate={navigate} onClose={closeTab} skills={skills} archive={archive} pending={pending} onChatTab={openChatTab} onCloseChat={closeChatTab}/>
+            <WorkspaceTabs tabs={tabs} view={v} onNavigate={navigate} onClose={closeTab} skills={skills} archive={archive} pending={pending} onChatTab={openChatTab} onCloseChat={closeChatTab} browserTabs={browserTabs} onCloseBrowser={closeBrowserTab} onNewBrowser={()=>openBrowserTab("https://pt.wikipedia.org/")}/>
+            {activeBrowser&&<BrowserPane key={activeBrowser.id} tab={activeBrowser} kernel={kernel} onTitle={titleBrowserTab}/>}
             {notesVisited && <div className="min-h-0 flex-1" style={{display:v === "notes" ? undefined : "none"}}><WorkspaceNotes kernel={kernel}/></div>}
 
-            <div ref={wrapRef} className="flex min-h-0 flex-1 items-stretch" style={{display:v === "notes" ? "none" : undefined}}>
+            <div ref={wrapRef} className="flex min-h-0 flex-1 items-stretch" style={{display:v === "notes" || activeBrowser ? "none" : undefined}}>
               <AnimatePresence mode="wait" initial={false}>
                 {v === "notes" ? null : v === "home" ? (
                   <motion.div key="home" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}>
