@@ -64,3 +64,22 @@ def test_candidate_load_is_not_official_identity_verification():
     tracker=BrowserGoalTracker();tracker.request(goal,'INITIAL_TAB',tab_id=TAB)
     receipt=tracker.observe('status',TAB,{'ok':True,'visible':True,'status':'LOADED','url':goal.url})
     assert receipt['status']=='CANDIDATE_LOADED' and not receipt['goal_verified']
+
+
+def test_desktop_intent_is_not_converted_into_browser_navigation():
+    b=make_bridge();b._budgeted_conversation=Mock(return_value=model('desktop_action'))
+    b._contextual_site_navigation=Mock(side_effect=AssertionError('not a browser goal'))
+    token=_shell_browser_for_command.set({'tab_id':TAB,'local_start':True})
+    try:r=b._situated_web_request('abra o Paint no Windows')
+    finally:_shell_browser_for_command.reset(token)
+    assert r=={'route':'OTHER_ACTION'}
+    b._contextual_site_navigation.assert_not_called()
+
+
+def test_unknown_semantic_destination_is_search_intermediate_in_existing_tab():
+    b=make_bridge();b._budgeted_conversation=Mock(return_value=model('navigate','Instituto Aurora'))
+    token=_shell_browser_for_command.set({'tab_id':TAB,'local_start':True})
+    try:r=b._send_command_impl('bote no Instituto Aurora')
+    finally:_shell_browser_for_command.reset(token)
+    assert r['browser_navigation']['tab_id']==TAB
+    assert r['browser_goal']['goal']=='discover' and not r['browser_goal']['goal_verified']

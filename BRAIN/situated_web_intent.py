@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from browser_goal_planner import WebGoal
 from internal_browser import navigation_target, public_initial_url, search_url
 
-ACTIONS=frozenset(('navigate','search','open_browser','read','conversation','no_action','ambiguous','other_action'))
+ACTIONS=frozenset(('navigate','search','open_browser','read','conversation','no_action','ambiguous','other_action','desktop_action'))
 
 def normalized_words(value):
     text=unicodedata.normalize('NFKD',value.casefold())
@@ -72,10 +72,11 @@ def intent_prompt(request,context,history):
         'Quando o usuário pede para colocar o navegador em um serviço web, o objetivo é navegar para esse serviço, '
         'não explicar passos nem abrir aplicativo Windows. Não confunda pesquisar em uma página com responder por conhecimento próprio. '
         'Não transforme pedido de login em envio de credenciais; não faça login, preenchimento, clique, compra, download ou ação composta. '
-        'Se houver outra ação ou pedido composto use other_action; se objetivo incerto use ambiguous. '
+        'Para uma ação explicitamente dirigida a um aplicativo ou objeto do desktop (fora da página), use desktop_action. '
+        'Se houver ação web não suportada ou pedido composto use other_action; se objetivo incerto use ambiguous. '
         'Para perguntas informativas use conversation; para ordem negada ou apenas citada use no_action. '
         'Responda exclusivamente JSON, exatamente as chaves action,target,domain,engine. '
-        'action: navigate|search|open_browser|read|conversation|no_action|ambiguous|other_action. '
+        'action: navigate|search|open_browser|read|conversation|no_action|ambiguous|other_action|desktop_action. '
         'target: trecho literal do pedido atual com nome do site público ou consulta; vazio nas demais ações. '
         'domain: para navigate apenas, domínio público raiz que você conhece para esse nome; vazio se incerto. '
         'Não invente domínio ou use URL com caminho, parâmetros ou credenciais. '

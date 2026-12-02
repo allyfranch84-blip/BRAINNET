@@ -1915,12 +1915,6 @@ class BrainnetBridge:
         from browser_attention_memory import BrowserAttentionMemory, episode_key
         shell=_shell_browser_for_command.get()
         host=getattr(self,'_embedded_browser',None)
-        if semantic_context is not None:
-            from situated_web_intent import still_matches
-            try:live=host.call('active_context') if host is not None and semantic_context['kind']=='NATIVE_TAB' else {}
-            except Exception:live={}
-            if not still_matches(semantic_context,shell,live):
-                return {'reply':'A aba mudou durante a interpretação. Leitura não executada.','status':'TARGET_CHANGED','logs':[],'dispatched':False}
         def reply(status,message,**extra):
             return {'status':status,'reply':message,'logs':[],'dispatched':False,**extra}
         if getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED':
@@ -1928,6 +1922,10 @@ class BrainnetBridge:
         if shell and shell['local_start']:
             return reply('TARGET_REQUIRED','A aba inicial interna está selecionada, mas ainda não há uma página nativa confirmada para leitura. Informe um endereço ou pesquisa.')
         ctx=host.call('active_context') if host is not None else {}
+        if semantic_context is not None:
+            from situated_web_intent import still_matches
+            if not still_matches(semantic_context,shell,ctx):
+                return reply('TARGET_CHANGED','A aba mudou durante a interpretação. Leitura não executada.')
         if not ctx.get('ok') or ctx.get('scope')!='INTERNAL_BROWSER':
             if shell:return reply('UNAVAILABLE','A interface indica uma aba interna, mas não consegui confirmar a observação nativa. Isso não significa que a tela esteja vazia.')
             return None
@@ -2212,11 +2210,13 @@ class BrainnetBridge:
             return reply('TARGET_REQUIRED','A interpretação contextual ainda não foi confirmada. Nenhuma ação foi executada.',code='SITUATED_INTENT_UNCONFIRMED')
         action=intent['action']
         if action=='conversation':return {'route':'CONVERSATION'}
+        if action=='desktop_action':return {'route':'OTHER_ACTION'}
         if action=='other_action':return reply('TARGET_REQUIRED','Identifiquei uma ação fora das capacidades de navegação aqui disponíveis. Ainda preciso de um plano fundamentado para ela.',code='SITUATED_ACTION_UNSUPPORTED')
         if action=='no_action':return reply('CONVERSATION','Não executei nenhuma ação.')
         if action=='ambiguous':return reply('TARGET_REQUIRED','Ainda não identifiquei de forma suficiente o objetivo dessa solicitação.')
         if action=='open_browser':
-            native=host.call('active_context') if context['kind']=='NATIVE_TAB' and host is not None else {}
+            try:native=host.call('active_context') if context['kind']=='NATIVE_TAB' and host is not None else {}
+            except Exception:native={}
             if not still_matches(context,shell,native):
                 return reply('TARGET_CHANGED','O ambiente mudou antes de confirmar a aba.')
             return reply('OBSERVED','O navegador interno já está selecionado.',situated_intent={'action':action,'source':'SEMANTIC_MODEL'})
