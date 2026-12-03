@@ -145,3 +145,12 @@ def test_explicit_local_click_routes_to_observed_cursor_without_windows_input():
     assert call.args[0]=='pointer_job_start'
     assert call.args[2]['gesture']=='click_direito'
     assert call.args[2]['x']==420
+
+
+def test_cursor_fade_preserves_measurable_geometry():
+    script=script_for('marker','https://example.org/',{'x':20,'y':30,'width':800,'height':600})
+    assert "'opacity','0.2','important'" in script and '1200' in script
+    assert "'opacity','0','important'" in script and '2600' in script
+    assert 'pointer-events:none' in script and 'getBoundingClientRect' in script
+    assert 'MARKER_POSITION_OBSERVED' in script
+    assert 'requestAnimationFrame' not in script

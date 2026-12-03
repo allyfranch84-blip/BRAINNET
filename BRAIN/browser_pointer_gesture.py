@@ -173,6 +173,10 @@ class PointerJob:
                     self.tasks=[self.core.ExecuteScriptAsync(script_for(mode,self.url,
                         {'x':self.points[0][0],'y':self.points[0][1],'href':self.expected_link,'field':self.expected_field}))]
                     return
+                # Refresh the visual marker when acting at a remembered position.
+                # The independent hit-test above remains the authority for the event.
+                x,y=self.points[0]
+                self.core.ExecuteScriptAsync(script_for('marker',self.url,{'x':x,'y':y,'width':self.width,'height':self.height}))
                 # Both button transitions are queued together, never held across turns.
                 for event in self.events:
                     self.tasks.append(self.core.CallDevToolsProtocolMethodAsync('Input.dispatchMouseEvent',json.dumps(event)))

@@ -10,7 +10,7 @@ import time
 from own_cursor import desktop_path,contains
 from browser_chat_overlay import NativeChatOverlay
 
-SIZE=26
+SIZE=18
 
 class DesktopMarker(NativeChatOverlay):
     def __init__(self):
@@ -31,12 +31,15 @@ class DesktopMarker(NativeChatOverlay):
                 'STATIC','BRAINNET pointer',0x80000000,left,top,SIZE,SIZE,None,None,None,None)
             if not self.hwnd:raise OSError(C.get_last_error(),'CreateWindowExW')
             image=Image.new('RGBA',(SIZE,SIZE),(0,0,0,0));draw=ImageDraw.Draw(image)
-            draw.ellipse((2,2,23,23),fill=(0,0,0,120),outline=(0,234,255,255),width=2)
-            draw.line((5,13,21,13),fill=(0,234,255,255),width=1)
-            draw.line((13,5,13,21),fill=(0,234,255,255),width=1)
+            draw.ellipse((1,1,16,16),fill=(37,99,235,255),outline=(186,230,253,255),width=1)
+            draw.ellipse((4,3,12,11),fill=(56,189,248,255))
+            draw.ellipse((5,4,8,7),fill=(224,250,255,255))
+            self.image=image;self.faded=False
             try:self.present_image(image,left,top)
             except Exception:
                 self.close();raise
+        if getattr(self,'faded',False):
+            self.present_image(self.image,left,top);self.faded=False
         # HWND_TOPMOST; SWP_NOACTIVATE | SWP_SHOWWINDOW. Never moves the OS cursor.
         if not self.u.SetWindowPos(self.hwnd,W.HWND(-1),left,top,SIZE,SIZE,0x10|0x40):
             raise OSError(C.get_last_error(),'SetWindowPos')
@@ -46,11 +49,18 @@ class DesktopMarker(NativeChatOverlay):
         return (rect.left+SIZE//2,rect.top+SIZE//2)
 
 
+    def dim(self,point):
+        if self.hwnd and self.u.IsWindow(self.hwnd):
+            image=self.image.copy()
+            image.putalpha(image.getchannel('A').point(lambda a:a//5))
+            self.present_image(image,point[0]-SIZE//2,point[1]-SIZE//2)
+            self.faded=True
+
 class DesktopOwnCursor:
     def __init__(self,window):
         self.window=window;self.marker=None;self.job=None;self.position=None;self.hooked=False
         self.lock=threading.Lock()
-        self.on_observed=None
+        self.on_observed=None;self.idle_timer=None
 
     def _invoke(self,callback):
         form=getattr(self.window,'native',None)
@@ -65,8 +75,30 @@ class DesktopOwnCursor:
         if 'error' in result:raise result['error']
         return result.get('value')
 
+    def stop_idle(self):
+        if self.idle_timer is not None:
+            self.idle_timer.Stop();self.idle_timer.Dispose();self.idle_timer=None
+
+    def schedule_idle(self):
+        from System.Windows.Forms import Timer
+        self.stop_idle()
+        if not self.marker or self.position is None:return
+        timer=Timer();self.idle_timer=timer;timer.Interval=1200
+        phase=[0]
+        def tick(*_):
+            if self.idle_timer is not timer:return
+            try:
+                if phase[0]==0:
+                    self.marker.dim(self.position);phase[0]=1
+                    timer.Stop();timer.Interval=1400;timer.Start()
+                else:
+                    self.marker.hide();self.stop_idle()
+            except Exception:self.stop_idle()
+        timer.Tick+=tick;timer.Start()
+
     def hide(self):
         def work(_):
+            self.stop_idle()
             if self.marker:self.marker.hide()
         try:self._invoke(work)
         except Exception:pass
@@ -105,9 +137,11 @@ class DesktopOwnCursor:
                     state['expected_position']=points[-1]
                 else:
                     points=desktop_path(self._rects(),origin,gesture,distance)
+                self.stop_idle()
                 if self.marker is None:self.marker=DesktopMarker()
                 if not self.hooked:
                     def close(*_):
+                        self.stop_idle()
                         if self.job:
                             self.job.Stop();self.job.Dispose();self.job=None
                         if self.marker:self.marker.close()
@@ -122,6 +156,7 @@ class DesktopOwnCursor:
                     timer.Stop();timer.Dispose();self.job=None
                     self.active_completion=None
                     state['status']=status;done.set()
+                    if self.position is not None:self.schedule_idle()
                 def tick(*_):
                     try:
                         if cancel.is_set() or time.monotonic()>=deadline:

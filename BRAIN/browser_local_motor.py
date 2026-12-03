@@ -156,10 +156,14 @@ MARKER_SCRIPT=r"""((args)=>{
  if(e&&e.dataset.brainnetCursor!=='1')return {status:'MARKER_UNAVAILABLE'};
  if(!e){
    e=document.createElement('div');e.id=id;e.dataset.brainnetCursor='1';
-   e.setAttribute('aria-hidden','true');e.textContent='⊕';
+   e.setAttribute('aria-hidden','true');e.textContent='';
    (document.documentElement||document.body).appendChild(e);
  }
- e.style.cssText='all:initial!important;position:fixed!important;z-index:2147483647!important;pointer-events:none!important;width:24px!important;height:24px!important;display:grid!important;place-items:center!important;color:#00eaff!important;background:rgba(0,0,0,.55)!important;border:1px solid #00eaff!important;border-radius:50%!important;font:22px/1 sans-serif!important;transform:translate(-50%,-50%)!important;left:'+args.x+'px!important;top:'+args.y+'px!important;';
+ e.style.cssText='all:initial!important;position:fixed!important;z-index:2147483647!important;pointer-events:none!important;width:14px!important;height:14px!important;display:block!important;border-radius:50%!important;box-sizing:border-box!important;background:radial-gradient(circle at 35% 30%,#e0faff,#38bdf8 38%,#2563eb 90%)!important;border:1px solid rgba(255,255,255,.8)!important;box-shadow:0 0 9px rgba(56,189,248,.6)!important;transition:opacity 180ms ease!important;opacity:1!important;transform:translate(-50%,-50%)!important;left:'+args.x+'px!important;top:'+args.y+'px!important;';
+ // Preserve marker geometry after fading. No continuous rendering loop.
+ clearTimeout(e.__brainnetFade);clearTimeout(e.__brainnetHide);
+ e.__brainnetFade=setTimeout(()=>e.style.setProperty('opacity','0.2','important'),1200);
+ e.__brainnetHide=setTimeout(()=>e.style.setProperty('opacity','0','important'),2600);
  const r=e.getBoundingClientRect();
  const x=Math.round((r.left+r.right)/2),y=Math.round((r.top+r.bottom)/2);
  return {status:Math.abs(x-args.x)<=2&&Math.abs(y-args.y)<=2?'MARKER_POSITION_OBSERVED':'MARKER_UNCONFIRMED',x,y};
@@ -201,7 +205,7 @@ def script_for(mode,url,data):
           return receipt;
         })(__ARGS__)""".replace('__VIEWPORT__',VIEWPORT_SCRIPT).replace('__ARGS__',args)
     if mode=='marker_clear':
-        return "(()=>{const e=document.getElementById('__brainnet_local_cursor_v1');if(e&&e.dataset.brainnetCursor==='1')e.remove();return {status:'MARKER_CLEARED'};})()"
+        return "(()=>{const e=document.getElementById('__brainnet_local_cursor_v1');if(e&&e.dataset.brainnetCursor==='1'){clearTimeout(e.__brainnetFade);clearTimeout(e.__brainnetHide);e.remove();}return {status:'MARKER_CLEARED'};})()"
     if mode=='marker':
         if not valid_point(data):raise ValueError('Coordenadas inválidas.')
         return MARKER_SCRIPT.replace('__ARGS__',json.dumps({'url':url,**{k:data[k] for k in ('x','y','width','height')}},ensure_ascii=True))
