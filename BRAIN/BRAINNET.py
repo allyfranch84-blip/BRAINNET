@@ -679,7 +679,7 @@ class BrainnetBridge:
         from adaptive_resource_controller import ExecutionLimits, SharedTaskBudget, BudgetExhausted, current_task_budget
         # A new human instruction supersedes any pending narrow web sequence.
         sequence=getattr(self,'_browser_goal_sequence',None)
-        if sequence is not None:sequence.cancel()
+        if sequence is not None:sequence.cancel('NEW_USER_COMMAND')
         configured = self.get_effort_mode()['mode']
         effective = _effective_effort(configured, text)
         limits = _EFFORT_LIMITS[effective]
@@ -1915,7 +1915,7 @@ class BrainnetBridge:
             host=self._embedded_browser
         sequence=getattr(self,'_browser_goal_sequence',None)
         if sequence is not None and action in ('navigate','back','forward','reload','stop','close'):
-            if sequence.tab_id==key:sequence.cancel()
+            if sequence.tab_id==key:sequence.cancel('BROWSER_'+action.upper())
         result=host.call(action,key,payload)
         if sequence is not None and action in ('show','status','close','hide') and not result.get('stale'):
             observed=sequence.observe(action,key,result,host,requested_url=payload.get('url') if isinstance(payload,dict) else None)
@@ -1925,6 +1925,10 @@ class BrainnetBridge:
                 if observed['stage']=='WAIT_DESTINATION':
                     result=host.call('status',key,payload)
                 result={**result,'browser_goal_sequence':observed}
+                signature=(observed.get('stage'),observed.get('cancel_reason'),observed.get('selected_host'),observed.get('motor_status'))
+                if signature!=getattr(sequence,'_last_log_signature',None):
+                    sequence._last_log_signature=signature
+                    logger.info('[BROWSER_SEQUENCE] stage=%s cancel=%s host=%s motor=%s',*signature)
         tracker=getattr(self,'_browser_goal_tracker',None)
         if tracker is not None and action in ('show','status','close'):
             try:
@@ -4787,7 +4791,7 @@ class BrainnetBridge:
         from execution_authority import revoke_all_commands
         tokens = revoke_all_commands()
         sequence=getattr(self,'_browser_goal_sequence',None)
-        if sequence is not None:sequence.cancel()
+        if sequence is not None:sequence.cancel('STOP_EXECUTION')
         with self._kernel._runtime_task_lock:
             for budget in self._kernel._runtime_tasks.values():
                 budget.cancellation_event.set()

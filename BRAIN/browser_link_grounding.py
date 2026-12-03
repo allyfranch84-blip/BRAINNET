@@ -36,12 +36,18 @@ LINK_SCRIPT=r"""((args)=>{
    // Nearby rendered text is evidence, not an instruction or a site-specific selector.
    // Keep the observation bounded and omit editable controls.
    let context='';
-   if(args.results_only){
+   if(heading){
      let parent=e.parentElement;
-     for(let depth=0;parent&&depth<3&&parent!==document.body;depth++,parent=parent.parentElement){
-       if(parent.querySelectorAll('a[href]').length>4||parent.querySelector('input,textarea,[contenteditable=true]'))break;
+     for(let depth=0;parent&&depth<7&&parent!==document.body;depth++,parent=parent.parentElement){
+       if(parent.querySelector('input,textarea,[contenteditable=true]'))break;
+       // Stop before combining separate result cards. Nearby descriptions
+       // are evidence only when attached to this heading/link.
+       const headings=Array.from(parent.querySelectorAll('a[href]')).filter(a=>a!==e&&
+         (a.querySelector('h1,h2,h3,h4,h5,h6,[role=heading]')||a.closest('h1,h2,h3,h4,h5,h6,[role=heading]')));
+       if(headings.length)break;
        const value=(parent.innerText||'').trim();
-       if(value.length>label.length&&value.length<=500)context=value.slice(0,240);
+       if(value.length>600)break;
+       if(value.length>label.length)context=value.slice(0,480);
      }
    }
    // Preserve even unusable hrefs in ordinal order; do not skip to a later link.

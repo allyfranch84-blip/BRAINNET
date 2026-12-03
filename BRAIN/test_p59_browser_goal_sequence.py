@@ -15,7 +15,7 @@ def immediate(function):
     future=Future();future.set_result(function());return future
 
 def sequence(**kwargs):
-    return BrowserGoalSequence(GOAL,infer=lambda *_:'{"id":1}',launch=immediate,**kwargs)
+    return BrowserGoalSequence(GOAL,infer=lambda *_:'{"id":1,"role":"service_entry","evidence":"Example Service"}',launch=immediate,**kwargs)
 
 def test_plan_waits_for_matching_tab_then_opens_and_observes():
     s=sequence()
@@ -55,7 +55,7 @@ def test_rebranded_service_is_eligible_without_literal_name_or_domain():
     rows=observed_candidates(probe)
     assert len(rows)==2
     assert 'former Example Service' in selection_prompt(GOAL,rows)
-    assert parse_selection('{"id":2}',rows)['url']=='https://workspace.vendor.org/'
+    assert parse_selection('{"id":2,"role":"service_entry","evidence":"The former Example Service now lives here"}',rows)['url']=='https://workspace.vendor.org/'
     for raw in ('{"id":0}','{"id":3}','{"id":true}','{"url":"https://evil.org/"}','{"id":2,"url":"https://evil.org/"}'):
         assert parse_selection(raw,rows) is None
 
@@ -89,6 +89,8 @@ def test_model_abstention_does_not_navigate():
     host=Mock();host.call.return_value=CONTEXT
     op=Mock(return_value=PROBE)
     s.observe('status','tab',STATE,host,operation=op)
+    assert s.observe('status','tab',STATE,host,operation=op)['stage']=='WAIT_SEARCH'
+    assert s.observe('status','tab',STATE,host,operation=op)['stage']=='EVALUATING'
     assert s.observe('status','tab',STATE,host,operation=op)['stage']=='TARGET_UNCONFIRMED'
     assert all(c.args==('active_context',) for c in host.call.call_args_list)
 
@@ -188,3 +190,29 @@ def test_changed_learned_route_falls_back_to_semantic_search(tmp_path):
     r=s.observe('status','tab',STATE,host,operation=op)
     assert r['stage']=='EVALUATING' and r['route_attention']=='EXPLORATION'
     assert 'region' not in op.call_args.kwargs['data']
+
+
+def test_competing_links_require_grounded_independent_agreement():
+    from threading import Event
+    from browser_goal_sequence import evaluate_candidates
+    probe={**PROBE,'links':[
+        {'label':'Example Service training','url':'https://training.vendor.org/','context':'Courses and support for businesses'},
+        {'label':'New workspace','url':'https://workspace.vendor.org/','context':'Start a conversation with the former Example Service'}]}
+    rows=observed_candidates(probe)
+    good='{"id":2,"role":"service_entry","evidence":"Start a conversation with the former Example Service"}'
+    bad='{"id":1,"role":"service_entry","evidence":"Courses and support for businesses"}'
+    invented='{"id":2,"role":"service_entry","evidence":"Invented description"}'
+    assert parse_selection(invented,rows) is None
+    assert parse_selection('{"id":1,"role":"training","evidence":"Courses and support for businesses"}',rows) is None
+    infer=Mock(side_effect=[good,bad])
+    assert evaluate_candidates(infer,GOAL,rows,45,Event(),lambda:0) is None
+    infer=Mock(side_effect=[good,good])
+    assert evaluate_candidates(infer,GOAL,rows,45,Event(),lambda:0)==2
+    assert 'Reavalie independentemente' in infer.call_args.args[0]
+
+def test_cancel_reason_is_preserved_and_reported():
+    s=sequence(tab_id='tab')
+    s.cancel('STOP_EXECUTION')
+    s.cancel('NEW_USER_COMMAND')
+    assert s.summary()['cancel_reason']=='STOP_EXECUTION'
+    assert 'STOP_EXECUTION' in s.summary()['detail']
