@@ -882,3 +882,42 @@ Erro observado: LOCAL_DETAIL_TOO_SMALL em visual.objects[2].parts, após duas ge
 ### Cognitive.2.7.2.26 — Responsividade da composição
 
 Relato de cinco minutos sem resposta, seguido de LOCAL_DETAIL_TOO_SMALL duas vezes. A política visual herdava prazos de prosa de até 300/600 s e aguardava resposta integral. Agora há limites visuais próprios por inferência de 60/75/90 s e orçamento total de 90/120/150 s (FAST/BALANCED/DEEP). Geração visual estruturada usa streaming interno com evento de cancelamento compartilhado e verificações entre fragmentos, sem exibir JSON incompleto nem pensamento. Logs registram início, modelo, representação, orçamento e progresso quando fragmentos chegam. A interrupção de uma leitura de socket ainda depende do retorno ou timeout de I/O; não se afirma encerramento instantâneo do servidor Ollama nem limite absoluto de parede para toda operação de rede. Não houve alteração dos limites de prosa, do motor visual ou da seleção de modelos. Ajustes de escala simbólica também aparecem na resposta. Testes simulados adicionados, execução Windows e causa de eventual lentidão de GPU ainda pendentes.
+
+
+# Passo 3 — Compreensão abstrata multimodal e independência progressiva dos LLMs (P61)
+
+**Princípio permanente: a BRAINNET deve aprender capacidades, não apenas obter respostas de modelos.** A meta de engenharia é aprender tudo que possa representar, observar, testar e reutilizar, ampliando continuamente o domínio de competência própria. A economia cognitiva significa sobretudo evitar inferências e tokens desnecessários, não somente responder mais rápido. Nenhuma promessa de inteligência ilimitada, consciência, memória infinita física ou substituição integral de modelos é uma capacidade já demonstrada.
+
+## Um conceito, múltiplas manifestações
+
+A identidade de um conceito não é a sua palavra, aparência, som, posição, aplicação, dispositivo ou código. Um mesmo conceito pode possuir formas linguísticas (grafia, flexões, sinônimos, sentidos contextuais), características acústicas e fonéticas, imagens, formas, relações espaciais, funções, condições causais, intenções e procedimentos de construção. Palavras polissêmicas precisam de desambiguação; semelhança não prova identidade. O reconhecimento auditivo futuro deve ligar fala e eventos sonoros a essa mesma identidade, não criar uma memória conceitual isolada para áudio. A transcrição é apenas um canal perceptivo.
+
+Arquitetura modular: sensores/adaptadores (texto, áudio, DOM/UIA/OCR, visão, propriocepção) -> observações com origem e incerteza -> identidade e relações abstratas -> raciocínio, planejamento e seleção de capacidades -> expressão linguística/visual/código/ação -> verificação -> aprendizagem. O conhecimento é independente do executor. A observação não concede autoridade de atuação. Ligar conceitos a objetos reais exige evidência e contexto, não apenas similaridade vetorial.
+
+## LLM/VLM como instrutores e deliberação seletiva
+
+Os modelos são recursos opcionais de pensamento deliberativo antes de agir (quando há incerteza, novidade ou necessidade de planejamento) e depois da execução (reflexão sobre resultados, erros e generalização). Não devem ser chamados automaticamente nessas duas etapas se conhecimento e verificadores determinísticos bastarem. Podem auxiliar interpretação inédita, propor relações e estratégias, explicar linguagem ou formas ainda desconhecidas; sua resposta é hipótese, não fato, autorização ou competência adquirida. A BRAINNET deve aprender com texto gerado, imagens interpretadas, imagens criadas, observações, erros e demonstrações, extraindo conceitos, papéis, relações, invariantes e esquemas de realização, testando transferência antes de consolidar. Não basta cachear uma frase, um desenho ou uma sequência de coordenadas.
+
+Escrita sem LLM é requisito experimental explícito: recuperar relações verificadas, planejar conteúdo, realizar frases com gramática e léxico próprios, combinar proposições e revisar coerência. Começar com domínios e estruturas restritos, medir generalização para combinações inéditas, avançar para morfologia, sintaxe, referência, discurso e estilo. Não codificar respostas individuais por assunto. Linguagem aberta e fluente equivalente a um LLM não decorre automaticamente de FHRR/GHRR; pode exigir mecanismos aprendidos adicionais, inclusive um modelo pequeno ou destilação. Qualquer inferência realmente usada deve ser contabilizada; processamento determinístico de palavras não é geração de tokens por LLM. A rota consolidada deve poder funcionar com Ollama desligado.
+
+A mesma abstração deve apoiar reconhecimento de imagens, reconstrução de cenas, criação visual explicativa espontânea, diagramas, gráficos com dados verificáveis, código e criação motora por desenho/pintura. Preservar componentes e restrições estruturais, permitir variações e recombinação; avaliar o resultado observado e o objetivo, não apenas JSON válido. REM pode reativar textos, cenas, sons e intenções e experimentar em ambiente virtual; sonho ou hipótese nunca vira fato sem verificação. Não executar ações externas durante simulação nem alterar código operacional autonomamente sem revisão, isolamento, testes e autoridade.
+
+## Reaproveitar e medir, não duplicar
+
+ConceptGraph (semantic_concepts.py) mantém identidade conceitual e FHRR; ConceptCortex e ghrr_spatial mantêm reconhecimento e relações espaciais; ConceptAlchemy e GHRR são bases para composição/sintaxe, H-MEM para episódios, P-DAG para habilidades e REM para consolidação. cognitive_reflection e cognitive_apprenticeship fornecem evidência diagnóstica e propostas de instrutores. Não criar outro banco ou orquestrador concorrente. Hipervetores indexam associações e hipóteses, não substituem registros exatos, geometria, gramática, evidência ou lógica. Particionar memórias por domínio/papel, usar cleanup, margem de similaridade e verificações exatas; não confundir paralelismo clássico com computação quântica. Transferência entre dispositivos deve compartilhar abstrações verificadas e autorizadas, não dados privados ou capturas brutas.
+
+Cada alteração deve demonstrar ganho de aprendizagem: comparar execução fria, repetição e transferência inédita, após troca de chat/reinício e com inferência indisponível quando a rota for consolidada. Medir chamadas e tokens reportados (se disponíveis), latência, memória, custo de aprendizagem/verificação, precisão, falsos reconhecimentos, abstenções, conflitos, regressões e fidelidade do artefato. Mielinização exige evidência de sucesso e transferência; uma hipótese do próprio modelo, similaridade ou validade de schema não basta. Preservar proveniência, escopo, contradições, possibilidade de revisão, privacidade e autoridade.
+
+## P61 — ordem inicial de desenvolvimento
+
+- P61.1: contrato modular de observações, conceitos, relações, hipóteses e recibos; primeira realização textual determinística; testes isolados.
+- P61.2: integrar a aprendizagem de inferências e fontes ao grafo existente, sem promoção automática.
+- P61.3: recuperação associativa FHRR/GHRR particionada e confronto com relações exatas.
+- P61.4: léxico, desambiguação, sintaxe e discurso aprendidos; escrita sem LLM nos domínios comprovados.
+- P61.5: ligação perceptiva visual e auditiva a conceitos compartilhados; aprendizagem por exemplares.
+- P61.6: decomposição, reconstrução e criação visual com verificação de objetivo.
+- P61.7: transferência entre texto, áudio, visão, código e atuação; testes de generalização.
+- P61.8: mielinização cognitiva e REM multimodal, sem agir no mundo durante sonho.
+- P61.9: distribuição de recuperação e hipóteses entre nós autorizados; medir custo e preservar privacidade.
+
+Estas fases complementam, não descartam, as pendências P59/P60 (fusão perceptiva, diagramas complexos, verificação visual, agentes e criação). P61.1A introduz apenas contrato experimental em memória e frases relacionais restritas. Não há ainda aquisição autônoma de linguagem, áudio, visão ou fatos no kernel. Consulte [relatório P61.1A](docs/reports/BRAINNET_P61_1A_ABSTRACT_UNDERSTANDING.md).
