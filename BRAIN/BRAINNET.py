@@ -3090,12 +3090,13 @@ class BrainnetBridge:
                     'logs':[],'dispatched':False}
             except (ValueError,TypeError,OverflowError) as exc:
                 code=visual_failure_code(exc);errors.append(code)
-                logger.info('[VISUAL_COMPOSITION] attempt=%s validation=%s',attempt+1,code)
+                path=getattr(exc,'path',None)
+                logger.info('[VISUAL_COMPOSITION] attempt=%s validation=%s path=%s model=%s',attempt+1,code,path,getattr(result,'model',None))
                 if attempt==0 and budget is not None and not budget.cancellation_event.is_set() and budget.deadline_monotonic-time.monotonic()>5:
-                    prompt=repair_visual_prompt(text,result.text,code)
+                    prompt=repair_visual_prompt(text,result.text,code,path)
                     continue
-                return {'reply':'Composição visual não validada ('+' → '.join(errors)+'). Nenhum desenho foi confirmado.',
-                    'status':'VISUAL_INVALID','visual_diagnostic':{'attempts':attempt+1,'errors':errors},'logs':[],'dispatched':False}
+                return {'reply':'Composição visual não validada ('+' → '.join(errors)+(' em '+path if path else '')+'). Nenhum desenho foi confirmado.',
+                    'status':'VISUAL_INVALID','visual_diagnostic':{'attempts':attempt+1,'errors':errors,'path':path},'logs':[],'dispatched':False}
 
     def _natural_chart(self, text):
         from visual_data_sources import query_plan, supplied_chart, fetch_series
@@ -3226,9 +3227,13 @@ class BrainnetBridge:
             timeout=extended['timeout'] if extended else (conversation_seconds(budget.reasoning_mode) if getattr(self._kernel,'minimal_mode',False) else limits['timeout'])
             remaining=budget.deadline_monotonic-time.monotonic()
             budget.check_active()
+            schema=None
+            if visual_generation:
+                from visual_scene import visual_output_schema
+                schema=visual_output_schema()
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
-                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation)
+                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation,json_schema=schema)
             if (budget.reasoning_mode == 'DEEP' or getattr(self._kernel,'minimal_mode',False)) and not return_result:
                 message_id = uuid.uuid4().hex
                 chunks = []

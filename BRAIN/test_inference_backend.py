@@ -286,3 +286,15 @@ class TestSupervisorAddendum(unittest.TestCase):
 
 
 if __name__ == '__main__': unittest.main()
+
+
+def test_ollama_visual_schema_is_sent_as_format_not_plain_json():
+    from visual_scene import visual_output_schema
+    schema=visual_output_schema()
+    opener=Mock(return_value=Response(json.dumps({'response':'{}','done':True}).encode()))
+    backend=HTTPInferenceBackend('http://127.0.0.1:11435','m','ollama',opener=opener)
+    backend.generate(InferenceRequest(prompt='componha',json_output=True,json_schema=schema))
+    sent=json.loads(opener.call_args.args[0].data)
+    assert sent['format']==schema and sent['options']['temperature']==0
+    backend.generate(InferenceRequest(prompt='converse',json_output=True))
+    assert json.loads(opener.call_args.args[0].data)['format']=='json'

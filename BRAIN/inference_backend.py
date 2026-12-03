@@ -51,6 +51,7 @@ class InferenceRequest:
     max_tokens: int = 256
     context_tokens: Optional[int] = None
     json_output: bool = False
+    json_schema: Optional[dict] = None
 
 
 @dataclass(frozen=True)
@@ -210,6 +211,11 @@ class HTTPInferenceBackend(InferenceBackend):
             raise ConfigurationError("Configure o modelo antes da inferencia", request.request_id or "")
         if self.kind == "llamacpp" and self.model and request.model and request.model != self.model:
             raise ModelUnavailable("Este adaptador esta vinculado a outro modelo", request.request_id or "")
+        if request.json_schema is not None:
+            if not isinstance(request.json_schema,dict) or request.json_schema.get('type')!='object':
+                raise ConfigurationError("Esquema JSON invalido",request.request_id or "")
+            if self.kind!='ollama':
+                raise UnsupportedOperation("Esquema JSON explicito ainda nao integrado neste backend",request.request_id or "")
         if self.kind == "ollama":
             path = "/api/chat" if chat else "/api/generate"
             body = {"model": model, "stream": stream, "options": {"num_predict": request.max_tokens}}
@@ -217,8 +223,8 @@ class HTTPInferenceBackend(InferenceBackend):
                 if isinstance(request.context_tokens, bool) or not isinstance(request.context_tokens, int) or request.context_tokens <= 0:
                     raise ConfigurationError("Contexto invalido")
                 body['options']['num_ctx'] = request.context_tokens
-            if request.json_output:
-                body["format"] = "json"
+            if request.json_output or request.json_schema is not None:
+                body["format"] = request.json_schema if request.json_schema is not None else "json"
                 body["options"]["temperature"] = 0
             body.update({"messages": request.messages} if chat else {"prompt": request.prompt})
         else:

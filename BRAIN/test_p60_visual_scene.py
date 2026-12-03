@@ -144,7 +144,7 @@ def test_visual_prompt_does_not_seed_unrequested_content():
     assert '1 a 64 elementos' in prompt
     assert 'Uma única forma basta' in prompt
     assert 'Desenhe um círculo vermelho.' in prompt
-    assert 'width' not in prompt
+    assert 'width' in prompt # named schema attributes, not example content
 
 def test_structural_validation_does_not_claim_goal_fidelity():
     from test_v97r22_production import make_bridge
@@ -156,3 +156,33 @@ def test_structural_validation_does_not_claim_goal_fidelity():
     assert result['visual_verification']=={'structure_validated':True,
         'goal_fidelity':'NOT_INDEPENDENTLY_VERIFIED','render_observed':False,'element_count':4}
     b._budgeted_conversation.assert_called_once()
+
+
+def test_named_shape_compiles_without_model_protocol_or_position_arrays():
+    obj={'explanation':'Duas formas.','visual':{'type':'scene','title':'Composição',
+        'shapes':[{'kind':'square','x':250,'y':100,'size':500,'color':'green'},
+                  {'kind':'circle','x':350,'y':200,'size':300,'color':'blue'}]}}
+    _,spec=parse_generated_visual(json.dumps(obj))
+    assert spec['shapes']==[['rect',250,100,500,500,'green'],['ellipse',350,200,300,300,'blue']]
+
+def test_named_shape_errors_report_precise_location():
+    from visual_scene import visual_failure_code
+    obj={'explanation':'Forma.','visual':{'type':'scene','title':'Teste',
+        'shapes':[{'kind':'circle','x':350,'y':200,'color':'blue'}]}}
+    with pytest.raises(ValueError) as caught:parse_generated_visual(json.dumps(obj))
+    assert visual_failure_code(caught.value)=='MISSING_SHAPE_FIELD'
+    assert caught.value.path=='visual.shapes[0].size'
+    obj['visual']['shapes'][0]['size']=900
+    with pytest.raises(ValueError) as caught:parse_generated_visual(json.dumps(obj))
+    assert visual_failure_code(caught.value)=='GEOMETRY_OUT_OF_BOUNDS'
+    assert caught.value.path=='visual.shapes[0]'
+
+def test_schema_contains_only_conceptual_scene_and_diagram():
+    from visual_scene import visual_output_schema
+    schema=visual_output_schema()
+    assert schema['required']==['explanation','visual']
+    variants=schema['properties']['visual']['anyOf']
+    assert [v['properties']['type']['enum'][0] for v in variants]==['scene','diagram']
+    assert all('version' not in v['properties'] for v in variants)
+    shapes=variants[0]['properties']['shapes']['items']['anyOf']
+    assert any(x['properties']['kind']['enum']==['circle'] and 'size' in x['required'] for x in shapes)

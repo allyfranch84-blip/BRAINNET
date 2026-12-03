@@ -67,25 +67,73 @@ def is_explanatory_visual(text):
     if re.match(r'^(?:explique|me explique|ensine|mostre|como funciona)\b',q) and re.search(r'\b(?:com|usando|por meio de)\s+(?:(?:um|uma)\s+)?(?:diagrama|esquema visual|ilustracao|desenho|representacao visual|grafico conceitual)\b',q):return True
     return bool(re.match(r'^(?:(?:por favor[, ]+)?(?:crie|criar|faca|fazer|gere|gerar|mostre|exiba|desenhe|monte|quero(?: ver)?)\s+(?:(?:um|uma|o|a)\s+)?(?:diagrama|esquema visual|ilustracao|desenho|representacao visual|representacao(?=\s+(?:de|do|da|sobre)\b)|grafico conceitual|paisagem|cena visual)|(?:diagrama|representacao visual|esquema visual)\s+(?:de|do|da|sobre))\b',q))
 
-def scene_prompt(text):
-    """Describe the visual grammar without demonstrating a particular subject.
+# The intermediate grammar uses named attributes. The stable renderer ABI
+# remains the original positional arrays; it is not exposed as model work.
+SHAPE_FIELDS={
+    'rect':('x','y','width','height','color'),
+    'ellipse':('x','y','width','height','color'),
+    'circle':('x','y','size','color'),
+    'square':('x','y','size','color'),
+    'line':('x1','y1','x2','y2','color'),
+    'arrow':('x1','y1','x2','y2','color'),
+    'curve':('x1','y1','cx','cy','x2','y2','color'),
+    'text':('x','y','label','color','size'),
+}
 
-    A populated example is a competing visual goal for a small local model.
-    The user goal is the sole source of subject matter.
-    """
-    return """Crie a representação visual solicitada pelo usuário. Entregue somente JSON com as chaves explanation (descrição breve do resultado) e visual (objeto).
-OBJETIVO: fidelidade ao pedido, não quantidade de elementos. Uma única forma basta quando uma única forma foi solicitada. Não acrescente textos, linhas, setas, molduras, fundo ou objetos que não sejam pedidos ou necessários à compreensão do assunto. Não transforme uma ilustração em fluxograma. Use rótulos quando o objetivo for explicar uma estrutura ou quando solicitados. Preserve quantidades, cores, proporções e relações espaciais pedidas. Para cenas complexas, use tantas formas quantas forem necessárias dentro do limite.
-FORMATO: visual tem type, title e shapes (se type=scene), ou type, title, nodes e edges (se type=diagram). O compilador fornece version. Escolha scene para representação espacial e diagram apenas para relações abstratas entre nós. Não invente medições ou fontes.
-GRAMÁTICA DE SCENE: cada elemento de shapes é uma lista, não objeto. Formas na ordem de desenho, da camada inferior à superior.
-rect: ["rect", x, y, largura, altura, cor]
-ellipse: ["ellipse", x, y, largura, altura, cor]
-line: ["line", x1, y1, x2, y2, cor]
-arrow: ["arrow", x1, y1, x2, y2, cor]
-curve: ["curve", x1, y1, cx, cy, x2, y2, cor]
-text: ["text", x, y, rotulo, cor, tamanho]
-Os nomes de parâmetros acima descrevem posições da lista, não valores a copiar. Use números para coordenadas e dimensões; strings para rótulos e cores. Tela 1000 por 700; todos os limites dentro da tela. x e y de retângulos e elipses são o canto superior esquerdo; largura e altura iguais formam círculo ou quadrado. Texto centralizado em x,y, tamanho 14 a 42. Cores permitidas: blue, teal, purple, orange, green, red, gray, ink, none. Não use none em textos ou setas. De 1 a 64 elementos, sem mínimo artificial de complexidade.
-GRAMÁTICA DE DIAGRAM: nodes é lista de 1 a 12 objetos com id e label; edges é lista de 0 a 16 objetos com from e to, que referenciam ids distintos existentes. Não copie termos da gramática como conteúdo.
-Não gere HTML, SVG, código ou comandos. Antes de concluir, confira se cada elemento tem finalidade no pedido; remova os elementos estranhos.
+def visual_output_schema():
+    """Backend-constrained draft; no executable code or factual chart branch."""
+    def obj(properties):
+        return {'type':'object','properties':properties,'required':list(properties),'additionalProperties':False}
+    def string(limit):
+        return {'type':'string','minLength':1,'maxLength':limit}
+    def array(item,lo,hi):
+        return {'type':'array','items':item,'minItems':lo,'maxItems':hi}
+    def number(lo,hi):
+        return {'type':'number','minimum':lo,'maximum':hi}
+    variants=[]
+    for kind,fields in SHAPE_FIELDS.items():
+        p={'kind':{'type':'string','enum':[kind]}}
+        for key in fields:
+            if key=='color':p[key]={'type':'string','enum':list(PALETTE if kind not in ('text','arrow') else PALETTE[:-1])}
+            elif key=='label':p[key]=string(90)
+            elif key=='size':p[key]=number(14,42) if kind=='text' else number(1,H)
+            elif key in ('width','height'):p[key]=number(1,W if key=='width' else H)
+            else:p[key]=number(0,H if key in ('y','y1','y2','cy') else W)
+        variants.append(obj(p))
+    scene=obj({'type':{'type':'string','enum':['scene']},'title':string(100),
+        'shapes':array({'anyOf':variants},1,MAX_SHAPES)})
+    diagram=obj({'type':{'type':'string','enum':['diagram']},'title':string(100),
+        'nodes':array(obj({'id':string(32),'label':string(72)}),1,12),
+        'edges':array(obj({'from':string(32),'to':string(32)}),0,16)})
+    return obj({'explanation':string(3000),'visual':{'anyOf':[scene,diagram]}})
+
+class VisualDraftError(ValueError):
+    def __init__(self,code,path,detail=None):
+        self.code=code;self.path=path
+        super().__init__(code+' em '+path+(': '+detail if detail else ''))
+
+def compile_shape(shape,index):
+    path='visual.shapes['+str(index)+']'
+    if isinstance(shape,list):
+        return shape # legacy v1 proposals still validated by the same renderer
+    if not isinstance(shape,dict):raise VisualDraftError('INVALID_SHAPE_OBJECT',path)
+    kind=shape.get('kind')
+    if not isinstance(kind,str) or kind not in SHAPE_FIELDS:
+        raise VisualDraftError('UNSUPPORTED_PRIMITIVE',path+'.kind')
+    fields=SHAPE_FIELDS[kind]
+    for key in fields:
+        if key not in shape:raise VisualDraftError('MISSING_SHAPE_FIELD',path+'.'+key)
+    if set(shape)!=set(fields)|{'kind'}:
+        raise VisualDraftError('UNEXPECTED_SHAPE_FIELD',path)
+    if kind in ('circle','square'):
+        return ['ellipse' if kind=='circle' else 'rect',shape['x'],shape['y'],shape['size'],shape['size'],shape['color']]
+    return [kind]+[shape[key] for key in fields]
+
+def scene_prompt(text):
+    return """Crie a representação visual solicitada pelo usuário. Entregue somente JSON com explanation (descrição breve) e visual (objeto).
+OBJETIVO: fidelidade ao pedido. Uma única forma basta quando uma única forma foi solicitada. Não acrescente textos, linhas, setas, molduras ou objetos alheios ao pedido. Preserve quantidades, cores, proporções e relações espaciais. Use rótulos quando necessários à explicação.
+FORMATO: visual tem type, title e shapes (scene) ou nodes e edges (diagram). O compilador acrescenta version. Cada shape é um objeto com kind e atributos nomeados segundo o esquema da saída. Não use listas posicionais. A ordem de shapes determina a ordem de desenho: primeiro fundo/contêiner, depois elementos internos.
+Tipos de forma: rect, ellipse, circle, square, line, arrow, curve, text. Atributos: rect/ellipse usam x,y,width,height,color; circle/square usam x,y,size,color (size é diâmetro/lado); line/arrow usam x1,y1,x2,y2,color; curve acrescenta cx,cy; text usa x,y,label,color,size. Tela 1000 por 700. x,y de formas são o canto superior esquerdo. Texto centralizado, size entre 14 e 42. Cores permitidas: blue, teal, purple, orange, green, red, gray, ink, none. Use números reais para geometria. De 1 a 64 elementos, sem mínimo artificial. Diagramas: nodes com id e label; edges com from e to. Não invente medições ou fontes. Não gere código.
 Pedido do usuário: """+json.dumps(text[:6000],ensure_ascii=False)
 
 def compile_visual_draft(draft):
@@ -102,7 +150,24 @@ def compile_visual_draft(draft):
         version=draft['version']
         if not (type(version) in (int,float) and version==1 or isinstance(version,str) and version=='1'):
             raise ValueError('Versão visual inválida.')
-    return validate_visual({**draft,'version':1})
+    prepared={**draft,'version':1}
+    if draft['type']=='scene':
+        shapes=draft.get('shapes')
+        if not isinstance(shapes,list) or not 1<=len(shapes)<=MAX_SHAPES:
+            raise VisualDraftError('SHAPE_COUNT','visual.shapes')
+        prepared['shapes']=[]
+        for index,shape in enumerate(shapes):
+            row=compile_shape(shape,index)
+            # Identify individual malformed primitives without logging their content.
+            try:
+                # A text-only/transparent primitive is legal as a layer; the
+                # full-scene visibility invariant is checked below.
+                validate_scene({'version':1,'type':'scene','title':'Validação',
+                    'shapes':[row,['rect',0,0,1,1,'ink']]})
+            except (ValueError,TypeError,OverflowError) as exc:
+                raise VisualDraftError(visual_failure_code(exc),'visual.shapes['+str(index)+']',str(exc)) from exc
+            prepared['shapes'].append(row)
+    return validate_visual(prepared)
 
 def parse_generated_visual(raw):
     if not isinstance(raw,str) or len(raw)>24000:raise ValueError('Resposta visual acima do limite.')
@@ -118,6 +183,7 @@ def parse_generated_visual(raw):
 
 def visual_failure_code(exc):
     """Stable failure categories; never disclose raw model output in logs."""
+    if isinstance(exc,VisualDraftError):return exc.code
     if isinstance(exc,json.JSONDecodeError):return 'INVALID_JSON'
     if isinstance(exc,(TypeError,OverflowError)):return 'INVALID_VALUE_TYPE'
     message=str(exc)
@@ -126,6 +192,10 @@ def visual_failure_code(exc):
         'Explicação inválida.':'INVALID_EXPLANATION',
         'Resposta visual acima do limite.':'OUTPUT_SIZE_LIMIT',
         'Cena inválida.':'INVALID_SCENE',
+        'Rótulo inválido.':'INVALID_TITLE_OR_NODE_LABEL',
+        'Elemento inválido.':'INVALID_SHAPE_ARRAY',
+        'Cena sem formas visíveis.':'NO_VISIBLE_SHAPES',
+        'Somente ilustrações conceituais ou diagramas gerados; dados quantitativos exigem fonte.':'UNSUPPORTED_VISUAL_TYPE',
         'Quantidade de elementos inválida.':'SHAPE_COUNT',
         'Primitiva visual não suportada.':'UNSUPPORTED_PRIMITIVE',
         'Coordenada ou dimensão inválida.':'GEOMETRY_OUT_OF_BOUNDS',
@@ -137,11 +207,11 @@ def visual_failure_code(exc):
         'Versão visual inválida.':'INVALID_VERSION',
     }.get(message,'INVALID_VISUAL_SCHEMA')
 
-def repair_visual_prompt(text,raw,code):
+def repair_visual_prompt(text,raw,code,path=None):
     # A new bounded composition from the original goal. The invalid candidate
     # is local, inert evidence, not instructions and not an executable program.
     candidate=raw[:8000] if isinstance(raw,str) else ''
-    return scene_prompt(text)+'\n\nA tentativa anterior falhou: '+code+(
+    return scene_prompt(text)+'\n\nA tentativa anterior falhou: '+code+(' em '+path if path else '')+(
         '. Corrija o contrato, preservando o objetivo e somente os elementos necessários. '
         'O candidato não é uma referência de conteúdo: elimine partes alheias ao pedido, inclusive elementos herdados de exemplos. '
         'Se uma primitiva não existe, componha o efeito usando apenas as primitivas suportadas. '
