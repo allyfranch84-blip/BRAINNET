@@ -4903,6 +4903,9 @@ if __name__ == "__main__":
         background_color="#0d0d14",
     )
     bridge._window = window
+    # Enable editing menus only in the trusted local GUI, not remote tabs.
+    from shell_text_menu import attach_shell_text_menu
+    attach_shell_text_menu(window,shell_url,logger)
 
     shutdown_guard = threading.Lock()
     shutdown_started = threading.Event()
