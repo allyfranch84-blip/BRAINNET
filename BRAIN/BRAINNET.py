@@ -715,8 +715,10 @@ class BrainnetBridge:
             task_deadline=max(task_deadline,45)
         if text.strip().casefold()=='/refletir':
             task_deadline=max(task_deadline,45)
+        from conversation_policy import task_token_limit
         task_budget = SharedTaskBudget(uuid.uuid4().hex, effective, time.monotonic() + task_deadline,
-                                       current_authorization(), ExecutionLimits(8, 8, limits['visual_steps'], max(limits['num_predict'] * 8, (extended_generation or {}).get('num_predict',0))))
+                                       current_authorization(), ExecutionLimits(8, 8, limits['visual_steps'],
+                                           task_token_limit(limits['num_predict'],(extended_generation or {}).get('num_predict',0))))
         kernel = getattr(self, '_kernel', None)
         registry = getattr(kernel, '_runtime_tasks', None)
         registry_lock = getattr(kernel, '_runtime_task_lock', None)
@@ -750,7 +752,13 @@ class BrainnetBridge:
                         result=self._review_action_failure(text,result,task_budget)
                 awaiting_approval = result.get('status') in ('AUTHORIZATION_REQUIRED', 'PENDING_APPROVAL') and result.get('pending_operation_id') is not None
             except BudgetExhausted as exc:
-                result = {'reply': str(exc), 'logs': [], 'status': 'BUDGET_EXHAUSTED', 'sucesso_real': False}
+                snapshot=task_budget.snapshot()
+                failure=snapshot.get('reservation_failure')
+                message=str(exc)
+                if failure:
+                    message+=' ('+failure['reason']+': '+str(failure['used'])+' utilizados, '+str(failure['requested'])+' solicitados, limite '+str(failure['limit'])+').'
+                logger.warning('[TASK_BUDGET] task=%s state=%s reservation=%s',task_budget.task_id,snapshot['task_state'],failure)
+                result = {'reply': message, 'logs': [], 'status': 'BUDGET_EXHAUSTED', 'sucesso_real': False,'budget_failure':failure}
             except BaseException as exc:
                 self._push_event('aios:task', {'phase': 'ERROR', 'configured': configured, 'effective': effective,
                                               'budget': task_budget.snapshot(), 'error_type': type(exc).__name__})
@@ -1552,7 +1560,8 @@ class BrainnetBridge:
         if not physical_lab and not prompt_raw.startswith('/'):
             # The selected browser is the situated environment. An incomplete
             # web plan must never fall through to an unrelated desktop window.
-            situated=self._situated_web_request(prompt_raw)
+            from conversation_policy import independent_question
+            situated={'route':'CONVERSATION'} if independent_question(prompt_raw) else self._situated_web_request(prompt_raw)
             if situated is not None and situated.get('route')!='OTHER_ACTION':
                 if situated.get('route')=='CONVERSATION':semantic_route='CONVERSATION'
                 else:return situated

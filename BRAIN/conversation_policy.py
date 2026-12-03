@@ -35,6 +35,32 @@ def conversation_generation(effort):
     }.get(effort, {'num_predict':4096,'num_ctx':8192,'timeout':300}))
 
 
+def task_token_limit(base_predict, extended_predict=0, inference_calls=8):
+    """Bound the whole task, including interpretation before final generation.
+
+    One extended generation can coexist with at most inference_calls-1
+    ordinary reservations. This does not increase any single model request.
+    """
+    return max(base_predict,extended_predict)+base_predict*(inference_calls-1)
+
+
+def independent_question(text):
+    """Conservative read-only routing hint; no action authority.
+
+    A clearly informational question without situated references need not
+    pass through an unrelated browser/desktop action classifier.
+    """
+    from conversation_router import QUESTION_PREFIX, normalize
+    from intent_grounding import words
+    normalized=normalize(text)
+    if not QUESTION_PREFIX.match(normalized):return False
+    references={'navegador','pagina','aba','tela','monitor','janela','link','links',
+        'resultado','resultados','campo','cursor','mouse','aplicativo','app','brainnet',
+        'aqui','isso','isto','essa','esse','esta','este','anterior','falha','erro',
+        'voce','seu','sua','meu','minha','nele','nela','agora','aberto','aberta'}
+    return not bool(set(words(normalized))&references)
+
+
 CONTINUE_COMMAND='/resposta continuar'
 PARTIAL_MARKERS=('⚠️ Resposta interrompida pelo limite de geração.',
                  '⚠️ Resposta parcial: prazo atingido; conclusão não confirmada.')

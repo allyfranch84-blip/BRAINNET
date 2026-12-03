@@ -10,7 +10,7 @@ def visible_read_intent(text):
         return False
     normalized=' '.join(''.join(c for c in unicodedata.normalize('NFKD',text.casefold())
         if not unicodedata.combining(c)).split()).rstrip('?.!')
-    return bool(re.fullmatch(r'(?:o que (?:esta escrito|esta aparecendo|voce (?:esta vendo|ve)|estou vendo)|oque esta escrito|leia (?:a tela|a pagina|o texto)|(?:me )?diga o que esta escrito)(?: (?:aqui|na tela|na pagina|nesta pagina|nesta aba|no navegador))?',normalized))
+    return bool(re.fullmatch(r'(?:o que (?:esta|tem|ha) (?:no navegador|na pagina|nesta aba)|(?:o que (?:esta escrito|esta aparecendo|voce (?:esta vendo|ve)|estou vendo)|oque esta escrito|leia (?:a tela|a pagina|o texto)|(?:me )?diga o que esta escrito)(?: (?:aqui|na tela|na pagina|nesta pagina|nesta aba|no navegador))?)',normalized))
 
 
 def _blocks(rows,source):

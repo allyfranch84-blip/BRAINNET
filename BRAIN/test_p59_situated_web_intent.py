@@ -83,3 +83,15 @@ def test_unknown_semantic_destination_is_search_intermediate_in_existing_tab():
     finally:_shell_browser_for_command.reset(token)
     assert r['browser_navigation']['tab_id']==TAB
     assert r['browser_goal']['goal']=='discover' and not r['browser_goal']['goal_verified']
+
+
+def test_independent_question_does_not_need_browser_classifier():
+    from conversation_policy import independent_question
+    from browser_context_read import visible_read_intent
+    assert independent_question('Como faz macarrão?')
+    assert independent_question('O que é neuroplasticidade?')
+    assert not independent_question('Qual é o primeiro resultado de pesquisa?')
+    assert not independent_question('Qual o motivo da falha anterior?')
+    assert not independent_question('O que está no navegador?')
+    assert visible_read_intent('O que está no navegador?')
+    assert not independent_question('Clique no primeiro resultado')

@@ -104,6 +104,7 @@ class SharedTaskBudget:
         self.backend = None
         self._lock = threading.RLock()
         self._operations = {}
+        self._reservation_failure = None
 
     def begin_inference(self, *, estimated_tokens=0):
         with self._lock:
@@ -225,6 +226,11 @@ class SharedTaskBudget:
                 self.task_state = 'CANCEL_REQUESTED'
                 raise BudgetExhausted('cancelamento ou prazo atingido; término em andamento não confirmado')
             if getattr(self, attr) >= limit or self.token_usage['estimated'] + estimated_tokens > self.limits.token_limit:
+                if getattr(self,attr)>=limit:
+                    self._reservation_failure={'reason':operation+'_calls','used':getattr(self,attr),'requested':1,'limit':limit}
+                else:
+                    self._reservation_failure={'reason':'estimated_output_tokens','used':self.token_usage['estimated'],
+                        'requested':estimated_tokens,'limit':self.limits.token_limit}
                 self.cancellation_event.set()
                 self.task_state = 'BUDGET_EXHAUSTED'
                 raise BudgetExhausted('orçamento esgotado; término em andamento não confirmado')
@@ -240,6 +246,7 @@ class SharedTaskBudget:
                     'visual_iterations_used': self.visual_iterations_used,
                     'token_usage': dict(self.token_usage), 'task_state': self.task_state,
                     'selected_model': self.selected_model, 'backend': self.backend,
+                    'reservation_failure': dict(self._reservation_failure) if self._reservation_failure else None,
                     'inflight': sum(op['status'] != 'FINISHED' for op in self._operations.values()),
                     'operations': {key: dict(value) for key, value in self._operations.items()},
                     'remaining_s': max(0.0, self.deadline_monotonic - time.monotonic())}
