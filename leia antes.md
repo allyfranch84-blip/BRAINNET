@@ -925,3 +925,7 @@ Estas fases complementam, não descartam, as pendências P59/P60 (fusão percept
 ## P61.1B — validação na experiência de chat
 
 P61.1A: 14 testes aprovados segundo o usuário. Laboratório experimental conectado ao chat existente; premissas fictícias confirmadas explicitamente, consultas sem inferência, sem verificação factual automática. Gramática restrita e memória em RAM; não é aprendizagem autônoma de linguagem. Consulte [P61.1B](docs/reports/BRAINNET_P61_1B_CHAT_LAB.md). Validação GUI pendente.
+
+## P61.1C — capacidades automáticas e descoberta de comandos
+
+O usuário não deve precisar conhecer comandos para utilizar a BRAINNET. A intenção contextual deve selecionar capacidades existentes, planejar, verificar e aprender; comandos são atalhos, controles explícitos e instrumentos de diagnóstico, não pré-requisitos. Não confundir seleção automática com autorização para ação, alteração administrativa ou promoção de hipótese a fato. A GUI abre uma paleta pesquisável ao digitar /, com catálogo local, rolagem, seleção por teclado/mouse e preenchimento antes de envio. /help continua disponível como compatibilidade. Primeira rota natural de aprendizagem: "Aprenda como premissa fictícia que o Nexor possui um Tavor", confirmação explícita, "No laboratório, descreva o Nexor"; não ativa modo global nem aprende fatos reais automaticamente. Roteamento geral por intenção, aquisição de linguagem e aprendizagem contínua ainda pendentes. Testes locais e GUI pendentes.

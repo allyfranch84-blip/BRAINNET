@@ -8,8 +8,8 @@ COMMANDS = (
  ('Chat','/copy | /copie | /copy all | /copie all | /copy tudo | /copie tudo | /copy-all | /copietudo','Copia mensagens recentes ou histórico.','experimental','área de transferência','sim: escrita'),
  ('Modelos','/modelo listar','Consulta modelos instalados no endpoint Ollama configurado.','experimental','Ollama acessível','não'),
  ('Modelos','/modelo usar <nome>','Seleciona modelo encontrado no catálogo para próximas inferências conversacionais.','experimental','Ollama e modelo instalado','não'),
- ('Modelos','/modo auto | fast | balanced | deep','Define orçamento cognitivo das próximas tarefas.','disponível','configuração gravável','não'),
- ('Modelos','/modo livre | padrao | status','Seleciona ou consulta estilo conversacional; não altera pesos nem permissões.','experimental','configuração gravável','não'),
+ ('Modelos','/modo auto | /modo fast | /modo balanced | /modo deep','Define orçamento cognitivo das próximas tarefas.','disponível','configuração gravável','não'),
+ ('Modelos','/modo livre | /modo padrao | /modo status','Seleciona ou consulta estilo conversacional; não altera pesos nem permissões.','experimental','configuração gravável','não'),
  ('Visão','/visao agora','Solicita descrição da tela pelo caminho visual existente.','experimental','visão, captura e modelo visual','não para leitura'),
  ('Visão','/uia scan <HWND> <PID>','Resume controles UIA de janela externa explícita; sem texto privado.','experimental','HWND/PID e UIA','não para leitura'),
  ('Controle','clique / pinte / desenhe ...','Solicita interação visual em linguagem natural; execução e verificação seguem contratos existentes.','experimental','UI-TARS e atuador','sim'),
@@ -24,6 +24,20 @@ COMMANDS = (
  ('Diagnóstico','/help | /ajuda | /?','Mostra este catálogo de handlers.','disponível','nenhuma','não'),
  ('Sistema','/code | /code on | /code exit | /code off','Ativa ou desativa modo de código legado.','experimental','Coder 7B para geração','sim para escrita'),
  ('Sistema','/switch mode | /modo','Alterna modo legado Trajetória/Consenso.','experimental','Kernel','não'),
+ ('Chat','/resposta continuar','Continua uma resposta interrompida.','experimental','contexto da conversa','não'),
+ ('Criação','/visual criar <objetivo> | /visual montar <objetivo>','Cria uma cena ou composição hierárquica.','experimental','modelo local e renderer','não'),
+ ('Criação','/visual monitores | /visual memoria','Mostra monitores ou métricas de memória.','experimental','telemetria local','não'),
+ ('Criação','/simular workflow | /simular juros | /simular lancamento','Abre simulação interativa.','experimental','renderer','não'),
+ ('Navegação','/navegador | /navegar <endereço>','Abre navegador interno ou navega.','experimental','WebView2','sim: navegação'),
+ ('Navegação','/pagina abas | /pagina ler | /pagina buscar <termo>','Consulta documentos autorizados.','experimental','observação DOM','não para leitura'),
+ ('Aprendizado','/cognicao iniciar | /cognicao sair | /cognicao status','Laboratório de premissas fictícias no chat.','experimental','memória em RAM','sim: confirmação de premissa'),
+ ('Aprendizado','/falhas | /refletir','Consulta falhas ou solicita reflexão.','experimental','registro local; modelo para reflexão','não'),
+ ('Aprendizado','/colaboracao <operação>','Consulta mecanismos de colaboração com instrutores.','experimental','aprendizagem diagnóstica','depende da operação'),
+ ('Memória','/memory | /memory tree | /memory audit','Consulta organização e auditoria da memória.','experimental','memória local','não'),
+ ('Diagnóstico','/checkup | /context | /kernel status | /inference status','Consulta diagnóstico e contexto.','experimental','kernel','não'),
+ ('Modelos','/modelo auto','Seleciona modelo automaticamente.','disponível','configuração gravável','não'),
+ ('Chat','/pesquisa auto ligar | /pesquisa auto desligar | /pesquisa auto status','Configura pesquisa automática.','experimental','configuração gravável','não'),
+ ('Visão','/visao monitor <número> | /visao janela <nome>','Leitura de alvo visual explícito.','experimental','captura autorizada','não para leitura'),
  ('Chat','/pesquisa | /pesquisar | /pesquise | /busque | /buscar | /search <assunto>','Busca fontes em segundo plano; não confirma as afirmações.','experimental','rede DuckDuckGo','não para pesquisa'),
 )
 
@@ -44,3 +58,24 @@ def render_help(kernel=None):
                     deps = deps + f' (módulo {required} ausente)'
                 lines.append(f'• `{syntax}` — {desc} Estado: {state}; dependências: {deps}; autorização: {auth}; uso manual.')
     return '\n'.join(lines)
+
+
+def palette_commands(kernel=None):
+    """Read-only discovery, never dispatches or probes a capability."""
+    import re
+    rows = []
+    seen = set()
+    for category, syntax, description, state, deps, auth in COMMANDS:
+        for item in syntax.split(' | '):
+            if not item.startswith('/'):
+                continue
+            # Non-slash natural action aliases are documentation only.
+            command = re.split(r'\s+<', item, maxsplit=1)[0].strip()
+            if command in seen:
+                continue
+            seen.add(command)
+            rows.append({'command': command, 'syntax': item, 'category': category,
+                         'description': description, 'state': state,
+                         'dependencies': deps, 'authorization': auth,
+                         'requires_arguments': '<' in item})
+    return rows

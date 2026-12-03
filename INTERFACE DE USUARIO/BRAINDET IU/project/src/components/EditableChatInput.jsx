@@ -1,4 +1,6 @@
-import React, {useEffect, useRef, useState} from "react";
+import React, {useEffect, useRef, useState, useId} from "react";
+import {paletteQuery, matchingCommands, insertion} from "./shell/commandPalette.mjs";
+import "./shell/commandPalette.css";
 import {createPortal} from "react-dom";
 
 function wordRange(value, start, end) {
@@ -12,6 +14,66 @@ function wordRange(value, start, end) {
 
 export default function EditableChatInput({inputRef,value,onValueChange,...props}){
   const [menu,setMenu]=useState(null);
+  const [commands,setCommands]=useState([]);
+  const [catalogState,setCatalogState]=useState("idle");
+  const [slashFocus,setSlashFocus]=useState(false);
+  const [dismissed,setDismissed]=useState(null);
+  const [active,setActive]=useState(0);
+  const [position,setPosition]=useState(null);
+  const paletteRef=useRef(null);
+  const paletteId=useId();
+  const query=paletteQuery(value);
+  const matches=matchingCommands(commands,value);
+  const slashOpen=slashFocus&&!menu&&query!==null&&dismissed!==value&&!props.disabled;
+  const current=Math.min(active,Math.max(0,matches.length-1));
+  useEffect(()=>{
+    if(!slashOpen||catalogState!=="idle")return;
+    let alive=true;
+    const api=window.pywebview?.api;
+    if(typeof api?.get_command_catalog!=="function"){setCatalogState("unavailable");return;}
+    Promise.resolve(api.get_command_catalog()).then(r=>{
+      if(!alive)return;
+      if(r?.ok&&Array.isArray(r.commands)){setCommands(r.commands.slice(0,300));setCatalogState("ready");}
+      else setCatalogState("unavailable");
+    }).catch(()=>{if(alive)setCatalogState("unavailable");});
+    return()=>{alive=false;};
+  },[slashOpen,catalogState]);
+  useEffect(()=>{
+    if(!slashOpen)return;
+    const update=()=>{
+      const r=inputRef.current?.getBoundingClientRect();
+      if(!r)return;
+      const above=r.top,below=window.innerHeight-r.bottom;
+      const up=above>=Math.min(250,below);
+      const width=Math.max(120,Math.min(Math.max(r.width,340),window.innerWidth-12));
+      setPosition({left:Math.max(6,Math.min(r.left,window.innerWidth-width-6)),width,
+        maxHeight:Math.max(70,Math.min(320,(up?above:below)-10)),
+        ...(up?{bottom:window.innerHeight-r.top+5}:{top:r.bottom+5})});
+    };
+    update();
+    window.addEventListener("resize",update);
+    window.addEventListener("scroll",update,true);
+    const outside=e=>{if(e.target!==inputRef.current&&!paletteRef.current?.contains(e.target))setDismissed(value);};
+    document.addEventListener("pointerdown",outside,true);
+    return()=>{window.removeEventListener("resize",update);window.removeEventListener("scroll",update,true);document.removeEventListener("pointerdown",outside,true);};
+  },[slashOpen,value,inputRef]);
+  useEffect(()=>{if(slashOpen)paletteRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({block:"nearest"});},[slashOpen,current,value]);
+  const choose=row=>{
+    const next=insertion(row);
+    setDismissed(next);onValueChange(next);
+    requestAnimationFrame(()=>{inputRef.current?.focus({preventScroll:true});inputRef.current?.setSelectionRange(next.length,next.length);});
+  };
+  const paletteKey=e=>{
+    if(menu||e.nativeEvent?.isComposing||!slashOpen)return;
+    if(e.key==="Escape"){e.preventDefault();setDismissed(value);return;}
+    if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+      if(!matches.length)return;
+      e.preventDefault();setActive((current+(e.key==="ArrowDown"?1:-1)+matches.length)%matches.length);return;
+    }
+    if(e.key==="Enter"&&matches.length){
+      e.preventDefault();choose(matches[current]);return;
+    }
+  };
   const [status,setStatus]=useState("");
   const [suggestions,setSuggestions]=useState([]);
   const serial=useRef(0);
@@ -94,8 +156,21 @@ export default function EditableChatInput({inputRef,value,onValueChange,...props
     textAlign:"left",borderRadius:6,opacity:disabled ? .45 : 1,cursor:disabled?"default":"pointer",color:"var(--text)"}}>{label}</button>;
   return <>
     <input {...props} ref={inputRef} lang="pt-BR" spellCheck value={value}
-      onChange={e=>{if(menu)close();onValueChange(e.target.value);}} onContextMenu={open} onPointerUp={open}
+      role={query!==null?"combobox":undefined} aria-autocomplete={query!==null?"list":undefined} aria-expanded={query!==null?slashOpen:undefined}
+      aria-controls={slashOpen?paletteId:undefined} aria-activedescendant={slashOpen&&matches.length?paletteId+"-"+current:undefined}
+      onFocus={e=>{setSlashFocus(true);setDismissed(null);props.onFocus?.(e);}}
+      onBlur={e=>{setSlashFocus(false);props.onBlur?.(e);}}
+      onKeyDown={e=>{paletteKey(e);if(!e.defaultPrevented)props.onKeyDown?.(e);}}
+      onChange={e=>{if(menu)close();setDismissed(null);setActive(0);onValueChange(e.target.value);}} onContextMenu={open} onPointerUp={open}
       style={{...props.style,userSelect:"text",WebkitUserSelect:"text"}} />
+    {slashOpen&&position&&createPortal(<div className="bn-slash-palette" ref={paletteRef} style={position} id={paletteId} role="listbox" aria-label="Comandos da BRAINNET">
+      <header>Comandos <small>↑ ↓ selecionar · Enter preencher · Esc fechar</small></header>
+      {catalogState!=="ready"?<p>{catalogState==="unavailable"?"Catálogo indisponível neste kernel.":"Consultando catálogo local…"}</p>:!matches.length?<p>Nenhum comando encontrado.</p>:matches.map((r,i)=><div key={r.command} id={paletteId+"-"+i} role="option" aria-selected={i===current}
+        onMouseDown={e=>e.preventDefault()} onClick={()=>choose(r)} className="bn-slash-option">
+        <span><strong>{r.syntax}</strong><small>{r.category} · {r.state}</small></span>
+        <span>{r.description}</span>
+      </div>)}
+    </div>,document.body)}
     {menu&&createPortal(<div ref={menuRef} role="menu" aria-label="Edição de texto" onContextMenu={e=>e.preventDefault()}
       style={{position:"fixed",left:menu.x,top:menu.y,width:230,maxHeight:"calc(100vh - 8px)",overflowY:"auto",
         zIndex:2147483647,padding:5,borderRadius:10,background:"var(--cell,#20232c)",border:"1px solid var(--edge,#515563)",

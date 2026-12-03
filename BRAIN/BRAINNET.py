@@ -837,6 +837,10 @@ class BrainnetBridge:
                 del history[:-120]
         return result
 
+    def get_command_catalog(self):
+        from command_catalog import palette_commands
+        return {'ok': True, 'commands': palette_commands(self._kernel)}
+
     def _manual_capability_command(self, text: str, normalized: str):
         """Explicit control commands; selecting a capability never grants authority."""
         mode_match = re.fullmatch(r'/modo\s+(auto|fast|balanced|deep)', normalized)
