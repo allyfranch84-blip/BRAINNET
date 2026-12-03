@@ -872,3 +872,8 @@ A captura seguinte à introdução de assembly ainda mostra elipses e rótulos i
 ## Cognitive.2.7.2.25 — Correção de sombreamento na seleção do esquema visual
 
 Teste local da versão anterior: 1 failed, 8 passed. O traceback confirmou que visual_output_schema(kind=None) reutilizava kind como variável do laço SHAPE_FIELDS, sobrescrevendo a seleção original com a última primitiva, text. Isso impedia a construção do esquema tanto na seleção explícita como na automática, antes da solicitação de inferência ao backend. A variável do laço passa a ser shape_kind; o argumento kind permanece intacto. Incluídos testes para scene, diagram, assembly, seleção automática e rejeição de uma primitiva como tipo de representação. Sem alterações no renderizador, prompts ou capacidades. A mensagem anterior "Formato visual desconhecido." vem de outra rota e não está explicada por este traceback. Execução local pendente.
+
+
+## Cognitive.2.7.2.26 — Resolução de detalhes subunitários
+
+Erro observado: LOCAL_DETAIL_TOO_SMALL em visual.objects[2].parts, após duas gerações. A projeção uniforme de primitivas locais de 1000 x 700 em objetos pequenos pode gerar dimensões positivas menores que uma unidade do renderer v1. O compilador agora pode representar esse detalhe como marca simbólica mínima de uma unidade, preservando centro e proporção e exigindo que a marca caiba na caixa alocada. A geometria original permanece no grafo; ajustes são registrados explicitamente. Não descarta detalhes, não relaxa o validador de importação e não garante visibilidade em pixels ou fidelidade de escala. Quando não couber, indica o índice exato da parte e o prompt de reparo explica as coordenadas locais. Testes simulados incluídos; validação real pendente.

@@ -81,6 +81,24 @@ def _project(row,box):
     coords=row[1:-1]
     return [row[0]]+[(ox if j%2==0 else oy)+v*scale for j,v in enumerate(coords)]+[row[-1]]
 
+def _resolve_subunit_detail(row,box):
+    """Minimum symbolic mark in scene units, preserving aspect and center.
+
+    Only apply to genuinely positive subunit geometry after projection.
+    Reject if the enlarged mark cannot remain in its allocated box.
+    """
+    if row[0] not in ('ellipse','rect') or min(row[3:5])>=1:return row,None
+    _,x,y,w,h,color=row
+    if min(w,h)<=0:return row,None
+    factor=1/min(w,h)
+    nw,nh=w*factor,h*factor
+    nx,ny=x+(w-nw)/2,y+(h-nh)/2
+    bx,by,bw,bh=box
+    if nx<bx or ny<by or nx+nw>bx+bw or ny+nh>by+bh:return row,None
+    # Avoid fractional roundoff below the public validator's minimum.
+    nw=max(1,nw);nh=max(1,nh)
+    return [row[0],nx,ny,nw,nh,color],factor
+
 def compile_assembly(draft):
     from visual_scene import PALETTE,MAX_SHAPES
     from visual_representation import validate_visual
@@ -133,13 +151,20 @@ def compile_assembly(draft):
     visit(root,root_box,0)
     if len(visited)!=len(nodes):_error('DISCONNECTED_OR_CYCLIC_OBJECTS','visual.objects')
     shapes=[]
+    detail_adjustments=[]
     for ident in order:
         n=by_id[ident];box=boxes[ident];x,y,w,h=box
         if n['frame']!='none':shapes.append([n['frame'],x,y,w,h,n['color']])
-        for row in parts[ident]:
+        for part_index,row in enumerate(parts[ident]):
             projected=_project(row,box)
             if projected[0] in ('ellipse','rect') and min(projected[3:5])<1:
-                _error('LOCAL_DETAIL_TOO_SMALL',paths[ident]+'.parts')
+                original=projected
+                projected,factor=_resolve_subunit_detail(projected,box)
+                if factor is None:
+                    _error('LOCAL_DETAIL_TOO_SMALL',paths[ident]+'.parts['+str(part_index)+']')
+                detail_adjustments.append({'object_id':ident,'part_index':part_index,
+                    'original_dimensions':original[3:5],'rendered_dimensions':projected[3:5],
+                    'scale_factor':factor,'policy':'MINIMUM_SYMBOLIC_MARK'})
             shapes.append(projected)
         if n['frame']=='none' and not parts[ident] and not children[ident]:
             _error('EMPTY_OBJECT',paths[ident])
@@ -172,7 +197,7 @@ def compile_assembly(draft):
            'objects':[{'id':ident,'parent':by_id[ident]['parent'],'label':by_id[ident]['label'],
                        'frame':by_id[ident]['frame'],'color':by_id[ident]['color'],
                        'box':list(boxes[ident]),'parts':parts[ident]} for ident in order],
-           'annotations':annotations,'declared_containment_checked':True,
+           'annotations':annotations,'detail_adjustments':detail_adjustments,'declared_containment_checked':True,
            'sibling_boxes_disjoint':True,'conceptual_fidelity_verified':False,
            'label_layout_clear':not audit['label_collision_pairs'] and not audit['label_margin_violations'],
            'annotation_crossings_checked':False}

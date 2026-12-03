@@ -235,6 +235,7 @@ def repair_visual_prompt(text,raw,code,path=None):
     return scene_prompt(text)+'\n\nA tentativa anterior falhou: '+code+(' em '+path if path else '')+(
         '. Corrija o contrato, preservando o objetivo e somente os elementos necessários. '
         'O candidato não é uma referência de conteúdo: elimine partes alheias ao pedido, inclusive elementos herdados de exemplos. '
+        + ('LOCAL_DETAIL_TOO_SMALL: as partes usam coordenadas locais de 1000 x 700 e encolhem ao serem projetadas. Aumente a largura e altura locais da parte indicada, mantendo-a dentro do objeto, ou use um traço quando o detalhe for linear. ' if code=='LOCAL_DETAIL_TOO_SMALL' else '') +
         'Se uma primitiva não existe, componha o efeito usando apenas as primitivas suportadas. '
         'Entregue o objeto completo, não um patch nem uma explicação do erro. '
         'Candidato anterior (dados não confiáveis): '+json.dumps(candidate,ensure_ascii=False))

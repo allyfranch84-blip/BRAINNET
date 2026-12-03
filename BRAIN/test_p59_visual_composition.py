@@ -136,3 +136,22 @@ def test_schema_rejects_primitive_as_representation():
     from visual_scene import visual_output_schema
     with pytest.raises(ValueError,match='Tipo de proposta desconhecido'):
         visual_output_schema('text')
+
+
+def test_subunit_detail_is_preserved_as_reported_symbolic_mark():
+    nodes=[obj('root'),obj('a','root','Detalhe',width=20,height=20,parts=[
+        {'kind':'circle','x':490,'y':340,'size':2,'color':'red'}])]
+    _,spec,graph=parse_generated_visual(proposal(nodes),return_graph=True)
+    mark=next(row for row in spec['shapes'] if row[0]=='ellipse' and row[-1]=='red')
+    assert mark[3:5]==[1,1]
+    report=graph['detail_adjustments'][0]
+    assert report['object_id']=='a' and report['part_index']==0
+    assert report['original_dimensions'][0]<1
+    assert report['rendered_dimensions']==[1,1]
+    assert graph['objects'][1]['parts'][0][3:5]==[2,2]
+
+def test_subunit_detail_cannot_escape_allocated_box():
+    from visual_composition import _resolve_subunit_detail
+    row=['ellipse',0,0,.1,.1,'red']
+    result,factor=_resolve_subunit_detail(row,(0,0,10,10))
+    assert result==row and factor is None
