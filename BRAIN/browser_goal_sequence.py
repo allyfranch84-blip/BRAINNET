@@ -5,12 +5,24 @@ general command authority is retained: at most one extra HTTPS navigation
 to a freshly observed, matching result. No model output, input or login.
 """
 from threading import RLock, Event
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit,parse_qs
 import time
 from internal_browser import public_initial_url
 from browser_goal_planner import same_destination
 from browser_local_motor import run_local_operation
 from situated_web_intent import normalized_words
+
+def same_search(observed,expected):
+    """Accept added search parameters only on the registered search origin."""
+    if same_destination(observed,expected):return True
+    try:
+        actual=urlsplit(public_initial_url(observed));wanted=urlsplit(public_initial_url(expected))
+        return (wanted.hostname=='www.google.com' and wanted.path=='/search'
+                and actual.hostname in ('www.google.com','google.com','www.google.com.br','google.com.br')
+                and actual.path=='/search' and not actual.fragment
+                and parse_qs(actual.query).get('q')==parse_qs(wanted.query).get('q')
+                and len(parse_qs(actual.query).get('q',[]))==1)
+    except (ValueError,TypeError):return False
 
 def matching_result(probe,target):
     if not isinstance(probe,dict) or probe.get('ok') is not True or probe.get('status')!='OBSERVED':return None
@@ -74,12 +86,12 @@ class BrowserGoalSequence:
                     self.stage='DESTINATION_UNCONFIRMED';self.detail='Destino final diferente do endereço observado.'
                 return self.summary()
             if self.previous_generation is not None and generation<=self.previous_generation:return self.summary()
-            if not same_destination(state.get('url'),self.goal.url):
+            if not same_search(state.get('url'),self.goal.url):
                 self.stage='CONTEXT_CHANGED';self.detail='A pesquisa foi substituída.';return self.summary()
             ctx=host.call('active_context')
             if (not ctx.get('ok') or ctx.get('scope')!='INTERNAL_BROWSER' or ctx.get('tab_id')!=key
                     or ctx.get('generation')!=generation or ctx.get('status')!='LOADED'
-                    or not same_destination(ctx.get('url'),self.goal.url)):
+                    or not same_search(ctx.get('url'),self.goal.url)):
                 self.stage='CONTEXT_CHANGED';self.detail='Aba ativa não corresponde à pesquisa.';return self.summary()
             self.attempts+=1
             first=operation(host,ctx,'link_probe',data={'results_only':True})

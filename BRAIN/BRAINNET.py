@@ -2624,6 +2624,13 @@ class BrainnetBridge:
         if method=='CAPABILITY_UNCONFIRMED':
             return reply('Identifiquei um objetivo web. Não consegui confirmar a disponibilidade do host interno nem uma aba utilizável.','TARGET_REQUIRED',code='BROWSER_CONTEXT_UNCONFIRMED')
         if method=='ALREADY_LOADED':
+            if complete_discovery and goal.kind=='discover' and budget is not None:
+                from execution_authority import require_action_allowed
+                from browser_goal_sequence import BrowserGoalSequence
+                require_action_allowed('BROWSER_NAVIGATE')
+                self._browser_goal_sequence=BrowserGoalSequence(goal,tab_id=ctx['tab_id'])
+                plan['sequence']='DISCOVER_OBSERVE_OPEN_VERIFY'
+                return reply('A pesquisa já está carregada. Vou investigar os resultados visíveis e verificar o destino candidato.','BROWSER_REQUESTED')
             plan['verification']='DESTINATION_LOADED'
             plan['goal_verified']=goal.kind=='open'
             return reply('A pesquisa já está aberta; o site de destino ainda precisa ser localizado.' if goal.kind=='discover'

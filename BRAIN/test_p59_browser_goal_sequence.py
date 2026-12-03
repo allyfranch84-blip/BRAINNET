@@ -45,3 +45,30 @@ def test_expired_sequence_does_not_probe():
     host=Mock()
     assert s.observe('status','tab',STATE,host)['stage']=='EXPIRED'
     host.call.assert_not_called()
+
+
+def test_search_parameters_do_not_change_goal_identity():
+    from browser_goal_sequence import same_search
+    assert same_search(GOAL.url+'&sourceid=chrome',GOAL.url)
+    assert not same_search(GOAL.url+'&q=other',GOAL.url)
+    assert not same_search('https://other.org/search?q=Example+Service',GOAL.url)
+
+def test_explicit_destination_is_one_shell_request_with_continuation(monkeypatch):
+    from BRAINNET import _shell_browser_for_command
+    from adaptive_resource_controller import current_task_budget
+    from test_v97r22_production import make_bridge
+    import execution_authority
+    b=make_bridge();b._window=object()
+    b._budgeted_conversation=Mock(side_effect=AssertionError('no model required'))
+    monkeypatch.setattr(execution_authority,'require_action_allowed',lambda *_:None)
+    budget=current_task_budget.set(Mock())
+    shell=_shell_browser_for_command.set({'tab_id':'web-'+'a'*32,'local_start':True})
+    try:
+        r=b._send_command_impl('abra o Example Service no navegador interno')
+    finally:
+        current_task_budget.reset(budget);_shell_browser_for_command.reset(shell)
+    assert r['status']=='BROWSER_REQUESTED'
+    assert r['browser_navigation']['url']==GOAL.url
+    assert r['browser_goal']['sequence']=='DISCOVER_OBSERVE_OPEN_VERIFY'
+    assert b._browser_goal_sequence.goal.target_label=='Example Service'
+    b._budgeted_conversation.assert_not_called()
