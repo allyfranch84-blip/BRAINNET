@@ -2044,24 +2044,31 @@ class BrainnetBridge:
             except Exception:
                 evidence['attention']={'mode':'EXPLORATION','reason':'MEMORY_UNAVAILABLE'}
             try:
-                output=self._budgeted_conversation(interpretation_prompt(question,evidence),return_result=True)
+                output=self._budgeted_conversation(interpretation_prompt(question,evidence),return_result=True,structured_intent=True)
                 if getattr(output,'finish_reason',None) in ('length','max_tokens','timeout_partial') or not isinstance(output.text,str) or not output.text.strip():
+                    evidence['interpretation_status']='TRUNCATED_OR_EMPTY'
                     raise ValueError('Interpretação incompleta')
                 parsed=parse_interpretation(output.text,evidence)
                 if parsed is None:
                     answer=extractive_reply(evidence)
                     evidence['attention']['annotation']='INVALID_OR_MISSING'
+                    evidence['interpretation_status']='INVALID_ANNOTATION_CONTRACT'
                 else:
                     answer=parsed['answer']
                     evidence['local_model_used']=True
+                    evidence['interpretation_status']='VALIDATED'
                     evidence['attention']['observed_situation_hypothesis']=parsed['situation']
                     if memory is not None and evidence['attention']['mode']=='EXPLORATION':
                         try:
                             evidence['attention']['candidate_learned']=memory.learn(scene,episode=episode,
                                 kind=parsed['situation'],zones=parsed['zones'])
                         except Exception:evidence['attention']['candidate_learned']=False
-            except (InferenceError,BudgetExhausted,ValueError,RuntimeError,AttributeError):
+            except (InferenceError,BudgetExhausted,ValueError,RuntimeError,AttributeError) as exc:
+                evidence.setdefault('interpretation_status',getattr(exc,'code',type(exc).__name__))
                 answer=extractive_reply(evidence)
+            if not evidence['local_model_used']:
+                answer+=' Diagnóstico: '+evidence.get('interpretation_status','UNKNOWN')+'.'
+                logger.info('[BROWSER_READ] interpretation=%s',evidence.get('interpretation_status'))
             return reply('OBSERVED',answer,document_evidence=evidence)
         return reply('PERCEPTION_INCOMPLETE','Não consegui confirmar texto nesta amostra da página ('+str(result.get('status','UNKNOWN'))+'). Isso não significa que não exista conteúdo visível.')
 
@@ -2538,7 +2545,7 @@ class BrainnetBridge:
     def _situated_web_request(self,text):
         from situated_web_intent import situation,intent_prompt,parse_intent,resolve_web_goal,still_matches,observation_fallback,observation_only,direct_relation_intent
         from inference_backend import InferenceError
-        from adaptive_resource_controller import current_task_budget
+        from adaptive_resource_controller import current_task_budget,BudgetExhausted
         shell=_shell_browser_for_command.get()
         host=getattr(self,'_embedded_browser',None)
         context=situation(shell,host,getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
@@ -2548,19 +2555,28 @@ class BrainnetBridge:
             return {'status':status,'reply':message,'logs':[],'dispatched':False,**extra}
         intent=direct_relation_intent(text) if context['kind']=='NATIVE_TAB' else None
         relation_source='GROUNDED_RELATION' if intent else 'SEMANTIC_MODEL'
+        interpretation_status='DIRECT_RELATION' if intent else 'NOT_EVALUATED'
         if intent is None:
             try:
                 output=self._budgeted_conversation(intent_prompt(text,context,getattr(self,'_chat_history',[])),
                                                    return_result=True,structured_intent=True)
-                intent=None if getattr(output,'finish_reason',None) in ('length','max_tokens','timeout_partial') else parse_intent(output.text,text)
-            except (InferenceError,ValueError,RuntimeError,AttributeError):
+                if getattr(output,'finish_reason',None) in ('length','max_tokens','timeout_partial'):
+                    interpretation_status='TRUNCATED'
+                else:
+                    intent=parse_intent(output.text,text)
+                    interpretation_status='VALIDATED' if intent else 'INVALID_INTENT_CONTRACT'
+            except BudgetExhausted:raise
+            except (InferenceError,ValueError,RuntimeError,AttributeError) as exc:
+                interpretation_status=getattr(exc,'code',type(exc).__name__)
                 intent=None
+            logger.info('[SITUATED_INTERPRETATION] status=%s model=%s',interpretation_status,
+                getattr(budget,'selected_model',None))
         if budget is not None:budget.check_active()
         if intent is None or (observation_only(text) and intent['action'] in ('ambiguous','other_action')):
             intent=observation_fallback(text)
             if intent is None:
                 if observation_only(text):return {'route':'CONVERSATION'}
-                return reply('TARGET_REQUIRED','A interpretação contextual ainda não foi confirmada. Nenhuma ação foi executada.',code='SITUATED_INTENT_UNCONFIRMED')
+                return reply('TARGET_REQUIRED','A interpretação contextual ainda não foi confirmada ('+interpretation_status+'). Nenhuma ação foi executada.',code='SITUATED_INTENT_UNCONFIRMED',interpretation_status=interpretation_status)
         action=intent['action']
         # A direct observation query has no motor path, including when the
         # semantic classifier mistakes a question for a follow operation.
@@ -2600,6 +2616,20 @@ class BrainnetBridge:
             result['browser_link']={'rank':intent['rank'],'source':'REVALIDATED_VISIBLE_DOM_LINK',
                                     'label':target['label'],'physical_input_dispatched':False,
                                     'official_identity_verified':False}
+        elif action=='activate_control':
+            from browser_composer_goal import focus_referenced_field
+            def infer(prompt,deadline,cancelled):
+                if budget is not None:budget.check_active()
+                # Worker uses the same bounded task, not a new independent budget.
+                from adaptive_resource_controller import current_task_budget
+                token=current_task_budget.set(budget)
+                try:
+                    out=self._budgeted_conversation(prompt,return_result=True,structured_intent=True)
+                    return '' if getattr(out,'finish_reason',None) in ('length','max_tokens','timeout_partial') else out.text
+                finally:current_task_budget.reset(token)
+            result=focus_referenced_field(host,context,intent['target'],budget=budget,infer=infer)
+        elif action=='compose_text':
+            result=reply('TARGET_REQUIRED','Identifiquei um pedido de composição de texto. A inserção verificada ainda não está integrada; não digitei nem enviei.',code='COMPOSITION_ADAPTER_REQUIRED')
         elif action=='navigate_search':
             from internal_browser import search_url
             try:url=search_url(intent['engine'].casefold(),intent['target'])

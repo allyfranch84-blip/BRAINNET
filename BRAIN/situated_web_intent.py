@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from browser_goal_planner import WebGoal
 from internal_browser import navigation_target, public_initial_url, search_url
 
-ACTIONS=frozenset(('navigate','search','open_browser','read','conversation','no_action','ambiguous','other_action','desktop_action','navigate_search','follow_link','follow_result','describe_link','describe_result','inspect_links','inspect_results'))
+ACTIONS=frozenset(('navigate','search','open_browser','read','conversation','no_action','ambiguous','other_action','desktop_action','navigate_search','follow_link','follow_result','describe_link','describe_result','inspect_links','inspect_results','activate_control','compose_text'))
 
 def normalized_words(value):
     text=unicodedata.normalize('NFKD',value.casefold())
@@ -153,13 +153,15 @@ def intent_prompt(request,context,history):
         'Para contar, listar ou comparar objetos observados, use inspect_results ou inspect_links, sem rank. '
         'Para ações ordinais de leitura ou navegação, target é a expressão ordinal literal e rank sua ordem como string de 1 a 10. '
         'Um relato sobre algo que já ocorreu ou uma explicação sobre uma ordem anterior não é autorização nova. '
-        'Não transforme pedido de login em envio de credenciais; não faça login, preenchimento, outros cliques, compra, download ou outra ação composta. '
+        'Para pedido explícito de clicar ou focar um controle da página, use activate_control e target como referência literal ao objeto, por rótulo ou função. '
+        'Para pedido de escrever texto em um campo, use compose_text e target como trecho literal da mensagem que representa o texto solicitado; não autoriza envio. '
+        'Não transforme pedido de login em envio de credenciais; não faça login, compra, download ou outra ação composta. '
         'Para uma ação explicitamente dirigida a um aplicativo ou objeto do desktop (fora da página), use desktop_action. '
         'Se houver ação web não suportada ou pedido composto use other_action; se objetivo incerto use ambiguous. '
         'Para perguntas informativas use conversation; para ordem negada ou apenas citada use no_action. '
         'Responda exclusivamente JSON, exatamente as chaves action,target,domain,engine,rank. '
-        'action: navigate|search|navigate_search|follow_link|follow_result|describe_link|describe_result|inspect_links|inspect_results|open_browser|read|conversation|no_action|ambiguous|other_action|desktop_action. '
-        'target: trecho literal do pedido atual com nome do site público, consulta ou referência ordinal; vazio nas demais ações. '
+        'action: navigate|search|navigate_search|follow_link|follow_result|describe_link|describe_result|inspect_links|inspect_results|activate_control|compose_text|open_browser|read|conversation|no_action|ambiguous|other_action|desktop_action. '
+        'target: trecho literal do pedido atual com nome do site público, consulta, referência ordinal, objeto de ativação ou texto a compor; vazio nas demais ações. '
         'rank: string de 1 a 10 somente para follow_link/follow_result/describe_link/describe_result, vazio nos demais casos. '
         'domain: para navigate apenas, domínio público raiz que você conhece para esse nome; vazio se incerto. '
         'Não invente domínio ou use URL com caminho, parâmetros ou credenciais. '
@@ -184,6 +186,9 @@ def parse_intent(raw,request):
         if matches!={n}:return None
         return constrain_authority({'action':action,'target':target,'domain':'','engine':'','rank':n},request)
     if rank:return None
+    if action in ('activate_control','compose_text'):
+        if domain or engine or not literal_target(target,request):return None
+        return constrain_authority({'action':action,'target':target,'domain':'','engine':''},request)
     if action in ('navigate','search','navigate_search'):
         if not literal_target(target,request):return None
         if action=='navigate' and (engine or len(target)>120):return None

@@ -147,7 +147,7 @@ def extractive_reply(evidence):
     candidates=selected or sorted(blocks,key=lambda b:-_attention_score(b))
     snippets=[b['text'] for b in candidates[:3] if b.get('text')]
     if not snippets:return 'Não consegui interpretar o conteúdo observado.'
-    return 'O modelo de interpretação não está disponível. Entre os trechos observados na página estão: '+ ' / '.join('“'+t+'”' for t in snippets)+'.'
+    return 'A interpretação semântica não foi confirmada. Entre os trechos observados na página estão: '+ ' / '.join('“'+t+'”' for t in snippets)+'.'
 
 
 
