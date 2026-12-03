@@ -151,7 +151,9 @@ def test_cursor_path_and_event_use_grounded_href(monkeypatch):
     import execution_authority
     monkeypatch.setattr(execution_authority,'require_action_allowed',lambda _:None)
     ctx={'kind':'NATIVE_TAB','tab_id':TAB,'url':'https://example.org/','generation':1,'status':'LOADED'}
-    target=select_link(observed_links(),1)
+    probe=observed_links()
+    probe['links'][0]['url']='https://first.example.org/app?source=example#chat'
+    target=select_link(probe,1)
     host=Mock()
     host.call.side_effect=[{'ok':True,'request_id':'move'},
         {'ok':True,'status':'PATH_OBSERVED','trajectory':[[155,120]]},
@@ -162,3 +164,12 @@ def test_cursor_path_and_event_use_grounded_href(monkeypatch):
     assert r['status']=='BROWSER_REQUESTED'
     assert host.call.call_args_list[2].args[2]['expected_link']==target['href']
     assert host.call.call_args_list[2].args[2]['gesture']=='click_esquerdo'
+
+
+def test_sponsored_explicit_ordinal_reports_reason_without_acting():
+    from browser_link_grounding import click_observed_link,select_link
+    probe=observed_links();probe['links'][0]['sponsored']=True
+    host=Mock();op=Mock()
+    result=click_observed_link(host,{},select_link(probe,1),operation=op)
+    assert result['link_rejection']=='sponsored'
+    host.call.assert_not_called();op.assert_not_called()

@@ -47,10 +47,9 @@ def popup_matches(pending,uri,source,generation,*,active,user_initiated,clock=ti
     if pending.get('generation')!=generation or pending.get('source')!=source:return False
     if clock()>=pending.get('deadline',0) or pending['cancel'].is_set():return False
     try:
-        from urllib.parse import urlsplit
         target=public_initial_url(uri);expected=public_initial_url(pending['href'])
-        parsed=urlsplit(target)
-        return target==expected and not parsed.query and not parsed.fragment
+        # Exact full URI match, including any query and fragment.
+        return target==expected
     except (KeyError,ValueError,TypeError):return False
 
 class EmbeddedBrowser:

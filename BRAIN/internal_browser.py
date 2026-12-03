@@ -33,6 +33,31 @@ def public_initial_url(url):
         raise ValueError('Domínio inicial não permitido.')
     return p._replace(netloc=host, path=p.path or '/').geturl()
 
+def observed_link_policy(href,*,sponsored=False,discovery_source=None):
+    """Evaluate a currently observed anchor, not a model-generated address.
+
+    Ordinary query strings and fragments are valid HTTPS. An automatic
+    discovery candidate that points back to the search origin with parameters
+    is not evidence of direct service access. An explicit ordinal request can
+    follow a public observed link, but never a marked advertisement.
+    This is a syntactic and contextual policy, not a redirect classifier.
+    """
+    if sponsored:return None,'sponsored'
+    try:
+        target=public_initial_url(href)
+        p=urlsplit(target)
+        if discovery_source is not None:
+            source=urlsplit(public_initial_url(discovery_source))
+            if p.hostname==source.hostname and (p.query or p.fragment):
+                return None,'search_origin_reference'
+        return target,None
+    except (ValueError,TypeError):return None,'invalid_url'
+
+def link_identity_address(href):
+    """Model-facing structural address only; do not pass parameter values."""
+    p=urlsplit(public_initial_url(href))
+    return p._replace(query='',fragment='').geturl()
+
 def browser_status():
     with _lock:
         return [{'pid':p.pid,'running':p.poll() is None,'exit_code':p.poll()} for p in _processes]

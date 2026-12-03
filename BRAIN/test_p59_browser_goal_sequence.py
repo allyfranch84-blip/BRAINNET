@@ -218,12 +218,12 @@ def test_cancel_reason_is_preserved_and_reported():
     assert 'STOP_EXECUTION' in s.summary()['detail']
 
 
-def test_sponsored_or_tracking_candidates_are_not_eligible():
+def test_sponsored_or_search_origin_references_are_not_eligible():
     rows=[{'label':'Paid result','url':'https://paid.example.org/','sponsored':True},
-          {'label':'Tracking redirect','url':'https://search.example.org/click?id=123'},
+          {'label':'Search reference','url':'https://www.google.com/click?id=123'},
           {'label':'New tab','url':'https://popup.example.org/','same_tab':False},
           {'label':'Usable entry','url':DEST,'box':[10,20,150,40],'point':[25,30]}]
-    candidates=observed_candidates({**PROBE,'links':rows})
+    candidates=observed_candidates({**PROBE,'links':rows},source=GOAL.url)
     assert len(candidates)==2 and candidates[0]['new_tab'] and candidates[1]['point']==[25,30]
 
 def test_no_eligible_link_can_explore_with_own_scroll():
@@ -263,10 +263,10 @@ def test_popup_is_exact_current_click_only():
 def test_rejection_counts_distinguish_discovery_from_selection():
     rejected={}
     probe={**PROBE,'links':[{'label':'Ad','url':DEST,'sponsored':True},
-        {'label':'Tracking','url':'https://search.example.org/click?id=1'},
+        {'label':'Search reference','url':'https://www.google.com/click?id=1'},
         {'label':'Invalid','url':'javascript:void(0)'}]}
-    assert observed_candidates(probe,rejections=rejected)==[]
-    assert rejected=={'sponsored':1,'parameters_or_fragment':1,'invalid_url':1}
+    assert observed_candidates(probe,rejections=rejected,source=GOAL.url)==[]
+    assert rejected=={'sponsored':1,'search_origin_reference':1,'invalid_url':1}
 
 
 def test_recovery_excludes_failed_candidate_without_fixed_brand():
@@ -295,3 +295,22 @@ def test_recovery_does_not_repeat_without_semantic_or_perceptual_evidence():
     host=Mock()
     assert s.recover_destination({**CONTEXT,'url':DEST,'generation':2},host)['stage']=='COMPOSER_UNCONFIRMED'
     host.call.assert_not_called()
+
+
+def test_direct_public_link_with_parameters_is_not_discarded():
+    url='https://workspace.vendor.org/app?source=example#chat'
+    rows=observed_candidates({**PROBE,'links':[{'label':'New workspace','url':url,'context':'Begin a conversation'}]},source=GOAL.url)
+    assert len(rows)==1 and rows[0]['href']==url
+    prompt=selection_prompt(GOAL,rows)
+    assert 'https://workspace.vendor.org/app' in prompt and 'source=example' not in prompt
+    assert parse_selection('{"id":1,"role":"service_entry","evidence":"https://workspace.vendor.org/app"}',rows)==rows[0]
+
+def test_popup_parameters_must_match_exact_observed_link():
+    from threading import Event
+    from embedded_browser import popup_matches
+    url=DEST+'app?source=example#chat'
+    pending={'href':url,'source':GOAL.url,'generation':1,'deadline':2,'cancel':Event()}
+    kw={'active':True,'user_initiated':True,'clock':lambda:1}
+    assert popup_matches(pending,url,GOAL.url,1,**kw)
+    assert not popup_matches(pending,url.replace('source=example','source=other'),GOAL.url,1,**kw)
+    assert not popup_matches(pending,DEST+'app',GOAL.url,1,**kw)

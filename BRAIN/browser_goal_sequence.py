@@ -10,7 +10,7 @@ from concurrent.futures import Future
 import json
 from urllib.parse import urlsplit,parse_qs
 import time
-from internal_browser import public_initial_url
+from internal_browser import public_initial_url,observed_link_policy,link_identity_address
 from browser_goal_planner import same_destination
 from browser_local_motor import run_local_operation, valid_point
 from browser_pointer_gesture import path_to_point
@@ -27,7 +27,7 @@ def same_search(observed,expected):
                 and len(parse_qs(actual.query).get('q',[]))==1)
     except (ValueError,TypeError):return False
 
-def observed_candidates(probe,*,rejections=None):
+def observed_candidates(probe,*,rejections=None,source=None):
     """Keep grounded public links; separately count policy exclusions."""
     def reject(reason):
         if rejections is not None:rejections[reason]=rejections.get(reason,0)+1
@@ -37,11 +37,9 @@ def observed_candidates(probe,*,rejections=None):
     candidates=[];seen=set()
     for row in rows:
         if not isinstance(row,dict) or not isinstance(row.get('label'),str):continue
-        if row.get('sponsored') is True:reject('sponsored');continue
-        try:url=public_initial_url(row.get('url'))
-        except (ValueError,TypeError):reject('invalid_url');continue
-        p=urlsplit(url)
-        if p.query or p.fragment:reject('parameters_or_fragment');continue
+        url,reason=observed_link_policy(row.get('url'),sponsored=row.get('sponsored') is True,
+            discovery_source=source)
+        if reason:reject(reason);continue
         if url in seen:reject('duplicate');continue
         label=row['label'].strip()[:120]
         if not label:continue
@@ -57,7 +55,7 @@ def observed_candidates(probe,*,rejections=None):
 
 
 def selection_prompt(goal,candidates,*,review=False):
-    evidence=[{'id':c['id'],'title':c['label'],'address':c['url'],'context':c['context'],'structural_role':c['structural_role']} for c in candidates]
+    evidence=[{'id':c['id'],'title':c['label'],'address':link_identity_address(c['url']),'context':c['context'],'structural_role':c['structural_role']} for c in candidates]
     task=('Reavalie independentemente os candidatos. Procure explicações alternativas e evidência contra a identificação. '
           if review else 'Compare a função provável de todos os candidatos antes de propor uma ação. ')
     return ('Objetivo: chegar à interface utilizável do serviço pedido, não ler sobre ele. '+task+
@@ -85,7 +83,7 @@ def parse_selection(raw,candidates):
     if not 4<=len(evidence)<=480:return None
     candidate=next((c for c in candidates if c['id']==value['id']),None)
     if candidate is None:return None
-    if not any(evidence in candidate[k] for k in ('label','url','context')):return None
+    if not any(evidence in v for v in (candidate['label'],link_identity_address(candidate['url']),candidate['context'])):return None
     return candidate
 
 
@@ -152,7 +150,7 @@ class BrowserGoalSequence:
                 'route_attention':self.route_attention,'route_learned':self.route_learned,
                 **(self.composer.summary() if self.composer is not None and not self.cancelled.is_set() and self.stage=='COMPOSER' else {})}
     def eligible_candidates(self,probe,*,rejections=None):
-        rows=observed_candidates(probe,rejections=rejections)
+        rows=observed_candidates(probe,rejections=rejections,source=self.goal.url)
         excluded=[r for r in rows if r['url'] in self.excluded_destinations]
         if excluded and rejections is not None:rejections['failed_hypothesis']=len(excluded)
         # Keep observation IDs stable through revalidation.
@@ -368,9 +366,9 @@ class BrowserGoalSequence:
                     from browser_composer_goal import link_descriptor
                     self.results_only=True
                     focal=operation(host,ctx,'link_probe',data={'results_only':True,'region':hint['region']})
-                    candidates=[r for r in observed_candidates(focal) if link_descriptor(r)==hint['descriptor']]
+                    candidates=[r for r in self.eligible_candidates(focal) if link_descriptor(r)==hint['descriptor']]
                     if len(candidates)==1:
-                        self.first=focal;self.candidates=observed_candidates(focal);target=candidates[0]
+                        self.first=focal;self.candidates=self.eligible_candidates(focal);target=candidates[0]
                         self.route_region=hint['region'];self.route_attention='FOCAL_REVALIDATED'
                         self.observation_status='OBSERVED';self.candidate_count=len(self.candidates)
                         self.selection_generation=generation

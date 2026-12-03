@@ -110,10 +110,9 @@ class PointerJob:
                 or self.expected_link is not None or self.mode!='pointer_event' or args.get('gesture')!='click_esquerdo'):
             raise ValueError('Campo de clique inválido.')
         if self.expected_link is not None:
-            from internal_browser import public_initial_url
-            from urllib.parse import urlsplit
-            link=public_initial_url(self.expected_link)
-            if self.mode!='pointer_event' or args.get('gesture')!='click_esquerdo' or urlsplit(link).query or urlsplit(link).fragment:
+            from internal_browser import observed_link_policy
+            _,reason=observed_link_policy(self.expected_link)
+            if self.mode!='pointer_event' or args.get('gesture')!='click_esquerdo' or reason:
                 raise ValueError('Alvo de clique inválido.')
         if self.mode=='pointer_path':
             if not validate_path(self.points,self.width,self.height):raise ValueError('Trajetória não fundamentada.')

@@ -2,7 +2,7 @@
 No motor input or URL inference. A subsequent authorized navigation must
 revalidate the same tab, URL and generation.
 """
-from internal_browser import public_initial_url
+from internal_browser import public_initial_url,observed_link_policy
 from browser_local_motor import run_local_operation
 
 LINK_SCRIPT=r"""((args)=>{
@@ -138,6 +138,10 @@ def inspect_visible_links(host,context,*,results_only,rank=None,budget=None,oper
         obj=objects[rank-1]
         message='Na região visível, a posição '+str(rank)+' corresponde a “'+obj['label']+'”.'
         if obj['sponsored']:message+=' A observação indica publicidade.'
+        try:
+            from internal_browser import link_identity_address
+            message+=' Endereço observado (sem parâmetros): '+link_identity_address(links[rank-1].get('url'))+'.'
+        except (ValueError,TypeError):message+=' Endereço não elegível para navegação pública.'
         return reply('OBSERVED',message+' Não cliquei nem naveguei.',browser_observation=evidence)
     message='Identifiquei '+str(len(objects))+' '+scope+'.'
     if objects:
@@ -159,8 +163,10 @@ def click_observed_link(host,context,target,*,budget=None,operation=run_local_op
     clock=clock or time.monotonic
     def reply(status,message,**extra):
         return {'status':status,'reply':message,'logs':[],'dispatched':False,**extra}
-    if target.get('sponsored') or urlsplit(target['url']).query or urlsplit(target['url']).fragment:
-        return reply('TARGET_REQUIRED','O objeto nessa posição não é elegível para atuação. Não substituí por outro.')
+    url,reason=observed_link_policy(target.get('href'),sponsored=target.get('sponsored') is True)
+    if reason or url!=target.get('url'):
+        reason=reason or 'target_mismatch'
+        return reply('TARGET_REQUIRED','O objeto nessa posição não é elegível: '+reason+'. Não substituí por outro.',link_rejection=reason)
     # Without command authorization do not enqueue a pointer job.
     try:require_action_allowed('BROWSER_NAVIGATE')
     except PermissionError:return reply('ACTION_BLOCKED','Não há autorização de atuação ativa.')
