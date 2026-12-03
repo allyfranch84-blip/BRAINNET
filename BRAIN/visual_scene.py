@@ -58,17 +58,39 @@ def is_explanatory_visual(text):
     # Do not steal explicit physical creation or external application requests.
     if re.search(r'\b(?:no|na|usando o|usando a|pelo|pela)\s+(?:paint|krita|gimp|inkscape|blender|photoshop|powerpoint|canva|mouse|desktop|tela)\b',q):return False
     if re.match(r'^(?:explique|me explique|ensine|ilustre|represente)\s+visualmente\b',q):return True
+    # Drawing is an output capability, independent of the depicted subject.
+    # A chart still needs the quantitative route; a photo needs a provider.
+    # This route only produces declarative content, never desktop input.
+    if re.match(r'^(?:por favor[, ]+)?(?:desenhe|desenhar|ilustre)\s+\S',q):
+        if not re.match(r'^(?:por favor[, ]+)?(?:desenhe|desenhar|ilustre)\s+(?:(?:um|uma|o|a)\s+)?(?:grafico|grafica|foto|fotografia|imagem)\b',q):
+            return True
     if re.match(r'^(?:explique|me explique|ensine|mostre|como funciona)\b',q) and re.search(r'\b(?:com|usando|por meio de)\s+(?:(?:um|uma)\s+)?(?:diagrama|esquema visual|ilustracao|desenho|representacao visual|grafico conceitual)\b',q):return True
     return bool(re.match(r'^(?:(?:por favor[, ]+)?(?:crie|criar|faca|fazer|gere|gerar|mostre|exiba|desenhe|monte|quero(?: ver)?)\s+(?:(?:um|uma|o|a)\s+)?(?:diagrama|esquema visual|ilustracao|desenho|representacao visual|representacao(?=\s+(?:de|do|da|sobre)\b)|grafico conceitual|paisagem|cena visual)|(?:diagrama|representacao visual|esquema visual)\s+(?:de|do|da|sobre))\b',q))
 
 def scene_prompt(text):
     return """Você é a BRAINNET. Você possui renderizador visual próprio. Crie uma explicação visual real em dados JSON, não ASCII, não HTML, não SVG, não código, não diga que não pode desenhar. Responda SOMENTE um objeto JSON com campos "explanation" (texto didático curto) e "visual" (objeto). Use scene para uma ilustração espacial composta por formas, curvas, camadas e relações geométricas, ou diagram para fluxo abstrato. Para uma cena, componha profundidade, silhuetas, escala, contraste e distribuição dos elementos; não transforme toda ilustração em caixas de fluxograma. Para representação científica, preserve a estrutura e relações espaciais relevantes, com rótulos discretos. Para sistemas complexos, agrupe módulos e fluxos, mantendo legibilidade. Não invente medições ou fontes. A cena é conceitual, não observação.
-Cena: {"version":1,"type":"scene","title":"Título","shapes":[["rect",100,100,300,130,"blue"],["ellipse",550,100,200,130,"teal"],["arrow",410,165,540,165,"ink"],["text",250,175,"Entrada","ink",24]]}
-Primitivas: rect e ellipse = [tipo,x,y,largura,altura,cor]; line e arrow = [tipo,x1,y1,x2,y2,cor]; curve = ["curve",x1,y1,cx,cy,x2,y2,cor] (quadrática); text = ["text",x,y,"rótulo",cor,tamanho]. Tela 1000 por 700; todas as coordenadas e caixas dentro dos limites; texto centralizado em x,y, tamanho 14 a 42. Cores blue, teal, purple, orange, green, red, gray, ink, none. Use espaços, margens, formas e textos legíveis, até 64 elementos; prefira 10 a 22. Não use none em textos/setas. Use exemplos de processos e relações com precisão conceitual. Alternativa diagram: {"version":1,"type":"diagram","title":"Fluxo","nodes":[{"id":"a","label":"Início"},{"id":"b","label":"Fim"}],"edges":[{"from":"a","to":"b"}]}.
+O compilador acrescenta a versão do formato; não inclua o campo version. Você escolhe conteúdo, não metadados do protocolo.
+Cena: {"type":"scene","title":"Título","shapes":[["rect",100,100,300,130,"blue"],["ellipse",550,100,200,130,"teal"],["arrow",410,165,540,165,"ink"],["text",250,175,"Entrada","ink",24]]}
+Primitivas: rect e ellipse = [tipo,x,y,largura,altura,cor]; line e arrow = [tipo,x1,y1,x2,y2,cor]; curve = ["curve",x1,y1,cx,cy,x2,y2,cor] (quadrática); text = ["text",x,y,"rótulo",cor,tamanho]. Tela 1000 por 700; todas as coordenadas e caixas dentro dos limites; texto centralizado em x,y, tamanho 14 a 42. Cores blue, teal, purple, orange, green, red, gray, ink, none. Use espaços, margens, formas e textos legíveis, até 64 elementos; prefira 10 a 22. Não use none em textos/setas. Use exemplos de processos e relações com precisão conceitual. Alternativa diagram: {"type":"diagram","title":"Fluxo","nodes":[{"id":"a","label":"Início"},{"id":"b","label":"Fim"}],"edges":[{"from":"a","to":"b"}]}.
 Pedido do usuário: """+json.dumps(text[:6000],ensure_ascii=False)
 
-def parse_generated_visual(raw):
+def compile_visual_draft(draft):
+    """The renderer owns protocol metadata, not the model.
+
+    Accept an unversioned model draft or an unambiguous representation of
+    the current version. Do not migrate unknown versions or relax geometry.
+    The public/imported visual validator remains strict.
+    """
     from visual_representation import validate_visual
+    if not isinstance(draft,dict) or draft.get('type') not in ('scene','diagram'):
+        raise ValueError('Somente ilustrações conceituais ou diagramas gerados; dados quantitativos exigem fonte.')
+    if 'version' in draft:
+        version=draft['version']
+        if not (type(version) in (int,float) and version==1 or isinstance(version,str) and version=='1'):
+            raise ValueError('Versão visual inválida.')
+    return validate_visual({**draft,'version':1})
+
+def parse_generated_visual(raw):
     if not isinstance(raw,str) or len(raw)>24000:raise ValueError('Resposta visual acima do limite.')
     raw=raw.strip()
     match=re.fullmatch(r'\x60{3}(?:json|brainnet-viz)?\s*\n(.*?)\n\x60{3}',raw,re.S|re.I)
@@ -78,7 +100,7 @@ def parse_generated_visual(raw):
     if data['visual'].get('type') not in ('scene','diagram'):raise ValueError('Somente ilustrações conceituais ou diagramas gerados; dados quantitativos exigem fonte.')
     explanation=data.get('explanation')
     if not isinstance(explanation,str) or not explanation.strip() or len(explanation)>3000:raise ValueError('Explicação inválida.')
-    return explanation.strip(),validate_visual(data['visual'])
+    return explanation.strip(),compile_visual_draft(data['visual'])
 
 def visual_failure_code(exc):
     """Stable failure categories; never disclose raw model output in logs."""

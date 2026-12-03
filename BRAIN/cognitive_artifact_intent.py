@@ -41,8 +41,8 @@ def artifact_intent(text):
     # Explicit external authoring still belongs to a situated app plan.
     if re.search(r'\b(?:no|na|usando o|usando a|pelo|pela)\s+(?:paint|krita|gimp|inkscape|blender|photoshop|powerpoint|canva|mouse|desktop|tela)\b',q):
         return None
-    if is_explanatory_visual(q):return CAPABILITIES['conceptual_visual']
     if is_chart_request(q):return CAPABILITIES['factual_chart']
+    if is_explanatory_visual(q):return CAPABILITIES['conceptual_visual']
     if re.match(r'^(?:por favor[, ]+)?(?:crie|criar|gere|gerar|faca|fazer|desenhe|monte)\s+(?:(?:um|uma|o|a)\s+)?(?:imagem|foto|fotografia)\b',q):
         return CAPABILITIES['image']
     return None

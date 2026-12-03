@@ -85,3 +85,52 @@ def test_visual_retry_repairs_invalid_candidate():
     assert r['status']=='VISUAL_READY'
     assert r['visual_diagnostic']=={'attempts':2,'errors':['INVALID_JSON']}
     assert 'INVALID_JSON' in b._budgeted_conversation.call_args.args[0]
+
+
+@pytest.mark.parametrize('text',['Desenhe um círculo vermelho.','Desenhe uma árvore.','Desenhe três figuras diferentes.','Ilustre uma estrutura desconhecida.'])
+def test_drawing_intent_is_subject_independent(text):
+    from cognitive_artifact_intent import artifact_intent
+    assert artifact_intent(text).kind=='conceptual_visual'
+
+def test_drawing_route_preserves_other_output_contracts():
+    from cognitive_artifact_intent import artifact_intent
+    assert artifact_intent('Desenhe um gráfico do PIB do Brasil').kind=='factual_chart'
+    assert artifact_intent('Desenhe uma foto de uma árvore').kind=='image'
+    assert artifact_intent('Desenhe um círculo no Paint') is None
+    assert artifact_intent('Não desenhe um círculo vermelho') is None
+
+@pytest.mark.parametrize('version',[None,1,'1',1.0])
+def test_renderer_compiles_model_draft_version(version):
+    obj=payload()
+    if version is None:del obj['visual']['version']
+    else:obj['visual']['version']=version
+    _,spec=parse_generated_visual(json.dumps(obj))
+    assert spec['version']==1 and type(spec['version']) is int
+    assert spec['shapes']==obj['visual']['shapes']
+
+@pytest.mark.parametrize('version',[2,'2',True,False,'v1',None])
+def test_explicit_incompatible_version_is_not_silently_migrated(version):
+    obj=payload();obj['visual']['version']=version
+    with pytest.raises(ValueError,match='Versão visual inválida'):
+        parse_generated_visual(json.dumps(obj))
+
+def test_draft_compiler_does_not_weaken_geometry_or_import_validator():
+    obj=payload();del obj['visual']['version']
+    with pytest.raises(ValueError,match='Versão visual inválida'):
+        validate_visual(obj['visual'])
+    obj['visual']['shapes'][0][3]=5000
+    with pytest.raises(ValueError,match='Coordenada ou dimensão inválida'):
+        parse_generated_visual(json.dumps(obj))
+
+def test_drawing_reaches_renderer_without_situated_motor_classification():
+    from test_v97r22_production import make_bridge
+    b=make_bridge()
+    obj=payload()
+    obj['explanation']='Círculo vermelho.'
+    obj['visual']={'type':'scene','title':'Círculo vermelho','shapes':[['ellipse',350,200,300,300,'red']]}
+    b._budgeted_conversation=Mock(return_value=SimpleNamespace(text=json.dumps(obj),finish_reason='stop'))
+    result=b._send_command_impl('Desenhe um círculo vermelho.')
+    assert result['status']=='VISUAL_READY'
+    assert result['visual']['version']==1 and not result['dispatched']
+    assert result['visual']['shapes']==obj['visual']['shapes']
+    b._budgeted_conversation.assert_called_once()
