@@ -314,3 +314,15 @@ def test_popup_parameters_must_match_exact_observed_link():
     assert popup_matches(pending,url,GOAL.url,1,**kw)
     assert not popup_matches(pending,url.replace('source=example','source=other'),GOAL.url,1,**kw)
     assert not popup_matches(pending,DEST+'app',GOAL.url,1,**kw)
+
+
+def test_loaded_destination_waits_for_consistent_composer_context():
+    s=sequence(tab_id='tab',prepare_composer=True)
+    s.stage='WAIT_DESTINATION';s.destination=DEST;s.generation=1
+    host=Mock()
+    loaded={**STATE,'url':DEST,'generation':2}
+    host.call.side_effect=[{'ok':True,'scope':'NONE'},{**loaded,'scope':'INTERNAL_BROWSER','tab_id':'tab'}]
+    assert s.observe('status','tab',loaded,host)['stage']=='WAIT_COMPOSER_CONTEXT'
+    assert s.observe('status','tab',loaded,host)['stage']=='OBSERVE_COMPOSER'
+    assert s.composer.context['url']==DEST
+    assert not s.route_learned

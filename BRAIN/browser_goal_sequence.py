@@ -199,7 +199,7 @@ class BrowserGoalSequence:
         if not self.lock.acquire(blocking=False):return self.summary()
         try:
             if self.cancelled.is_set():return self.summary()
-            if self.stage not in ('WAIT_SEARCH','EVALUATING','MOVING_CURSOR','WAIT_DESTINATION','COMPOSER','SCROLL_MOVE','SCROLL_EVENT','WAIT_RETURN'):return self.summary()
+            if self.stage not in ('WAIT_SEARCH','EVALUATING','MOVING_CURSOR','WAIT_DESTINATION','COMPOSER','SCROLL_MOVE','SCROLL_EVENT','WAIT_RETURN','WAIT_COMPOSER_CONTEXT'):return self.summary()
             if self.stage=='COMPOSER' and self.composer.stage in ('COMPOSER_FOCUSED','COMPOSER_UNCONFIRMED','COMPOSER_INTERRUPTED'):
                 return self.summary()
             if self.clock()>=self.deadline:
@@ -241,6 +241,17 @@ class BrowserGoalSequence:
                 self.stage='WAIT_SEARCH';self.previous_generation=None
                 self.detail='Pesquisa reobservada; procurando hipótese alternativa.'
                 return self.summary()
+            if self.stage=='WAIT_COMPOSER_CONTEXT':
+                from browser_composer_goal import origin,BrowserComposerGoal
+                if origin(state.get('url'))!=origin(self.destination):
+                    self.stage='DESTINATION_UNCONFIRMED';self.detail='Destino mudou antes da percepção do campo.';return self.summary()
+                ctx=host.call('active_context')
+                if (ctx.get('ok') and ctx.get('scope')=='INTERNAL_BROWSER' and ctx.get('tab_id')==key
+                        and ctx.get('url')==state.get('url') and ctx.get('generation')==generation and ctx.get('status')=='LOADED'):
+                    self.composer=BrowserComposerGoal(self.goal.target_label,ctx,memory=self.composer_memory,
+                        infer=self.infer,launch=self.launch,deadline=self.deadline,cancelled=Event(),clock=self.clock)
+                    self.stage='COMPOSER';self.detail='Contexto do destino confirmado; investigando campos.'
+                return self.summary()
             if self.stage=='COMPOSER':
                 ctx=host.call('active_context')
                 if not ctx.get('ok') or ctx.get('scope')!='INTERNAL_BROWSER' or ctx.get('tab_id')!=key or ctx.get('status')!='LOADED':
@@ -272,11 +283,15 @@ class BrowserGoalSequence:
                 self.destination_observed=True
                 self.stage='CANDIDATE_LOADED';self.detail='Destino candidato carregado no mesmo domínio; identidade oficial não confirmada.'
                 if self.prepare_composer:
+                    # Loading and active context may become consistent in different polls.
+                    self.stage='WAIT_COMPOSER_CONTEXT'
+                    self.deadline=min(self.hard_deadline,self.clock()+45)
+                    self.detail='Destino carregado; aguardando contexto para reconhecer a interface.'
                     ctx=host.call('active_context')
                     if (ctx.get('ok') and ctx.get('scope')=='INTERNAL_BROWSER' and ctx.get('tab_id')==key
                             and ctx.get('url')==state.get('url') and ctx.get('generation')==generation and ctx.get('status')=='LOADED'):
                         self.composer=BrowserComposerGoal(self.goal.target_label,ctx,memory=self.composer_memory,
-                            infer=self.infer,launch=self.launch,deadline=min(self.hard_deadline,self.clock()+45),cancelled=Event(),clock=self.clock)
+                            infer=self.infer,launch=self.launch,deadline=self.deadline,cancelled=Event(),clock=self.clock)
                         self.deadline=self.composer.deadline;self.stage='COMPOSER'
                 return self.summary()
             if self.previous_generation is not None and generation<=self.previous_generation:return self.summary()

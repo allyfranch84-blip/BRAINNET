@@ -80,3 +80,21 @@ def test_observed_absence_is_recoverable_but_transport_failure_is_not():
         for _ in range(3):r=s.step(CTX,host,op)
         assert r['stage']=='COMPOSER_UNCONFIRMED' and r['recovery_reason']==expected
         host.call.assert_not_called()
+
+
+def test_composer_uses_observed_hit_point_not_box_center():
+    row={**ROW,'point':[75,470],'nearby_controls':[{'role':'button','label':'Send'}]}
+    probe={**PROBE,'fields':[row]}
+    host=Mock();host.call.return_value={'ok':True,'request_id':'move'}
+    op=Mock(side_effect=[probe,HIT]);infer=Mock(return_value='{"id":1}')
+    s=goal(None,infer)
+    assert s.step(CTX,host,op)['stage']=='EVALUATE_COMPOSER'
+    assert s.step(CTX,host,op)['stage']=='MOVE_COMPOSER'
+    assert host.call.call_args.args[2]['points'][-1]==[75,470]
+    assert 'Send' in infer.call_args.args[0]
+
+def test_field_script_collects_nested_metadata_and_actual_hit():
+    script=field_script('field_probe',URL,{})
+    assert 'aria-labelledby' in script and 'hint(nested)' in script
+    assert 'nearby_controls' in script and 'editorAt(x,y)===e' in script
+    assert 'e.value' not in script
