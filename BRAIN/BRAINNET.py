@@ -3083,11 +3083,23 @@ class BrainnetBridge:
                     'status':'VISUAL_INCOMPLETE','visual_diagnostic':{'attempts':attempt+1,'errors':errors+['TRUNCATED']},'logs':[],'dispatched':False}
             try:
                 explanation,spec=parse_generated_visual(result.text)
-                return {'reply':explanation+'\n\n'+visual_text(spec)+'\n\nIlustração gerada pelo modelo; conteúdo conceitual não verificado externamente.',
-                    'visual':spec,'status':'VISUAL_READY','visual_diagnostic':{'attempts':attempt+1,'errors':errors},
+                layout=None
+                if spec['type']=='scene':
+                    from visual_layout import improve_scene_layout
+                    spec,layout=improve_scene_layout(spec)
+                partial=layout is not None and not layout['label_layout_clear']
+                note='Ilustração gerada pelo modelo; conteúdo conceitual não verificado externamente.'
+                if partial:note+=' Há colisões ou margens de rótulos ainda não resolvidas.'
+                if layout and layout['after']['shape_overlap_hints']:
+                    note+=' Há interseções geométricas que precisam de avaliação conceitual.'
+                reply={'reply':explanation+'\n\n'+visual_text(spec)+'\n\n'+note,
+                    'visual':spec,'status':'VISUAL_PARTIAL' if partial else 'VISUAL_READY',
+                    'visual_diagnostic':{'attempts':attempt+1,'errors':errors},
                     'visual_verification':{'structure_validated':True,'goal_fidelity':'NOT_INDEPENDENTLY_VERIFIED',
                         'render_observed':False,'element_count':len(spec['shapes']) if spec['type']=='scene' else len(spec['nodes'])},
                     'logs':[],'dispatched':False}
+                if layout is not None:reply['visual_layout']=layout
+                return reply
             except (ValueError,TypeError,OverflowError) as exc:
                 code=visual_failure_code(exc);errors.append(code)
                 path=getattr(exc,'path',None)
