@@ -267,3 +267,31 @@ def test_rejection_counts_distinguish_discovery_from_selection():
         {'label':'Invalid','url':'javascript:void(0)'}]}
     assert observed_candidates(probe,rejections=rejected)==[]
     assert rejected=={'sponsored':1,'parameters_or_fragment':1,'invalid_url':1}
+
+
+def test_recovery_excludes_failed_candidate_without_fixed_brand():
+    from types import SimpleNamespace
+    from threading import Event
+    s=sequence(tab_id='tab')
+    s.target=observed_candidates(PROBE)[0];s.source_url=GOAL.url
+    s.stage='COMPOSER';s.composer=SimpleNamespace(recovery_reason='NO_EXPECTED_AFFORDANCE',cancelled=Event())
+    ctx={**CONTEXT,'url':DEST,'generation':2}
+    host=Mock();host.call.return_value={'ok':True,'status':'LOADING'}
+    result=s.recover_destination(ctx,host)
+    assert result['stage']=='WAIT_RETURN' and result['recoveries']==1
+    host.call.assert_called_once_with('navigate','tab',{'url':GOAL.url,'expected_url':DEST,'expected_generation':2})
+    alternate={**PROBE,'links':[PROBE['links'][0],{'label':'New workspace','url':'https://workspace.vendor.org/'}]}
+    assert [c['url'] for c in s.eligible_candidates(alternate)]==['https://workspace.vendor.org/']
+    assert s.observe('status','tab',{**STATE,'generation':3},host)['stage']=='WAIT_SEARCH'
+    assert not s.route_learned
+
+def test_recovery_does_not_repeat_without_semantic_or_perceptual_evidence():
+    from types import SimpleNamespace
+    from threading import Event
+    s=sequence(tab_id='tab')
+    s.target=observed_candidates(PROBE)[0];s.source_url=GOAL.url
+    s.stage='COMPOSER';s.composer=SimpleNamespace(recovery_reason=None,cancelled=Event(),
+        summary=lambda:{'stage':'COMPOSER_UNCONFIRMED'})
+    host=Mock()
+    assert s.recover_destination({**CONTEXT,'url':DEST,'generation':2},host)['stage']=='COMPOSER_UNCONFIRMED'
+    host.call.assert_not_called()

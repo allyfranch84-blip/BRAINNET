@@ -116,7 +116,7 @@ class BrowserGoalSequence:
                  infer=None,launch=launch_selection,prepare_composer=False,composer_memory=None):
         if goal.kind!='discover' or not goal.target_label:raise ValueError('discovery required')
         self.goal=goal;self.tab_id=tab_id;self.previous_generation=previous_generation
-        self.clock=clock;self.deadline=clock()+45;self.lock=RLock();self.cancelled=Event()
+        self.clock=clock;self.deadline=clock()+45;self.hard_deadline=self.deadline+90;self.lock=RLock();self.cancelled=Event()
         self.stage='WAIT_SEARCH';self.destination=None;self.generation=None
         self.attempts=0;self.detail='Aguardando observação da pesquisa.'
         self.infer=infer;self.launch=launch;self.future=None
@@ -130,6 +130,7 @@ class BrowserGoalSequence:
         self.selected_label=None;self.selected_host=None
         self.scroll_steps=0;self.scroll_before=None;self.raw_candidate_count=0
         self.rejections={};self.semantic_status='NOT_EVALUATED'
+        self.excluded_destinations=set();self.recoveries=0;self.last_recovery=None;self.return_generation=None
     def cancel(self,reason='EXPLICIT_CANCEL'):
         if not self.cancelled.is_set():self.cancel_reason=reason
         self.cancelled.set()
@@ -145,10 +146,39 @@ class BrowserGoalSequence:
                 'attempts':self.attempts,'motor_status':self.motor_status,
                 'scroll_steps':self.scroll_steps,'raw_candidate_count':self.raw_candidate_count,
                 'rejections':dict(self.rejections),'semantic_status':self.semantic_status,
+                'recoveries':self.recoveries,'last_recovery':self.last_recovery,
                 'click_requested':self.click_requested,'click_acknowledged':self.click_acknowledged,
                 'physical_input_dispatched':False,'destination_observed':self.destination_observed,
                 'route_attention':self.route_attention,'route_learned':self.route_learned,
                 **(self.composer.summary() if self.composer is not None and not self.cancelled.is_set() and self.stage=='COMPOSER' else {})}
+    def eligible_candidates(self,probe,*,rejections=None):
+        rows=observed_candidates(probe,rejections=rejections)
+        excluded=[r for r in rows if r['url'] in self.excluded_destinations]
+        if excluded and rejections is not None:rejections['failed_hypothesis']=len(excluded)
+        # Keep observation IDs stable through revalidation.
+        return [r for r in rows if r['url'] not in self.excluded_destinations]
+
+    def recover_destination(self,ctx,host):
+        reason=self.composer.recovery_reason
+        if (not reason or not self.target or self.recoveries>=2 or self.cancelled.is_set()
+                or self.clock()>=self.hard_deadline or not same_search(self.source_url,self.goal.url)):
+            return self.summary()
+        self.excluded_destinations.add(self.target['url'])
+        self.last_recovery=reason;self.recoveries+=1
+        self.composer.cancelled.set()
+        # Return only to the previously observed search, not to a guessed URL.
+        # The internal navigation transport verifies the exact current document.
+        if self.cancelled.is_set():return self.summary()
+        result=host.call('navigate',ctx['tab_id'],{'url':self.source_url,
+            'expected_url':ctx['url'],'expected_generation':ctx['generation']})
+        if not result.get('ok'):
+            self.stage='FAILED';self.detail='Retorno à pesquisa não confirmado.';return self.summary()
+        self.return_generation=ctx['generation'];self.composer=None
+        self.destination_observed=False;self.pointer_request=None;self.click_requested=False;self.click_acknowledged=False
+        self.stage='WAIT_RETURN';self.deadline=min(self.hard_deadline,self.clock()+45)
+        self.detail='Hipótese de destino não confirmada; retomando a pesquisa por outro candidato.'
+        return self.summary()
+
     def start_scroll(self,ctx,host,operation):
         viewport=operation(host,ctx,'viewport')
         w,h=viewport.get('width'),viewport.get('height')
@@ -171,7 +201,7 @@ class BrowserGoalSequence:
         if not self.lock.acquire(blocking=False):return self.summary()
         try:
             if self.cancelled.is_set():return self.summary()
-            if self.stage not in ('WAIT_SEARCH','EVALUATING','MOVING_CURSOR','WAIT_DESTINATION','COMPOSER','SCROLL_MOVE','SCROLL_EVENT'):return self.summary()
+            if self.stage not in ('WAIT_SEARCH','EVALUATING','MOVING_CURSOR','WAIT_DESTINATION','COMPOSER','SCROLL_MOVE','SCROLL_EVENT','WAIT_RETURN'):return self.summary()
             if self.stage=='COMPOSER' and self.composer.stage in ('COMPOSER_FOCUSED','COMPOSER_UNCONFIRMED','COMPOSER_INTERRUPTED'):
                 return self.summary()
             if self.clock()>=self.deadline:
@@ -205,11 +235,21 @@ class BrowserGoalSequence:
             if state.get('status')!='LOADED':return self.summary()
             generation=state.get('generation')
             if type(generation) is not int:return None
+            if self.stage=='WAIT_RETURN':
+                if generation<=self.return_generation:return self.summary()
+                if not same_search(state.get('url'),self.goal.url):
+                    self.stage='CONTEXT_CHANGED';self.detail='Retorno à pesquisa não confirmado.';return self.summary()
+                self.attempts=0;self.scroll_steps=0;self.scroll_before=None;self.route_region=None
+                self.stage='WAIT_SEARCH';self.previous_generation=None
+                self.detail='Pesquisa reobservada; procurando hipótese alternativa.'
+                return self.summary()
             if self.stage=='COMPOSER':
                 ctx=host.call('active_context')
                 if not ctx.get('ok') or ctx.get('scope')!='INTERNAL_BROWSER' or ctx.get('tab_id')!=key or ctx.get('status')!='LOADED':
                     return self.summary()
                 self.composer.step(ctx,host,operation)
+                if self.composer.recovery_reason and self.composer.stage=='COMPOSER_UNCONFIRMED':
+                    return self.recover_destination(ctx,host)
                 if self.composer.focused and self.composer_memory and self.target and self.pointer_point:
                     self.route_learned=self.composer_memory.learn_route(self.goal.target_label,self.goal.url,self.target,self.pointer_point,
                         composer_verified=True,destination_observed=self.destination_observed)
@@ -238,7 +278,7 @@ class BrowserGoalSequence:
                     if (ctx.get('ok') and ctx.get('scope')=='INTERNAL_BROWSER' and ctx.get('tab_id')==key
                             and ctx.get('url')==state.get('url') and ctx.get('generation')==generation and ctx.get('status')=='LOADED'):
                         self.composer=BrowserComposerGoal(self.goal.target_label,ctx,memory=self.composer_memory,
-                            infer=self.infer,launch=self.launch,deadline=self.clock()+45,cancelled=Event(),clock=self.clock)
+                            infer=self.infer,launch=self.launch,deadline=min(self.hard_deadline,self.clock()+45),cancelled=Event(),clock=self.clock)
                         self.deadline=self.composer.deadline;self.stage='COMPOSER'
                 return self.summary()
             if self.previous_generation is not None and generation<=self.previous_generation:return self.summary()
@@ -323,7 +363,7 @@ class BrowserGoalSequence:
                     return self.summary()
             else:
                 self.attempts+=1;target=None;self.route_region=None
-                hint=self.composer_memory.recall_route(self.goal.target_label,self.goal.url) if self.composer_memory and self.attempts==1 else None
+                hint=self.composer_memory.recall_route(self.goal.target_label,self.goal.url) if self.composer_memory and self.attempts==1 and not self.excluded_destinations else None
                 if hint:
                     from browser_composer_goal import link_descriptor
                     self.results_only=True
@@ -342,7 +382,7 @@ class BrowserGoalSequence:
                     self.first=operation(host,ctx,'link_probe',data={'results_only':self.results_only})
                     self.observation_status=self.first.get('status') if isinstance(self.first,dict) else 'UNAVAILABLE'
                     self.rejections={}
-                    self.candidates=observed_candidates(self.first,rejections=self.rejections)
+                    self.candidates=self.eligible_candidates(self.first,rejections=self.rejections)
                     self.candidate_count=len(self.candidates)
                     rows=self.first.get('links',[]) if isinstance(self.first,dict) else []
                     self.raw_candidate_count=len(rows) if isinstance(rows,list) else 0
@@ -371,7 +411,7 @@ class BrowserGoalSequence:
             second=operation(host,ctx,'link_probe',data={'results_only':self.results_only,**({'region':self.route_region} if self.route_region is not None else {})})
             if (not isinstance(second,dict) or second.get('ok') is not True or second.get('status')!='OBSERVED'
                     or self.first.get('links')!=second.get('links') or self.first.get('scroll')!=second.get('scroll')
-                    or target not in observed_candidates(second)):
+                    or target not in self.eligible_candidates(second)):
                 if self.route_region is not None:
                     self.route_region=None;self.route_attention='EXPLORATION';self.stage='WAIT_SEARCH'
                     self.detail='A região prevista mudou; retornando à exploração.'

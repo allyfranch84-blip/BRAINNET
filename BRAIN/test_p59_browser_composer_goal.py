@@ -70,3 +70,13 @@ def test_route_memory_requires_both_effects(tmp_path):
     route=ComposerAttention(path).recall_route('Example',search)
     assert route['concept']=='service_entry' and route['descriptor']==link_descriptor(target)
     assert 'assistant.example.org' not in path.read_text()
+
+
+def test_observed_absence_is_recoverable_but_transport_failure_is_not():
+    empty={**PROBE,'fields':[]}
+    for probe,expected in [(empty,'NO_EXPECTED_AFFORDANCE'),({'ok':False,'status':'UNAVAILABLE'},None)]:
+        s=goal(None,Mock())
+        host=Mock();op=Mock(return_value=probe)
+        for _ in range(3):r=s.step(CTX,host,op)
+        assert r['stage']=='COMPOSER_UNCONFIRMED' and r['recovery_reason']==expected
+        host.call.assert_not_called()

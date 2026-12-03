@@ -710,7 +710,7 @@ class EmbeddedBrowser:
             row['observe_url']=str(core.Source)
         elif action=='navigate':
             if 'expected_url' in payload or 'expected_generation' in payload:
-                if (row['status']!='LOADED' or not row['control'].Visible or str(core.Source)!=payload.get('expected_url')
+                if (self.active!=key or row['status']!='LOADED' or not row['control'].Visible or str(core.Source)!=payload.get('expected_url')
                         or row['generation']!=payload.get('expected_generation')):
                     return {'ok':False,'error':'O contexto da aba mudou antes da navegação.'}
             url=public_initial_url(payload.get('url'))
