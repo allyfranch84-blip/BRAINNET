@@ -216,3 +216,31 @@ def test_cancel_reason_is_preserved_and_reported():
     s.cancel('NEW_USER_COMMAND')
     assert s.summary()['cancel_reason']=='STOP_EXECUTION'
     assert 'STOP_EXECUTION' in s.summary()['detail']
+
+
+def test_sponsored_or_tracking_candidates_are_not_eligible():
+    rows=[{'label':'Paid result','url':'https://paid.example.org/','sponsored':True},
+          {'label':'Tracking redirect','url':'https://search.example.org/click?id=123'},
+          {'label':'New tab','url':'https://popup.example.org/','same_tab':False},
+          {'label':'Usable entry','url':DEST,'box':[10,20,150,40],'point':[25,30]}]
+    candidates=observed_candidates({**PROBE,'links':rows})
+    assert len(candidates)==1 and candidates[0]['point']==[25,30]
+
+def test_no_eligible_link_can_explore_with_own_scroll():
+    s=sequence(tab_id='tab')
+    host=Mock()
+    host.call.side_effect=[CONTEXT,CONTEXT,{'ok':True,'request_id':'move'},
+        CONTEXT,{'ok':True,'status':'PATH_OBSERVED','trajectory':[[400,300]]},
+        {'ok':True,'request_id':'scroll'},CONTEXT,{'ok':True,'status':'EVENT_DISPATCHED'},
+        CONTEXT]
+    empty={**PROBE,'links':[],'can_scroll_down':True}
+    viewport={'ok':True,'status':'OBSERVED','url':GOAL.url,'width':800,'height':600}
+    op=Mock(side_effect=[empty,empty,viewport,{**PROBE,'scroll':[0,480]}])
+    assert s.observe('status','tab',STATE,host,operation=op)['stage']=='WAIT_SEARCH'
+    assert s.observe('status','tab',STATE,host,operation=op)['stage']=='SCROLL_MOVE'
+    assert s.observe('status','tab',STATE,host,operation=op)['stage']=='SCROLL_EVENT'
+    assert host.call.call_args.args[2]['gesture']=='scroll_baixo'
+    assert s.observe('status','tab',STATE,host,operation=op)['stage']=='WAIT_SEARCH'
+    assert s.observe('status','tab',STATE,host,operation=op)['stage']=='EVALUATING'
+    assert s.scroll_steps==1
+    assert not s.click_requested

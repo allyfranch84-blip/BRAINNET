@@ -195,7 +195,7 @@ def script_for(mode,url,data):
           const hit=document.elementFromPoint(args.x,args.y);
           const a=hit?.closest('a[href]');
           receipt.link_match=!!(location.href===args.url&&(!v||(v.scale===1&&!v.offsetLeft&&!v.offsetTop))
-            &&a&&a.href===args.href&&!a.hasAttribute('download')&&
+            &&a&&a.href===args.href&&!a.hasAttribute('download')&&!a.relList.contains('sponsored')&&!a.closest('[data-ad],[data-ad-client],[data-ad-slot],[data-text-ad],[data-ad-format]')&&
             (!a.target||a.target.toLowerCase()==='_self')&&!a.closest('[hidden],[inert],[aria-hidden=true]')&&
             a.getAttribute('aria-disabled')!=='true');
           return receipt;

@@ -35,6 +35,7 @@ def observed_candidates(probe):
     candidates=[];seen=set()
     for row in rows:
         if not isinstance(row,dict) or not isinstance(row.get('label'),str):continue
+        if row.get('sponsored') is True or row.get('same_tab') is False:continue
         try:url=public_initial_url(row.get('url'))
         except (ValueError,TypeError):continue
         p=urlsplit(url)
@@ -45,12 +46,14 @@ def observed_candidates(probe):
         snippet=row.get('context','')
         box=row.get('box')
         candidates.append({'id':len(candidates)+1,'url':url,'href':row['url'],'box':box,'label':label,
+                           'point':row.get('point'),'anchor_box':row.get('anchor_box'),
+                           'structural_role':row.get('structural_role','unknown'),
                            'context':snippet[:480] if isinstance(snippet,str) else ''})
     return candidates
 
 
 def selection_prompt(goal,candidates,*,review=False):
-    evidence=[{'id':c['id'],'title':c['label'],'address':c['url'],'context':c['context']} for c in candidates]
+    evidence=[{'id':c['id'],'title':c['label'],'address':c['url'],'context':c['context'],'structural_role':c['structural_role']} for c in candidates]
     task=('Reavalie independentemente os candidatos. Procure explicações alternativas e evidência contra a identificação. '
           if review else 'Compare a função provável de todos os candidatos antes de propor uma ação. ')
     return ('Objetivo: chegar à interface utilizável do serviço pedido, não ler sobre ele. '+task+
@@ -121,6 +124,7 @@ class BrowserGoalSequence:
         self.destination_observed=False;self.route_attention='EXPLORATION';self.route_learned=False
         self.route_region=None;self.cancel_reason=None
         self.selected_label=None;self.selected_host=None
+        self.scroll_steps=0;self.scroll_before=None;self.raw_candidate_count=0
     def cancel(self,reason='EXPLICIT_CANCEL'):
         if not self.cancelled.is_set():self.cancel_reason=reason
         self.cancelled.set()
@@ -134,15 +138,34 @@ class BrowserGoalSequence:
                 'goal_verified':False,'official_identity_verified':False,
                 'observation_status':self.observation_status,'candidate_count':self.candidate_count,
                 'attempts':self.attempts,'motor_status':self.motor_status,
+                'scroll_steps':self.scroll_steps,'raw_candidate_count':self.raw_candidate_count,
                 'click_requested':self.click_requested,'click_acknowledged':self.click_acknowledged,
                 'physical_input_dispatched':False,'destination_observed':self.destination_observed,
                 'route_attention':self.route_attention,'route_learned':self.route_learned,
                 **(self.composer.summary() if self.composer is not None and not self.cancelled.is_set() and self.stage=='COMPOSER' else {})}
+    def start_scroll(self,ctx,host,operation):
+        viewport=operation(host,ctx,'viewport')
+        w,h=viewport.get('width'),viewport.get('height')
+        if (not viewport.get('ok') or viewport.get('url')!=ctx['url'] or type(w) is not int or type(h) is not int):
+            self.stage='MOTOR_UNCONFIRMED';self.detail='Viewport de exploração indisponível.';return self.summary()
+        point={'x':w//2,'y':h//2,'width':w,'height':h}
+        if not valid_point(point) or self.cancelled.is_set() or self.clock()>=self.deadline:return self.summary()
+        self.motor_cancel=Event();self.pointer_point=point;self.selection_generation=ctx['generation']
+        self.scroll_before=self.first.get('scroll');self.scroll_steps+=1
+        points=path_to_point(point,viewport.get('previous'))
+        outcome=host.call('pointer_job_start',ctx['tab_id'],{'expected_url':ctx['url'],'expected_generation':ctx['generation'],
+            'mode':'pointer_path','points':points,'width':w,'height':h,'cancel_event':self.motor_cancel})
+        if not outcome.get('ok') or not isinstance(outcome.get('request_id'),str):
+            self.stage='MOTOR_UNCONFIRMED';self.detail='Motor de exploração indisponível.';return self.summary()
+        self.pointer_request=outcome['request_id'];self.stage='SCROLL_MOVE'
+        self.detail='Sem candidato seguro; preparando exploração abaixo da área visível.'
+        return self.summary()
+
     def observe(self,action,key,state,host,*,requested_url=None,operation=run_local_operation):
         if not self.lock.acquire(blocking=False):return self.summary()
         try:
             if self.cancelled.is_set():return self.summary()
-            if self.stage not in ('WAIT_SEARCH','EVALUATING','MOVING_CURSOR','WAIT_DESTINATION','COMPOSER'):return self.summary()
+            if self.stage not in ('WAIT_SEARCH','EVALUATING','MOVING_CURSOR','WAIT_DESTINATION','COMPOSER','SCROLL_MOVE','SCROLL_EVENT'):return self.summary()
             if self.stage=='COMPOSER' and self.composer.stage in ('COMPOSER_FOCUSED','COMPOSER_UNCONFIRMED','COMPOSER_INTERRUPTED'):
                 return self.summary()
             if self.clock()>=self.deadline:
@@ -165,7 +188,7 @@ class BrowserGoalSequence:
                 if self.stage=='COMPOSER' and self.composer.stage in ('MOVE_COMPOSER','VERIFY_COMPOSER'):
                     self.composer.cancelled.set()
                     self.composer.finish('COMPOSER_INTERRUPTED','Aba oculta durante atuação; efeito não confirmado.')
-                if self.motor_cancel is not None and self.stage=='MOVING_CURSOR':
+                if self.motor_cancel is not None and self.stage in ('MOVING_CURSOR','SCROLL_MOVE','SCROLL_EVENT'):
                     self.motor_cancel.set()
                     self.stage='WAIT_SEARCH';self.pointer_request=None
                     self.motor_status='MOVE_INTERRUPTED';self.detail='Aguardando reobservação após ocultação.'
@@ -220,6 +243,29 @@ class BrowserGoalSequence:
                     or ctx.get('generation')!=generation or ctx.get('status')!='LOADED'
                     or not same_search(ctx.get('url'),self.goal.url)):
                 self.stage='CONTEXT_CHANGED';self.detail='Aba ativa não corresponde à pesquisa.';return self.summary()
+            if self.stage in ('SCROLL_MOVE','SCROLL_EVENT'):
+                if generation!=self.selection_generation:
+                    self.motor_cancel.set();self.stage='CONTEXT_CHANGED';return self.summary()
+                expected={'expected_url':ctx['url'],'expected_generation':generation}
+                receipt=host.call('pointer_job_poll',key,{**expected,'request_id':self.pointer_request})
+                if receipt.get('status')=='PENDING':return self.summary()
+                self.pointer_request=None;self.motor_status=receipt.get('status')
+                if self.stage=='SCROLL_MOVE':
+                    p=self.pointer_point
+                    if (not receipt.get('ok') or receipt.get('status')!='PATH_OBSERVED'
+                            or (receipt.get('trajectory') or [None])[-1]!=[p['x'],p['y']]):
+                        self.stage='MOTOR_UNCONFIRMED';self.detail='Posição para exploração não confirmada.';return self.summary()
+                    if self.cancelled.is_set() or self.clock()>=self.deadline:return self.summary()
+                    outcome=host.call('pointer_job_start',key,{**expected,**p,'mode':'pointer_event',
+                        'gesture':'scroll_baixo','cancel_event':self.motor_cancel})
+                    if not outcome.get('ok') or not isinstance(outcome.get('request_id'),str):
+                        self.stage='MOTOR_UNCONFIRMED';self.detail='Rolagem não iniciada.';return self.summary()
+                    self.pointer_request=outcome['request_id'];self.stage='SCROLL_EVENT'
+                    self.detail='Rolando com cursor próprio para descobrir outros resultados.';return self.summary()
+                if not receipt.get('ok') or receipt.get('status')!='EVENT_DISPATCHED':
+                    self.stage='MOTOR_UNCONFIRMED';self.detail='Rolagem não confirmada; não repetida.';return self.summary()
+                self.stage='WAIT_SEARCH';self.attempts=0
+                self.detail='Rolagem enviada; reobservando a página.';return self.summary()
             if self.stage=='MOVING_CURSOR':
                 if generation!=self.selection_generation:
                     if self.motor_cancel is not None:self.motor_cancel.set()
@@ -262,6 +308,8 @@ class BrowserGoalSequence:
                     if self.attempts<2:
                         self.stage='WAIT_SEARCH';self.detail='Avaliação inconclusiva; investigando outras evidências.'
                         return self.summary()
+                    if self.first.get('can_scroll_down') is True and self.scroll_steps<3:
+                        return self.start_scroll(ctx,host,operation)
                     self.stage='TARGET_UNCONFIRMED';self.detail='As evidências não sustentaram um destino inequívoco.'
                     return self.summary()
             else:
@@ -286,9 +334,18 @@ class BrowserGoalSequence:
                     self.observation_status=self.first.get('status') if isinstance(self.first,dict) else 'UNAVAILABLE'
                     self.candidates=observed_candidates(self.first)
                     self.candidate_count=len(self.candidates)
+                    rows=self.first.get('links',[]) if isinstance(self.first,dict) else []
+                    self.raw_candidate_count=len(rows) if isinstance(rows,list) else 0
+                    if self.scroll_before is not None:
+                        current=self.first.get('scroll')
+                        if current==self.scroll_before:
+                            self.stage='TARGET_UNCONFIRMED';self.detail='Rolagem sem deslocamento observado.';return self.summary()
+                        self.scroll_before=None
                     if not self.candidates:
+                        if self.attempts>=2 and self.first.get('can_scroll_down') is True and self.scroll_steps<3:
+                            return self.start_scroll(ctx,host,operation)
                         if self.attempts>=3:
-                            self.stage='TARGET_UNCONFIRMED';self.detail='Nenhum candidato observável ('+str(self.observation_status)+').'
+                            self.stage='TARGET_UNCONFIRMED';self.detail='Sem destino elegível: '+str(self.raw_candidate_count)+' links observados; '+str(self.candidate_count)+' válidos.'
                         else:self.detail='Investigando outras evidências na página ('+str(self.observation_status)+').'
                         return self.summary()
                     if self.infer is None:
@@ -318,7 +375,10 @@ class BrowserGoalSequence:
                     or any(type(x) is not int for x in box) or box[0]>=box[2] or box[1]>=box[3]):
                 self.stage='MOTOR_UNCONFIRMED';self.detail='Geometria atual do alvo indisponível.'
                 return self.summary()
-            point={'x':(box[0]+box[2])//2,'y':(box[1]+box[3])//2,
+            xy=target.get('point') or [(box[0]+box[2])//2,(box[1]+box[3])//2]
+            if not isinstance(xy,list) or len(xy)!=2 or any(type(v) is not int for v in xy) or not (box[0]<=xy[0]<box[2] and box[1]<=xy[1]<box[3]):
+                self.stage='MOTOR_UNCONFIRMED';self.detail='Ponto do alvo inválido.';return self.summary()
+            point={'x':xy[0],'y':xy[1],
                    'width':viewport.get('width'),'height':viewport.get('height')}
             if not valid_point(point):
                 self.stage='MOTOR_UNCONFIRMED';self.detail='Alvo fora da área observada.'
