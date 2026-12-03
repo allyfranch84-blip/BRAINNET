@@ -224,7 +224,7 @@ def test_sponsored_or_tracking_candidates_are_not_eligible():
           {'label':'New tab','url':'https://popup.example.org/','same_tab':False},
           {'label':'Usable entry','url':DEST,'box':[10,20,150,40],'point':[25,30]}]
     candidates=observed_candidates({**PROBE,'links':rows})
-    assert len(candidates)==1 and candidates[0]['point']==[25,30]
+    assert len(candidates)==2 and candidates[0]['new_tab'] and candidates[1]['point']==[25,30]
 
 def test_no_eligible_link_can_explore_with_own_scroll():
     s=sequence(tab_id='tab')
@@ -244,3 +244,26 @@ def test_no_eligible_link_can_explore_with_own_scroll():
     assert s.observe('status','tab',STATE,host,operation=op)['stage']=='EVALUATING'
     assert s.scroll_steps==1
     assert not s.click_requested
+
+
+def test_popup_is_exact_current_click_only():
+    from threading import Event
+    from embedded_browser import popup_matches
+    cancel=Event()
+    pending={'href':DEST,'source':GOAL.url,'generation':1,'deadline':2,'cancel':cancel}
+    kwargs={'active':True,'user_initiated':True,'clock':lambda:1}
+    assert popup_matches(pending,DEST,GOAL.url,1,**kwargs)
+    assert not popup_matches(pending,'https://different.org/',GOAL.url,1,**kwargs)
+    assert not popup_matches(pending,DEST,GOAL.url,2,**kwargs)
+    assert not popup_matches(pending,DEST,GOAL.url,1,**{**kwargs,'user_initiated':False})
+    assert not popup_matches(pending,DEST,GOAL.url,1,**{**kwargs,'clock':lambda:3})
+    cancel.set()
+    assert not popup_matches(pending,DEST,GOAL.url,1,**kwargs)
+
+def test_rejection_counts_distinguish_discovery_from_selection():
+    rejected={}
+    probe={**PROBE,'links':[{'label':'Ad','url':DEST,'sponsored':True},
+        {'label':'Tracking','url':'https://search.example.org/click?id=1'},
+        {'label':'Invalid','url':'javascript:void(0)'}]}
+    assert observed_candidates(probe,rejections=rejected)==[]
+    assert rejected=={'sponsored':1,'parameters_or_fragment':1,'invalid_url':1}

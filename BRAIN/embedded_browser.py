@@ -41,6 +41,18 @@ def allowed_navigation(uri):
     except (ValueError,TypeError):
         return False
 
+def popup_matches(pending,uri,source,generation,*,active,user_initiated,clock=time.monotonic):
+    """One-shot continuation of an already grounded pointer click."""
+    if not isinstance(pending,dict) or not active or not user_initiated:return False
+    if pending.get('generation')!=generation or pending.get('source')!=source:return False
+    if clock()>=pending.get('deadline',0) or pending['cancel'].is_set():return False
+    try:
+        from urllib.parse import urlsplit
+        target=public_initial_url(uri);expected=public_initial_url(pending['href'])
+        parsed=urlsplit(target)
+        return target==expected and not parsed.query and not parsed.fragment
+    except (KeyError,ValueError,TypeError):return False
+
 class EmbeddedBrowser:
     def __init__(self, window):
         self.window=window
@@ -394,6 +406,7 @@ class EmbeddedBrowser:
                 settings.IsGeneralAutofillEnabled=False
                 def starting(_,e):
                     self._discard_capture(row)
+                    row.pop('expected_popup',None)
                     if not allowed_navigation(e.Uri):
                         e.Cancel=True
                         row.update(status='BLOCKED',error='Navegação fora da política HTTPS.')
@@ -423,7 +436,15 @@ class EmbeddedBrowser:
                     if not allowed_navigation(uri) and not uri.startswith(('data:','blob:')):
                         e.Response=core.Environment.CreateWebResourceResponse(None,403,'Blocked','Content-Type: text/plain')
                 def popup(_,e):
+                    # All unexpected popups remain blocked. For a verified own-cursor
+                    # click, route only the exact requested public destination here.
                     e.Handled=True
+                    pending=row.pop('expected_popup',None)
+                    if not popup_matches(pending,str(e.Uri),str(core.Source),row['generation'],
+                            active=self.active==key and row['control'].Visible,
+                            user_initiated=bool(e.IsUserInitiated)):
+                        return
+                    core.Navigate(str(e.Uri))
                 def permission(_,e):
                     e.State=CoreWebView2PermissionState.Deny
                 def download(_,e):

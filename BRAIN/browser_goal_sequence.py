@@ -27,19 +27,22 @@ def same_search(observed,expected):
                 and len(parse_qs(actual.query).get('q',[]))==1)
     except (ValueError,TypeError):return False
 
-def observed_candidates(probe):
-    """Keep public navigable observations, independent of branding or rank."""
+def observed_candidates(probe,*,rejections=None):
+    """Keep grounded public links; separately count policy exclusions."""
+    def reject(reason):
+        if rejections is not None:rejections[reason]=rejections.get(reason,0)+1
     if not isinstance(probe,dict) or probe.get('ok') is not True or probe.get('status')!='OBSERVED':return []
     rows=probe.get('links')
     if not isinstance(rows,list) or not 1<=len(rows)<=80:return []
     candidates=[];seen=set()
     for row in rows:
         if not isinstance(row,dict) or not isinstance(row.get('label'),str):continue
-        if row.get('sponsored') is True or row.get('same_tab') is False:continue
+        if row.get('sponsored') is True:reject('sponsored');continue
         try:url=public_initial_url(row.get('url'))
-        except (ValueError,TypeError):continue
+        except (ValueError,TypeError):reject('invalid_url');continue
         p=urlsplit(url)
-        if p.query or p.fragment or url in seen:continue
+        if p.query or p.fragment:reject('parameters_or_fragment');continue
+        if url in seen:reject('duplicate');continue
         label=row['label'].strip()[:120]
         if not label:continue
         seen.add(url)
@@ -47,6 +50,7 @@ def observed_candidates(probe):
         box=row.get('box')
         candidates.append({'id':len(candidates)+1,'url':url,'href':row['url'],'box':box,'label':label,
                            'point':row.get('point'),'anchor_box':row.get('anchor_box'),
+                           'new_tab':row.get('same_tab') is False,
                            'structural_role':row.get('structural_role','unknown'),
                            'context':snippet[:480] if isinstance(snippet,str) else ''})
     return candidates
@@ -125,6 +129,7 @@ class BrowserGoalSequence:
         self.route_region=None;self.cancel_reason=None
         self.selected_label=None;self.selected_host=None
         self.scroll_steps=0;self.scroll_before=None;self.raw_candidate_count=0
+        self.rejections={};self.semantic_status='NOT_EVALUATED'
     def cancel(self,reason='EXPLICIT_CANCEL'):
         if not self.cancelled.is_set():self.cancel_reason=reason
         self.cancelled.set()
@@ -139,6 +144,7 @@ class BrowserGoalSequence:
                 'observation_status':self.observation_status,'candidate_count':self.candidate_count,
                 'attempts':self.attempts,'motor_status':self.motor_status,
                 'scroll_steps':self.scroll_steps,'raw_candidate_count':self.raw_candidate_count,
+                'rejections':dict(self.rejections),'semantic_status':self.semantic_status,
                 'click_requested':self.click_requested,'click_acknowledged':self.click_acknowledged,
                 'physical_input_dispatched':False,'destination_observed':self.destination_observed,
                 'route_attention':self.route_attention,'route_learned':self.route_learned,
@@ -287,11 +293,13 @@ class BrowserGoalSequence:
                 self.source_url=ctx['url'];self.click_requested=True
                 self.detail='Cursor próprio posicionado; clique solicitado em '+str(self.selected_label)+' ('+str(self.selected_host)+').'
                 outcome=host.call('pointer_job_start',key,{**expected,**point,'mode':'pointer_event',
-                    'gesture':'click_esquerdo','expected_link':self.target['href'],'cancel_event':self.motor_cancel})
+                    'gesture':'click_esquerdo','expected_link':self.target['href'],
+                    'allow_expected_popup':self.target.get('new_tab',False),'cancel_event':self.motor_cancel})
                 if outcome.get('ok') and isinstance(outcome.get('request_id'),str):
                     self.pointer_request=outcome['request_id'];self.motor_status='CLICK_PENDING'
                 else:
-                    self.motor_status=outcome.get('status');self.detail='Clique não confirmado; não repetirei a ação.'
+                    self.motor_status=outcome.get('status');self.stage='MOTOR_UNCONFIRMED'
+                    self.detail='Clique não iniciado ('+str(self.motor_status)+'). Não repetido.'
                 return self.summary()
             if self.stage=='EVALUATING':
                 if generation!=self.selection_generation:
@@ -304,13 +312,14 @@ class BrowserGoalSequence:
                 except Exception as exc:
                     self.stage='INFERENCE_UNAVAILABLE';self.detail='Avaliação semântica indisponível ('+type(exc).__name__+').'
                     return self.summary()
+                self.semantic_status='ABSTAINED_OR_INVALID' if target is None else 'SELECTED'
                 if target is None:
                     if self.attempts<2:
                         self.stage='WAIT_SEARCH';self.detail='Avaliação inconclusiva; investigando outras evidências.'
                         return self.summary()
                     if self.first.get('can_scroll_down') is True and self.scroll_steps<3:
                         return self.start_scroll(ctx,host,operation)
-                    self.stage='TARGET_UNCONFIRMED';self.detail='As evidências não sustentaram um destino inequívoco.'
+                    self.stage='TARGET_UNCONFIRMED';self.detail='Avaliação semântica inconclusiva ('+str(self.candidate_count)+' candidatos).';
                     return self.summary()
             else:
                 self.attempts+=1;target=None;self.route_region=None
@@ -332,7 +341,8 @@ class BrowserGoalSequence:
                     self.results_only=self.attempts==1
                     self.first=operation(host,ctx,'link_probe',data={'results_only':self.results_only})
                     self.observation_status=self.first.get('status') if isinstance(self.first,dict) else 'UNAVAILABLE'
-                    self.candidates=observed_candidates(self.first)
+                    self.rejections={}
+                    self.candidates=observed_candidates(self.first,rejections=self.rejections)
                     self.candidate_count=len(self.candidates)
                     rows=self.first.get('links',[]) if isinstance(self.first,dict) else []
                     self.raw_candidate_count=len(rows) if isinstance(rows,list) else 0
@@ -345,7 +355,7 @@ class BrowserGoalSequence:
                         if self.attempts>=2 and self.first.get('can_scroll_down') is True and self.scroll_steps<3:
                             return self.start_scroll(ctx,host,operation)
                         if self.attempts>=3:
-                            self.stage='TARGET_UNCONFIRMED';self.detail='Sem destino elegível: '+str(self.raw_candidate_count)+' links observados; '+str(self.candidate_count)+' válidos.'
+                            self.stage='TARGET_UNCONFIRMED';self.detail='Sem destino elegível: '+str(self.raw_candidate_count)+' observados; rejeições '+str(self.rejections)+'.'
                         else:self.detail='Investigando outras evidências na página ('+str(self.observation_status)+').'
                         return self.summary()
                     if self.infer is None:

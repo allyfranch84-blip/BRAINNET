@@ -103,6 +103,8 @@ class PointerJob:
         self.points=args.get('points')
         self.events=[]
         self.expected_link=args.get('expected_link')
+        self.allow_expected_popup=args.get('allow_expected_popup') is True
+        if self.allow_expected_popup and self.expected_link is None:raise ValueError('Popup sem alvo observado.')
         self.expected_field=args.get('expected_field')
         if self.expected_field is not None and (not isinstance(self.expected_field,dict)
                 or self.expected_link is not None or self.mode!='pointer_event' or args.get('gesture')!='click_esquerdo'):
@@ -171,12 +173,16 @@ class PointerJob:
                 if not self.event_checked:
                     mode='field_hit' if self.expected_field is not None else 'link_hit' if self.expected_link is not None else 'viewport'
                     self.tasks=[self.core.ExecuteScriptAsync(script_for(mode,self.url,
-                        {'x':self.points[0][0],'y':self.points[0][1],'href':self.expected_link,'field':self.expected_field}))]
+                        {'x':self.points[0][0],'y':self.points[0][1],'href':self.expected_link,'field':self.expected_field,'allow_expected_popup':self.allow_expected_popup}))]
                     return
                 # Refresh the visual marker when acting at a remembered position.
                 # The independent hit-test above remains the authority for the event.
                 x,y=self.points[0]
                 self.core.ExecuteScriptAsync(script_for('marker',self.url,{'x':x,'y':y,'width':self.width,'height':self.height}))
+                # Authorize only the exact, currently hit link, for this click.
+                if self.allow_expected_popup:
+                    self.row['expected_popup']={'href':self.expected_link,'generation':self.generation,
+                        'source':self.url,'deadline':time.monotonic()+2,'cancel':self.cancel}
                 # Both button transitions are queued together, never held across turns.
                 for event in self.events:
                     self.tasks.append(self.core.CallDevToolsProtocolMethodAsync('Input.dispatchMouseEvent',json.dumps(event)))
