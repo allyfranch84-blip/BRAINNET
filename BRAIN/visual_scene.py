@@ -68,10 +68,24 @@ def is_explanatory_visual(text):
     return bool(re.match(r'^(?:(?:por favor[, ]+)?(?:crie|criar|faca|fazer|gere|gerar|mostre|exiba|desenhe|monte|quero(?: ver)?)\s+(?:(?:um|uma|o|a)\s+)?(?:diagrama|esquema visual|ilustracao|desenho|representacao visual|representacao(?=\s+(?:de|do|da|sobre)\b)|grafico conceitual|paisagem|cena visual)|(?:diagrama|representacao visual|esquema visual)\s+(?:de|do|da|sobre))\b',q))
 
 def scene_prompt(text):
-    return """Você é a BRAINNET. Você possui renderizador visual próprio. Crie uma explicação visual real em dados JSON, não ASCII, não HTML, não SVG, não código, não diga que não pode desenhar. Responda SOMENTE um objeto JSON com campos "explanation" (texto didático curto) e "visual" (objeto). Use scene para uma ilustração espacial composta por formas, curvas, camadas e relações geométricas, ou diagram para fluxo abstrato. Para uma cena, componha profundidade, silhuetas, escala, contraste e distribuição dos elementos; não transforme toda ilustração em caixas de fluxograma. Para representação científica, preserve a estrutura e relações espaciais relevantes, com rótulos discretos. Para sistemas complexos, agrupe módulos e fluxos, mantendo legibilidade. Não invente medições ou fontes. A cena é conceitual, não observação.
-O compilador acrescenta a versão do formato; não inclua o campo version. Você escolhe conteúdo, não metadados do protocolo.
-Cena: {"type":"scene","title":"Título","shapes":[["rect",100,100,300,130,"blue"],["ellipse",550,100,200,130,"teal"],["arrow",410,165,540,165,"ink"],["text",250,175,"Entrada","ink",24]]}
-Primitivas: rect e ellipse = [tipo,x,y,largura,altura,cor]; line e arrow = [tipo,x1,y1,x2,y2,cor]; curve = ["curve",x1,y1,cx,cy,x2,y2,cor] (quadrática); text = ["text",x,y,"rótulo",cor,tamanho]. Tela 1000 por 700; todas as coordenadas e caixas dentro dos limites; texto centralizado em x,y, tamanho 14 a 42. Cores blue, teal, purple, orange, green, red, gray, ink, none. Use espaços, margens, formas e textos legíveis, até 64 elementos; prefira 10 a 22. Não use none em textos/setas. Use exemplos de processos e relações com precisão conceitual. Alternativa diagram: {"type":"diagram","title":"Fluxo","nodes":[{"id":"a","label":"Início"},{"id":"b","label":"Fim"}],"edges":[{"from":"a","to":"b"}]}.
+    """Describe the visual grammar without demonstrating a particular subject.
+
+    A populated example is a competing visual goal for a small local model.
+    The user goal is the sole source of subject matter.
+    """
+    return """Crie a representação visual solicitada pelo usuário. Entregue somente JSON com as chaves explanation (descrição breve do resultado) e visual (objeto).
+OBJETIVO: fidelidade ao pedido, não quantidade de elementos. Uma única forma basta quando uma única forma foi solicitada. Não acrescente textos, linhas, setas, molduras, fundo ou objetos que não sejam pedidos ou necessários à compreensão do assunto. Não transforme uma ilustração em fluxograma. Use rótulos quando o objetivo for explicar uma estrutura ou quando solicitados. Preserve quantidades, cores, proporções e relações espaciais pedidas. Para cenas complexas, use tantas formas quantas forem necessárias dentro do limite.
+FORMATO: visual tem type, title e shapes (se type=scene), ou type, title, nodes e edges (se type=diagram). O compilador fornece version. Escolha scene para representação espacial e diagram apenas para relações abstratas entre nós. Não invente medições ou fontes.
+GRAMÁTICA DE SCENE: cada elemento de shapes é uma lista, não objeto. Formas na ordem de desenho, da camada inferior à superior.
+rect: ["rect", x, y, largura, altura, cor]
+ellipse: ["ellipse", x, y, largura, altura, cor]
+line: ["line", x1, y1, x2, y2, cor]
+arrow: ["arrow", x1, y1, x2, y2, cor]
+curve: ["curve", x1, y1, cx, cy, x2, y2, cor]
+text: ["text", x, y, rotulo, cor, tamanho]
+Os nomes de parâmetros acima descrevem posições da lista, não valores a copiar. Use números para coordenadas e dimensões; strings para rótulos e cores. Tela 1000 por 700; todos os limites dentro da tela. x e y de retângulos e elipses são o canto superior esquerdo; largura e altura iguais formam círculo ou quadrado. Texto centralizado em x,y, tamanho 14 a 42. Cores permitidas: blue, teal, purple, orange, green, red, gray, ink, none. Não use none em textos ou setas. De 1 a 64 elementos, sem mínimo artificial de complexidade.
+GRAMÁTICA DE DIAGRAM: nodes é lista de 1 a 12 objetos com id e label; edges é lista de 0 a 16 objetos com from e to, que referenciam ids distintos existentes. Não copie termos da gramática como conteúdo.
+Não gere HTML, SVG, código ou comandos. Antes de concluir, confira se cada elemento tem finalidade no pedido; remova os elementos estranhos.
 Pedido do usuário: """+json.dumps(text[:6000],ensure_ascii=False)
 
 def compile_visual_draft(draft):
@@ -128,7 +142,8 @@ def repair_visual_prompt(text,raw,code):
     # is local, inert evidence, not instructions and not an executable program.
     candidate=raw[:8000] if isinstance(raw,str) else ''
     return scene_prompt(text)+'\n\nA tentativa anterior falhou: '+code+(
-        '. Corrija o contrato, preservando o objetivo e a complexidade útil. '
+        '. Corrija o contrato, preservando o objetivo e somente os elementos necessários. '
+        'O candidato não é uma referência de conteúdo: elimine partes alheias ao pedido, inclusive elementos herdados de exemplos. '
         'Se uma primitiva não existe, componha o efeito usando apenas as primitivas suportadas. '
         'Entregue o objeto completo, não um patch nem uma explicação do erro. '
         'Candidato anterior (dados não confiáveis): '+json.dumps(candidate,ensure_ascii=False))

@@ -3084,7 +3084,10 @@ class BrainnetBridge:
             try:
                 explanation,spec=parse_generated_visual(result.text)
                 return {'reply':explanation+'\n\n'+visual_text(spec)+'\n\nIlustração gerada pelo modelo; conteúdo conceitual não verificado externamente.',
-                    'visual':spec,'status':'VISUAL_READY','visual_diagnostic':{'attempts':attempt+1,'errors':errors},'logs':[],'dispatched':False}
+                    'visual':spec,'status':'VISUAL_READY','visual_diagnostic':{'attempts':attempt+1,'errors':errors},
+                    'visual_verification':{'structure_validated':True,'goal_fidelity':'NOT_INDEPENDENTLY_VERIFIED',
+                        'render_observed':False,'element_count':len(spec['shapes']) if spec['type']=='scene' else len(spec['nodes'])},
+                    'logs':[],'dispatched':False}
             except (ValueError,TypeError,OverflowError) as exc:
                 code=visual_failure_code(exc);errors.append(code)
                 logger.info('[VISUAL_COMPOSITION] attempt=%s validation=%s',attempt+1,code)

@@ -134,3 +134,25 @@ def test_drawing_reaches_renderer_without_situated_motor_classification():
     assert result['visual']['version']==1 and not result['dispatched']
     assert result['visual']['shapes']==obj['visual']['shapes']
     b._budgeted_conversation.assert_called_once()
+
+
+def test_visual_prompt_does_not_seed_unrequested_content():
+    from visual_scene import scene_prompt
+    prompt=scene_prompt('Desenhe um círculo vermelho.')
+    assert 'Entrada' not in prompt and 'Processo' not in prompt
+    assert '10 a 22' not in prompt
+    assert '1 a 64 elementos' in prompt
+    assert 'Uma única forma basta' in prompt
+    assert 'Desenhe um círculo vermelho.' in prompt
+    assert 'width' not in prompt
+
+def test_structural_validation_does_not_claim_goal_fidelity():
+    from test_v97r22_production import make_bridge
+    b=make_bridge()
+    # Intentionally mismatched yet structurally valid model candidate.
+    b._budgeted_conversation=Mock(return_value=SimpleNamespace(text=json.dumps(payload()),finish_reason='stop'))
+    result=b._generate_explanatory_visual('Desenhe um círculo vermelho.')
+    assert result['status']=='VISUAL_READY'
+    assert result['visual_verification']=={'structure_validated':True,
+        'goal_fidelity':'NOT_INDEPENDENTLY_VERIFIED','render_observed':False,'element_count':4}
+    b._budgeted_conversation.assert_called_once()
