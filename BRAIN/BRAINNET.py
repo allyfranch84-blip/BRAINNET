@@ -3061,28 +3061,46 @@ class BrainnetBridge:
         return {'reply':'Abertura de aba solicitada na interface. O carregamento ainda não foi confirmado.','browser_tab':{'url':url},'status':'TAB_REQUESTED','logs':[],'dispatched':False}
 
     def _generate_explanatory_visual(self,text):
-        from visual_scene import scene_prompt,parse_generated_visual,visual_failure_code,repair_visual_prompt
+        from visual_scene import scene_prompt,parse_generated_visual,visual_failure_code,repair_visual_prompt,assembly_prompt
         from visual_representation import visual_text
         from inference_backend import InferenceError
         from adaptive_resource_controller import current_task_budget,BudgetExhausted
         budget=current_task_budget.get()
-        prompt=scene_prompt(text)
+        explicit=text.strip().casefold().startswith('/visual montar ')
+        goal=text.strip().split(None,2)[2] if explicit else text
+        required_kind='assembly' if explicit else None
+        prompt=assembly_prompt(goal) if explicit else scene_prompt(goal)
         errors=[]
-        # Retry only a completed but invalid composition. No automatic retry
-        # on transport failure, timeout or cancellation.
+        fallback=None
+        def can_retry():
+            return budget is not None and not budget.cancellation_event.is_set() and budget.deadline_monotonic-time.monotonic()>5
+        def partial_fallback(code,attempt):
+            # A previously validated picture is available, but the suggested
+            # hierarchical revision did not finish. Never claim goal success.
+            fallback['status']='VISUAL_PARTIAL'
+            fallback['reply']+=' Revisão hierárquica não concluída ('+code+'); mantive a proposta plana para inspeção.'
+            fallback['visual_diagnostic']={'attempts':attempt,'errors':errors+[code]}
+            return fallback
+        # At most two generations under the same task budget.
         for attempt in range(2):
             try:
-                result=self._budgeted_conversation(prompt,return_result=True,visual_generation=True)
+                options={'return_result':True,'visual_generation':True}
+                if required_kind:options['visual_kind']=required_kind
+                result=self._budgeted_conversation(prompt,**options)
             except (InferenceError,BudgetExhausted) as exc:
                 code=type(exc).__name__
+                if fallback is not None and budget is not None and not budget.cancellation_event.is_set():
+                    return partial_fallback(code,attempt+1)
                 return {'reply':'Composição visual interrompida ('+code+'). Nenhum desenho foi confirmado.',
                     'status':'UNAVAILABLE','visual_diagnostic':{'attempts':attempt+1,'errors':errors+[code]},
                     'logs':[],'dispatched':False}
             if getattr(result,'finish_reason',None) in ('length','max_tokens','timeout_partial'):
+                if fallback is not None and budget is not None and not budget.cancellation_event.is_set():
+                    return partial_fallback('TRUNCATED',attempt+1)
                 return {'reply':'A composição visual foi interrompida pelo limite de geração. Nenhum desenho incompleto foi apresentado como final.',
                     'status':'VISUAL_INCOMPLETE','visual_diagnostic':{'attempts':attempt+1,'errors':errors+['TRUNCATED']},'logs':[],'dispatched':False}
             try:
-                explanation,spec,graph=parse_generated_visual(result.text,return_graph=True)
+                explanation,spec,graph=parse_generated_visual(result.text,return_graph=True,required_kind=required_kind)
                 layout=None
                 if graph is not None:
                     from visual_layout import audit_scene
@@ -3094,9 +3112,14 @@ class BrainnetBridge:
                 elif spec['type']=='scene':
                     from visual_layout import improve_scene_layout
                     spec,layout=improve_scene_layout(spec)
-                partial=layout is not None and not layout['label_layout_clear']
-                note='Ilustração gerada pelo modelo; conteúdo conceitual não verificado externamente.'
-                if partial:note+=' Há colisões ou margens de rótulos ainda não resolvidas.'
+                from visual_layout import flat_assembly_review
+                review=flat_assembly_review(spec) if graph is None else None
+                partial=bool(review or (layout is not None and not layout['label_layout_clear']))
+                representation='assembly' if graph is not None else spec['type']
+                logger.info('[VISUAL_REPRESENTATION] kind=%s review=%s model=%s',representation,review,getattr(result,'model',None))
+                note='Ilustração gerada pelo modelo; conteúdo conceitual não verificado externamente. Representação: '+representation+'.'
+                if layout is not None and not layout['label_layout_clear']:note+=' Há colisões ou margens de rótulos ainda não resolvidas.'
+                if review:note+=' A composição plana possui indícios de estrutura hierárquica não explicitada; qualidade conceitual não confirmada.'
                 if layout and layout['after']['shape_overlap_hints']:
                     note+=' Há interseções geométricas que precisam de avaliação conceitual.'
                 reply={'reply':explanation+'\n\n'+visual_text(spec)+'\n\n'+note,
@@ -3107,13 +3130,25 @@ class BrainnetBridge:
                     'logs':[],'dispatched':False}
                 if layout is not None:reply['visual_layout']=layout
                 if graph is not None:reply['visual_graph']=graph
+                reply['visual_representation_kind']=representation
+                if review:
+                    reply['visual_review']=review
+                    if attempt==0 and not explicit and can_retry():
+                        fallback=reply
+                        required_kind='assembly'
+                        prompt=assembly_prompt(goal,review)
+                        continue
                 return reply
             except (ValueError,TypeError,OverflowError) as exc:
                 code=visual_failure_code(exc);errors.append(code)
                 path=getattr(exc,'path',None)
                 logger.info('[VISUAL_COMPOSITION] attempt=%s validation=%s path=%s model=%s',attempt+1,code,path,getattr(result,'model',None))
-                if attempt==0 and budget is not None and not budget.cancellation_event.is_set() and budget.deadline_monotonic-time.monotonic()>5:
-                    prompt=repair_visual_prompt(text,result.text,code,path)
+                if fallback is not None:
+                    return partial_fallback(code,attempt+1)
+                if attempt==0 and can_retry():
+                    prompt=repair_visual_prompt(goal,result.text,code,path)
+                    if required_kind=='assembly':
+                        prompt+='\nMantenha visual.type=assembly conforme solicitado.'
                     continue
                 return {'reply':'Composição visual não validada ('+' → '.join(errors)+(' em '+path if path else '')+'). Nenhum desenho foi confirmado.',
                     'status':'VISUAL_INVALID','visual_diagnostic':{'attempts':attempt+1,'errors':errors,'path':path},'logs':[],'dispatched':False}
@@ -3198,7 +3233,7 @@ class BrainnetBridge:
         return {'status':'INCOMPLETE' if _conversation_finish_reason.get() in ('length','max_tokens','timeout_partial') else 'CONVERSATION',
                 'reply':reply,'logs':[],'dispatched':False}
 
-    def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False, structured_intent=False):
+    def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False, structured_intent=False, visual_kind=None):
         """Main conversational inference; no retry or implicit backend fallback."""
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from inference_backend import HTTPInferenceBackend, InferenceRequest, InferenceResult, InvalidResponse, ConfigurationError
@@ -3250,7 +3285,7 @@ class BrainnetBridge:
             schema=None
             if visual_generation:
                 from visual_scene import visual_output_schema
-                schema=visual_output_schema()
+                schema=visual_output_schema(visual_kind)
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
                 context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation,json_schema=schema)

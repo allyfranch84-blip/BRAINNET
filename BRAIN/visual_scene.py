@@ -53,7 +53,7 @@ def validate_scene(data):
 def is_explanatory_visual(text):
     if not isinstance(text,str) or len(text)>12000:return False
     q=' '.join(''.join(c for c in unicodedata.normalize('NFKD',text.casefold()) if not unicodedata.combining(c)).split())
-    if q.startswith('/visual criar '):return True
+    if q.startswith(('/visual criar ','/visual montar ')):return True
     if q.startswith('/') or re.match(r'^(?:nao|nunca|evite)\b',q):return False
     # Do not steal explicit physical creation or external application requests.
     if re.search(r'\b(?:no|na|usando o|usando a|pelo|pela)\s+(?:paint|krita|gimp|inkscape|blender|photoshop|powerpoint|canva|mouse|desktop|tela)\b',q):return False
@@ -80,7 +80,7 @@ SHAPE_FIELDS={
     'text':('x','y','label','color','size'),
 }
 
-def visual_output_schema():
+def visual_output_schema(kind=None):
     """Backend-constrained draft; no executable code or factual chart branch."""
     def obj(properties):
         return {'type':'object','properties':properties,'required':list(properties),'additionalProperties':False}
@@ -113,7 +113,9 @@ def visual_output_schema():
         'parts':array({'anyOf':[variant for variant in variants if variant['properties']['kind']['enum']!=['text']]},0,16)})
     assembly=obj({'type':{'type':'string','enum':['assembly']},'title':string(100),
         'objects':array(object_schema,1,MAX_OBJECTS)})
-    return obj({'explanation':string(3000),'visual':{'anyOf':[scene,diagram,assembly]}})
+    branches={'scene':scene,'diagram':diagram,'assembly':assembly}
+    if kind is not None and kind not in branches:raise ValueError('Tipo de proposta desconhecido.')
+    return obj({'explanation':string(3000),'visual':branches[kind] if kind else {'anyOf':list(branches.values())}})
 
 class VisualDraftError(ValueError):
     def __init__(self,code,path,detail=None):
@@ -178,7 +180,7 @@ def compile_visual_draft(draft):
             prepared['shapes'].append(row)
     return validate_visual(prepared)
 
-def parse_generated_visual(raw,*,return_graph=False):
+def parse_generated_visual(raw,*,return_graph=False,required_kind=None):
     if not isinstance(raw,str) or len(raw)>24000:raise ValueError('Resposta visual acima do limite.')
     raw=raw.strip()
     match=re.fullmatch(r'\x60{3}(?:json|brainnet-viz)?\s*\n(.*?)\n\x60{3}',raw,re.S|re.I)
@@ -189,6 +191,8 @@ def parse_generated_visual(raw,*,return_graph=False):
     explanation=data.get('explanation')
     if not isinstance(explanation,str) or not explanation.strip() or len(explanation)>3000:raise ValueError('Explicação inválida.')
     draft=data['visual'];graph=None
+    if required_kind is not None and draft['type']!=required_kind:
+        raise VisualDraftError('REPRESENTATION_MISMATCH','visual.type')
     if draft['type']=='assembly':
         if 'version' in draft and (type(draft['version']) is not int or draft['version']!=1):
             raise ValueError('Versão visual inválida.')
@@ -246,3 +250,12 @@ def extract_optional_visual(reply):
     except (ValueError,TypeError,OverflowError):
         return (reply[:m.start()]+reply[m.end():]).strip()+'\n\nRepresentação visual não validada.',None
     return (reply[:m.start()]+reply[m.end():]).strip() or spec['title'],spec
+
+
+def assembly_prompt(text,reason=None):
+    """Explicit representation selection; the same generic object grammar."""
+    return scene_prompt(text)+'\nPara esta tentativa, use exclusivamente visual.type=assembly. ' \
+        'Identifique as partes reais do objeto antes de propor geometria. Declare somente relações de contenção conceitualmente justificadas; não aninhe componentes irmãos. ' \
+        'Use primitivas locais para a estrutura interna de cada componente, e não apenas contornos genéricos. ' \
+        'Reserve dimensões moderadas para permitir distribuição espacial. Não adicione objetos alheios. ' \
+        + ('Motivo da revisão geométrica (hipótese, não prova semântica): '+reason+'.' if reason else '')

@@ -78,3 +78,25 @@ def improve_scene_layout(spec):
                   'before':initial,'after':after,
                   'label_layout_clear':not after['label_collision_pairs'] and not after['label_margin_violations'],
                   'shape_relationships_verified':False}
+
+
+def flat_assembly_review(spec):
+    """Cheap opportunity detector, not a semantic classifier.
+
+    A labelled multi-component illustration with a dominant containing box
+    may benefit from explicit object relationships. Never infer that the
+    enclosing shape is actually a semantic parent, or that overlap is wrong.
+    """
+    if spec.get('type')!='scene':return None
+    rows=spec['shapes']
+    labels=[r for r in rows if r[0]=='text' and r[4]!='none']
+    if len(labels)<3:return None
+    boxes=[(r[1],r[2],r[1]+r[3],r[2]+r[4]) for r in rows
+           if r[0] in ('rect','ellipse') and r[-1]!='none']
+    if len(boxes)<4:return None
+    enclosing=max(boxes,key=area)
+    components=[b for b in boxes if b!=enclosing and area(b)<.65*area(enclosing) and
+                enclosing[0]<=(b[0]+b[2])/2<=enclosing[2] and
+                enclosing[1]<=(b[1]+b[3])/2<=enclosing[3]]
+    if len(components)<3:return None
+    return 'FLAT_LABELLED_CONTAINMENT_CANDIDATE'

@@ -47,3 +47,66 @@ def test_flat_scene_does_not_create_graph_or_change_geometry():
     _,spec,graph=parse_generated_visual(raw,return_graph=True)
     assert graph is None
     assert spec['shapes']==[['ellipse',350,200,300,300,'red']]
+
+
+def test_explicit_assembly_route_and_schema_selection():
+    from cognitive_artifact_intent import artifact_intent
+    from visual_scene import visual_output_schema
+    assert artifact_intent('/visual montar estrutura composta').kind=='conceptual_visual'
+    schema=visual_output_schema('assembly')['properties']['visual']
+    assert schema['properties']['type']['enum']==['assembly']
+    assert 'objects' in schema['required']
+    raw=json.dumps({'explanation':'Forma.','visual':{'type':'scene','title':'Forma','shapes':[['ellipse',350,200,300,300,'red']]}})
+    with pytest.raises(ValueError) as caught:
+        parse_generated_visual(raw,required_kind='assembly')
+    assert visual_failure_code(caught.value)=='REPRESENTATION_MISMATCH'
+
+def test_flat_opportunity_is_not_triggered_by_simple_geometry():
+    from visual_layout import flat_assembly_review
+    _,spec=parse_generated_visual(json.dumps({'explanation':'Forma.','visual':{'type':'scene','title':'Forma','shapes':[['ellipse',350,200,300,300,'red']]}}))
+    assert flat_assembly_review(spec) is None
+
+def test_labelled_flat_candidate_retries_with_constrained_assembly():
+    import time
+    from threading import Event
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from adaptive_resource_controller import current_task_budget
+    from test_v97r22_production import make_bridge
+    flat={'explanation':'Estrutura.','visual':{'type':'scene','title':'Estrutura','shapes':[
+        ['ellipse',100,100,800,500,'blue'],['ellipse',300,200,100,80,'red'],
+        ['ellipse',400,300,100,80,'green'],['ellipse',500,400,100,80,'orange'],
+        ['text',350,190,'A','ink',20],['text',450,290,'B','ink',20],['text',550,390,'C','ink',20]]}}
+    graph=proposal([obj('root'),obj('a','root','A',width=20,height=20),
+        obj('b','root','B',width=20,height=20),obj('c','root','C',width=20,height=20)])
+    b=make_bridge()
+    b._budgeted_conversation=Mock(side_effect=[SimpleNamespace(text=json.dumps(flat),finish_reason='stop'),
+        SimpleNamespace(text=graph,finish_reason='stop')])
+    token=current_task_budget.set(SimpleNamespace(cancellation_event=Event(),deadline_monotonic=time.monotonic()+30))
+    try:result=b._generate_explanatory_visual('Representação de uma estrutura composta')
+    finally:current_task_budget.reset(token)
+    assert result['visual_representation_kind']=='assembly'
+    assert 'visual_graph' in result
+    assert b._budgeted_conversation.call_count==2
+    assert b._budgeted_conversation.call_args.kwargs['visual_kind']=='assembly'
+
+def test_failed_hierarchical_revision_keeps_flat_candidate_partial():
+    import time
+    from threading import Event
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from adaptive_resource_controller import current_task_budget
+    from test_v97r22_production import make_bridge
+    flat={'explanation':'Estrutura.','visual':{'type':'scene','title':'Estrutura','shapes':[
+        ['rect',100,100,800,500,'blue'],['ellipse',300,200,100,80,'red'],
+        ['ellipse',400,300,100,80,'green'],['ellipse',500,400,100,80,'orange'],
+        ['text',350,190,'A','ink',20],['text',450,290,'B','ink',20],['text',550,390,'C','ink',20]]}}
+    b=make_bridge()
+    b._budgeted_conversation=Mock(return_value=SimpleNamespace(text=json.dumps(flat),finish_reason='stop'))
+    token=current_task_budget.set(SimpleNamespace(cancellation_event=Event(),deadline_monotonic=time.monotonic()+30))
+    try:result=b._generate_explanatory_visual('Representação de uma estrutura composta')
+    finally:current_task_budget.reset(token)
+    assert result['status']=='VISUAL_PARTIAL'
+    assert result['visual_representation_kind']=='scene'
+    assert 'REPRESENTATION_MISMATCH' in result['visual_diagnostic']['errors']
+    assert b._budgeted_conversation.call_count==2
