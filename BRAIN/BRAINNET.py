@@ -719,7 +719,8 @@ class BrainnetBridge:
         from conversation_policy import task_token_limit
         task_budget = SharedTaskBudget(uuid.uuid4().hex, effective, time.monotonic() + task_deadline,
                                        current_authorization(), ExecutionLimits(8, 8, limits['visual_steps'],
-                                           task_token_limit(limits['num_predict'],(extended_generation or {}).get('num_predict',0))))
+                                           task_token_limit(limits['num_predict'],(extended_generation or {}).get('num_predict',0))
+                                           + ((extended_generation or {}).get('num_predict',0) if artifact and artifact.kind=='conceptual_visual' else 0)))
         kernel = getattr(self, '_kernel', None)
         registry = getattr(kernel, '_runtime_tasks', None)
         registry_lock = getattr(kernel, '_runtime_task_lock', None)
@@ -3060,19 +3061,38 @@ class BrainnetBridge:
         return {'reply':'Abertura de aba solicitada na interface. O carregamento ainda não foi confirmado.','browser_tab':{'url':url},'status':'TAB_REQUESTED','logs':[],'dispatched':False}
 
     def _generate_explanatory_visual(self,text):
-        from visual_scene import scene_prompt,parse_generated_visual
+        from visual_scene import scene_prompt,parse_generated_visual,visual_failure_code,repair_visual_prompt
         from visual_representation import visual_text
         from inference_backend import InferenceError
-        try:
-            result=self._budgeted_conversation(scene_prompt(text),return_result=True,visual_generation=True)
+        from adaptive_resource_controller import current_task_budget,BudgetExhausted
+        budget=current_task_budget.get()
+        prompt=scene_prompt(text)
+        errors=[]
+        # Retry only a completed but invalid composition. No automatic retry
+        # on transport failure, timeout or cancellation.
+        for attempt in range(2):
+            try:
+                result=self._budgeted_conversation(prompt,return_result=True,visual_generation=True)
+            except (InferenceError,BudgetExhausted) as exc:
+                code=type(exc).__name__
+                return {'reply':'Composição visual interrompida ('+code+'). Nenhum desenho foi confirmado.',
+                    'status':'UNAVAILABLE','visual_diagnostic':{'attempts':attempt+1,'errors':errors+[code]},
+                    'logs':[],'dispatched':False}
             if getattr(result,'finish_reason',None) in ('length','max_tokens','timeout_partial'):
-                return {'reply':'A composição visual foi interrompida pelo limite de geração. Tente um pedido mais específico.','status':'VISUAL_INCOMPLETE','logs':[],'dispatched':False}
-            explanation,spec=parse_generated_visual(result.text)
-        except InferenceError as exc:
-            return {'reply':'Motor de composição visual indisponível ('+type(exc).__name__+').','status':'UNAVAILABLE','logs':[],'dispatched':False}
-        except (ValueError,TypeError,OverflowError):
-            return {'reply':'O modelo não entregou uma composição visual válida. Nenhum desenho foi confirmado. Tente um diagrama mais simples.','status':'VISUAL_INVALID','logs':[],'dispatched':False}
-        return {'reply':explanation+'\n\n'+visual_text(spec)+'\n\nIlustração gerada pelo modelo; conteúdo conceitual não verificado externamente.','visual':spec,'status':'VISUAL_READY','logs':[],'dispatched':False}
+                return {'reply':'A composição visual foi interrompida pelo limite de geração. Nenhum desenho incompleto foi apresentado como final.',
+                    'status':'VISUAL_INCOMPLETE','visual_diagnostic':{'attempts':attempt+1,'errors':errors+['TRUNCATED']},'logs':[],'dispatched':False}
+            try:
+                explanation,spec=parse_generated_visual(result.text)
+                return {'reply':explanation+'\n\n'+visual_text(spec)+'\n\nIlustração gerada pelo modelo; conteúdo conceitual não verificado externamente.',
+                    'visual':spec,'status':'VISUAL_READY','visual_diagnostic':{'attempts':attempt+1,'errors':errors},'logs':[],'dispatched':False}
+            except (ValueError,TypeError,OverflowError) as exc:
+                code=visual_failure_code(exc);errors.append(code)
+                logger.info('[VISUAL_COMPOSITION] attempt=%s validation=%s',attempt+1,code)
+                if attempt==0 and budget is not None and not budget.cancellation_event.is_set() and budget.deadline_monotonic-time.monotonic()>5:
+                    prompt=repair_visual_prompt(text,result.text,code)
+                    continue
+                return {'reply':'Composição visual não validada ('+' → '.join(errors)+'). Nenhum desenho foi confirmado.',
+                    'status':'VISUAL_INVALID','visual_diagnostic':{'attempts':attempt+1,'errors':errors},'logs':[],'dispatched':False}
 
     def _natural_chart(self, text):
         from visual_data_sources import query_plan, supplied_chart, fetch_series
@@ -3099,8 +3119,17 @@ class BrainnetBridge:
             spec,url=fetch_series(plan,timeout=max(.001,min(12,budget.deadline_monotonic-time.monotonic())))
             budget.check_active()
             confirmed=True
-        except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):
-            return {'reply':'A série pública não pôde ser recuperada ou validada. Nenhum número foi inventado.','status':'SOURCE_UNAVAILABLE','logs':[],'dispatched':False}
+        except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError) as exc:
+            from urllib.error import HTTPError,URLError
+            if isinstance(exc,HTTPError):code='HTTP_'+str(exc.code)
+            elif isinstance(exc,TimeoutError):code='TIMEOUT'
+            elif isinstance(exc,URLError):code='NETWORK_OR_TLS'
+            elif isinstance(exc,json.JSONDecodeError):code='INVALID_SOURCE_JSON'
+            elif isinstance(exc,OSError):code=type(exc).__name__
+            else:code='SERIES_VALIDATION: '+str(exc)[:120] if isinstance(exc,ValueError) else type(exc).__name__
+            logger.warning('[VISUAL_DATA] provider=WDI indicator=%s country=%s failure=%s',plan['indicator'],plan['country'],code)
+            return {'reply':'A série do Banco Mundial não pôde ser recuperada ou validada ('+code+'). Nenhum número foi inventado.',
+                'status':'SOURCE_UNAVAILABLE','source_diagnostic':{'provider':'WDI','failure':code,'indicator':plan['indicator'],'country':plan['country']},'logs':[],'dispatched':False}
         finally:
             budget.finish_inference(operation,confirmed=confirmed)
         reply=visual_text(spec)+'\n\n[Dados originais — Banco Mundial]('+url+')'
@@ -3196,7 +3225,7 @@ class BrainnetBridge:
             budget.check_active()
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
-                context_tokens=limits['num_ctx'],json_output=structured_intent)
+                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation)
             if (budget.reasoning_mode == 'DEEP' or getattr(self._kernel,'minimal_mode',False)) and not return_result:
                 message_id = uuid.uuid4().hex
                 chunks = []

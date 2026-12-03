@@ -40,3 +40,19 @@ def test_route_does_not_generate_ascii():
     r=b._send_command_impl('crie um gráfico: A=10; B=20')
     assert r['visual']['type']=='line_chart' and not r['dispatched']
     b._budgeted_conversation.assert_not_called()
+
+
+def test_current_year_not_requested_from_annual_provider(monkeypatch):
+    import datetime
+    import visual_data_sources as source
+    class Today(datetime.date):
+        @classmethod
+        def today(cls):return cls(2026,12,3)
+    monkeypatch.setattr(source.datetime,'date',Today)
+    p=query_plan('faça um gráfico da inflação do Brasil 2020 a 2026',year=2026)
+    rows=[{'countryiso3code':'BRA','indicator':{'id':p['indicator']},'date':'2025','value':5.0}]
+    opener=Mock(return_value=io.BytesIO(json.dumps([{},rows]).encode()))
+    spec,url=fetch_series(p,opener=opener)
+    assert 'date=2020%3A2025' in url
+    assert spec['data'][-1]=={'label':'2026','value':None}
+    assert spec['data'][-2]['value']==5.0

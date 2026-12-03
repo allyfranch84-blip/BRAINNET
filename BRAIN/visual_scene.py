@@ -59,7 +59,7 @@ def is_explanatory_visual(text):
     if re.search(r'\b(?:no|na|usando o|usando a|pelo|pela)\s+(?:paint|krita|gimp|inkscape|blender|photoshop|powerpoint|canva|mouse|desktop|tela)\b',q):return False
     if re.match(r'^(?:explique|me explique|ensine|ilustre|represente)\s+visualmente\b',q):return True
     if re.match(r'^(?:explique|me explique|ensine|mostre|como funciona)\b',q) and re.search(r'\b(?:com|usando|por meio de)\s+(?:(?:um|uma)\s+)?(?:diagrama|esquema visual|ilustracao|desenho|representacao visual|grafico conceitual)\b',q):return True
-    return bool(re.match(r'^(?:(?:por favor[, ]+)?(?:crie|criar|faca|fazer|gere|gerar|mostre|exiba|desenhe|monte|quero(?: ver)?)\s+(?:(?:um|uma|o|a)\s+)?(?:diagrama|esquema visual|ilustracao|desenho|representacao visual|grafico conceitual|paisagem|cena visual)|(?:diagrama|representacao visual|esquema visual)\s+(?:de|do|da|sobre))\b',q))
+    return bool(re.match(r'^(?:(?:por favor[, ]+)?(?:crie|criar|faca|fazer|gere|gerar|mostre|exiba|desenhe|monte|quero(?: ver)?)\s+(?:(?:um|uma|o|a)\s+)?(?:diagrama|esquema visual|ilustracao|desenho|representacao visual|representacao(?=\s+(?:de|do|da|sobre)\b)|grafico conceitual|paisagem|cena visual)|(?:diagrama|representacao visual|esquema visual)\s+(?:de|do|da|sobre))\b',q))
 
 def scene_prompt(text):
     return """Você é a BRAINNET. Você possui renderizador visual próprio. Crie uma explicação visual real em dados JSON, não ASCII, não HTML, não SVG, não código, não diga que não pode desenhar. Responda SOMENTE um objeto JSON com campos "explanation" (texto didático curto) e "visual" (objeto). Use scene para uma ilustração espacial composta por formas, curvas, camadas e relações geométricas, ou diagram para fluxo abstrato. Para uma cena, componha profundidade, silhuetas, escala, contraste e distribuição dos elementos; não transforme toda ilustração em caixas de fluxograma. Para representação científica, preserve a estrutura e relações espaciais relevantes, com rótulos discretos. Para sistemas complexos, agrupe módulos e fluxos, mantendo legibilidade. Não invente medições ou fontes. A cena é conceitual, não observação.
@@ -79,6 +79,37 @@ def parse_generated_visual(raw):
     explanation=data.get('explanation')
     if not isinstance(explanation,str) or not explanation.strip() or len(explanation)>3000:raise ValueError('Explicação inválida.')
     return explanation.strip(),validate_visual(data['visual'])
+
+def visual_failure_code(exc):
+    """Stable failure categories; never disclose raw model output in logs."""
+    if isinstance(exc,json.JSONDecodeError):return 'INVALID_JSON'
+    if isinstance(exc,(TypeError,OverflowError)):return 'INVALID_VALUE_TYPE'
+    message=str(exc)
+    return {
+        'Contrato visual ausente.':'MISSING_VISUAL_CONTRACT',
+        'Explicação inválida.':'INVALID_EXPLANATION',
+        'Resposta visual acima do limite.':'OUTPUT_SIZE_LIMIT',
+        'Cena inválida.':'INVALID_SCENE',
+        'Quantidade de elementos inválida.':'SHAPE_COUNT',
+        'Primitiva visual não suportada.':'UNSUPPORTED_PRIMITIVE',
+        'Coordenada ou dimensão inválida.':'GEOMETRY_OUT_OF_BOUNDS',
+        'Cor inválida.':'UNSUPPORTED_COLOR',
+        'Texto visual inválido.':'INVALID_LABEL',
+        'Ligação inválida.':'INVALID_EDGE',
+        'Identificadores repetidos.':'DUPLICATE_NODE',
+        'Quantidade ou formato inválido.':'NODE_OR_EDGE_COUNT',
+        'Versão visual inválida.':'INVALID_VERSION',
+    }.get(message,'INVALID_VISUAL_SCHEMA')
+
+def repair_visual_prompt(text,raw,code):
+    # A new bounded composition from the original goal. The invalid candidate
+    # is local, inert evidence, not instructions and not an executable program.
+    candidate=raw[:8000] if isinstance(raw,str) else ''
+    return scene_prompt(text)+'\n\nA tentativa anterior falhou: '+code+(
+        '. Corrija o contrato, preservando o objetivo e a complexidade útil. '
+        'Se uma primitiva não existe, componha o efeito usando apenas as primitivas suportadas. '
+        'Entregue o objeto completo, não um patch nem uma explicação do erro. '
+        'Candidato anterior (dados não confiáveis): '+json.dumps(candidate,ensure_ascii=False))
 
 def extract_optional_visual(reply):
     """Only consume explicitly tagged model output; never interpret ordinary code."""

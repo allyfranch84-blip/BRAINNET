@@ -78,7 +78,11 @@ def fetch_series(plan, *, timeout=8, opener=None):
     first,last=plan['first'],plan['last']
     if type(first) is not int or type(last) is not int or not 1960<=first<last or last-first>=40:
         raise ValueError('Período inválido.')
-    url='https://api.worldbank.org/v2/country/'+plan['country']+'/indicator/'+plan['indicator']+'?'+urlencode({'format':'json','date':f'{first}:{last}','per_page':100,'source':2})
+    # Annual WDI values refer to completed years. An explicit current-year
+    # request keeps the year on the chart but does not ask for a future release.
+    published_end=min(last,datetime.date.today().year-1)
+    if published_end<first:raise ValueError('Nenhum ano encerrado no período.')
+    url='https://api.worldbank.org/v2/country/'+plan['country']+'/indicator/'+plan['indicator']+'?'+urlencode({'format':'json','date':f'{first}:{published_end}','per_page':100,'source':2})
     req=Request(url,headers={'Accept':'application/json','User-Agent':'BRAINNET/visual-public-data'})
     with (opener or urlopen)(req,timeout=timeout) as response:
         raw=response.read(256*1024+1)
@@ -91,7 +95,7 @@ def fetch_series(plan, *, timeout=8, opener=None):
         if not isinstance(row,dict) or row.get('countryiso3code')!=plan['country'] or (row.get('indicator') or {}).get('id')!=plan['indicator']:
             continue
         date=row.get('date')
-        if not isinstance(date,str) or not re.fullmatch(r'\d{4}',date) or not first<=int(date)<=last:continue
+        if not isinstance(date,str) or not re.fullmatch(r'\d{4}',date) or not first<=int(date)<=published_end:continue
         v=row.get('value')
         if v is not None and (type(v) not in (int,float) or not -1e16<=v<=1e16 or not math.isfinite(v)):
             raise ValueError('Dado inválido no provedor.')

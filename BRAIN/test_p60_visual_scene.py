@@ -53,3 +53,35 @@ def test_conversation_prompt_contains_valid_json_example():
     prompt=conversation_prompt('Explique um processo',[])
     _,spec=extract_optional_visual(prompt)
     assert spec['type']=='diagram'
+
+
+def test_representation_without_visual_adjective():
+    from cognitive_artifact_intent import artifact_intent
+    for q in ('faça a representação de uma paisagem','faça uma representação de uma célula','faça a representação de um edifício'):
+        assert is_explanatory_visual(q)
+        assert artifact_intent(q).kind=='conceptual_visual'
+
+def test_visual_repair_keeps_original_subject_and_reports_validation():
+    from visual_scene import visual_failure_code,repair_visual_prompt
+    raw=json.dumps({'visual':{'type':'scene'}})
+    try:parse_generated_visual(raw)
+    except ValueError as exc:code=visual_failure_code(exc)
+    else:assert False
+    assert code=='INVALID_EXPLANATION'
+    prompt=repair_visual_prompt('Representação de uma molécula',raw,code)
+    assert 'Representação de uma molécula' in prompt and code in prompt
+
+def test_visual_retry_repairs_invalid_candidate():
+    import time
+    from threading import Event
+    from adaptive_resource_controller import current_task_budget
+    from test_v97r22_production import make_bridge
+    b=make_bridge()
+    b._budgeted_conversation=Mock(side_effect=[SimpleNamespace(text='invalid',finish_reason='stop'),
+        SimpleNamespace(text=json.dumps(payload()),finish_reason='stop')])
+    token=current_task_budget.set(SimpleNamespace(cancellation_event=Event(),deadline_monotonic=time.monotonic()+20))
+    try:r=b._generate_explanatory_visual('faça uma representação de uma molécula')
+    finally:current_task_budget.reset(token)
+    assert r['status']=='VISUAL_READY'
+    assert r['visual_diagnostic']=={'attempts':2,'errors':['INVALID_JSON']}
+    assert 'INVALID_JSON' in b._budgeted_conversation.call_args.args[0]
