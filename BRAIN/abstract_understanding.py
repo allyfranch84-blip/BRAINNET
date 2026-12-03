@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 import re
+import time
 from threading import RLock
 
 MODALITIES = frozenset(("text", "audio", "visual", "structural", "motor", "simulation"))
@@ -20,6 +21,9 @@ PREDICATES = {
     "has_function": "tem como função",
 }
 MAX_RELATIONS = 256
+DAY = 86400
+DETAIL_TTL = 7 * DAY
+VAGUE_TTL = 30 * DAY
 
 
 def _text(value, limit):
@@ -111,6 +115,13 @@ class PremiseReceipt:
             raise ValueError("Confirmação textual obrigatória.")
 
 
+@dataclass(frozen=True)
+class StatementReceipt:
+    """User declaration, not an independent verification."""
+    fingerprint: str
+    evidence: Observation
+
+
 def relation_vector(relation, vsa):
     """Use existing FHRR, bundling bound role/value pairs rather than a product
     of all pairs. Exact relation and evidence remain the source of truth.
@@ -131,13 +142,16 @@ class AbstractUnderstanding:
     (a reviewed Portuguese noun phrase). This initial implementation does not
     resolve aliases, classify speech or images, or verify real-world facts.
     """
-    def __init__(self, resolve, verify):
+    def __init__(self, resolve, verify, *, clock=time.monotonic):
         if not callable(resolve) or not callable(verify):
             raise TypeError("Adaptadores obrigatórios.")
         self._resolve = resolve
         self._verify = verify
         self._accepted = {}
         self._conflicts = set()
+        self._clock = clock
+        self._usage = {}
+        self._vague = {}
         self._lock = RLock()
 
     def _surface(self, ident):
@@ -150,7 +164,7 @@ class AbstractUnderstanding:
         if not isinstance(proposal, Proposal):
             raise TypeError("Proposta obrigatória.")
         relation = proposal.relation
-        if relation.scope.startswith('lab:'):
+        if relation.scope.startswith(('lab:', 'declared:')):
             return 'NOT_CONSOLIDATED'
         self._surface(relation.subject)
         self._surface(relation.object)
@@ -178,18 +192,79 @@ class AbstractUnderstanding:
         self._surface(relation.object)
         return self._record(proposal, confirmation, "ASSUMED_IN_SCOPE")
 
+    def observe_declaration(self, proposal):
+        """Acquire directly from the user; neither scope is a verified fact."""
+        if not isinstance(proposal, Proposal) or proposal.origin.modality != 'text':
+            raise ValueError('Declaração textual obrigatória.')
+        r = proposal.relation
+        if r.scope.startswith('lab:'):
+            receipt = PremiseReceipt(r.fingerprint, proposal.origin)
+            status = 'ASSUMED_IN_SCOPE'
+        elif r.scope.startswith('declared:'):
+            receipt = StatementReceipt(r.fingerprint, proposal.origin)
+            status = 'DECLARED_IN_SCOPE'
+        else:
+            return 'NOT_CONSOLIDATED'
+        self._surface(r.subject)
+        self._surface(r.object)
+        return self._record(proposal, receipt, status)
+
+    def _sweep_locked(self, now):
+        # Only declarations and fictional premises. Preserve conflicts and
+        # verified facts; never mutate H-MEM, P-DAG or other stores here.
+        for key, (last, count) in list(self._usage.items()):
+            if key in self._conflicts:
+                continue
+            ttl = DETAIL_TTL * (1 + min(count, 4))
+            if now - last < ttl:
+                continue
+            coarse = (key[0], key[1], key[3])
+            if now - (last + ttl) < VAGUE_TTL:
+                self._vague[coarse] = max(self._vague.get(coarse, last + ttl), last + ttl)
+            self._accepted.pop(key, None)
+            self._usage.pop(key, None)
+        for key, since in list(self._vague.items()):
+            if now - since >= VAGUE_TTL:
+                del self._vague[key]
+        while len(self._vague) > MAX_RELATIONS:
+            del self._vague[min(self._vague, key=lambda k: (self._vague[k], k))]
+
+    def retention_status(self):
+        with self._lock:
+            self._sweep_locked(self._clock())
+            return {'detailed': len(self._usage), 'vague': len(self._vague),
+                    'conflicts': sum(k in self._usage for k in self._conflicts)}
+
+    def has_topic(self, subject, scope):
+        with self._lock:
+            self._sweep_locked(self._clock())
+            return (any(k[0] == subject and k[3] == scope for k in self._accepted)
+                    or any(k[0] == subject and k[2] == scope for k in self._vague))
+
+    def retained_identities(self):
+        with self._lock:
+            self._sweep_locked(self._clock())
+            return {x for k in self._accepted for x in (k[0], k[2])} | {k[0] for k in self._vague}
+
     def _record(self, proposal, receipt, status):
         relation = proposal.relation
         with self._lock:
+            now = self._clock()
+            self._sweep_locked(now)
             previous = self._accepted.get(relation.key)
             if previous is not None:
                 if previous[0].negative != relation.negative:
                     self._conflicts.add(relation.key)
                     return "CONFLICT"
-                return "CONFLICT" if relation.key in self._conflicts else ("ALREADY_ASSUMED" if isinstance(receipt, PremiseReceipt) else "ALREADY_SUPPORTED")
+                if relation.key in self._usage and relation.key not in self._conflicts:
+                    _, count = self._usage[relation.key]
+                    self._usage[relation.key] = (now, min(count + 1, 4))
+                return "CONFLICT" if relation.key in self._conflicts else {"ASSUMED_IN_SCOPE":"ALREADY_ASSUMED", "DECLARED_IN_SCOPE":"ALREADY_DECLARED"}.get(status, "ALREADY_SUPPORTED")
             if len(self._accepted) >= MAX_RELATIONS:
                 return "CAPACITY_LIMIT"
             self._accepted[relation.key] = (relation, proposal.origin, receipt)
+            if isinstance(receipt, (PremiseReceipt, StatementReceipt)):
+                self._usage[relation.key] = (now, 0)
         return status
 
     def write(self, subject, scope, predicate=None):
@@ -199,13 +274,20 @@ class AbstractUnderstanding:
         if predicate is not None and predicate not in PREDICATES:
             raise ValueError('Predicado inválido.')
         with self._lock:
+            now = self._clock()
+            self._sweep_locked(now)
+            vague = any(k[0] == subject and k[2] == scope and (predicate is None or k[1] == predicate) for k in self._vague)
             rows = tuple((k, v) for k, v in self._accepted.items()
                          if k[0] == subject and k[3] == scope and (predicate is None or k[1] == predicate))
             if any(k in self._conflicts for k, _ in rows):
                 return {"status": "CONFLICT", "text": "", "evidence_ids": [],
                         "inference_calls": 0}
+            for key, _ in rows:
+                if key in self._usage:
+                    _, count = self._usage[key]
+                    self._usage[key] = (now, min(count + 1, 4))
         if not rows:
-            return {"status": "UNKNOWN", "text": "", "evidence_ids": [],
+            return {"status": "VAGUE" if vague else "UNKNOWN", "text": "", "evidence_ids": [],
                     "inference_calls": 0}
         sentences, evidence = [], []
         for _, (r, origin, receipt) in sorted(rows):
@@ -214,6 +296,6 @@ class AbstractUnderstanding:
             sentence = f"{s} {verb} {o}."
             sentences.append(sentence[0].upper() + sentence[1:])
             evidence.append(receipt.evidence.evidence_id)
-        return {"status": "ASSUMED_IN_SCOPE" if scope.startswith("lab:") else "SUPPORTED_IN_SCOPE", "scope": scope,
-                "text": " ".join(sentences), "evidence_ids": evidence,
+        return {"status": ("ASSUMED_IN_SCOPE" if scope.startswith("lab:") else "DECLARED_IN_SCOPE" if scope.startswith("declared:") else "SUPPORTED_IN_SCOPE"), "scope": scope,
+                "text": " ".join(sentences), "evidence_ids": evidence, "vague": vague,
                 "inference_calls": 0}

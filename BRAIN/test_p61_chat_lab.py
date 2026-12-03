@@ -1,11 +1,8 @@
-import re
 from unittest.mock import Mock
 from cognitive_chat_lab import CognitiveChatLab
 
 def teach(lab, text, chat="a"):
-    result = lab.handle(text, chat)
-    code = re.search(r"confirmo ([0-9a-f]{12})", result["reply"]).group(1)
-    return lab.handle("confirmo "+code, chat)
+    return lab.handle(text, chat)
 
 def test_chat_natural_learning_and_composition():
     lab=CognitiveChatLab()
@@ -18,17 +15,13 @@ def test_chat_natural_learning_and_composition():
     assert result["reply"].startswith("O Nexor possui um Lumis. O Nexor possui um Tavor.")
     assert not result["goal_verified"] and not result["dispatched"]
 
-def test_confirmation_and_cross_chat_isolation():
+def test_direct_learning_and_cross_chat_scope():
     lab=CognitiveChatLab();lab.handle("/cognicao iniciar","a")
     r=lab.handle("Aprenda que o Nexor possui um Tavor.","a")
-    code=re.search(r"confirmo ([0-9a-f]{12})",r["reply"]).group(1)
-    assert not lab.handles("confirmo "+code,"b")
-    lab.handle("/cognicao iniciar","b")
-    assert lab.handle("confirmo "+code,"b")["status"]=="LAB_CONFIRMATION_REQUIRED"
-    assert lab.handle("Descreva o Nexor","b")["status"]=="LAB_UNKNOWN"
-    teach(lab,"Aprenda que o Nexor possui um Tavor.","b")
-    lab.handle("/cognicao iniciar","c")
-    assert "Tavor" in lab.handle("Descreva o Nexor","c")["reply"]
+    assert r["status"]=="LAB_ASSUMED_IN_SCOPE"
+    assert "confirmo" not in r["reply"]
+    assert lab.handles("Descreva o Nexor","b")
+    assert "Tavor" in lab.handle("Descreva o Nexor","b")["reply"]
     assert CognitiveChatLab().handle("/cognicao status","c")["reply"].startswith("Inativo")
 
 def test_conflict_and_no_action_fallback():
@@ -45,12 +38,13 @@ def test_bridge_real_send_command_without_inference():
     b=make_bridge()
     b._budgeted_conversation=Mock(side_effect=AssertionError("LLM proibido"))
     b._active_workspace_chat="a"
-    b.send_command("/cognicao iniciar")
-    r=b.send_command("Aprenda que o Nexor possui um Tavor.")
-    code=re.search(r"confirmo ([0-9a-f]{12})",r["reply"]).group(1)
-    b.send_command("confirmo "+code)
+    r=b.send_command("Aprenda como premissa fictícia que o Nexor possui um Tavor.")
+    assert r["status"]=="LAB_ASSUMED_IN_SCOPE"
+    r=b.send_command("O Nexor possui um Lumis.")
+    assert r["status"]=="LAB_ASSUMED_IN_SCOPE"
     r=b.send_command("Descreva o Nexor")
     assert r["status"]=="LAB_ASSUMED_IN_SCOPE"
     assert r["task_budget"]["inference_calls_used"]==0
     assert "O Nexor possui um Tavor." in r["reply"]
+    assert "O Nexor possui um Lumis." in r["reply"]
     b._budgeted_conversation.assert_not_called()

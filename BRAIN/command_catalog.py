@@ -30,7 +30,7 @@ COMMANDS = (
  ('Criação','/simular workflow | /simular juros | /simular lancamento','Abre simulação interativa.','experimental','renderer','não'),
  ('Navegação','/navegador | /navegar <endereço>','Abre navegador interno ou navega.','experimental','WebView2','sim: navegação'),
  ('Navegação','/pagina abas | /pagina ler | /pagina buscar <termo>','Consulta documentos autorizados.','experimental','observação DOM','não para leitura'),
- ('Aprendizado','/cognicao iniciar | /cognicao sair | /cognicao status','Laboratório de premissas fictícias no chat.','experimental','memória em RAM','sim: confirmação de premissa'),
+ ('Aprendizado','/cognicao iniciar | /cognicao sair | /cognicao status','Laboratório de premissas fictícias no chat.','experimental','memória em RAM','não: premissa fictícia declarada'),
  ('Aprendizado','/falhas | /refletir','Consulta falhas ou solicita reflexão.','experimental','registro local; modelo para reflexão','não'),
  ('Aprendizado','/colaboracao <operação>','Consulta mecanismos de colaboração com instrutores.','experimental','aprendizagem diagnóstica','depende da operação'),
  ('Memória','/memory | /memory tree | /memory audit','Consulta organização e auditoria da memória.','experimental','memória local','não'),
@@ -60,6 +60,17 @@ def render_help(kernel=None):
     return '\n'.join(lines)
 
 
+CATEGORY_TERMS = {
+    'Chat': 'conversa texto escrever pesquisa buscar internet',
+    'Criação': 'imagem desenho desenhar gráfico diagrama ilustração criar visual',
+    'Visão': 'enxergar ver tela imagem observar percepção',
+    'Aprendizado': 'aprender estudar ensinar conhecimento cognição memória reflexão',
+    'Memória': 'lembrar recordação recuperar conhecimento',
+    'Navegação': 'internet site página navegador abrir endereço',
+    'Modelos': 'llm inteligência modelo raciocínio esforço profundidade',
+    'Diagnóstico': 'erro falha verificar estado status funcionamento',
+    'Sistema': 'configuração modo sistema',
+}
 def palette_commands(kernel=None):
     """Read-only discovery, never dispatches or probes a capability."""
     import re
@@ -75,7 +86,7 @@ def palette_commands(kernel=None):
                 continue
             seen.add(command)
             rows.append({'command': command, 'syntax': item, 'category': category,
-                         'description': description, 'state': state,
+                         'description': description, 'keywords': CATEGORY_TERMS.get(category, ''), 'state': state,
                          'dependencies': deps, 'authorization': auth,
                          'requires_arguments': '<' in item})
     return rows

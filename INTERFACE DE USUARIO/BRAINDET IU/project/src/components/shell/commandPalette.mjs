@@ -9,7 +9,7 @@ export function matchingCommands(rows,value){
  const q=paletteQuery(value);
  if(q===null)return [];
  const words=q.split(/\s+/).filter(Boolean);
- return rows.filter(r=>r&&typeof r.command==="string"&&r.command.startsWith("/")&&words.every(w=>fold([r.command,r.syntax,r.description,r.category].join(" ")).includes(w)))
+ return rows.filter(r=>r&&typeof r.command==="string"&&r.command.startsWith("/")&&words.every(w=>fold([r.command,r.syntax,r.description,r.category,r.keywords].join(" ")).includes(w)))
   .map((r,i)=>({r,i,priority:fold(r.command.slice(1)).startsWith(q)?0:1}))
   .sort((a,b)=>a.priority-b.priority||a.i-b.i).map(x=>x.r);
 }
