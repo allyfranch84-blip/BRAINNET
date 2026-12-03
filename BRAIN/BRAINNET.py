@@ -704,8 +704,9 @@ class BrainnetBridge:
             if classify_message(text)=='CONVERSATION' or text.strip().casefold()==CONTINUE_COMMAND:
                 extended_generation=conversation_generation(effective)
                 task_deadline=extended_generation['timeout']
-        from visual_scene import is_explanatory_visual
-        if is_explanatory_visual(text):
+        from cognitive_artifact_intent import artifact_intent
+        artifact=artifact_intent(text)
+        if artifact and artifact.kind=='conceptual_visual':
             from conversation_policy import conversation_generation
             extended_generation=conversation_generation(effective)
             extended_generation['num_predict']=max(2048,extended_generation['num_predict'])
@@ -1143,13 +1144,17 @@ class BrainnetBridge:
             return self._desktop_fact_query(fact)
         if p_norm == '/resposta continuar':
             return self._continue_conversation()
-        from visual_scene import is_explanatory_visual
-        if is_explanatory_visual(prompt_raw):
+        from cognitive_artifact_intent import artifact_intent
+        artifact=artifact_intent(prompt_raw)
+        if artifact and artifact.kind=='conceptual_visual':
             return self._generate_explanatory_visual(prompt_raw)
+        if artifact and artifact.kind=='image':
+            return {'status':'CAPABILITY_REQUIRED','code':'IMAGE_PROVIDER_REQUIRED',
+                'reply':'Identifiquei um objetivo de criação de imagem. Ainda não há um gerador de imagens integrado e verificado. Posso criar uma ilustração conceitual vetorial, mas ela não substitui uma imagem gerada. Nenhuma imagem foi criada.',
+                'artifact_goal':{'kind':artifact.kind,'capability':artifact.capability,'verified':False},'logs':[],'dispatched':False}
         if p_norm == '/visual' or p_norm.startswith('/visual ') or focus_query in ('mostre o mapa dos monitores','mostre um mapa dos monitores','mostre o grafico de memoria'):
             return self._visual_representation(prompt_raw, focus_query)
-        from visual_data_sources import is_chart_request
-        if is_chart_request(prompt_raw):
+        if artifact and artifact.kind=='factual_chart':
             return self._natural_chart(prompt_raw)
         from visual_simulation import simulation_request
         simulation_model=simulation_request(prompt_raw)
@@ -2543,7 +2548,7 @@ class BrainnetBridge:
             return reply('UNAVAILABLE','A tradução situada ainda não foi concluída ('+type(exc).__name__+'). Não recorri ao mouse físico.')
 
     def _situated_web_request(self,text):
-        from situated_web_intent import situation,intent_prompt,parse_intent,resolve_web_goal,still_matches,observation_fallback,observation_only,direct_relation_intent
+        from situated_web_intent import situation,intent_prompt,parse_intent,resolve_web_goal,still_matches,observation_fallback,observation_only,direct_relation_intent,explicit_click_reference
         from inference_backend import InferenceError
         from adaptive_resource_controller import current_task_budget,BudgetExhausted
         shell=_shell_browser_for_command.get()
@@ -2556,6 +2561,17 @@ class BrainnetBridge:
         intent=direct_relation_intent(text) if context['kind']=='NATIVE_TAB' else None
         relation_source='GROUNDED_RELATION' if intent else 'SEMANTIC_MODEL'
         interpretation_status='DIRECT_RELATION' if intent else 'NOT_EVALUATED'
+        # The literal reference path is a grounded operation, not a site rule.
+        # No semantic guessing if the current observed label does not match.
+        literal=explicit_click_reference(text) if intent is None and budget is not None and context['kind']=='NATIVE_TAB' and context.get('status')=='LOADED' else None
+        if literal:
+            from browser_composer_goal import exact_field_reference,focus_referenced_field
+            from browser_local_motor import run_local_operation
+            probe=run_local_operation(host,context,'field_probe',budget=budget)
+            if probe.get('ok') and probe.get('status')=='OBSERVED' and exact_field_reference(literal,probe.get('fields')):
+                result=focus_referenced_field(host,context,literal,budget=budget,infer=None)
+                result['situated_intent']={'action':'activate_control','source':'OBSERVED_LITERAL_REFERENCE','surface':context['kind']}
+                return result
         if intent is None:
             try:
                 output=self._budgeted_conversation(intent_prompt(text,context,getattr(self,'_chat_history',[])),
@@ -3063,7 +3079,10 @@ class BrainnetBridge:
         except (ValueError,TypeError,OverflowError):
             return {'reply':'Dados fornecidos inválidos; informe pares período=valor.','status':'TARGET_REQUIRED','logs':[],'dispatched':False}
         if plan is None:
-            return {'reply':'Ainda não localizei uma série numérica adequada para esse pedido. Não vou inventar valores. Posso gerar gráficos de dados fornecidos (ex.: crie um gráfico: A=10; B=20) ou consultar séries anuais do catálogo público para economia, população, inflação, desemprego, expectativa de vida e internet. Indique indicador, país e período.','status':'SOURCE_REQUIRED','logs':[],'dispatched':False}
+            return {'reply':'Identifiquei um objetivo de gráfico factual, mas o catálogo atual não resolveu uma fonte compatível com o indicador, região, unidade e período solicitados. Ainda não foi realizada uma pesquisa geral de fontes. Não inventei valores. Posso representar dados fornecidos ou usar uma série publicada do catálogo.',
+                'status':'SOURCE_REQUIRED','code':'DATA_SOURCE_RESOLUTION_REQUIRED',
+                'artifact_goal':{'kind':'factual_chart','capability':'DATA_SOURCE_RESOLUTION','verified':False,
+                    'source_search_performed':False},'logs':[],'dispatched':False}
         budget=current_task_budget.get()
         if budget is None:
             return {'reply':'Contexto de pesquisa indisponível.','status':'UNAVAILABLE','logs':[],'dispatched':False}

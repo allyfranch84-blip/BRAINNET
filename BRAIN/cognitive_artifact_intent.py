@@ -1,0 +1,48 @@
+"""Output capabilities separated from desktop motor actions.
+
+Recognition is a narrow read-only routing hint, not a universal interpreter.
+No model-generated programs, provider URLs, fabricated data, or authority.
+"""
+from dataclasses import dataclass
+import re
+from visual_data_sources import normalized
+
+@dataclass(frozen=True)
+class ArtifactIntent:
+    kind:str
+    capability:str
+    evidence_required:str
+
+CAPABILITIES={
+    'conceptual_visual':ArtifactIntent('conceptual_visual','DECLARATIVE_RENDERER','validated scene or diagram'),
+    'factual_chart':ArtifactIntent('factual_chart','DATA_SOURCE_RESOLUTION','validated series, units, period and provenance'),
+    'image':ArtifactIntent('image','IMAGE_PROVIDER_REQUIRED','actual rendered image'),
+}
+
+def normalize_creation_verb(text):
+    # Only a unique adjacent transposition of a creation verb is repaired.
+    # Do not rewrite the subject, content, source, or destination.
+    q=normalized(text)
+    match=re.match(r'^(?:por favor[, ]+)?([a-z]+)\s+',q)
+    if not match:return q
+    w=match[1]
+    verbs={'crie','criar','gere','gerar','faca','fazer','desenhe','monte'}
+    if w in verbs:return q
+    candidates={v for v in verbs if len(v)==len(w) and any(w[:i]+w[i+1]+w[i]+w[i+2:]==v for i in range(len(w)-1))}
+    if len(candidates)!=1:return q
+    a,b=match.span(1)
+    return q[:a]+next(iter(candidates))+q[b:]
+
+def artifact_intent(text):
+    if not isinstance(text,str) or not text.strip() or len(text)>12000:return None
+    from visual_scene import is_explanatory_visual
+    from visual_data_sources import is_chart_request
+    q=normalize_creation_verb(text)
+    # Explicit external authoring still belongs to a situated app plan.
+    if re.search(r'\b(?:no|na|usando o|usando a|pelo|pela)\s+(?:paint|krita|gimp|inkscape|blender|photoshop|powerpoint|canva|mouse|desktop|tela)\b',q):
+        return None
+    if is_explanatory_visual(q):return CAPABILITIES['conceptual_visual']
+    if is_chart_request(q):return CAPABILITIES['factual_chart']
+    if re.match(r'^(?:por favor[, ]+)?(?:crie|criar|gere|gerar|faca|fazer|desenhe|monte)\s+(?:(?:um|uma|o|a)\s+)?(?:imagem|foto|fotografia)\b',q):
+        return CAPABILITIES['image']
+    return None

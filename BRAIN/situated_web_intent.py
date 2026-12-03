@@ -69,6 +69,19 @@ def direct_relation_intent(request):
         return {'action':'follow_'+kind,'rank':next(iter(ranks)),'target':'','domain':'','engine':''}
     return None
 
+def explicit_click_reference(request):
+    """Recognize a single literal click reference, not the identity of its object.
+
+    It can only actuate after an exact, unique current observation matches.
+    All other phrasing and concepts still go through semantic interpretation.
+    """
+    if not isinstance(request,str) or observation_only(request):return None
+    parts=request.strip().rstrip('.!').split(maxsplit=2)
+    if len(parts)!=3 or parts[0].casefold() not in ('clique','clica','clicar') or parts[1].casefold() not in ('em','no','na'):return None
+    ref=parts[2].strip()
+    if not ref or len(ref)>120 or any(ord(c)<32 for c in ref):return None
+    return ref
+
 def observation_fallback(request):
     """A read-only sample may be offered when the model cannot classify a query."""
     if not observation_only(request):return None
