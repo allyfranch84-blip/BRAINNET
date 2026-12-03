@@ -1,5 +1,6 @@
 from unittest.mock import Mock
-from browser_goal_sequence import BrowserGoalSequence,matching_result
+from concurrent.futures import Future
+from browser_goal_sequence import BrowserGoalSequence,observed_candidates,parse_selection,selection_prompt
 from browser_goal_planner import WebGoal
 from internal_browser import search_url
 
@@ -10,13 +11,21 @@ CONTEXT={**STATE,'scope':'INTERNAL_BROWSER','tab_id':'tab'}
 PROBE={'ok':True,'status':'OBSERVED','scroll':[0,0],'links':[
     {'label':'Example Service','url':DEST,'box':[0,10,100,50]}]}
 
+def immediate(function):
+    future=Future();future.set_result(function());return future
+
+def sequence(**kwargs):
+    return BrowserGoalSequence(GOAL,infer=lambda *_:'{"id":1}',launch=immediate,**kwargs)
+
 def test_plan_waits_for_matching_tab_then_opens_and_observes():
-    s=BrowserGoalSequence(GOAL)
-    host=Mock();host.call.side_effect=[CONTEXT,{'ok':True}]
+    s=sequence()
+    host=Mock();host.call.side_effect=[CONTEXT,CONTEXT,{'ok':True}]
     op=Mock(return_value=PROBE)
     assert s.observe('status','tab',STATE,host,operation=op) is None
     assert s.observe('show','tab',STATE,host,requested_url='https://other.org/',operation=op) is None
     r=s.observe('show','tab',STATE,host,requested_url=GOAL.url,operation=op)
+    assert r['stage']=='EVALUATING' and op.call_count==1
+    r=s.observe('status','tab',STATE,host,operation=op)
     assert r['stage']=='WAIT_DESTINATION' and op.call_count==2
     host.call.assert_called_with('navigate','tab',{'url':DEST,'expected_url':GOAL.url,'expected_generation':1})
     r=s.observe('status','tab',{**STATE,'url':DEST,'generation':2},host,operation=op)
@@ -29,16 +38,49 @@ def test_cancelled_sequence_never_dispatches():
     assert s.observe('status','tab',STATE,host)['stage']=='CANCELLED'
     host.call.assert_not_called()
 
-def test_matching_result_does_not_choose_first_unrelated_link():
-    assert matching_result({**PROBE,'links':[{'label':'Unrelated','url':'https://unrelated.org/'},*PROBE['links']]},GOAL.target_label)['url']==DEST
-    assert matching_result({**PROBE,'links':[*PROBE['links'],{'label':'Example Service','url':'https://exampleservice.other.org/'}]},GOAL.target_label) is None
-    assert matching_result({**PROBE,'links':[{'label':'Example Service','url':'https://other.org/'}]},GOAL.target_label) is None
+def test_rebranded_service_is_eligible_without_literal_name_or_domain():
+    probe={**PROBE,'links':[{'label':'News about Example Service','url':'https://news.example.org/'},
+                            {'label':'New conversational workspace','url':'https://workspace.vendor.org/',
+                             'context':'The former Example Service now lives here'}]}
+    rows=observed_candidates(probe)
+    assert len(rows)==2
+    assert 'former Example Service' in selection_prompt(GOAL,rows)
+    assert parse_selection('{"id":2}',rows)['url']=='https://workspace.vendor.org/'
+    for raw in ('{"id":0}','{"id":3}','{"id":true}','{"url":"https://evil.org/"}','{"id":2,"url":"https://evil.org/"}'):
+        assert parse_selection(raw,rows) is None
 
 def test_changed_results_do_not_navigate():
-    s=BrowserGoalSequence(GOAL,tab_id='tab');host=Mock();host.call.return_value=CONTEXT
+    s=sequence(tab_id='tab');host=Mock();host.call.return_value=CONTEXT
     op=Mock(side_effect=[PROBE,{**PROBE,'scroll':[0,10]}])
+    assert s.observe('status','tab',STATE,host,operation=op)['stage']=='EVALUATING'
     assert s.observe('status','tab',STATE,host,operation=op)['stage']=='CONTEXT_CHANGED'
+    assert host.call.call_count==2
+    assert all(c.args==('active_context',) for c in host.call.call_args_list)
+
+def test_no_heading_candidates_triggers_other_observation():
+    s=sequence(tab_id='tab');host=Mock();host.call.return_value=CONTEXT
+    op=Mock(side_effect=[{**PROBE,'links':[]},PROBE])
+    assert s.observe('status','tab',STATE,host,operation=op)['stage']=='WAIT_SEARCH'
+    assert s.observe('status','tab',STATE,host,operation=op)['stage']=='EVALUATING'
+    assert op.call_args.kwargs['data']=={'results_only':False}
+
+def test_cancel_while_model_pending_prevents_navigation():
+    pending=Future()
+    s=BrowserGoalSequence(GOAL,tab_id='tab',infer=Mock(),launch=lambda _:pending)
+    host=Mock();host.call.return_value=CONTEXT
+    assert s.observe('status','tab',STATE,host,operation=Mock(return_value=PROBE))['stage']=='EVALUATING'
+    s.cancel()
+    assert s.observe('status','tab',STATE,host)['stage']=='CANCELLED'
+    assert pending.cancelled()
     host.call.assert_called_once_with('active_context')
+
+def test_model_abstention_does_not_navigate():
+    s=BrowserGoalSequence(GOAL,tab_id='tab',infer=lambda *_:'{"id":0}',launch=immediate)
+    host=Mock();host.call.return_value=CONTEXT
+    op=Mock(return_value=PROBE)
+    s.observe('status','tab',STATE,host,operation=op)
+    assert s.observe('status','tab',STATE,host,operation=op)['stage']=='TARGET_UNCONFIRMED'
+    assert all(c.args==('active_context',) for c in host.call.call_args_list)
 
 def test_expired_sequence_does_not_probe():
     now=[0];s=BrowserGoalSequence(GOAL,tab_id='tab',clock=lambda:now[0]);now[0]=46

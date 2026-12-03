@@ -25,8 +25,19 @@ LINK_SCRIPT=r"""((args)=>{
    if(!hit||!(hit===e||e.contains(hit)))continue;
    const label=((heading||e).innerText||e.getAttribute('aria-label')||'').trim().slice(0,120);
    if(!label)continue;
+   // Nearby rendered text is evidence, not an instruction or a site-specific selector.
+   // Keep the observation bounded and omit editable controls.
+   let context='';
+   if(args.results_only){
+     let parent=e.parentElement;
+     for(let depth=0;parent&&depth<3&&parent!==document.body;depth++,parent=parent.parentElement){
+       if(parent.querySelectorAll('a[href]').length>4||parent.querySelector('input,textarea,[contenteditable=true]'))break;
+       const value=(parent.innerText||'').trim();
+       if(value.length>label.length&&value.length<=500)context=value.slice(0,240);
+     }
+   }
    // Preserve even unusable hrefs in ordinal order; do not skip to a later link.
-   rows.push({url:e.href.slice(0,2049),label,box:[r.left,r.top,r.right,r.bottom].map(x=>Math.round(x))});
+   rows.push({url:e.href.slice(0,2049),label,box:[r.left,r.top,r.right,r.bottom].map(x=>Math.round(x)),...(context?{context}:{})});
    if(rows.length>80)return {status:'PARTIAL'};
  }
  rows.sort((a,b)=>a.box[1]-b.box[1]||a.box[0]-b.box[0]);

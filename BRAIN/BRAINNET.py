@@ -2564,7 +2564,7 @@ class BrainnetBridge:
         elif action=='navigate':
             try:goal=resolve_web_goal(intent)
             except ValueError as exc:return reply('TARGET_REQUIRED',str(exc))
-            result=self._contextual_site_navigation(goal.url,goal=goal,semantic_context=context)
+            result=self._contextual_site_navigation(goal.url,goal=goal,semantic_context=context,complete_discovery=True)
         elif action=='search':
             result=self._contextual_browser_search(intent['engine'] or None,intent['target'],semantic_context=context)
         else:
@@ -2572,6 +2572,20 @@ class BrainnetBridge:
         if result is None:return reply('TARGET_REQUIRED','Ainda não confirmei um método para cumprir a intenção observada.')
         result['situated_intent']={'action':action,'source':'SEMANTIC_MODEL','surface':context['kind']}
         return result
+
+    def _browser_candidate_inference(self,prompt,deadline,cancelled):
+        """Bounded local inference only; no command authority survives the chat reply."""
+        from adaptive_resource_controller import SharedTaskBudget, ExecutionLimits, current_task_budget
+        budget=SharedTaskBudget(uuid.uuid4().hex,'BALANCED',deadline,cancelled,ExecutionLimits(1,1,0,512))
+        token=current_task_budget.set(budget)
+        try:
+            budget.check_active()
+            output=self._budgeted_conversation(prompt,return_result=True,structured_intent=True)
+            if getattr(output,'finish_reason',None) in ('length','max_tokens','timeout_partial'):
+                return ''
+            return output.text
+        finally:
+            current_task_budget.reset(token)
 
     def _contextual_site_navigation(self,url,*,goal=None,semantic_context=None,complete_discovery=False):
         from adaptive_resource_controller import current_task_budget
@@ -2607,7 +2621,8 @@ class BrainnetBridge:
             tracker.request(goal,method,tab_id=tab_id,previous_generation=generation)
             if complete_discovery and goal.kind=='discover' and budget is not None:
                 from browser_goal_sequence import BrowserGoalSequence
-                self._browser_goal_sequence=BrowserGoalSequence(goal,tab_id=tab_id,previous_generation=generation)
+                self._browser_goal_sequence=BrowserGoalSequence(goal,tab_id=tab_id,previous_generation=generation,
+                    infer=self._browser_candidate_inference)
                 plan['sequence']='DISCOVER_OBSERVE_OPEN_VERIFY'
         def requested_message(prefix):
             if goal.kind=='discover':
@@ -2628,7 +2643,7 @@ class BrainnetBridge:
                 from execution_authority import require_action_allowed
                 from browser_goal_sequence import BrowserGoalSequence
                 require_action_allowed('BROWSER_NAVIGATE')
-                self._browser_goal_sequence=BrowserGoalSequence(goal,tab_id=ctx['tab_id'])
+                self._browser_goal_sequence=BrowserGoalSequence(goal,tab_id=ctx['tab_id'],infer=self._browser_candidate_inference)
                 plan['sequence']='DISCOVER_OBSERVE_OPEN_VERIFY'
                 return reply('A pesquisa já está carregada. Vou investigar os resultados visíveis e verificar o destino candidato.','BROWSER_REQUESTED')
             plan['verification']='DESTINATION_LOADED'
