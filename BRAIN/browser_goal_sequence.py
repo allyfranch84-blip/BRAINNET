@@ -112,11 +112,15 @@ def launch_selection(function):
 class BrowserGoalSequence:
     def __init__(self,goal,*,tab_id=None,previous_generation=None,clock=time.monotonic,
                  infer=None,launch=launch_selection,prepare_composer=False,composer_memory=None):
-        if goal.kind!='discover' or not goal.target_label:raise ValueError('discovery required')
+        if goal.kind not in ('discover','candidate') or not goal.target_label:raise ValueError('named service goal required')
         self.goal=goal;self.tab_id=tab_id;self.previous_generation=previous_generation
         self.clock=clock;self.deadline=clock()+45;self.hard_deadline=self.deadline+90;self.lock=RLock();self.cancelled=Event()
         self.stage='WAIT_SEARCH';self.destination=None;self.generation=None
         self.attempts=0;self.detail='Aguardando observação da pesquisa.'
+        if goal.kind=='candidate':
+            self.stage='WAIT_DESTINATION';self.destination=public_initial_url(goal.url)
+            self.generation=previous_generation if type(previous_generation) is int else -1
+            self.detail='Aguardando observação do endereço candidato.'
         self.infer=infer;self.launch=launch;self.future=None
         self.first=None;self.candidates=[];self.selection_generation=None;self.results_only=True
         self.observation_status=None;self.candidate_count=0

@@ -326,3 +326,41 @@ def test_loaded_destination_waits_for_consistent_composer_context():
     assert s.observe('status','tab',loaded,host)['stage']=='OBSERVE_COMPOSER'
     assert s.composer.context['url']==DEST
     assert not s.route_learned
+
+
+def test_direct_candidate_uses_same_composer_observation():
+    goal=WebGoal(DEST,'candidate','Example Assistant')
+    s=BrowserGoalSequence(goal,tab_id='tab',previous_generation=1,prepare_composer=True,infer=Mock())
+    host=Mock()
+    loaded={**STATE,'url':DEST+'app','generation':2}
+    host.call.return_value={**loaded,'scope':'INTERNAL_BROWSER','tab_id':'tab'}
+    assert s.observe('status','tab',{**STATE,'url':DEST},host)['stage']=='WAIT_DESTINATION'
+    host.call.assert_not_called()
+    r=s.observe('status','tab',loaded,host)
+    assert r['stage']=='OBSERVE_COMPOSER' and r['destination_observed']
+    assert not r['goal_verified'] and not r['route_learned']
+    assert s.composer.target=='Example Assistant'
+
+def test_direct_candidate_does_not_act_on_cross_domain_redirect():
+    s=BrowserGoalSequence(WebGoal(DEST,'candidate','Example Assistant'),tab_id='tab',
+        previous_generation=1,prepare_composer=True,infer=Mock())
+    host=Mock()
+    r=s.observe('status','tab',{**STATE,'url':'https://other.example.org/','generation':2},host)
+    assert r['stage']=='DESTINATION_UNCONFIRMED'
+    host.call.assert_not_called()
+
+def test_named_candidate_shell_request_preserves_continuation(monkeypatch):
+    from BRAINNET import _shell_browser_for_command
+    from adaptive_resource_controller import current_task_budget
+    from test_v97r22_production import make_bridge
+    import execution_authority
+    b=make_bridge();b._window=object()
+    monkeypatch.setattr(execution_authority,'require_action_allowed',lambda *_:None)
+    budget=current_task_budget.set(Mock())
+    shell=_shell_browser_for_command.set({'tab_id':'web-'+'a'*32,'local_start':True})
+    try:r=b._contextual_site_navigation(DEST,goal=WebGoal(DEST,'candidate','Example Assistant'),complete_discovery=True)
+    finally:
+        current_task_budget.reset(budget);_shell_browser_for_command.reset(shell)
+    assert r['status']=='BROWSER_REQUESTED'
+    assert r['browser_goal']['sequence']=='OBSERVE_DESTINATION_AND_COMPOSER'
+    assert b._browser_goal_sequence.stage=='WAIT_DESTINATION'
