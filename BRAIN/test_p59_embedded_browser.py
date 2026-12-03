@@ -83,9 +83,33 @@ def test_invalid_navigation_scheme_is_not_external_fallback():
 def test_natural_browser_intent_precedes_motor(command,url):
     from test_v97r22_production import make_bridge
     bridge=make_bridge()
+    # A shell request needs a graphical host, even before a native tab exists.
+    # make_bridge() deliberately constructs a headless bridge by default.
+    bridge._window=object()
+    bridge._budgeted_conversation=Mock(side_effect=AssertionError('grounded browser request needs no model'))
     result=bridge._send_command_impl(command)
     assert result['status']=='TAB_REQUESTED' and result['browser_tab']['url']==url
     assert not result['dispatched']
+    bridge._budgeted_conversation.assert_not_called()
+    if result.get('browser_goal'):
+        assert result['browser_goal']['method']=='CREATE_TAB_AND_NAVIGATE'
+        assert result['browser_goal']['goal_verified'] is False
+
+@pytest.mark.parametrize('command',[
+    'abra o google no navegador interno',
+    'Acesse a Wikipédia no seu navegador interno'])
+def test_natural_destination_without_graphical_host_is_not_dispatched(command):
+    from test_v97r22_production import make_bridge
+    bridge=make_bridge()
+    assert bridge._window is None
+    bridge._budgeted_conversation=Mock(side_effect=AssertionError('missing host is a capability issue'))
+    result=bridge._send_command_impl(command)
+    assert result['status']=='TARGET_REQUIRED'
+    assert result['code']=='BROWSER_CONTEXT_UNCONFIRMED'
+    assert result['browser_goal']['method']=='CAPABILITY_UNCONFIRMED'
+    assert not result['browser_goal']['goal_verified']
+    assert not result['dispatched'] and 'browser_tab' not in result
+    bridge._budgeted_conversation.assert_not_called()
 
 def test_natural_browser_route_conservative():
     from internal_browser import natural_internal_navigation
