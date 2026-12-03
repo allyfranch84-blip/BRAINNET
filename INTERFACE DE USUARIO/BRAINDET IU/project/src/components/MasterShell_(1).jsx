@@ -49,6 +49,7 @@ import SemanticTrainer from "./SemanticTrainer";
 import VoiceToast from "./VoiceToast";
 import SendStopButton from "./SendStopButton";
 import { useChatInputFocus, CopyButton, MessageActions, SearchButton } from "./ChatActions";
+import EditableChatInput from "./EditableChatInput";
 import { visibleChatMessages, chatHistoryText } from "./chatHistory.mjs";
 import {
   AnimatePresence, motion, useMotionTemplate, useMotionValue, useReducedMotion, useSpring, useTransform,
@@ -709,7 +710,7 @@ function Omnibar({ messages, pending, onSend, voice }) {
         )}
       </AnimatePresence>
       <form onSubmit={submit} className="flex items-center gap-2 rounded-full py-2 pl-6 pr-2" style={{ ...GLASS_FX, border: "1px solid var(--edge)", boxShadow: "inset 0 1px 0 var(--spec),0 24px 50px -24px var(--shadow)" }}>
-        <input ref={inputRef} lang="pt-BR" spellCheck={true} value={text} onChange={(e) => setText(e.target.value)} placeholder={isSearchMode ? "🔍 O que você quer pesquisar?" : "Peça algo ao AI OS… ou use /comando"} className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
+        <EditableChatInput inputRef={inputRef} value={text} onValueChange={setText} placeholder={isSearchMode ? "🔍 O que você quer pesquisar?" : "Peça algo ao AI OS… ou use /comando"} className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
         <motion.button type="button" aria-label="Comando por voz" onClick={voice.onToggle} whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.88 }} transition={JELLY}
           className="grid h-11 w-11 place-items-center rounded-full" style={{ color: voice.active ? "var(--cyan)" : "var(--muted)", background: "var(--chip)", boxShadow: voice.active ? "0 0 22px var(--glow)" : "none" }}>
           <Icon name="mic" className="h-5 w-5" />
@@ -1164,7 +1165,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
       <LiveTask pending={pending} events={reasoningByTask[currentTaskId]} stream={streamByTask[currentTaskId]}/>
       <VoiceReview draft={voiceDraft ?? null} setDraft={setVoiceDraft} onSend={onSend} pending={pending} status={voiceStatus}/>
       <form onSubmit={submit} className="bn-main-form" style={{ background: "var(--chip)", border: "1px solid var(--edge)" }}>
-        <input ref={inputRef} lang="pt-BR" spellCheck={true} value={text} onChange={(e) => setText(e.target.value)} placeholder={isSearchMode ? "🔍 O que você quer pesquisar?" : "Digite uma mensagem ou /comando…"} className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
+        <EditableChatInput inputRef={inputRef} value={text} onValueChange={setText} placeholder={isSearchMode ? "🔍 O que você quer pesquisar?" : "Digite uma mensagem ou /comando…"} className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
         <div className="bn-chat-tools">
           <details className="bn-composer-menu"><summary aria-label="Menu de ferramentas da conversa" title="Ferramentas da conversa">+</summary><div className="bn-chat-pop"><CopyButton text={historyText} label="Copiar chat inteiro"/><small>{conversationStatus?.automatic?"Modelo automático":conversationStatus?.model||"Modelo não confirmado"} · {effortMode||"Modo não confirmado"}</small>{latestResearch&&<button type="button" aria-expanded={showSources} onClick={()=>setShowSources(v=>!v)}>Fontes da pesquisa</button>}<button type="button" disabled={pending} onClick={()=>onSend("/visual monitores")}>Mapa dos monitores</button><button type="button" disabled={pending} onClick={()=>onSend("/visual memoria")}>Gráfico de memória</button><button type="button" disabled={pending} onClick={()=>onSend("/simular workflow")}>Simulação de tokens</button><button type="button" disabled={pending} onClick={()=>onSend("/navegador")}>Navegador</button><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><button type="button" disabled={pending} onClick={()=>onSend("/modelo listar")}>Modelos disponíveis</button></div></details>
           <select aria-label="Profundidade" title={effortError || "Profundidade de raciocínio"} value={effortMode || ""} disabled={pending} onChange={e=>changeEffort(e.target.value)}><option value="" disabled>Indisponível</option>{['FAST','BALANCED','DEEP','AUTO'].map(mode=><option key={mode} value={mode}>{mode==="DEEP"?"DeepThink":mode}</option>)}</select>

@@ -539,6 +539,16 @@ class BrainnetBridge:
         if self._voice_active and self._ear.is_listening and isinstance(text, str) and text.strip():
             self._push_event("aios:voice_draft", {"text": text.strip()[:4000]})
 
+    def shell_paste_text(self) -> Dict[str, Any]:
+        # Called only by the trusted local GUI's explicit Paste menu action.
+        # No background clipboard observation or logging.
+        from shell_editing import read_clipboard
+        return read_clipboard()
+
+    def shell_spelling_suggestions(self,word: str) -> Dict[str, Any]:
+        from shell_editing import spelling_suggestions
+        return spelling_suggestions(word)
+
     def copy_text(self, text: str) -> Dict[str, Any]:
         try:
             subprocess.run(["clip.exe"], input=str(text or "").encode("utf-16le"), check=True, timeout=5)
@@ -4914,6 +4924,7 @@ if __name__ == "__main__":
         js_api=bridge,
         transparent=False,
         frameless=False,
+        text_select=True,
         resizable=True,
         width=win_w,
         height=win_h,
