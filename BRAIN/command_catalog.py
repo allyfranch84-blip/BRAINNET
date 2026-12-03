@@ -30,6 +30,7 @@ COMMANDS = (
  ('Criação','/simular workflow | /simular juros | /simular lancamento','Abre simulação interativa.','experimental','renderer','não'),
  ('Navegação','/navegador | /navegar <endereço>','Abre navegador interno ou navega.','experimental','WebView2','sim: navegação'),
  ('Navegação','/pagina abas | /pagina ler | /pagina buscar <termo>','Consulta documentos autorizados.','experimental','observação DOM','não para leitura'),
+ ('Diagnóstico','/moac | /moac status','Consulta catálogo de experiências e foco cognitivo MOAC.','experimental','memória em RAM','não'),
  ('Aprendizado','/cognicao iniciar | /cognicao sair | /cognicao status','Laboratório de premissas fictícias no chat.','experimental','memória em RAM','não: premissa fictícia declarada'),
  ('Aprendizado','/falhas | /refletir','Consulta falhas ou solicita reflexão.','experimental','registro local; modelo para reflexão','não'),
  ('Aprendizado','/colaboracao <operação>','Consulta mecanismos de colaboração com instrutores.','experimental','aprendizagem diagnóstica','depende da operação'),

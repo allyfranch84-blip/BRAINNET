@@ -1,0 +1,162 @@
+"""MOAC.1 — bounded event admission, not a second resource controller.
+
+Only receipts from existing task paths are observed. No sensor, network, model,
+thread, sleep, persistence, authority, factual promotion or worker is started.
+The queue is a session-local catalog of candidates for subsequent learning.
+"""
+from collections import OrderedDict, Counter
+from dataclasses import dataclass
+from threading import RLock
+import hashlib
+import hmac
+import os
+import re
+import time
+
+KINDS = frozenset(("TEXT", "VISUAL", "DECLARATION", "FAILURE", "PERCEPTION", "AUDIO", "MOTOR"))
+FAILURES = frozenset(("ACTION_BLOCKED", "UNAVAILABLE", "TARGET_REQUIRED",
+    "TARGET_CHANGED", "GOAL_UNVERIFIED", "BUDGET_EXHAUSTED", "FAILED_FACTUAL",
+    "VISUAL_INVALID", "VISUAL_INCOMPLETE", "INCOMPLETE", "ERROR"))
+VISUAL_TYPES = frozenset(("scene","assembly","diagram","bar_chart","line_chart",
+                          "pie_chart","simulation","monitor_map","layout"))
+MAX_CONTENT = 4096
+MAX_QUEUE = 64
+MAX_SEEN = 256
+
+def _tag(value, fallback="UNKNOWN"):
+    return value if isinstance(value,str) and re.fullmatch(r"[A-Z][A-Z0-9_]{0,79}",value) else fallback
+
+def _int(value):
+    return value if type(value) is int and 0 <= value <= 10**9 else None
+
+@dataclass(frozen=True)
+class CognitiveEvent:
+    event_id: str
+    kind: str
+    status: str
+    source: str
+    digest: str
+    inference_calls: int | None = None
+    structural_kind: str = ""
+    reported_goal: bool = False
+
+    def __post_init__(self):
+        if not isinstance(self.event_id,str) or not re.fullmatch(r"[a-f0-9]{32}",self.event_id):
+            raise ValueError("Invalid event identity")
+        if self.kind not in KINDS or _tag(self.status)!=self.status:
+            raise ValueError("Invalid event kind/status")
+        if self.source not in ("TASK_RECEIPT","ARTIFACT_RECEIPT","DECLARATION_RECEIPT","FAILURE_RECEIPT","SENSOR_RECEIPT"):
+            raise ValueError("Invalid source")
+        if not isinstance(self.digest,str) or not re.fullmatch(r"[a-f0-9]{64}",self.digest):
+            raise ValueError("Invalid digest")
+        if self.inference_calls is not None and _int(self.inference_calls) is None:
+            raise ValueError("Invalid inference count")
+        if self.structural_kind and self.structural_kind not in VISUAL_TYPES:
+            raise ValueError("Invalid structural type")
+        if type(self.reported_goal) is not bool:
+            raise ValueError("Invalid goal report")
+
+class CognitiveFocus:
+    """Bounded decision-only gate; no claims of semantic similarity.
+
+    HMAC keys live in RAM. Exact short content repeat detection only; long
+    content is not hashed and uses task identity. Never retain raw content or
+    expose digests in status. A receipt is not proof of a fact or goal.
+    """
+    def __init__(self, *, capacity=MAX_QUEUE, clock=time.monotonic):
+        if type(capacity) is not int or not 1<=capacity<=MAX_QUEUE:
+            raise ValueError("Invalid capacity")
+        self.capacity=capacity
+        self.clock=clock
+        self._key=os.urandom(32)
+        self._queue=OrderedDict()
+        self._seen=OrderedDict()
+        self._stats=Counter()
+        self._lock=RLock()
+
+    def _digest(self, kind, status, value, task_id):
+        # Bounded canonicalization: only complete short strings; no sampling
+        # presented as full identity. No prompt, screen, audio or DOM input.
+        text=value if isinstance(value,str) and 0<len(value)<=MAX_CONTENT else task_id
+        return hmac.new(self._key,(kind+"\0"+status+"\0"+text).encode("utf-8",errors="replace"),hashlib.sha256).hexdigest()
+
+    def _event(self, task_id, kind, status, source, value, calls, visual="",goal=False):
+        ident=self._digest(kind,"EVENT",task_id,task_id)[:32]
+        return CognitiveEvent(ident,kind,status,source,self._digest(kind,status,value,task_id),calls,visual,goal)
+
+    def observe_task(self, result, budget, *, resources=None):
+        """Observe completed task receipts only. Never block the user's task."""
+        if not isinstance(result,dict) or not isinstance(budget,dict):
+            return []
+        task=budget.get("task_id")
+        if not isinstance(task,str) or not 1<=len(task)<=128:
+            return []
+        if budget.get("inflight") != 0 or result.get("status") in ("AUTHORIZATION_REQUIRED","PENDING_APPROVAL"):
+            return []
+        if result.get("moac_diagnostic"):
+            return []
+        status=_tag(result.get("status"))
+        calls=_int(budget.get("inference_calls_used"))
+        events=[]
+        if status in FAILURES or result.get("sucesso_real") is False and result.get("code"):
+            # Preserve category of failure; repeat of a *code* is not identical
+            # experience. Do not merge separate tasks by code.
+            events.append(self._event(task,"FAILURE",status,"FAILURE_RECEIPT",task,calls))
+        elif result.get("cognition_lab") and status in ("LAB_ASSUMED_IN_SCOPE","LAB_DECLARED_IN_SCOPE","LAB_ALREADY_ASSUMED","LAB_ALREADY_DECLARED"):
+            # Declaration acknowledgment text is generic; dedup by task only.
+            events.append(self._event(task,"DECLARATION",status,"DECLARATION_RECEIPT",task,calls))
+        elif isinstance(result.get("reply"),str) and result["reply"].strip() and status in ("CONVERSATION","VISUAL_READY","SOURCES_FOUND"):
+            events.append(self._event(task,"TEXT",status,"TASK_RECEIPT",result["reply"],calls))
+        visual=result.get("visual")
+        if isinstance(visual,dict) and visual.get("type") in VISUAL_TYPES:
+            # Structural output receipt, not a rendered observation.
+            events.append(self._event(task,"VISUAL",status,"ARTIFACT_RECEIPT",task,calls,visual["type"],False))
+        return [self.offer(event, resources=resources) for event in events]
+
+    def offer(self, event, *, resources=None):
+        if not isinstance(event,CognitiveEvent):
+            raise TypeError("CognitiveEvent required")
+        r=resources if isinstance(resources,dict) else {}
+        now=self.clock()
+        stamp=r.get("timestamp")
+        fresh=type(stamp) in (int,float) and 0<=now-stamp<=10
+        state=r.get("state") if fresh else "UNKNOWN"
+        if state not in ("IDLE","NORMAL","FOCUSED","HIGH_LOAD","CRITICAL"):
+            state="UNKNOWN"
+        # Resource state does not determine truth; no new compute permission
+        # is granted from missing telemetry. All work remains deferred here.
+        pressure=state in ("HIGH_LOAD","CRITICAL")
+        with self._lock:
+            self._stats["received"]+=1
+            key=(event.kind,event.digest)
+            if key in self._seen:
+                self._seen.move_to_end(key)
+                self._stats["duplicate"]+=1
+                return "DUPLICATE"
+            self._seen[key]=None
+            while len(self._seen)>MAX_SEEN:
+                self._seen.popitem(last=False)
+            if pressure and event.kind not in ("FAILURE","DECLARATION"):
+                self._stats["resource_skipped"]+=1
+                return "RESOURCE_SKIPPED"
+            priority={"FAILURE":3,"DECLARATION":3,"VISUAL":2,"TEXT":1,
+                      "PERCEPTION":1,"AUDIO":1,"MOTOR":2}[event.kind]
+            if len(self._queue)>=self.capacity:
+                victim=min(self._queue,key=lambda k:self._queue[k][0])
+                if self._queue[victim][0]>priority:
+                    self._stats["capacity_skipped"]+=1
+                    return "CAPACITY_SKIPPED"
+                del self._queue[victim]
+                self._stats["evicted"]+=1
+            self._queue[event.event_id]=(priority,event)
+            self._stats["cataloged"]+=1
+            return "CATALOGED"
+
+    def snapshot(self):
+        with self._lock:
+            kinds=Counter(e.kind for _,e in self._queue.values())
+            return {"scope":"SESSION_ONLY","queued":len(self._queue),"capacity":self.capacity,
+                    "by_kind":dict(kinds),"counts":{k:self._stats[k] for k in
+                        ("received","cataloged","duplicate","resource_skipped","capacity_skipped","evicted")},
+                    "inference_calls_added":0,"worker_started":False,"facts_promoted":0,
+                    "semantic_learning":"NOT_INTEGRATED","visual_learning":"NOT_INTEGRATED"}

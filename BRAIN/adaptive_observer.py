@@ -69,7 +69,7 @@ class AdaptiveObserver:
         decision=self.controller.update_observation(sample,obs)
         advice=self.controller.residency_advice(decision,{'models':[]})
         # Whitelist only non-sensitive fields, never observations, window names, titles or prompts.
-        record={'previous_state':before,'state':decision['state'],'attention':decision['attention'],
+        record={'timestamp':sample.timestamp,'previous_state':before,'state':decision['state'],'attention':decision['attention'],
             'reason':decision['reason'],'metrics':decision['metrics'],'unknown_metrics':decision['unknown_metrics'],
             'confidence':decision['confidence'],'residency_advice':advice,'degraded':sorted(set(degraded+list(obs.get('degraded',[])))),
             'window_changed':bool(obs.get('window_changed')),'uia_changed':bool(obs.get('uia_changed')),
@@ -78,6 +78,14 @@ class AdaptiveObserver:
         logger.debug('[ADAPTIVE-OBSERVE] state=%s attention=%s unknown=%s processing_ms=%s',
                      record['state'],record['attention'],','.join(record['unknown_metrics']),record['processing_ms'])
         return record
+    def latest_resource_receipt(self):
+        """Copy the existing sample only; no sensor access or additional polling."""
+        with self._lock:
+            if not self.records:
+                return None
+            r=self.records[-1]
+            return {'timestamp':r.get('timestamp'),'state':r.get('state')}
+
     def _run(self):
         initialized=False
         try:

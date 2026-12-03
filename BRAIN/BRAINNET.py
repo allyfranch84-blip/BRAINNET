@@ -470,6 +470,8 @@ class BrainnetBridge:
         self._embedded_browser = None
         from cognitive_chat_lab import CognitiveChatLab
         self._cognitive_chat_lab = CognitiveChatLab()
+        from moac_focus import CognitiveFocus
+        self._moac_focus = CognitiveFocus()
         self._embedded_browser_lock = threading.Lock()
         from global_proprioception import GlobalProprioception
         self._global_proprioception = GlobalProprioception()
@@ -804,6 +806,15 @@ class BrainnetBridge:
                             result['reply']+=' Teste local disponível: /colaboracao verificar '+case_id+'.'
             except Exception as exc:logger.warning('[APPRENTICESHIP] receipt: %s',type(exc).__name__)
         result['task_budget'] = task_budget.snapshot()
+        try:
+            focus = self._get_moac_focus()
+            observer = getattr(kernel, '_adaptive_observer', None)
+            resources = observer.latest_resource_receipt() if observer is not None else None
+            decisions = focus.observe_task(result, result['task_budget'], resources=resources)
+            if decisions:
+                result['moac'] = {'decisions': decisions, **focus.snapshot()}
+        except Exception as exc:
+            logger.warning('[MOAC] receipt unavailable: %s', type(exc).__name__)
         if result.get('cognition_lab'):
             calls = result['task_budget'].get('inference_calls_used')
             result['reply'] += '\n\nLaboratório · chamadas de inferência nesta tarefa: '+(str(calls) if calls is not None else 'não contabilizadas')+'.'
@@ -836,6 +847,29 @@ class BrainnetBridge:
                                     'timestamp': time.time(), **({'resultStatus':result.get('status')} if role=='ai' else {})})
                 del history[:-120]
         return result
+
+    def _get_moac_focus(self):
+        focus = getattr(self, '_moac_focus', None)
+        if focus is None:
+            from moac_focus import CognitiveFocus
+            focus = self._moac_focus = CognitiveFocus()
+        return focus
+
+    def _moac_status(self):
+        snap = self._get_moac_focus().snapshot()
+        counts = snap['counts']
+        kinds = snap['by_kind']
+        return {'status':'MOAC_STATUS','moac_diagnostic':True,'dispatched':False,'logs':[],
+                'moac':snap,
+                'reply':('MOAC — foco cognitivo experimental (RAM).\n\n'
+                         f"Experiências candidatas: {snap['queued']}/{snap['capacity']}. "
+                         f"Texto: {kinds.get('TEXT',0)}; visual: {kinds.get('VISUAL',0)}; "
+                         f"declarações: {kinds.get('DECLARATION',0)}; falhas: {kinds.get('FAILURE',0)}.\n"
+                         f"Eventos recebidos: {counts['received']}; duplicados: {counts['duplicate']}; "
+                         f"adiados por pressão de recursos: {counts['resource_skipped']}; "
+                         f"descartados por capacidade: {counts['capacity_skipped']}; substituídos: {counts['evicted']}.\n\n"
+                         "Inferências adicionais do MOAC: 0. Nenhum trabalhador novo iniciado. "
+                         "Nenhum fato promovido. Catálogo de metadados, não conhecimento semântico ou reconhecimento visual consolidado.")}
 
     def get_command_catalog(self):
         from command_catalog import palette_commands
@@ -1139,6 +1173,8 @@ class BrainnetBridge:
             prompt_raw='/'+prompt_raw[1:].lstrip()
         p_low = prompt_raw.lower()
         p_norm = re.sub(r"\s+", " ", p_low).strip()
+        if p_norm.rstrip('?.!') in ('/moac','/moac status','mostre o estado do moac','como está o moac','como esta o moac'):
+            return self._moac_status()
         from cognitive_chat_lab import CognitiveChatLab
         lab = getattr(self, '_cognitive_chat_lab', None)
         if lab is None:
