@@ -298,3 +298,26 @@ def test_ollama_visual_schema_is_sent_as_format_not_plain_json():
     assert sent['format']==schema and sent['options']['temperature']==0
     backend.generate(InferenceRequest(prompt='converse',json_output=True))
     assert json.loads(opener.call_args.args[0].data)['format']=='json'
+
+
+def test_visual_stream_observes_shared_task_cancellation():
+    from threading import Event
+    event=Event()
+    response=Response(lines=[b'{"response":"{","done":false}\n',b'{"response":"}","done":true}\n'])
+    backend=HTTPInferenceBackend('http://127.0.0.1:11435','m','ollama',opener=Mock(return_value=response))
+    iterator=backend.stream_events(InferenceRequest(prompt='compose',request_id='visual-cancel',
+        json_output=True,cancellation_event=event))
+    assert next(iterator)=={'channel':'CONTENT','text':'{'}
+    event.set()
+    with unittest.TestCase().assertRaises(InferenceCancelled):
+        next(iterator)
+    assert not backend.cancel('visual-cancel')
+
+def test_visual_stream_cancelled_before_request_never_dispatches():
+    from threading import Event
+    event=Event();event.set()
+    opener=Mock()
+    backend=HTTPInferenceBackend('http://127.0.0.1:11435','m','ollama',opener=opener)
+    with unittest.TestCase().assertRaises(InferenceCancelled):
+        list(backend.stream_events(InferenceRequest(prompt='compose',cancellation_event=event)))
+    opener.assert_not_called()

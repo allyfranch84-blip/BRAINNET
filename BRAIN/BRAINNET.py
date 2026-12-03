@@ -707,11 +707,9 @@ class BrainnetBridge:
         from cognitive_artifact_intent import artifact_intent
         artifact=artifact_intent(text)
         if artifact and artifact.kind=='conceptual_visual':
-            from conversation_policy import conversation_generation
-            extended_generation=conversation_generation(effective)
-            extended_generation['num_predict']=max(2048,extended_generation['num_predict'])
-            extended_generation['num_ctx']=max(8192,extended_generation['num_ctx'])
-            task_deadline=extended_generation['timeout']
+            from conversation_policy import visual_generation_limits
+            extended_generation=visual_generation_limits(effective)
+            task_deadline=extended_generation['task_timeout']
         if re.match(r'^/vis[aã]o (?:monitor|janela)\b',text.strip(),re.I):
             task_deadline=max(task_deadline,45)
         if text.strip().casefold()=='/refletir':
@@ -3129,7 +3127,11 @@ class BrainnetBridge:
                         'render_observed':False,'element_count':len(spec['shapes']) if spec['type']=='scene' else len(spec['nodes'])},
                     'logs':[],'dispatched':False}
                 if layout is not None:reply['visual_layout']=layout
-                if graph is not None:reply['visual_graph']=graph
+                if graph is not None:
+                    reply['visual_graph']=graph
+                    adjusted=len(graph.get('detail_adjustments',[]))
+                    if adjusted:
+                        reply['reply']+=' '+str(adjusted)+' detalhe(s) representado(s) por marcas simbólicas mínimas; escala original preservada no grafo.'
                 reply['visual_representation_kind']=representation
                 if review:
                     reply['visual_review']=review
@@ -3286,10 +3288,44 @@ class BrainnetBridge:
             if visual_generation:
                 from visual_scene import visual_output_schema
                 schema=visual_output_schema(visual_kind)
+            if visual_generation:
+                from conversation_policy import visual_generation_limits
+                visual_limits=visual_generation_limits(budget.reasoning_mode)
+                timeout=min(timeout,visual_limits['timeout'])
+            budget.check_active()
+            remaining=budget.deadline_monotonic-time.monotonic()
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
-                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation,json_schema=schema)
-            if (budget.reasoning_mode == 'DEEP' or getattr(self._kernel,'minimal_mode',False)) and not return_result:
+                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation,json_schema=schema,
+                cancellation_event=budget.cancellation_event if visual_generation else None)
+            if visual_generation:
+                # Structured content remains private until the whole proposal
+                # passes the compiler. Report operational progress, not JSON.
+                finish_reason=None
+                reported_tokens=None
+                fragments=0
+                last_report=time.monotonic()
+                logger.info('[VISUAL_INFERENCE] start model=%s kind=%s timeout=%.1fs tokens=%s',
+                    model,visual_kind or 'auto',request.timeout,request.max_tokens)
+                events=backend.stream_events(request)
+                try:
+                    for fragment in events:
+                        budget.check_active()
+                        if fragment['channel']=='CONTENT':
+                            chunks.append(fragment['text'])
+                            fragments+=1
+                        elif fragment['channel']=='OPERATIONAL':
+                            finish_reason=fragment.get('finish_reason')
+                            reported_tokens=fragment.get('output_tokens')
+                        if time.monotonic()-last_report>=5:
+                            logger.info('[VISUAL_INFERENCE] model=%s fragments=%s elapsed=%.1fs',
+                                model,fragments,time.perf_counter()-inference_started)
+                            last_report=time.monotonic()
+                finally:
+                    events.close()
+                result=InferenceResult(budget.task_id,model,''.join(chunks),'ollama',
+                    reported_tokens,None,finish_reason)
+            elif (budget.reasoning_mode == 'DEEP' or getattr(self._kernel,'minimal_mode',False)) and not return_result:
                 message_id = uuid.uuid4().hex
                 chunks = []
                 sequence = 0

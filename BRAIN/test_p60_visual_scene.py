@@ -186,3 +186,14 @@ def test_schema_contains_only_conceptual_scene_and_diagram():
     assert all('version' not in v['properties'] for v in variants)
     shapes=variants[0]['properties']['shapes']['items']['anyOf']
     assert any(x['properties']['kind']['enum']==['circle'] and 'size' in x['required'] for x in shapes)
+
+
+def test_visual_limits_are_separate_from_extended_prose():
+    from conversation_policy import visual_generation_limits,conversation_generation
+    for effort in ('FAST','BALANCED','DEEP'):
+        visual=visual_generation_limits(effort)
+        assert 0<visual['timeout']<=visual['task_timeout']<=150
+        assert visual['num_predict']>=2048
+        assert visual['num_ctx']>=visual['num_predict']
+    assert visual_generation_limits('BALANCED')['task_timeout']<conversation_generation('BALANCED')['timeout']
+    assert visual_generation_limits('DEEP')['task_timeout']<conversation_generation('DEEP')['timeout']

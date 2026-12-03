@@ -52,6 +52,7 @@ class InferenceRequest:
     context_tokens: Optional[int] = None
     json_output: bool = False
     json_schema: Optional[dict] = None
+    cancellation_event: Optional[threading.Event] = None
 
 
 @dataclass(frozen=True)
@@ -248,7 +249,7 @@ class HTTPInferenceBackend(InferenceBackend):
             raise ConfigurationError("Solicitacao ou timeout invalido")
         rid = request.request_id or uuid.uuid4().hex
         path, body, model = self._payload(request, chat, streaming)
-        event = threading.Event()
+        event = request.cancellation_event if request.cancellation_event is not None else threading.Event()
         with self._lock:
             if rid in self._requests:
                 raise ConfigurationError("request_id ja esta em uso", rid)

@@ -35,6 +35,15 @@ def conversation_generation(effort):
     }.get(effort, {'num_predict':4096,'num_ctx':8192,'timeout':300}))
 
 
+def visual_generation_limits(effort):
+    """Bound visual inference separately from extended prose generation."""
+    return dict({
+        'FAST': {'num_predict':2048,'num_ctx':8192,'timeout':60,'task_timeout':90},
+        'BALANCED': {'num_predict':3072,'num_ctx':8192,'timeout':75,'task_timeout':120},
+        'DEEP': {'num_predict':4096,'num_ctx':12288,'timeout':90,'task_timeout':150},
+    }.get(effort,{'num_predict':3072,'num_ctx':8192,'timeout':75,'task_timeout':120}))
+
+
 def task_token_limit(base_predict, extended_predict=0, inference_calls=8):
     """Bound the whole task, including interpretation before final generation.
 
