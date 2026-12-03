@@ -144,3 +144,17 @@ def test_unconfirmed_motion_never_clicks():
     for _ in range(3):r=s.observe('status','tab',STATE,host,operation=op)
     assert r['stage']=='MOTOR_UNCONFIRMED' and not r['click_requested']
     assert sum(c.args[0]=='pointer_job_start' for c in host.call.call_args_list)==1
+
+
+def test_same_origin_redirect_is_observed_without_official_identity():
+    s=sequence(tab_id='tab')
+    s.stage='WAIT_DESTINATION';s.generation=1;s.destination=DEST
+    r=s.observe('status','tab',{**STATE,'generation':2,'url':DEST+'app?source=redirect'},Mock())
+    assert r['stage']=='CANDIDATE_LOADED' and r['destination_observed']
+    assert not r['goal_verified'] and not r['official_identity_verified']
+
+def test_cross_origin_redirect_is_not_accepted():
+    s=sequence(tab_id='tab')
+    s.stage='WAIT_DESTINATION';s.generation=1;s.destination=DEST
+    r=s.observe('status','tab',{**STATE,'generation':2,'url':'https://different.org/'},Mock())
+    assert r['stage']=='DESTINATION_UNCONFIRMED'

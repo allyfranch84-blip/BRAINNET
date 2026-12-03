@@ -2573,6 +2573,12 @@ class BrainnetBridge:
         result['situated_intent']={'action':action,'source':'SEMANTIC_MODEL','surface':context['kind']}
         return result
 
+    def _browser_composer_memory(self):
+        from browser_composer_goal import ComposerAttention
+        memory=getattr(self,'_composer_attention_store',None)
+        if memory is None:self._composer_attention_store=memory=ComposerAttention.local()
+        return memory
+
     def _browser_candidate_inference(self,prompt,deadline,cancelled):
         """Bounded local inference only; no command authority survives the chat reply."""
         from adaptive_resource_controller import SharedTaskBudget, ExecutionLimits, current_task_budget
@@ -2622,7 +2628,7 @@ class BrainnetBridge:
             if complete_discovery and goal.kind=='discover' and budget is not None:
                 from browser_goal_sequence import BrowserGoalSequence
                 self._browser_goal_sequence=BrowserGoalSequence(goal,tab_id=tab_id,previous_generation=generation,
-                    infer=self._browser_candidate_inference)
+                    infer=self._browser_candidate_inference,prepare_composer=True,composer_memory=self._browser_composer_memory())
                 plan['sequence']='DISCOVER_OBSERVE_OPEN_VERIFY'
         def requested_message(prefix):
             if goal.kind=='discover':
@@ -2643,7 +2649,7 @@ class BrainnetBridge:
                 from execution_authority import require_action_allowed
                 from browser_goal_sequence import BrowserGoalSequence
                 require_action_allowed('BROWSER_NAVIGATE')
-                self._browser_goal_sequence=BrowserGoalSequence(goal,tab_id=ctx['tab_id'],infer=self._browser_candidate_inference)
+                self._browser_goal_sequence=BrowserGoalSequence(goal,tab_id=ctx['tab_id'],infer=self._browser_candidate_inference,prepare_composer=True,composer_memory=self._browser_composer_memory())
                 plan['sequence']='DISCOVER_OBSERVE_OPEN_VERIFY'
                 return reply('A pesquisa já está carregada. Vou investigar os resultados visíveis e verificar o destino candidato.','BROWSER_REQUESTED')
             plan['verification']='DESTINATION_LOADED'

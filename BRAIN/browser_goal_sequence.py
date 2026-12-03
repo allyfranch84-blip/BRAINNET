@@ -81,7 +81,7 @@ def launch_selection(function):
 
 class BrowserGoalSequence:
     def __init__(self,goal,*,tab_id=None,previous_generation=None,clock=time.monotonic,
-                 infer=None,launch=launch_selection):
+                 infer=None,launch=launch_selection,prepare_composer=False,composer_memory=None):
         if goal.kind!='discover' or not goal.target_label:raise ValueError('discovery required')
         self.goal=goal;self.tab_id=tab_id;self.previous_generation=previous_generation
         self.clock=clock;self.deadline=clock()+45;self.lock=RLock();self.cancelled=Event()
@@ -92,10 +92,13 @@ class BrowserGoalSequence:
         self.observation_status=None;self.candidate_count=0
         self.pointer_request=None;self.pointer_point=None;self.target=None;self.motor_cancel=None
         self.motor_status=None;self.click_acknowledged=False;self.click_requested=False
+        self.prepare_composer=prepare_composer;self.composer_memory=composer_memory;self.composer=None
+        self.destination_observed=False
     def cancel(self):
         self.cancelled.set()
         if self.future is not None:self.future.cancel()
         if self.motor_cancel is not None:self.motor_cancel.set()
+        if self.composer is not None:self.composer.cancelled.set()
     def summary(self):
         return {'stage': 'CANCELLED' if self.cancelled.is_set() else self.stage,
                 'detail':'Sequência cancelada.' if self.cancelled.is_set() else self.detail,
@@ -103,16 +106,20 @@ class BrowserGoalSequence:
                 'observation_status':self.observation_status,'candidate_count':self.candidate_count,
                 'attempts':self.attempts,'motor_status':self.motor_status,
                 'click_requested':self.click_requested,'click_acknowledged':self.click_acknowledged,
-                'physical_input_dispatched':False}
+                'physical_input_dispatched':False,'destination_observed':self.destination_observed,
+                **(self.composer.summary() if self.composer is not None and not self.cancelled.is_set() and self.stage=='COMPOSER' else {})}
     def observe(self,action,key,state,host,*,requested_url=None,operation=run_local_operation):
         if not self.lock.acquire(blocking=False):return self.summary()
         try:
             if self.cancelled.is_set():return self.summary()
-            if self.stage not in ('WAIT_SEARCH','EVALUATING','MOVING_CURSOR','WAIT_DESTINATION'):return self.summary()
+            if self.stage not in ('WAIT_SEARCH','EVALUATING','MOVING_CURSOR','WAIT_DESTINATION','COMPOSER'):return self.summary()
+            if self.stage=='COMPOSER' and self.composer.stage in ('COMPOSER_FOCUSED','COMPOSER_UNCONFIRMED','COMPOSER_INTERRUPTED'):
+                return self.summary()
             if self.clock()>=self.deadline:
                 self.stage='EXPIRED';self.detail='Prazo da sequência encerrado.'
                 # Stop any outstanding native gesture without converting expiry into CANCELLED.
                 if self.pointer_request is not None and self.motor_cancel is not None:self.motor_cancel.set()
+                if self.composer is not None:self.composer.cancelled.set()
                 if self.future is not None:self.future.cancel()
                 
                 return self.summary()
@@ -125,6 +132,9 @@ class BrowserGoalSequence:
             # React may hide/re-show the SAME native tab on a layout remount.
             # Never act while hidden; preserve the bounded goal until reobserved.
             if action=='hide':
+                if self.stage=='COMPOSER' and self.composer.stage in ('MOVE_COMPOSER','VERIFY_COMPOSER'):
+                    self.composer.cancelled.set()
+                    self.composer.finish('COMPOSER_INTERRUPTED','Aba oculta durante atuação; efeito não confirmado.')
                 if self.motor_cancel is not None and self.stage=='MOVING_CURSOR':
                     self.motor_cancel.set()
                     self.stage='WAIT_SEARCH';self.pointer_request=None
@@ -136,6 +146,12 @@ class BrowserGoalSequence:
             if state.get('status')!='LOADED':return self.summary()
             generation=state.get('generation')
             if type(generation) is not int:return None
+            if self.stage=='COMPOSER':
+                ctx=host.call('active_context')
+                if not ctx.get('ok') or ctx.get('scope')!='INTERNAL_BROWSER' or ctx.get('tab_id')!=key or ctx.get('status')!='LOADED':
+                    return self.summary()
+                self.composer.step(ctx,host,operation)
+                return self.summary()
             if self.stage=='WAIT_DESTINATION':
                 if generation<=self.generation:
                     if self.pointer_request is not None:
@@ -148,10 +164,20 @@ class BrowserGoalSequence:
                             self.detail=('Clique reconhecido pelo Chromium; aguardando efeito.' if self.click_acknowledged
                                 else 'Clique não confirmado; aguardando efeito, sem repetir.')
                     return self.summary()
-                if same_destination(state.get('url'),self.destination):
-                    self.stage='CANDIDATE_LOADED';self.detail='Destino candidato carregado; identidade oficial não confirmada.'
-                else:
-                    self.stage='DESTINATION_UNCONFIRMED';self.detail='Destino final diferente do endereço observado.'
+                from browser_composer_goal import origin, BrowserComposerGoal
+                expected_origin=origin(self.destination)
+                if not expected_origin or origin(state.get('url'))!=expected_origin:
+                    self.stage='DESTINATION_UNCONFIRMED';self.detail='Redirecionamento para outro domínio; identidade não confirmada.'
+                    return self.summary()
+                self.destination_observed=True
+                self.stage='CANDIDATE_LOADED';self.detail='Destino candidato carregado no mesmo domínio; identidade oficial não confirmada.'
+                if self.prepare_composer:
+                    ctx=host.call('active_context')
+                    if (ctx.get('ok') and ctx.get('scope')=='INTERNAL_BROWSER' and ctx.get('tab_id')==key
+                            and ctx.get('url')==state.get('url') and ctx.get('generation')==generation and ctx.get('status')=='LOADED'):
+                        self.composer=BrowserComposerGoal(self.goal.target_label,ctx,memory=self.composer_memory,
+                            infer=self.infer,launch=self.launch,deadline=self.clock()+45,cancelled=Event(),clock=self.clock)
+                        self.deadline=self.composer.deadline;self.stage='COMPOSER'
                 return self.summary()
             if self.previous_generation is not None and generation<=self.previous_generation:return self.summary()
             if not same_search(state.get('url'),self.goal.url):

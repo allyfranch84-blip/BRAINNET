@@ -103,6 +103,10 @@ class PointerJob:
         self.points=args.get('points')
         self.events=[]
         self.expected_link=args.get('expected_link')
+        self.expected_field=args.get('expected_field')
+        if self.expected_field is not None and (not isinstance(self.expected_field,dict)
+                or self.expected_link is not None or self.mode!='pointer_event' or args.get('gesture')!='click_esquerdo'):
+            raise ValueError('Campo de clique inválido.')
         if self.expected_link is not None:
             from internal_browser import public_initial_url
             from urllib.parse import urlsplit
@@ -157,16 +161,17 @@ class PointerJob:
                     if (receipt.get('url')!=self.url or receipt.get('width')!=self.width or receipt.get('height')!=self.height
                         or not valid_point(marker) or not valid_point(previous)
                         or [marker['x'],marker['y']]!=[x,y] or [previous['x'],previous['y']]!=[x,y]
-                        or (self.expected_link is not None and receipt.get('link_match') is not True)):
+                        or (self.expected_link is not None and receipt.get('link_match') is not True)
+                        or (self.expected_field is not None and receipt.get('field_match') is not True)):
                         self.finish('MARKER_UNCONFIRMED');return
                     self.event_checked=True
                 self.tasks=[]
             if self.mode=='pointer_event':
                 if self.dispatched:self.finish('EVENT_DISPATCHED');return
                 if not self.event_checked:
-                    mode='link_hit' if self.expected_link is not None else 'viewport'
+                    mode='field_hit' if self.expected_field is not None else 'link_hit' if self.expected_link is not None else 'viewport'
                     self.tasks=[self.core.ExecuteScriptAsync(script_for(mode,self.url,
-                        {'x':self.points[0][0],'y':self.points[0][1],'href':self.expected_link}))]
+                        {'x':self.points[0][0],'y':self.points[0][1],'href':self.expected_link,'field':self.expected_field}))]
                     return
                 # Both button transitions are queued together, never held across turns.
                 for event in self.events:

@@ -177,6 +177,9 @@ def script_for(mode,url,data):
             raise ValueError('Pesquisa não fundamentada.')
         return SEARCH_SCRIPT.replace('__ARGS__',json.dumps({'mode':'submit','url':url,'query':query,'signature':sig},ensure_ascii=True))
     if mode=='viewport':return VIEWPORT_SCRIPT
+    if mode in ('field_probe','field_hit'):
+        from browser_composer_goal import field_script
+        return field_script(mode,url,data)
     if mode=='link_hit':
         # Fresh hit-test at the motor point. No page-provided script or selector.
         x,y,href=data.get('x'),data.get('y'),data.get('href')
