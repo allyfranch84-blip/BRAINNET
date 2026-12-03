@@ -2515,7 +2515,7 @@ class BrainnetBridge:
             return reply('UNAVAILABLE','A tradução situada ainda não foi concluída ('+type(exc).__name__+'). Não recorri ao mouse físico.')
 
     def _situated_web_request(self,text):
-        from situated_web_intent import situation,intent_prompt,parse_intent,resolve_web_goal,still_matches
+        from situated_web_intent import situation,intent_prompt,parse_intent,resolve_web_goal,still_matches,observation_fallback,observation_only
         from inference_backend import InferenceError
         from adaptive_resource_controller import current_task_budget
         shell=_shell_browser_for_command.get()
@@ -2530,11 +2530,28 @@ class BrainnetBridge:
                                                return_result=True,structured_intent=True)
             intent=None if getattr(output,'finish_reason',None) in ('length','max_tokens','timeout_partial') else parse_intent(output.text,text)
         except (InferenceError,ValueError,RuntimeError,AttributeError):
-            return reply('UNAVAILABLE','Ainda não consegui interpretar a intenção no navegador. Não executei nem substituí seu pedido por uma explicação.')
+            intent=None
         if budget is not None:budget.check_active()
-        if intent is None:
-            return reply('TARGET_REQUIRED','A interpretação contextual ainda não foi confirmada. Nenhuma ação foi executada.',code='SITUATED_INTENT_UNCONFIRMED')
+        if intent is None or (observation_only(text) and intent['action'] in ('ambiguous','other_action')):
+            intent=observation_fallback(text)
+            if intent is None:
+                if observation_only(text):return {'route':'CONVERSATION'}
+                return reply('TARGET_REQUIRED','A interpretação contextual ainda não foi confirmada. Nenhuma ação foi executada.',code='SITUATED_INTENT_UNCONFIRMED')
         action=intent['action']
+        # A direct observation query has no motor path, including when the
+        # semantic classifier mistakes a question for a follow operation.
+        if action in ('inspect_results','inspect_links','describe_result','describe_link'):
+            from browser_link_grounding import inspect_visible_links
+            result=inspect_visible_links(host,context,results_only=action.endswith('result') or action.endswith('results'),
+                rank=intent.get('rank'),budget=budget)
+            result['situated_intent']={'action':action,'source':'READ_ONLY','surface':context['kind']}
+            return result
+        if action=='conversation' and observation_fallback(text):
+            from browser_link_grounding import inspect_visible_links
+            fallback=observation_fallback(text)
+            result=inspect_visible_links(host,context,results_only=fallback['action']=='inspect_results',budget=budget)
+            result['situated_intent']={'action':fallback['action'],'source':'READ_ONLY_FALLBACK','surface':context['kind']}
+            return result
         if action=='conversation':return {'route':'CONVERSATION'}
         if action=='desktop_action':return {'route':'OTHER_ACTION'}
         if action=='other_action':return reply('TARGET_REQUIRED','Identifiquei uma ação fora das capacidades de navegação aqui disponíveis. Ainda preciso de um plano fundamentado para ela.',code='SITUATED_ACTION_UNSUPPORTED')

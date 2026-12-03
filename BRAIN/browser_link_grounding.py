@@ -99,3 +99,46 @@ def resolve_visible_link(host,context,rank,*,results_only,budget=None,operation=
     if not isinstance(second,dict) or first.get('links')!=second.get('links') or first.get('scroll')!=second.get('scroll') or select_link(second,rank)!=target:
         return failure('TARGET_CHANGED','A lista de links mudou durante a verificação. Não naveguei.')
     return {'status':'OBSERVED','target':target,'action_authorized':False}
+
+
+def inspect_visible_links(host,context,*,results_only,rank=None,budget=None,operation=run_local_operation):
+    """Read-only relation query. Does not grant navigation or move/scroll."""
+    def reply(status,message,**extra):
+        return {'status':status,'reply':message,'logs':[],'dispatched':False,'action_authorized':False,**extra}
+    if host is None or context.get('kind')!='NATIVE_TAB' or context.get('status')!='LOADED':
+        return reply('OBSERVATION_UNAVAILABLE','Ainda não confirmei uma página interna carregada para observação.')
+    probe=operation(host,context,'link_probe',budget=budget,data={'results_only':results_only})
+    if not isinstance(probe,dict) or not probe.get('ok') or probe.get('status')!='OBSERVED':
+        return reply('OBSERVATION_UNAVAILABLE','Não confirmei uma amostra atual dos objetos. Nenhuma navegação foi solicitada.')
+    links=probe.get('links')
+    if not isinstance(links,list) or len(links)>80:
+        return reply('OBSERVATION_UNAVAILABLE','A estrutura observada é incompleta.')
+    for row in links:
+        if not isinstance(row,dict) or not isinstance(row.get('label'),str) or not row['label'].strip():
+            return reply('OBSERVATION_UNAVAILABLE','A estrutura observada é incompleta.')
+        box=row.get('box')
+        if (not isinstance(box,list) or len(box)!=4 or any(type(v) is not int for v in box)
+                or box[0]>=box[2] or box[1]>=box[3]):
+            return reply('OBSERVATION_UNAVAILABLE','A ordem espacial não foi confirmada.')
+    if links!=sorted(links,key=lambda r:(r['box'][1],r['box'][0])):
+        return reply('OBSERVATION_UNAVAILABLE','A ordem espacial não foi confirmada.')
+    objects=[{'ordinal':i,'label':row['label'][:120],'sponsored':row.get('sponsored') is True}
+             for i,row in enumerate(links,1)]
+    scope='links com cabeçalho na área visível' if results_only else 'links na área visível'
+    evidence={'scope':'VISIBLE_VIEWPORT','results_only':results_only,'count':len(objects),'objects':objects,
+              'page_total_known':False,'scroll':probe.get('scroll')}
+    if rank is not None:
+        if type(rank) is not int or not 1<=rank<=len(objects):
+            return reply('OBSERVED','Não observei essa posição. Identifiquei '+str(len(objects))+' '+scope+'.',browser_observation=evidence)
+        box=links[rank-1]['box']
+        if any(i!=rank-1 and abs(r['box'][1]-box[1])<4 for i,r in enumerate(links)):
+            return reply('OBSERVED','Há objetos na mesma linha; não confirmei uma ordem inequívoca.',browser_observation=evidence)
+        obj=objects[rank-1]
+        message='Na região visível, a posição '+str(rank)+' corresponde a “'+obj['label']+'”.'
+        if obj['sponsored']:message+=' A observação indica publicidade.'
+        return reply('OBSERVED',message+' Não cliquei nem naveguei.',browser_observation=evidence)
+    message='Identifiquei '+str(len(objects))+' '+scope+'.'
+    if objects:
+        message+='\n\n'+'\n'.join(str(o['ordinal'])+'. '+o['label']+(' (publicidade sinalizada)' if o['sponsored'] else '') for o in objects[:12])
+        if len(objects)>12:message+='\n…'
+    return reply('OBSERVED',message+'\n\nNão confirmei o total da página; não rolei nem naveguei.',browser_observation=evidence)

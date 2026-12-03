@@ -9,11 +9,45 @@ from urllib.parse import urlsplit
 from browser_goal_planner import WebGoal
 from internal_browser import navigation_target, public_initial_url, search_url
 
-ACTIONS=frozenset(('navigate','search','open_browser','read','conversation','no_action','ambiguous','other_action','desktop_action','navigate_search','follow_link','follow_result'))
+ACTIONS=frozenset(('navigate','search','open_browser','read','conversation','no_action','ambiguous','other_action','desktop_action','navigate_search','follow_link','follow_result','describe_link','describe_result','inspect_links','inspect_results'))
 
 def normalized_words(value):
     text=unicodedata.normalize('NFKD',value.casefold())
     return ''.join(c if c.isalnum() else ' ' for c in text if not unicodedata.combining(c)).split()
+
+def observation_only(request):
+    """Conservative authority boundary, not a grammar for executing tasks.
+
+    Explicit questions, explanations, quoted speech and subject-led reports
+    do not grant motor authority merely because they mention an action.
+    Indirect requests framed as questions may need explicit confirmation.
+    """
+    from conversation_router import QUESTION_PREFIX, NEGATION_PREFIX, normalize
+    if not isinstance(request,str):return True
+    text=normalize(request)
+    words=normalized_words(text)
+    if not words or text.startswith('/'):return False
+    return (QUESTION_PREFIX.match(text) is not None or '?' in text
+            or words[0] in ('quanta','quantas','quantidade','ele','ela','eles','elas','eu','nos','voce','voces')
+            or NEGATION_PREFIX.match(text) is not None
+            or text.startswith(('"',"'","“","‘")))
+
+def observation_fallback(request):
+    """A read-only sample may be offered when the model cannot classify a query."""
+    if not observation_only(request):return None
+    words=set(normalized_words(request))
+    if words & {'resultado','resultados'}:return {'action':'inspect_results','target':'','domain':'','engine':''}
+    if words & {'link','links'}:return {'action':'inspect_links','target':'','domain':'','engine':''}
+    return None
+
+def constrain_authority(intent,request):
+    if not intent or not observation_only(request):return intent
+    action=intent['action']
+    if action in ('follow_result','follow_link'):
+        return {**intent,'action':'describe_result' if action=='follow_result' else 'describe_link'}
+    if action in ('describe_result','describe_link','inspect_results','inspect_links','read','conversation','no_action'):
+        return intent
+    return observation_fallback(request) or {'action':'conversation','target':'','domain':'','engine':''}
 
 def literal_target(value,request):
     """Ground target in the current user utterance, allowing word spacing."""
@@ -75,16 +109,19 @@ def intent_prompt(request,context,history):
         'não explicar passos nem abrir aplicativo Windows. Não confunda pesquisar em uma página com responder por conhecimento próprio. '
         'Se o usuário pede abrir um mecanismo de busca e pesquisar um termo, use navigate_search, com engine explicitamente mencionado e target apenas a consulta. '
         'Um pedido de seguir link ordinal na página selecionada é uma ação web, não um controle de outra janela. '
-        'Use follow_result para link ordinal no contexto de resultados de pesquisa, follow_link para link ordinal em conteúdo geral. '
-        'Para os dois, target é a expressão ordinal literal da mensagem e rank é sua ordem como string de 1 a 10. '
+        'Use follow_result ou follow_link EXCLUSIVAMENTE se a mensagem atual solicitar realizar a navegação, nunca se perguntar qual objeto ocupa uma posição. '
+        'Para identificar ou descrever um resultado ou link ordinal sem clicar, use describe_result ou describe_link. '
+        'Para contar, listar ou comparar objetos observados, use inspect_results ou inspect_links, sem rank. '
+        'Para ações ordinais de leitura ou navegação, target é a expressão ordinal literal e rank sua ordem como string de 1 a 10. '
+        'Um relato sobre algo que já ocorreu ou uma explicação sobre uma ordem anterior não é autorização nova. '
         'Não transforme pedido de login em envio de credenciais; não faça login, preenchimento, outros cliques, compra, download ou outra ação composta. '
         'Para uma ação explicitamente dirigida a um aplicativo ou objeto do desktop (fora da página), use desktop_action. '
         'Se houver ação web não suportada ou pedido composto use other_action; se objetivo incerto use ambiguous. '
         'Para perguntas informativas use conversation; para ordem negada ou apenas citada use no_action. '
         'Responda exclusivamente JSON, exatamente as chaves action,target,domain,engine,rank. '
-        'action: navigate|search|navigate_search|follow_link|follow_result|open_browser|read|conversation|no_action|ambiguous|other_action|desktop_action. '
+        'action: navigate|search|navigate_search|follow_link|follow_result|describe_link|describe_result|inspect_links|inspect_results|open_browser|read|conversation|no_action|ambiguous|other_action|desktop_action. '
         'target: trecho literal do pedido atual com nome do site público, consulta ou referência ordinal; vazio nas demais ações. '
-        'rank: string de 1 a 10 somente para follow_link/follow_result, vazio nos demais casos. '
+        'rank: string de 1 a 10 somente para follow_link/follow_result/describe_link/describe_result, vazio nos demais casos. '
         'domain: para navigate apenas, domínio público raiz que você conhece para esse nome; vazio se incerto. '
         'Não invente domínio ou use URL com caminho, parâmetros ou credenciais. '
         'engine: para search ou navigate_search, site explicitamente nomeado na mensagem; vazio para página atual somente em search. '
@@ -99,7 +136,7 @@ def parse_intent(raw,request):
     action,target,domain,engine=(value[k].strip() for k in ('action','target','domain','engine'))
     rank=value.get('rank','').strip()
     if action not in ACTIONS or len(domain)>253 or len(engine)>80:return None
-    if action in ('follow_link','follow_result'):
+    if action in ('follow_link','follow_result','describe_link','describe_result'):
         if domain or engine or not literal_target(target,request):return None
         words=normalized_words(target)
         ordinals=('primeiro','segundo','terceiro','quarto','quinto','sexto','setimo','oitavo','nono','decimo')
@@ -107,7 +144,7 @@ def parse_intent(raw,request):
         n=int(rank)
         matches={i for i,word in enumerate(ordinals,1) if word in words or word[:-1]+'a' in words or str(i) in words}
         if matches!={n}:return None
-        return {'action':action,'target':target,'domain':'','engine':'','rank':n}
+        return constrain_authority({'action':action,'target':target,'domain':'','engine':'','rank':n},request)
     if rank:return None
     if action in ('navigate','search','navigate_search'):
         if not literal_target(target,request):return None
@@ -115,7 +152,7 @@ def parse_intent(raw,request):
         if action in ('search','navigate_search') and (domain or (engine and not literal_target(engine,request))):return None
         if action=='navigate_search' and not engine:return None
     elif target or domain or engine:return None
-    return {'action':action,'target':target,'domain':domain,'engine':engine}
+    return constrain_authority({'action':action,'target':target,'domain':domain,'engine':engine},request)
 
 def candidate_domain(target,domain):
     """Constrain a model hypothesis to a matching public root host.

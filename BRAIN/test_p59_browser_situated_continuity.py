@@ -71,3 +71,48 @@ def test_unsafe_first_link_is_not_silently_replaced():
     from browser_link_grounding import select_link
     a=observed_links();a['links'][0]['url']='javascript:alert(1)'
     assert select_link(a,1) is None
+
+
+def test_ordinal_question_never_authorizes_follow():
+    from situated_web_intent import parse_intent
+    p={'action':'follow_result','target':'primeiro resultado','domain':'','engine':'','rank':'1'}
+    intent=parse_intent(json.dumps(p),'Qual é o primeiro resultado de pesquisa?')
+    assert intent['action']=='describe_result' and intent['rank']==1
+    assert parse_intent(json.dumps(p),'Clique no primeiro resultado')['action']=='follow_result'
+
+def test_reading_rank_never_navigates_even_when_model_proposes_it(monkeypatch):
+    b=make_bridge();b._embedded_browser=Mock(active=TAB)
+    ctx={'ok':True,'scope':'INTERNAL_BROWSER','tab_id':TAB,'status':'LOADED','url':'https://example.org/','generation':1}
+    b._embedded_browser.call.return_value=ctx
+    p={'action':'follow_result','target':'primeiro resultado','domain':'','engine':'','rank':'1'}
+    b._budgeted_conversation=Mock(return_value=SimpleNamespace(text=json.dumps(p),finish_reason='stop'))
+    b._contextual_site_navigation=Mock(side_effect=AssertionError('read must never navigate'))
+    op=Mock(return_value=observed_links())
+    import browser_link_grounding as links
+    original=links.inspect_visible_links
+    monkeypatch.setattr(links,'inspect_visible_links',lambda *a,**kw:original(*a,**kw,operation=op))
+    r=b._situated_web_request('Qual é o primeiro resultado de pesquisa?')
+    assert r['status']=='OBSERVED' and 'First' in r['reply'] and not r['action_authorized']
+    assert not r['dispatched']
+    b._contextual_site_navigation.assert_not_called()
+    b._embedded_browser.call.assert_called_once_with('active_context')
+    assert op.call_args.args[2]=='link_probe'
+
+def test_count_uses_read_only_fallback_on_invalid_model(monkeypatch):
+    b=make_bridge();b._embedded_browser=Mock(active=TAB)
+    b._embedded_browser.call.return_value={'ok':True,'scope':'INTERNAL_BROWSER','tab_id':TAB,
+        'status':'LOADED','url':'https://example.org/','generation':1}
+    b._budgeted_conversation=Mock(return_value=SimpleNamespace(text='invalid',finish_reason='stop'))
+    import browser_link_grounding as links
+    original=links.inspect_visible_links
+    monkeypatch.setattr(links,'inspect_visible_links',lambda *a,**kw:original(*a,**kw,operation=Mock(return_value=observed_links())))
+    r=b._situated_web_request('Quantos resultados principais de pesquisa você consegue identificar?')
+    assert r['status']=='OBSERVED' and r['browser_observation']['count']==2
+    assert not r['browser_observation']['page_total_known'] and not r['action_authorized']
+    b._embedded_browser.call.assert_called_once_with('active_context')
+
+def test_report_cannot_authorize_navigation():
+    from situated_web_intent import parse_intent
+    p={'action':'follow_link','target':'primeiro link','domain':'','engine':'','rank':'1'}
+    request='ele clicou no primeiro link agora quando mandei apenas observar e relatar'
+    assert parse_intent(json.dumps(p),request)['action']=='describe_link'
