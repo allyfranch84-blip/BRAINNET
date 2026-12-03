@@ -32,9 +32,48 @@ def observation_only(request):
             or NEGATION_PREFIX.match(text) is not None
             or text.startswith(('"',"'","“","‘")))
 
+ORDINALS=('primeiro','segundo','terceiro','quarto','quinto','sexto','setimo','oitavo','nono','decimo')
+
+def ordinal_values(tokens):
+    """Language-to-order primitive; independent of objects and surface."""
+    return {i for i,word in enumerate(ORDINALS,1)
+            if word in tokens or word[:-1]+'a' in tokens or str(i) in tokens}
+
+def direct_relation_intent(request):
+    """Narrow, compositional fast path for explicit count/order relations.
+
+    Unrecognized phrasing remains semantic work. This cannot choose a
+    destination, invent an object, or authorize a compound action.
+    """
+    from intent_grounding import CLICK_CUES
+    tokens=normalized_words(request)
+    if not tokens:return None
+    kind='result' if set(tokens)&{'resultado','resultados'} else 'link' if set(tokens)&{'link','links'} else None
+    if kind is None:return None
+    ranks=ordinal_values(tokens)
+    query=tokens[0] in ('qual','quais','quanto','quantos','quanta','quantas')
+    if query and observation_only(request):
+        if len(ranks)==1 and tokens[0] in ('qual','quais'):
+            return {'action':'describe_'+kind,'rank':next(iter(ranks)),'target':'','domain':'','engine':''}
+        if not ranks and tokens[0] in ('quanto','quantos','quanta','quantas'):
+            return {'action':'inspect_'+kind+'s','target':'','domain':'','engine':''}
+    # Allow only one literal ordinal reference and a single explicit click.
+    # Additional objects, negations, coordination or modifiers need cognition.
+    vocabulary={'no','na','o','a','em','de','do','da','pesquisa','link','links','resultado','resultados',
+                'principal','visivel','por','favor','navegador','interno','nesta','aba'}
+    ord_words={x for i,w in enumerate(ORDINALS,1) for x in (w,w[:-1]+'a',str(i))}
+    if (not observation_only(request) and len(ranks)==1 and tokens[0] in CLICK_CUES
+            and tokens[0] in ('clique','clica','clicar')
+            and all(w in vocabulary or w in ord_words for w in tokens[1:])
+            and not (set(tokens)&{'link','links'} and set(tokens)&{'resultado','resultados'})):
+        return {'action':'follow_'+kind,'rank':next(iter(ranks)),'target':'','domain':'','engine':''}
+    return None
+
 def observation_fallback(request):
     """A read-only sample may be offered when the model cannot classify a query."""
     if not observation_only(request):return None
+    direct=direct_relation_intent(request)
+    if direct:return direct
     words=set(normalized_words(request))
     if words & {'resultado','resultados'}:return {'action':'inspect_results','target':'','domain':'','engine':''}
     if words & {'link','links'}:return {'action':'inspect_links','target':'','domain':'','engine':''}
@@ -139,10 +178,9 @@ def parse_intent(raw,request):
     if action in ('follow_link','follow_result','describe_link','describe_result'):
         if domain or engine or not literal_target(target,request):return None
         words=normalized_words(target)
-        ordinals=('primeiro','segundo','terceiro','quarto','quinto','sexto','setimo','oitavo','nono','decimo')
         if rank not in tuple(str(i) for i in range(1,11)):return None
         n=int(rank)
-        matches={i for i,word in enumerate(ordinals,1) if word in words or word[:-1]+'a' in words or str(i) in words}
+        matches=ordinal_values(words)
         if matches!={n}:return None
         return constrain_authority({'action':action,'target':target,'domain':'','engine':'','rank':n},request)
     if rank:return None

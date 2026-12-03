@@ -116,3 +116,49 @@ def test_report_cannot_authorize_navigation():
     p={'action':'follow_link','target':'primeiro link','domain':'','engine':'','rank':'1'}
     request='ele clicou no primeiro link agora quando mandei apenas observar e relatar'
     assert parse_intent(json.dumps(p),request)['action']=='describe_link'
+
+
+def test_relation_fast_path_does_not_require_model():
+    from situated_web_intent import direct_relation_intent
+    assert direct_relation_intent('Qual é o segundo resultado de pesquisa?')['rank']==2
+    assert direct_relation_intent('Quantos resultados principais de pesquisa você consegue identificar?')['action']=='inspect_results'
+    assert direct_relation_intent('Clique no primeiro resultado de pesquisa.')['action']=='follow_result'
+    assert direct_relation_intent('Clique no terceiro link')['rank']==3
+    assert direct_relation_intent('Não clique no primeiro resultado') is None
+    assert direct_relation_intent('Ele clicou no primeiro resultado') is None
+    assert direct_relation_intent('Clique no primeiro resultado e envie dados') is None
+    assert direct_relation_intent('Clique no primeiro ou segundo resultado') is None
+
+def test_explicit_ordinal_routes_to_cursor_not_navigation(monkeypatch):
+    import browser_link_grounding as links
+    b=make_bridge();b._embedded_browser=Mock(active=TAB)
+    b._embedded_browser.call.return_value={'ok':True,'scope':'INTERNAL_BROWSER','tab_id':TAB,
+        'status':'LOADED','url':'https://example.org/','generation':1}
+    b._budgeted_conversation=Mock(side_effect=AssertionError('simple relation requires no model'))
+    b._contextual_site_navigation=Mock(side_effect=AssertionError('must use cursor'))
+    resolve=links.resolve_visible_link
+    monkeypatch.setattr(links,'resolve_visible_link',lambda *a,**kw:resolve(*a,**kw,operation=Mock(return_value=observed_links())))
+    click=Mock(return_value={'status':'BROWSER_REQUESTED','dispatched':False,'reply':'gesture'})
+    monkeypatch.setattr(links,'click_observed_link',click)
+    r=b._situated_web_request('Clique no primeiro resultado de pesquisa.')
+    assert r['status']=='BROWSER_REQUESTED' and r['browser_link']['label']=='First'
+    b._budgeted_conversation.assert_not_called()
+    b._contextual_site_navigation.assert_not_called()
+    click.assert_called_once()
+
+def test_cursor_path_and_event_use_grounded_href(monkeypatch):
+    from browser_link_grounding import click_observed_link,select_link
+    import execution_authority
+    monkeypatch.setattr(execution_authority,'require_action_allowed',lambda _:None)
+    ctx={'kind':'NATIVE_TAB','tab_id':TAB,'url':'https://example.org/','generation':1,'status':'LOADED'}
+    target=select_link(observed_links(),1)
+    host=Mock()
+    host.call.side_effect=[{'ok':True,'request_id':'move'},
+        {'ok':True,'status':'PATH_OBSERVED','trajectory':[[155,120]]},
+        {'ok':True,'request_id':'click'},{'ok':True,'status':'EVENT_DISPATCHED'},
+        {'ok':True,'tab_id':TAB,'generation':1,'status':'LOADED','url':ctx['url']}]
+    op=Mock(return_value={'ok':True,'url':ctx['url'],'width':800,'height':600})
+    r=click_observed_link(host,ctx,target,operation=op)
+    assert r['status']=='BROWSER_REQUESTED'
+    assert host.call.call_args_list[2].args[2]['expected_link']==target['href']
+    assert host.call.call_args_list[2].args[2]['gesture']=='click_esquerdo'

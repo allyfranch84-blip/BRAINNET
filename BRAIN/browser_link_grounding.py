@@ -86,7 +86,9 @@ def select_link(probe,rank):
     if any(i!=rank-1 and abs(r['box'][1]-box[1])<4 for i,r in enumerate(links)):return None
     try:url=public_initial_url(item.get('url'))
     except (ValueError,TypeError):return None
-    return {'url':url,'label':item['label'],'box':box}
+    return {'url':url,'href':item['url'],'label':item['label'],'box':box,
+            'point':item.get('point'),'sponsored':item.get('sponsored') is True,
+            'new_tab':item.get('same_tab') is False}
 
 def resolve_visible_link(host,context,rank,*,results_only,budget=None,operation=run_local_operation):
     def failure(status,reply):return {'status':status,'reply':reply,'action_authorized':False}
@@ -142,3 +144,63 @@ def inspect_visible_links(host,context,*,results_only,rank=None,budget=None,oper
         message+='\n\n'+'\n'.join(str(o['ordinal'])+'. '+o['label']+(' (publicidade sinalizada)' if o['sponsored'] else '') for o in objects[:12])
         if len(objects)>12:message+='\n…'
     return reply('OBSERVED',message+'\n\nNão confirmei o total da página; não rolei nem naveguei.',browser_observation=evidence)
+
+
+def click_observed_link(host,context,target,*,budget=None,operation=run_local_operation,clock=None):
+    """Act on a revalidated link using the browser's own cursor.
+    A motor acknowledgement is not a successful load.
+    """
+    import time
+    from threading import Event
+    from urllib.parse import urlsplit
+    from browser_local_motor import valid_point
+    from browser_pointer_gesture import path_to_point
+    from execution_authority import require_action_allowed
+    clock=clock or time.monotonic
+    def reply(status,message,**extra):
+        return {'status':status,'reply':message,'logs':[],'dispatched':False,**extra}
+    if target.get('sponsored') or urlsplit(target['url']).query or urlsplit(target['url']).fragment:
+        return reply('TARGET_REQUIRED','O objeto nessa posição não é elegível para atuação. Não substituí por outro.')
+    # Without command authorization do not enqueue a pointer job.
+    try:require_action_allowed('BROWSER_NAVIGATE')
+    except PermissionError:return reply('ACTION_BLOCKED','Não há autorização de atuação ativa.')
+    if budget is not None:budget.check_active()
+    cancel=budget.cancellation_event if budget is not None else Event()
+    key=context['tab_id'];expected={'expected_url':context['url'],'expected_generation':context['generation']}
+    v=operation(host,context,'viewport',budget=budget)
+    if not v.get('ok') or v.get('url')!=context['url']:
+        return reply('TARGET_CHANGED','Não confirmei a região do link antes do movimento.')
+    box=target['box'];xy=target.get('point') or [(box[0]+box[2])//2,(box[1]+box[3])//2]
+    if not isinstance(xy,list) or len(xy)!=2:
+        return reply('TARGET_REQUIRED','Ponto do link não confirmado.')
+    point={'x':xy[0],'y':xy[1],'width':v.get('width'),'height':v.get('height')}
+    if not valid_point(point) or not (box[0]<=xy[0]<box[2] and box[1]<=xy[1]<box[3]):
+        return reply('TARGET_REQUIRED','Ponto do link não confirmado.')
+    def run(mode,data):
+        if budget is not None:budget.check_active()
+        if cancel.is_set():return {'ok':False,'status':'CANCELLED'}
+        r=host.call('pointer_job_start',key,{**expected,'mode':mode,**data,'cancel_event':cancel})
+        if not r.get('ok') or not isinstance(r.get('request_id'),str):return r
+        end=min(clock()+7,budget.deadline_monotonic) if budget is not None else clock()+7
+        while clock()<end:
+            if cancel.is_set():return {'ok':False,'status':'CANCELLED'}
+            p=host.call('pointer_job_poll',key,{**expected,'request_id':r['request_id']})
+            if p.get('status')!='PENDING':return p
+            cancel.wait(.08)
+        cancel.set()
+        return {'ok':False,'status':'TIMEOUT'}
+    try:points=path_to_point(point,v.get('previous'))
+    except ValueError:return reply('TARGET_REQUIRED','Trajetória não confirmada.')
+    moved=run('pointer_path',{'points':points,'width':point['width'],'height':point['height']})
+    if not moved.get('ok') or moved.get('status')!='PATH_OBSERVED' or (moved.get('trajectory') or [None])[-1]!=xy:
+        return reply('MOTOR_UNCONFIRMED','Movimento não confirmado ('+str(moved.get('status'))+').')
+    event=run('pointer_event',{**point,'gesture':'click_esquerdo','expected_link':target['href'],
+        'allow_expected_popup':target.get('new_tab',False)})
+    live=host.call('active_context')
+    if live.get('ok') and live.get('tab_id')==key and type(live.get('generation')) is int and live['generation']>context['generation']:
+        if live.get('status')=='LOADED' and urlsplit(live.get('url','')).hostname==urlsplit(target['url']).hostname:
+            return reply('OBSERVED','O cursor próprio atuou e a página candidata foi carregada. Identidade oficial não confirmada.',motor_status=event.get('status'))
+        return reply('BROWSER_REQUESTED','Observei mudança da navegação após o gesto; carregamento final ainda não confirmado.',motor_status=event.get('status'))
+    if event.get('ok') and event.get('status')=='EVENT_DISPATCHED':
+        return reply('BROWSER_REQUESTED','Clique do cursor próprio enviado em “'+target['label']+'”; efeito ainda não confirmado.',motor_status=event['status'])
+    return reply('MOTOR_UNCONFIRMED','Clique não confirmado ('+str(event.get('status'))+'); não repeti o gesto.',motor_status=event.get('status'))

@@ -2515,7 +2515,7 @@ class BrainnetBridge:
             return reply('UNAVAILABLE','A tradução situada ainda não foi concluída ('+type(exc).__name__+'). Não recorri ao mouse físico.')
 
     def _situated_web_request(self,text):
-        from situated_web_intent import situation,intent_prompt,parse_intent,resolve_web_goal,still_matches,observation_fallback,observation_only
+        from situated_web_intent import situation,intent_prompt,parse_intent,resolve_web_goal,still_matches,observation_fallback,observation_only,direct_relation_intent
         from inference_backend import InferenceError
         from adaptive_resource_controller import current_task_budget
         shell=_shell_browser_for_command.get()
@@ -2525,12 +2525,15 @@ class BrainnetBridge:
         budget=current_task_budget.get()
         def reply(status,message,**extra):
             return {'status':status,'reply':message,'logs':[],'dispatched':False,**extra}
-        try:
-            output=self._budgeted_conversation(intent_prompt(text,context,getattr(self,'_chat_history',[])),
-                                               return_result=True,structured_intent=True)
-            intent=None if getattr(output,'finish_reason',None) in ('length','max_tokens','timeout_partial') else parse_intent(output.text,text)
-        except (InferenceError,ValueError,RuntimeError,AttributeError):
-            intent=None
+        intent=direct_relation_intent(text) if context['kind']=='NATIVE_TAB' else None
+        relation_source='GROUNDED_RELATION' if intent else 'SEMANTIC_MODEL'
+        if intent is None:
+            try:
+                output=self._budgeted_conversation(intent_prompt(text,context,getattr(self,'_chat_history',[])),
+                                                   return_result=True,structured_intent=True)
+                intent=None if getattr(output,'finish_reason',None) in ('length','max_tokens','timeout_partial') else parse_intent(output.text,text)
+            except (InferenceError,ValueError,RuntimeError,AttributeError):
+                intent=None
         if budget is not None:budget.check_active()
         if intent is None or (observation_only(text) and intent['action'] in ('ambiguous','other_action')):
             intent=observation_fallback(text)
@@ -2571,12 +2574,11 @@ class BrainnetBridge:
             if observed['status']!='OBSERVED':
                 return reply(observed['status'],observed['reply'],situated_intent={'action':action,'surface':context['kind']})
             target=observed['target']
-            result=self._contextual_site_navigation(target['url'],semantic_context=context)
+            from browser_link_grounding import click_observed_link
+            result=click_observed_link(host,context,target,budget=budget)
             result['browser_link']={'rank':intent['rank'],'source':'REVALIDATED_VISIBLE_DOM_LINK',
                                     'label':target['label'],'physical_input_dispatched':False,
                                     'official_identity_verified':False}
-            if result.get('status')=='BROWSER_REQUESTED':
-                result['reply']='Solicitei a navegação pelo link visível '+str(intent['rank'])+' (“'+target['label']+'”). Carregamento ainda não confirmado.'
         elif action=='navigate_search':
             from internal_browser import search_url
             try:url=search_url(intent['engine'].casefold(),intent['target'])
@@ -2591,7 +2593,7 @@ class BrainnetBridge:
         else:
             result=self._read_contextual_browser(text,semantic_context=context)
         if result is None:return reply('TARGET_REQUIRED','Ainda não confirmei um método para cumprir a intenção observada.')
-        result['situated_intent']={'action':action,'source':'SEMANTIC_MODEL','surface':context['kind']}
+        result['situated_intent']={'action':action,'source':relation_source,'surface':context['kind']}
         return result
 
     def _browser_composer_memory(self):
