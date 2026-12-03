@@ -105,7 +105,15 @@ def visual_output_schema():
     diagram=obj({'type':{'type':'string','enum':['diagram']},'title':string(100),
         'nodes':array(obj({'id':string(32),'label':string(72)}),1,12),
         'edges':array(obj({'from':string(32),'to':string(32)}),0,16)})
-    return obj({'explanation':string(3000),'visual':{'anyOf':[scene,diagram]}})
+    from visual_composition import ANCHORS,FRAMES,MAX_OBJECTS
+    object_schema=obj({'id':string(32),'parent':{'type':'string','maxLength':32},
+        'label':{'type':'string','maxLength':48},
+        'frame':{'type':'string','enum':list(FRAMES)},'color':{'type':'string','enum':list(PALETTE[:-1])},
+        'width':number(4,100),'height':number(4,100),'anchor':{'type':'string','enum':list(ANCHORS)},
+        'parts':array({'anyOf':[variant for variant in variants if variant['properties']['kind']['enum']!=['text']]},0,16)})
+    assembly=obj({'type':{'type':'string','enum':['assembly']},'title':string(100),
+        'objects':array(object_schema,1,MAX_OBJECTS)})
+    return obj({'explanation':string(3000),'visual':{'anyOf':[scene,diagram,assembly]}})
 
 class VisualDraftError(ValueError):
     def __init__(self,code,path,detail=None):
@@ -132,8 +140,9 @@ def compile_shape(shape,index):
 def scene_prompt(text):
     return """Crie a representação visual solicitada pelo usuário. Entregue somente JSON com explanation (descrição breve) e visual (objeto).
 OBJETIVO: fidelidade ao pedido. Uma única forma basta quando uma única forma foi solicitada. Não acrescente textos, linhas, setas, molduras ou objetos alheios ao pedido. Preserve quantidades, cores, proporções e relações espaciais. Use rótulos quando necessários à explicação. Distribua componentes distintos pelo espaço útil; preserve contenção e sobreposição apenas quando representarem uma relação real. Posicione rótulos próximos aos seus objetos, sem colidir com outros rótulos. Use curvas e combinações de formas para representar contornos, não apenas caixas genéricas.
-FORMATO: visual tem type, title e shapes (scene) ou nodes e edges (diagram). O compilador acrescenta version. Cada shape é um objeto com kind e atributos nomeados segundo o esquema da saída. Não use listas posicionais. A ordem de shapes determina a ordem de desenho: primeiro fundo/contêiner, depois elementos internos.
-Tipos de forma: rect, ellipse, circle, square, line, arrow, curve, text. Atributos: rect/ellipse usam x,y,width,height,color; circle/square usam x,y,size,color (size é diâmetro/lado); line/arrow usam x1,y1,x2,y2,color; curve acrescenta cx,cy; text usa x,y,label,color,size. Tela 1000 por 700. x,y de formas são o canto superior esquerdo. Texto centralizado, size entre 14 e 42. Cores permitidas: blue, teal, purple, orange, green, red, gray, ink, none. Use números reais para geometria. De 1 a 64 elementos, sem mínimo artificial. Diagramas: nodes com id e label; edges com from e to. Não invente medições ou fontes. Não gere código.
+FORMATO: visual tem type, title e shapes (scene), nodes e edges (diagram), ou objects (assembly). Use scene para formas simples ou composição livre; assembly para objetos compostos com partes internas distintas. Use diagram para relações abstratas. O compilador acrescenta version. Cada shape é um objeto com kind e atributos nomeados segundo o esquema da saída. Não use listas posicionais. A ordem de shapes determina a ordem de desenho: primeiro fundo/contêiner, depois elementos internos.
+Tipos de forma: rect, ellipse, circle, square, line, arrow, curve, text. Atributos: rect/ellipse usam x,y,width,height,color; circle/square usam x,y,size,color (size é diâmetro/lado); line/arrow usam x1,y1,x2,y2,color; curve acrescenta cx,cy; text usa x,y,label,color,size. Tela 1000 por 700. x,y de formas são o canto superior esquerdo. Texto centralizado, size entre 14 e 42. Cores permitidas: blue, teal, purple, orange, green, red, gray, ink, none. Use números reais para geometria. De 1 a 64 elementos, sem mínimo artificial. Diagramas: nodes com id e label; edges com from e to. Para assembly: objects é uma lista de objetos com id único, parent (id do contêiner, vazio apenas na raiz), label (vazio se não for necessário), frame (ellipse, rect ou none), color, width e height (percentuais de 4 a 100 do contêiner), anchor (auto, center, top, bottom, left, right, top_left, top_right, bottom_left, bottom_right), parts (formas locais no mesmo sistema 1000 x 700, sem textos). A raiz ocupa a região central; width/height 100 usam toda essa região. Filhos são distribuídos automaticamente dentro do contêiner sem colisão entre irmãos. Use tamanhos proporcionais moderados para vários filhos; o compilador não reduz silenciosamente dimensões. Um objeto pode combinar curvas e formas locais para expressar sua estrutura interna; frame none significa que o contêiner não é desenhado. Use label somente para partes que devem ser identificadas; o compilador conecta cada rótulo ao objeto. Não use assembly para relações que dependam de sobreposição entre irmãos. Até 12 objetos, 16 partes por objeto e 64 primitivas finais incluindo rótulos.
+Não invente medições ou fontes. Não gere código.
 Pedido do usuário: """+json.dumps(text[:6000],ensure_ascii=False)
 
 def compile_visual_draft(draft):
@@ -169,17 +178,25 @@ def compile_visual_draft(draft):
             prepared['shapes'].append(row)
     return validate_visual(prepared)
 
-def parse_generated_visual(raw):
+def parse_generated_visual(raw,*,return_graph=False):
     if not isinstance(raw,str) or len(raw)>24000:raise ValueError('Resposta visual acima do limite.')
     raw=raw.strip()
     match=re.fullmatch(r'\x60{3}(?:json|brainnet-viz)?\s*\n(.*?)\n\x60{3}',raw,re.S|re.I)
     if match:raw=match[1].strip()
     data=json.loads(raw)
     if not isinstance(data,dict) or not isinstance(data.get('visual'),dict):raise ValueError('Contrato visual ausente.')
-    if data['visual'].get('type') not in ('scene','diagram'):raise ValueError('Somente ilustrações conceituais ou diagramas gerados; dados quantitativos exigem fonte.')
+    if data['visual'].get('type') not in ('scene','diagram','assembly'):raise ValueError('Somente ilustrações conceituais ou diagramas gerados; dados quantitativos exigem fonte.')
     explanation=data.get('explanation')
     if not isinstance(explanation,str) or not explanation.strip() or len(explanation)>3000:raise ValueError('Explicação inválida.')
-    return explanation.strip(),compile_visual_draft(data['visual'])
+    draft=data['visual'];graph=None
+    if draft['type']=='assembly':
+        if 'version' in draft and (type(draft['version']) is not int or draft['version']!=1):
+            raise ValueError('Versão visual inválida.')
+        from visual_composition import compile_assembly
+        spec,graph=compile_assembly(draft)
+    else:
+        spec=compile_visual_draft(draft)
+    return (explanation.strip(),spec,graph) if return_graph else (explanation.strip(),spec)
 
 def visual_failure_code(exc):
     """Stable failure categories; never disclose raw model output in logs."""

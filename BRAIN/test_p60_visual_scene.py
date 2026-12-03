@@ -182,7 +182,7 @@ def test_schema_contains_only_conceptual_scene_and_diagram():
     schema=visual_output_schema()
     assert schema['required']==['explanation','visual']
     variants=schema['properties']['visual']['anyOf']
-    assert [v['properties']['type']['enum'][0] for v in variants]==['scene','diagram']
+    assert [v['properties']['type']['enum'][0] for v in variants]==['scene','diagram','assembly']
     assert all('version' not in v['properties'] for v in variants)
     shapes=variants[0]['properties']['shapes']['items']['anyOf']
     assert any(x['properties']['kind']['enum']==['circle'] and 'size' in x['required'] for x in shapes)

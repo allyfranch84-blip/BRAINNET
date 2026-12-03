@@ -3082,9 +3082,16 @@ class BrainnetBridge:
                 return {'reply':'A composição visual foi interrompida pelo limite de geração. Nenhum desenho incompleto foi apresentado como final.',
                     'status':'VISUAL_INCOMPLETE','visual_diagnostic':{'attempts':attempt+1,'errors':errors+['TRUNCATED']},'logs':[],'dispatched':False}
             try:
-                explanation,spec=parse_generated_visual(result.text)
+                explanation,spec,graph=parse_generated_visual(result.text,return_graph=True)
                 layout=None
-                if spec['type']=='scene':
+                if graph is not None:
+                    from visual_layout import audit_scene
+                    audit=audit_scene(spec)
+                    # Anchored annotations may not be moved independently.
+                    layout={'method':'HIERARCHICAL_CONTAINMENT','moved_labels':[],
+                        'before':audit,'after':audit,'label_layout_clear':graph['label_layout_clear'],
+                        'shape_relationships_verified':False}
+                elif spec['type']=='scene':
                     from visual_layout import improve_scene_layout
                     spec,layout=improve_scene_layout(spec)
                 partial=layout is not None and not layout['label_layout_clear']
@@ -3099,6 +3106,7 @@ class BrainnetBridge:
                         'render_observed':False,'element_count':len(spec['shapes']) if spec['type']=='scene' else len(spec['nodes'])},
                     'logs':[],'dispatched':False}
                 if layout is not None:reply['visual_layout']=layout
+                if graph is not None:reply['visual_graph']=graph
                 return reply
             except (ValueError,TypeError,OverflowError) as exc:
                 code=visual_failure_code(exc);errors.append(code)
