@@ -177,6 +177,23 @@ def script_for(mode,url,data):
             raise ValueError('Pesquisa não fundamentada.')
         return SEARCH_SCRIPT.replace('__ARGS__',json.dumps({'mode':'submit','url':url,'query':query,'signature':sig},ensure_ascii=True))
     if mode=='viewport':return VIEWPORT_SCRIPT
+    if mode=='link_hit':
+        # Fresh hit-test at the motor point. No page-provided script or selector.
+        x,y,href=data.get('x'),data.get('y'),data.get('href')
+        if type(x) is not int or type(y) is not int:raise ValueError('Ponto inválido.')
+        public_initial_url(href)
+        args=json.dumps({'url':url,'x':x,'y':y,'href':href},ensure_ascii=True)
+        return r"""((args)=>{
+          const receipt=__VIEWPORT__;
+          const v=window.visualViewport;
+          const hit=document.elementFromPoint(args.x,args.y);
+          const a=hit?.closest('a[href]');
+          receipt.link_match=!!(location.href===args.url&&(!v||(v.scale===1&&!v.offsetLeft&&!v.offsetTop))
+            &&a&&a.href===args.href&&!a.hasAttribute('download')&&
+            (!a.target||a.target.toLowerCase()==='_self')&&!a.closest('[hidden],[inert],[aria-hidden=true]')&&
+            a.getAttribute('aria-disabled')!=='true');
+          return receipt;
+        })(__ARGS__)""".replace('__VIEWPORT__',VIEWPORT_SCRIPT).replace('__ARGS__',args)
     if mode=='marker_clear':
         return "(()=>{const e=document.getElementById('__brainnet_local_cursor_v1');if(e&&e.dataset.brainnetCursor==='1')e.remove();return {status:'MARKER_CLEARED'};})()"
     if mode=='marker':

@@ -56,6 +56,23 @@ def path_for(width,height,previous,gesture,distance=None):
     if not 2<=len(result)<=120:raise ValueError('Trajetória inválida.')
     return result
 
+def path_to_point(point,previous=None):
+    """Generic movement from observed cursor position to an observed CSS point."""
+    if not valid_point(point):raise ValueError('Ponto inválido.')
+    width,height=point['width'],point['height']
+    start=[previous['x'],previous['y']] if (isinstance(previous,dict) and valid_point(previous)
+        and previous['width']==width and previous['height']==height) else [width//2,height//2]
+    end=[point['x'],point['y']]
+    if start==end:start=[end[0]-1 if end[0]>0 else end[0]+1,end[1]]
+    count=max(1,math.ceil(math.dist(start,end)/24))
+    if count>=120:raise ValueError('Trajetória extensa demais.')
+    points=[start]
+    for i in range(1,count+1):
+        xy=[round(start[k]+(end[k]-start[k])*i/count) for k in range(2)]
+        if xy!=points[-1]:points.append(xy)
+    if not validate_path(points,width,height):raise ValueError('Trajetória não fundamentada.')
+    return points
+
 def validate_path(points,width,height):
     return (isinstance(points,list) and 2<=len(points)<=120 and
         all(isinstance(p,list) and len(p)==2 and valid_point({'x':p[0],'y':p[1],'width':width,'height':height}) for p in points)
@@ -85,6 +102,13 @@ class PointerJob:
         self.mode=args.get('mode')
         self.points=args.get('points')
         self.events=[]
+        self.expected_link=args.get('expected_link')
+        if self.expected_link is not None:
+            from internal_browser import public_initial_url
+            from urllib.parse import urlsplit
+            link=public_initial_url(self.expected_link)
+            if self.mode!='pointer_event' or args.get('gesture')!='click_esquerdo' or urlsplit(link).query or urlsplit(link).fragment:
+                raise ValueError('Alvo de clique inválido.')
         if self.mode=='pointer_path':
             if not validate_path(self.points,self.width,self.height):raise ValueError('Trajetória não fundamentada.')
         elif self.mode=='pointer_event':
@@ -132,14 +156,17 @@ class PointerJob:
                     previous=self.row.get('virtual_cursor') or {}
                     if (receipt.get('url')!=self.url or receipt.get('width')!=self.width or receipt.get('height')!=self.height
                         or not valid_point(marker) or not valid_point(previous)
-                        or [marker['x'],marker['y']]!=[x,y] or [previous['x'],previous['y']]!=[x,y]):
+                        or [marker['x'],marker['y']]!=[x,y] or [previous['x'],previous['y']]!=[x,y]
+                        or (self.expected_link is not None and receipt.get('link_match') is not True)):
                         self.finish('MARKER_UNCONFIRMED');return
                     self.event_checked=True
                 self.tasks=[]
             if self.mode=='pointer_event':
                 if self.dispatched:self.finish('EVENT_DISPATCHED');return
                 if not self.event_checked:
-                    self.tasks=[self.core.ExecuteScriptAsync(script_for('viewport',self.url,{}))]
+                    mode='link_hit' if self.expected_link is not None else 'viewport'
+                    self.tasks=[self.core.ExecuteScriptAsync(script_for(mode,self.url,
+                        {'x':self.points[0][0],'y':self.points[0][1],'href':self.expected_link}))]
                     return
                 # Both button transitions are queued together, never held across turns.
                 for event in self.events:

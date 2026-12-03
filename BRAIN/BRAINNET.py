@@ -1914,10 +1914,10 @@ class BrainnetBridge:
                 self._embedded_browser.ocr_provider=local_ocr
             host=self._embedded_browser
         sequence=getattr(self,'_browser_goal_sequence',None)
-        if sequence is not None and action in ('navigate','back','forward','reload','stop','close','hide'):
+        if sequence is not None and action in ('navigate','back','forward','reload','stop','close'):
             if sequence.tab_id==key:sequence.cancel()
         result=host.call(action,key,payload)
-        if sequence is not None and action in ('show','status','close','hide'):
+        if sequence is not None and action in ('show','status','close','hide') and not result.get('stale'):
             observed=sequence.observe(action,key,result,host,requested_url=payload.get('url') if isinstance(payload,dict) else None)
             if observed is not None:
                 # If a continuation just requested navigation, return current

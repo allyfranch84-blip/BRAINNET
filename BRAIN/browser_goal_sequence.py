@@ -1,8 +1,8 @@
 """Bounded, event-driven site discovery under an explicit navigation request.
 
 The shell's regular status poll advances a narrow, session-only plan. No
-general command authority is retained: at most one extra HTTPS navigation
-to a freshly observed, semantically selected result. The local model may
+general command authority is retained: at most one scoped cursor click
+on a freshly observed, semantically selected result. The local model may
 choose an observation ID or abstain, never supply a URL or execute an action.
 """
 from threading import RLock, Event, Thread
@@ -12,7 +12,8 @@ from urllib.parse import urlsplit,parse_qs
 import time
 from internal_browser import public_initial_url
 from browser_goal_planner import same_destination
-from browser_local_motor import run_local_operation
+from browser_local_motor import run_local_operation, valid_point
+from browser_pointer_gesture import path_to_point
 
 def same_search(observed,expected):
     """Accept added search parameters only on the registered search origin."""
@@ -42,7 +43,8 @@ def observed_candidates(probe):
         if not label:continue
         seen.add(url)
         snippet=row.get('context','')
-        candidates.append({'id':len(candidates)+1,'url':url,'label':label,
+        box=row.get('box')
+        candidates.append({'id':len(candidates)+1,'url':url,'href':row['url'],'box':box,'label':label,
                            'context':snippet[:240] if isinstance(snippet,str) else ''})
     return candidates
 
@@ -88,30 +90,46 @@ class BrowserGoalSequence:
         self.infer=infer;self.launch=launch;self.future=None
         self.first=None;self.candidates=[];self.selection_generation=None;self.results_only=True
         self.observation_status=None;self.candidate_count=0
+        self.pointer_request=None;self.pointer_point=None;self.target=None;self.motor_cancel=None
+        self.motor_status=None;self.click_acknowledged=False;self.click_requested=False
     def cancel(self):
         self.cancelled.set()
         if self.future is not None:self.future.cancel()
+        if self.motor_cancel is not None:self.motor_cancel.set()
     def summary(self):
         return {'stage': 'CANCELLED' if self.cancelled.is_set() else self.stage,
                 'detail':'Sequência cancelada.' if self.cancelled.is_set() else self.detail,
                 'goal_verified':False,'official_identity_verified':False,
                 'observation_status':self.observation_status,'candidate_count':self.candidate_count,
-                'attempts':self.attempts}
+                'attempts':self.attempts,'motor_status':self.motor_status,
+                'click_requested':self.click_requested,'click_acknowledged':self.click_acknowledged,
+                'physical_input_dispatched':False}
     def observe(self,action,key,state,host,*,requested_url=None,operation=run_local_operation):
         if not self.lock.acquire(blocking=False):return self.summary()
         try:
             if self.cancelled.is_set():return self.summary()
-            if self.stage not in ('WAIT_SEARCH','EVALUATING','WAIT_DESTINATION'):return self.summary()
+            if self.stage not in ('WAIT_SEARCH','EVALUATING','MOVING_CURSOR','WAIT_DESTINATION'):return self.summary()
             if self.clock()>=self.deadline:
                 self.stage='EXPIRED';self.detail='Prazo da sequência encerrado.'
+                # Stop any outstanding native gesture without converting expiry into CANCELLED.
+                if self.pointer_request is not None and self.motor_cancel is not None:self.motor_cancel.set()
                 if self.future is not None:self.future.cancel()
+                
                 return self.summary()
             if self.tab_id is None:
                 if action!='show' or not same_destination(requested_url,self.goal.url) or not state.get('ok'):return None
                 self.tab_id=key
             if key!=self.tab_id:return None
-            if action in ('hide','close'):
+            if action=='close':
                 self.cancel();return self.summary()
+            # React may hide/re-show the SAME native tab on a layout remount.
+            # Never act while hidden; preserve the bounded goal until reobserved.
+            if action=='hide':
+                if self.motor_cancel is not None and self.stage=='MOVING_CURSOR':
+                    self.motor_cancel.set()
+                    self.stage='WAIT_SEARCH';self.pointer_request=None
+                    self.motor_status='MOVE_INTERRUPTED';self.detail='Aguardando reobservação após ocultação.'
+                return {**self.summary(),'detail':'Aba temporariamente oculta; objetivo preservado.'}
             if not state.get('ok') or not state.get('visible'):return None
             if state.get('status') in ('NAVIGATION_FAILED','BLOCKED','UNAVAILABLE'):
                 self.stage='FAILED';self.detail='Carregamento falhou.';return self.summary()
@@ -119,7 +137,17 @@ class BrowserGoalSequence:
             generation=state.get('generation')
             if type(generation) is not int:return None
             if self.stage=='WAIT_DESTINATION':
-                if generation<=self.generation:return self.summary()
+                if generation<=self.generation:
+                    if self.pointer_request is not None:
+                        receipt=host.call('pointer_job_poll',key,{'expected_url':self.source_url,
+                            'expected_generation':self.generation,'request_id':self.pointer_request})
+                        if receipt.get('status')!='PENDING':
+                            self.pointer_request=None
+                            self.motor_status=receipt.get('status')
+                            self.click_acknowledged=receipt.get('ok') is True and receipt.get('status')=='EVENT_DISPATCHED'
+                            self.detail=('Clique reconhecido pelo Chromium; aguardando efeito.' if self.click_acknowledged
+                                else 'Clique não confirmado; aguardando efeito, sem repetir.')
+                    return self.summary()
                 if same_destination(state.get('url'),self.destination):
                     self.stage='CANDIDATE_LOADED';self.detail='Destino candidato carregado; identidade oficial não confirmada.'
                 else:
@@ -133,6 +161,33 @@ class BrowserGoalSequence:
                     or ctx.get('generation')!=generation or ctx.get('status')!='LOADED'
                     or not same_search(ctx.get('url'),self.goal.url)):
                 self.stage='CONTEXT_CHANGED';self.detail='Aba ativa não corresponde à pesquisa.';return self.summary()
+            if self.stage=='MOVING_CURSOR':
+                if generation!=self.selection_generation:
+                    if self.motor_cancel is not None:self.motor_cancel.set()
+                    self.stage='CONTEXT_CHANGED';self.detail='A página mudou durante o movimento.'
+                    return self.summary()
+                expected={'expected_url':ctx['url'],'expected_generation':generation}
+                receipt=host.call('pointer_job_poll',key,{**expected,'request_id':self.pointer_request})
+                if receipt.get('status')=='PENDING':return self.summary()
+                self.pointer_request=None;self.motor_status=receipt.get('status')
+                trajectory=receipt.get('trajectory') or []
+                point=self.pointer_point
+                if (not receipt.get('ok') or receipt.get('status')!='PATH_OBSERVED' or not trajectory
+                        or trajectory[-1]!=[point['x'],point['y']]):
+                    self.stage='MOTOR_UNCONFIRMED';self.detail='Trajetória do cursor não confirmada ('+str(self.motor_status)+').'
+                    return self.summary()
+                if self.cancelled.is_set() or self.clock()>=self.deadline:return self.summary()
+                # Native PointerJob rechecks the marker AND link under the cursor immediately before pressing.
+                self.stage='WAIT_DESTINATION';self.generation=generation;self.destination=self.target['url']
+                self.source_url=ctx['url'];self.click_requested=True
+                self.detail='Cursor próprio posicionado; solicitando clique no alvo revalidado.'
+                outcome=host.call('pointer_job_start',key,{**expected,**point,'mode':'pointer_event',
+                    'gesture':'click_esquerdo','expected_link':self.target['href'],'cancel_event':self.motor_cancel})
+                if outcome.get('ok') and isinstance(outcome.get('request_id'),str):
+                    self.pointer_request=outcome['request_id'];self.motor_status='CLICK_PENDING'
+                else:
+                    self.motor_status=outcome.get('status');self.detail='Clique não confirmado; não repetirei a ação.'
+                return self.summary()
             if self.stage=='EVALUATING':
                 if generation!=self.selection_generation:
                     self.stage='CONTEXT_CHANGED';self.detail='A página mudou durante a investigação.'
@@ -175,14 +230,32 @@ class BrowserGoalSequence:
                     or target not in observed_candidates(second)):
                 self.stage='CONTEXT_CHANGED';self.detail='Os resultados mudaram durante a observação.';return self.summary()
             if self.cancelled.is_set() or self.clock()>=self.deadline:return self.summary()
-            # Only this single scoped continuation is permitted. Native host
-            # checks exact current URL, generation and visibility again.
-            self.stage='WAIT_DESTINATION';self.generation=generation;self.destination=target['url']
-            self.detail='Solicitei a abertura do candidato selecionado semanticamente.'
-            outcome=host.call('navigate',key,{'url':self.destination,'expected_url':ctx['url'],'expected_generation':generation})
-            if not outcome.get('ok'):
-                self.stage='CONTEXT_CHANGED';self.detail='A navegação do resultado não foi confirmada.'
+            viewport=operation(host,ctx,'viewport')
+            box=target.get('box')
+            if (not isinstance(viewport,dict) or viewport.get('status')!='OBSERVED' or not viewport.get('ok')
+                    or viewport.get('url')!=ctx['url'] or not isinstance(box,list) or len(box)!=4
+                    or any(type(x) is not int for x in box) or box[0]>=box[2] or box[1]>=box[3]):
+                self.stage='MOTOR_UNCONFIRMED';self.detail='Geometria atual do alvo indisponível.'
+                return self.summary()
+            point={'x':(box[0]+box[2])//2,'y':(box[1]+box[3])//2,
+                   'width':viewport.get('width'),'height':viewport.get('height')}
+            if not valid_point(point):
+                self.stage='MOTOR_UNCONFIRMED';self.detail='Alvo fora da área observada.'
+                return self.summary()
+            points=path_to_point(point,viewport.get('previous'))
+            if self.cancelled.is_set() or self.clock()>=self.deadline:return self.summary()
+            self.target=target;self.pointer_point=point;self.motor_cancel=Event()
+            self.stage='MOVING_CURSOR';self.detail='Movendo cursor próprio até o candidato observado.'
+            outcome=host.call('pointer_job_start',key,{'expected_url':ctx['url'],'expected_generation':generation,
+                'mode':'pointer_path','points':points,'width':point['width'],'height':point['height'],
+                'cancel_event':self.motor_cancel})
+            if outcome.get('ok') and isinstance(outcome.get('request_id'),str):
+                self.pointer_request=outcome['request_id'];self.motor_status='MOVE_PENDING'
+            else:
+                self.stage='MOTOR_UNCONFIRMED';self.motor_status=outcome.get('status')
+                self.detail='O motor do cursor próprio não iniciou.'
             return self.summary()
         except Exception as exc:
+            if self.motor_cancel is not None:self.motor_cancel.set()
             self.stage='FAILED';self.detail='Investigação interrompida ('+type(exc).__name__+').';return self.summary()
         finally:self.lock.release()

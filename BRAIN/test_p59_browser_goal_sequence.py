@@ -19,18 +19,28 @@ def sequence(**kwargs):
 
 def test_plan_waits_for_matching_tab_then_opens_and_observes():
     s=sequence()
-    host=Mock();host.call.side_effect=[CONTEXT,CONTEXT,{'ok':True}]
-    op=Mock(return_value=PROBE)
+    host=Mock()
+    host.call.side_effect=[CONTEXT,CONTEXT,{'ok':True,'request_id':'move'},CONTEXT,
+        {'ok':True,'status':'PATH_OBSERVED','trajectory':[[50,30]]},{'ok':True,'request_id':'click'}]
+    viewport={'ok':True,'status':'OBSERVED','url':GOAL.url,'width':800,'height':600,'previous':None}
+    op=Mock(side_effect=[PROBE,PROBE,viewport])
     assert s.observe('status','tab',STATE,host,operation=op) is None
     assert s.observe('show','tab',STATE,host,requested_url='https://other.org/',operation=op) is None
     r=s.observe('show','tab',STATE,host,requested_url=GOAL.url,operation=op)
     assert r['stage']=='EVALUATING' and op.call_count==1
     r=s.observe('status','tab',STATE,host,operation=op)
-    assert r['stage']=='WAIT_DESTINATION' and op.call_count==2
-    host.call.assert_called_with('navigate','tab',{'url':DEST,'expected_url':GOAL.url,'expected_generation':1})
+    assert r['stage']=='MOVING_CURSOR' and op.call_count==3
+    assert host.call.call_args.args[0]=='pointer_job_start'
+    assert host.call.call_args.args[2]['mode']=='pointer_path'
+    r=s.observe('status','tab',STATE,host,operation=op)
+    assert r['stage']=='WAIT_DESTINATION' and r['click_requested']
+    args=host.call.call_args.args
+    assert args[0]=='pointer_job_start' and args[2]['mode']=='pointer_event'
+    assert args[2]['expected_link']==DEST and args[2]['gesture']=='click_esquerdo'
+    assert not any(c.args[0]=='navigate' for c in host.call.call_args_list)
     r=s.observe('status','tab',{**STATE,'url':DEST,'generation':2},host,operation=op)
     assert r['stage']=='CANDIDATE_LOADED' and not r['goal_verified']
-    assert op.call_count==2
+    assert op.call_count==3
 
 def test_cancelled_sequence_never_dispatches():
     s=BrowserGoalSequence(GOAL,tab_id='tab');s.cancel()
@@ -114,3 +124,23 @@ def test_explicit_destination_is_one_shell_request_with_continuation(monkeypatch
     assert r['browser_goal']['sequence']=='DISCOVER_OBSERVE_OPEN_VERIFY'
     assert b._browser_goal_sequence.goal.target_label=='Example Service'
     b._budgeted_conversation.assert_not_called()
+
+
+def test_transient_hide_preserves_same_tab_goal():
+    s=sequence(tab_id='tab');host=Mock()
+    assert s.observe('hide','tab',{'ok':True},host)['stage']=='WAIT_SEARCH'
+    assert not s.cancelled.is_set()
+    host.call.assert_not_called()
+    host.call.return_value=CONTEXT
+    assert s.observe('show','tab',STATE,host,operation=Mock(return_value=PROBE))['stage']=='EVALUATING'
+    assert s.observe('close','tab',{'ok':True},host)['stage']=='CANCELLED'
+
+def test_unconfirmed_motion_never_clicks():
+    s=sequence(tab_id='tab');host=Mock()
+    host.call.side_effect=[CONTEXT,CONTEXT,{'ok':True,'request_id':'move'},CONTEXT,
+                           {'ok':False,'status':'MARKER_UNCONFIRMED'}]
+    viewport={'ok':True,'status':'OBSERVED','url':GOAL.url,'width':800,'height':600}
+    op=Mock(side_effect=[PROBE,PROBE,viewport])
+    for _ in range(3):r=s.observe('status','tab',STATE,host,operation=op)
+    assert r['stage']=='MOTOR_UNCONFIRMED' and not r['click_requested']
+    assert sum(c.args[0]=='pointer_job_start' for c in host.call.call_args_list)==1

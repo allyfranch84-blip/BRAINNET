@@ -36,3 +36,18 @@ def test_click_releases_and_scroll_direction():
         assert events[1]['type']=='mouseReleased' and events[1]['buttons']==0
     assert event_plan('scroll_cima',30,40)[0]['deltaY']<0
     assert event_plan('scroll_baixo',30,40)[0]['deltaY']>0
+
+
+def test_generic_target_path_finishes_at_observed_point():
+    from browser_pointer_gesture import path_to_point
+    point={'x':21,'y':410,'width':800,'height':600}
+    points=path_to_point(point,{'x':700,'y':10,'width':800,'height':600})
+    assert points[0]==[700,10] and points[-1]==[21,410]
+    assert validate_path(points,800,600)
+
+def test_link_guard_script_uses_current_hit_and_literal_href():
+    from browser_local_motor import script_for
+    script=script_for('link_hit','https://example.org/',{'x':10,'y':20,'href':'https://vendor.org/'})
+    assert 'elementFromPoint(args.x,args.y)' in script
+    assert 'a.href===args.href' in script
+    assert '__ARGS__' not in script and '__VIEWPORT__' not in script
