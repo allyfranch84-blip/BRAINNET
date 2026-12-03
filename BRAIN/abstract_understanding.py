@@ -98,6 +98,19 @@ class Verification:
             raise ValueError("Recibo inválido.")
 
 
+@dataclass(frozen=True)
+class PremiseReceipt:
+    """Explicit human declaration in a fictitious lab, NOT factual verification."""
+    fingerprint: str
+    evidence: Observation
+
+    def __post_init__(self):
+        if not isinstance(self.fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", self.fingerprint):
+            raise ValueError("Identidade de premissa inválida.")
+        if not isinstance(self.evidence, Observation) or self.evidence.modality != "text":
+            raise ValueError("Confirmação textual obrigatória.")
+
+
 def relation_vector(relation, vsa):
     """Use existing FHRR, bundling bound role/value pairs rather than a product
     of all pairs. Exact relation and evidence remain the source of truth.
@@ -137,6 +150,8 @@ class AbstractUnderstanding:
         if not isinstance(proposal, Proposal):
             raise TypeError("Proposta obrigatória.")
         relation = proposal.relation
+        if relation.scope.startswith('lab:'):
+            return 'NOT_CONSOLIDATED'
         self._surface(relation.subject)
         self._surface(relation.object)
         receipt = self._verify(proposal)
@@ -148,25 +163,44 @@ class AbstractUnderstanding:
             return "NOT_CONSOLIDATED"
         # Independence of evidence and verifier authority are upstream
         # obligations; distinct IDs alone are not proof of independence.
+        return self._record(proposal, receipt, "SUPPORTED_IN_SCOPE")
+
+    def assume(self, proposal, confirmation):
+        """Accept a stated fictional premise, never a real-world fact."""
+        if not isinstance(proposal, Proposal) or not isinstance(confirmation, PremiseReceipt):
+            raise TypeError("Proposta e confirmação obrigatórias.")
+        relation = proposal.relation
+        if (not relation.scope.startswith("lab:")
+                or confirmation.fingerprint != relation.fingerprint
+                or confirmation.evidence.evidence_id == proposal.origin.evidence_id):
+            return "NOT_CONSOLIDATED"
+        self._surface(relation.subject)
+        self._surface(relation.object)
+        return self._record(proposal, confirmation, "ASSUMED_IN_SCOPE")
+
+    def _record(self, proposal, receipt, status):
+        relation = proposal.relation
         with self._lock:
             previous = self._accepted.get(relation.key)
             if previous is not None:
                 if previous[0].negative != relation.negative:
                     self._conflicts.add(relation.key)
                     return "CONFLICT"
-                return "CONFLICT" if relation.key in self._conflicts else "ALREADY_SUPPORTED"
+                return "CONFLICT" if relation.key in self._conflicts else ("ALREADY_ASSUMED" if isinstance(receipt, PremiseReceipt) else "ALREADY_SUPPORTED")
             if len(self._accepted) >= MAX_RELATIONS:
                 return "CAPACITY_LIMIT"
             self._accepted[relation.key] = (relation, proposal.origin, receipt)
-        return "SUPPORTED_IN_SCOPE"
+        return status
 
-    def write(self, subject, scope):
+    def write(self, subject, scope, predicate=None):
         """Restricted relational realization, not general language generation."""
         _text(subject, 256)
         _text(scope, 256)
+        if predicate is not None and predicate not in PREDICATES:
+            raise ValueError('Predicado inválido.')
         with self._lock:
             rows = tuple((k, v) for k, v in self._accepted.items()
-                         if k[0] == subject and k[3] == scope)
+                         if k[0] == subject and k[3] == scope and (predicate is None or k[1] == predicate))
             if any(k in self._conflicts for k, _ in rows):
                 return {"status": "CONFLICT", "text": "", "evidence_ids": [],
                         "inference_calls": 0}
@@ -180,6 +214,6 @@ class AbstractUnderstanding:
             sentence = f"{s} {verb} {o}."
             sentences.append(sentence[0].upper() + sentence[1:])
             evidence.append(receipt.evidence.evidence_id)
-        return {"status": "SUPPORTED_IN_SCOPE", "scope": scope,
+        return {"status": "ASSUMED_IN_SCOPE" if scope.startswith("lab:") else "SUPPORTED_IN_SCOPE", "scope": scope,
                 "text": " ".join(sentences), "evidence_ids": evidence,
                 "inference_calls": 0}

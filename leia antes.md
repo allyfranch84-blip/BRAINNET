@@ -921,3 +921,7 @@ Cada alteração deve demonstrar ganho de aprendizagem: comparar execução fria
 - P61.9: distribuição de recuperação e hipóteses entre nós autorizados; medir custo e preservar privacidade.
 
 Estas fases complementam, não descartam, as pendências P59/P60 (fusão perceptiva, diagramas complexos, verificação visual, agentes e criação). P61.1A introduz apenas contrato experimental em memória e frases relacionais restritas. Não há ainda aquisição autônoma de linguagem, áudio, visão ou fatos no kernel. Consulte [relatório P61.1A](docs/reports/BRAINNET_P61_1A_ABSTRACT_UNDERSTANDING.md).
+
+## P61.1B — validação na experiência de chat
+
+P61.1A: 14 testes aprovados segundo o usuário. Laboratório experimental conectado ao chat existente; premissas fictícias confirmadas explicitamente, consultas sem inferência, sem verificação factual automática. Gramática restrita e memória em RAM; não é aprendizagem autônoma de linguagem. Consulte [P61.1B](docs/reports/BRAINNET_P61_1B_CHAT_LAB.md). Validação GUI pendente.

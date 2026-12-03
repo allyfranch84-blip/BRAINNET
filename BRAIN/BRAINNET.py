@@ -468,6 +468,8 @@ class BrainnetBridge:
         self._kernel = kernel
         self._window: Optional[webview.Window] = None
         self._embedded_browser = None
+        from cognitive_chat_lab import CognitiveChatLab
+        self._cognitive_chat_lab = CognitiveChatLab()
         self._embedded_browser_lock = threading.Lock()
         from global_proprioception import GlobalProprioception
         self._global_proprioception = GlobalProprioception()
@@ -802,6 +804,9 @@ class BrainnetBridge:
                             result['reply']+=' Teste local disponível: /colaboracao verificar '+case_id+'.'
             except Exception as exc:logger.warning('[APPRENTICESHIP] receipt: %s',type(exc).__name__)
         result['task_budget'] = task_budget.snapshot()
+        if result.get('cognition_lab'):
+            calls = result['task_budget'].get('inference_calls_used')
+            result['reply'] += '\n\nLaboratório · chamadas de inferência nesta tarefa: '+(str(calls) if calls is not None else 'não contabilizadas')+'.'
         if getattr(kernel, 'minimal_mode', False):
             logger.info('[P3] pid=%s task_id=%s route=%s status=%s dispatched=%s elapsed_ms=%.3f',
                         os.getpid(), task_budget.task_id,
@@ -1130,6 +1135,15 @@ class BrainnetBridge:
             prompt_raw='/'+prompt_raw[1:].lstrip()
         p_low = prompt_raw.lower()
         p_norm = re.sub(r"\s+", " ", p_low).strip()
+        from cognitive_chat_lab import CognitiveChatLab
+        lab = getattr(self, '_cognitive_chat_lab', None)
+        if lab is None:
+            lab = self._cognitive_chat_lab = CognitiveChatLab()
+        from adaptive_resource_controller import current_task_budget
+        budget = current_task_budget.get()
+        if lab.handles(prompt_raw, getattr(self, '_active_workspace_chat', None)):
+            if budget is not None:budget.check_active()
+            return lab.handle(prompt_raw, getattr(self, '_active_workspace_chat', None))
         from conversation_router import normalize as normalize_conversation
         focus_query = normalize_conversation(prompt_raw).rstrip('?.!').strip()
         from global_proprioception import diagnostic_intent, describe
