@@ -2,37 +2,9 @@ import React,{useId,useState} from 'react';
 import {validVisual,desktopBounds} from './visualSchema.mjs';
 import Simulation from './Simulation';
 import VisualScene from './VisualScene';
+import InteractiveChart from './InteractiveChart';
 
 const short=(s,n)=>s.length>n?s.slice(0,n-1)+'…':s;
-const fmt=v=>v.toLocaleString('pt-BR',{maximumFractionDigits:4});
-
-function Bars({data}){
- const max=Math.max(1,...data.data.map(x=>x.value));
- return <div className="bn-visual-bars">{data.data.map((row,i)=><div key={i} className="bn-visual-bar-row">
-   <div className="bn-visual-label"><span>{row.label}</span><strong>{fmt(row.value)} {data.unit}</strong></div>
-   <div className="bn-visual-track"><div style={{width:(row.value/max*100)+'%'}}/></div>
- </div>)}</div>;
-}
-
-function LineChart({data}){
- const [selected,setSelected]=useState(null);
- const values=data.data.filter(r=>r.value!==null).map(r=>r.value);
- let lo=Math.min(0,...values),hi=Math.max(0,...values);
- if(hi===lo)hi=lo+1;
- const x=i=>65+i*610/(data.data.length-1),y=v=>22+(hi-v)*230/(hi-lo);
- const segments=[];let part=[];
- data.data.forEach((r,i)=>{if(r.value===null){if(part.length)segments.push(part);part=[];}else part.push([x(i),y(r.value)]);});if(part.length)segments.push(part);
- const step=Math.ceil(data.data.length/10);
- return <><svg viewBox="0 0 720 300" role="img" aria-label={data.title} className="bn-visual-svg">
- {Array.from({length:5},(_,i)=>lo+(hi-lo)*i/4).map((v,i)=><g key={i}><line x1="65" y1={y(v)} x2="675" y2={y(v)} stroke="currentColor" strokeOpacity=".15"/><text x="58" y={y(v)+4} textAnchor="end" fontSize="10" fill="currentColor">{Intl.NumberFormat('pt-BR',{notation:'compact',maximumFractionDigits:2}).format(v)}</text></g>)}
- <line x1="65" y1={y(0)} x2="675" y2={y(0)} stroke="currentColor" strokeOpacity=".5"/>
- {segments.map((p,i)=><polyline key={i} points={p.map(q=>q.join(',')).join(' ')} fill="none" stroke="var(--cyan)" strokeWidth="3" strokeLinejoin="round"/>)}
- {data.data.map((r,i)=><g key={i}>{r.value!==null&&<circle cx={x(i)} cy={y(r.value)} r={selected===i?6:3.5} fill="var(--cyan)"><title>{r.label}: {fmt(r.value)} {data.unit}</title></circle>}
- {(i%step===0||i===data.data.length-1)&&<text x={x(i)} y="273" fontSize="10" textAnchor="middle" fill="currentColor">{short(r.label,12)}</text>}</g>)}
- </svg><label className="bn-visual-toggle">Consultar ponto <select value={selected??''} onChange={e=>setSelected(e.target.value===''?null:Number(e.target.value))}><option value="">Selecione</option>{data.data.map((r,i)=><option key={i} value={i}>{r.label}</option>)}</select></label>
- {selected!==null&&<div>{data.data[selected].label}: {data.data[selected].value===null?'sem dado publicado':fmt(data.data[selected].value)+' '+data.unit}</div>}
- <small>Unidade: {data.unit}{data.source?' · '+data.source:''}. Lacunas não são interpoladas.</small></>;
-}
 
 function Diagram({data}){
  const id=useId().replace(/:/g,'');
@@ -86,6 +58,6 @@ export default function StructuredVisual({data}){
  if(!validVisual(data))return <small>Representação visual indisponível; consulte o texto da resposta.</small>;
  return <figure className="bn-structured-visual">
   <figcaption>{data.title}</figcaption>
-  {data.type==='scene'?<VisualScene data={data}/>:data.type==='simulation'?<Simulation data={data}/>:data.type==='bar_chart'?<Bars data={data}/>:data.type==='line_chart'?<LineChart data={data}/>:data.type==='diagram'?<Diagram data={data}/>:<Desktop data={data}/>}
+  {data.type==='scene'?<VisualScene data={data}/>:data.type==='simulation'?<Simulation data={data}/>:(data.type==='bar_chart'||data.type==='line_chart')?<InteractiveChart key={JSON.stringify(data)} data={data}/>:data.type==='diagram'?<Diagram data={data}/>:<Desktop data={data}/>}
  </figure>;
 }

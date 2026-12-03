@@ -17,3 +17,7 @@ Intent parser (existing visual_scene.py and conversation_router.py) -> typed Vis
 
 ## Acceptance
 Zero overlap/clipping in controlled diagram fixtures; brush works in both directions and missing data not invented; map target ambiguity preserved; real Windows geometry revalidated; UI projection is not executable; novel visual requests render or return explicit failure; telemetry actual tokens, time, peak RAM, OCR pixels, quality scores; distinguish mocks from live observation. No automatic motor actions.
+
+
+### Follow-up — C.5C interaction implementation
+The existing StructuredVisual entry now uses one interactive SVG component for line and bar charts. Pointer capture, viewport-to-SVG mapping, nearest-point tooltip, bidirectional inclusive brush, keyboard navigation and interval selection, reset, min/max/arithmetic mean and endpoint difference are local. Null observations stay missing; there is no sum or fabricated interpolation. Tests cover pure selection geometry and statistics; real pointer handling and GUI build remain to be validated on Windows. C.5G/C.6 remain distinct: retain the canonical declarative scene (structural reconstruction) and derive associative signatures through existing FHRR engines; observed UI uses UISceneGraph with provenance. Do not persist private page snapshots or infer reconstruction from an index vector. No new independent memory or motor path is introduced by C.5C.
