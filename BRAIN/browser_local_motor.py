@@ -184,8 +184,11 @@ def script_for(mode,url,data):
             raise ValueError('Pesquisa não fundamentada.')
         return SEARCH_SCRIPT.replace('__ARGS__',json.dumps({'mode':'submit','url':url,'query':query,'signature':sig},ensure_ascii=True))
     if mode=='viewport':return VIEWPORT_SCRIPT
-    if mode in ('field_probe','field_hit'):
-        from browser_composer_goal import field_script
+    if mode in ('field_probe','field_hit','field_active','field_write','field_verify'):
+        from browser_composer_goal import field_script,valid_composition_text
+        if mode in ('field_write','field_verify'):
+            if not valid_composition_text(data.get('text')) or not isinstance(data.get('field'),dict):
+                raise ValueError('Texto ou campo não fundamentado.')
         return field_script(mode,url,data)
     if mode=='link_hit':
         # Fresh hit-test at the motor point. No page-provided script or selector.

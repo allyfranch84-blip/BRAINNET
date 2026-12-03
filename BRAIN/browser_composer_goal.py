@@ -177,6 +177,35 @@ FIELD_SCRIPT=r"""((args)=>{
    return {status:'OBSERVED',url:location.href,width:innerWidth,height:innerHeight,previous,
      field_match:!!same(row,args.field),focused:!!(e&&(active===e||e.contains(active)))};
  }
+ // Explicit insertion only. No submit, Enter, replacement of existing drafts,
+ // or transmission of the field's previous content to the bridge.
+ if(['field_active','field_write','field_verify'].includes(args.mode)){
+   const active=document.activeElement;
+   let e=active?.closest(selector);
+   while(e&&e.parentElement?.isContentEditable)e=e.parentElement.closest(selector);
+   const row=describe(e);
+   const focused=!!(row&&e&&(active===e||e.contains(active)));
+   const receipt={status:'OBSERVED',url:location.href,focused};
+   if(!focused)return {...receipt,field_match:false};
+   const sensitive=[e.getAttribute('autocomplete'),e.getAttribute('name'),
+     e.getAttribute('id'),row.label,row.placeholder].filter(Boolean).join(' ');
+   if(/password|passwd|senha|credential|credencial|username|usuario|e-mail|email|one.time.code|otp|credit.card|cart[aã]o|cvv|cvc|telefone|phone/i.test(sensitive))
+     return {status:'FIELD_INELIGIBLE',url:location.href,focused:false};
+   const read=()=>e.tagName==='INPUT'||e.tagName==='TEXTAREA'?e.value:(e.innerText||e.textContent||'');
+   if(args.mode==='field_active')return {...receipt,field:row,empty:read()===''};
+   // The editor can expand after insertion. Compare its stable metadata in
+   // the verification pass; require the original hit geometry before writing.
+   const matched=args.mode==='field_write'?same(row,args.field):
+     args.field&&['kind','role','label'].every(k=>row[k]===args.field[k]);
+   if(!matched)return {...receipt,field_match:false};
+   if(args.mode==='field_verify')return {...receipt,field_match:true,exact:read()===args.text};
+   if(read()!=='')return {...receipt,field_match:true,written:false,reason:'DRAFT_PRESENT'};
+   if(e.tagName==='INPUT'&&/[\r\n]/.test(args.text))return {...receipt,field_match:true,written:false,reason:'MULTILINE_UNSUPPORTED'};
+   // Native editing command; do not simulate success by assigning DOM text.
+   let written=false;
+   try{written=document.execCommand('insertText',false,args.text)===true;}catch(_){}
+   return {...receipt,field_match:true,written,exact:read()===args.text};
+ }
  const found=new Set(),fields=[];
  if(Array.isArray(args.region)){
    const [l,t,r,b]=args.region;
@@ -372,3 +401,37 @@ def focus_referenced_field(host,context,reference,*,budget,infer,operation=run_l
         budget.cancellation_event.wait(.08)
     return {'status':'TARGET_REQUIRED','reply':'Prazo ou cancelamento durante investigação do campo; efeito não confirmado.',
         'control_receipt':goal.summary(),'dispatched':False,'logs':[]}
+
+
+def valid_composition_text(text):
+    return isinstance(text,str) and 1<=len(text)<=8000 and bool(text.strip()) and all(ord(ch)>=32 or ch in '\n\t' for ch in text)
+
+def write_text_to_focused_field(host,context,text,*,budget,operation=run_local_operation):
+    """One explicit insertion, fresh focus checks and independent readback."""
+    from execution_authority import require_action_allowed
+    require_action_allowed('BROWSER_NAVIGATE')
+    def reply(status,message,**extra):
+        return {'status':status,'reply':message,'dispatched':False,'logs':[],**extra}
+    if budget is None or context.get('kind')!='NATIVE_TAB' or context.get('status')!='LOADED':
+        return reply('TARGET_REQUIRED','Contexto ou orçamento indisponível para escrita.')
+    if not valid_composition_text(text):
+        return reply('TARGET_REQUIRED','Texto inválido para composição.')
+    budget.check_active()
+    active=operation(host,context,'field_active',budget=budget)
+    if not active.get('ok') or active.get('status')!='OBSERVED' or active.get('focused') is not True or not isinstance(active.get('field'),dict):
+        return reply('TARGET_REQUIRED','Nenhum campo editável elegível em foco confirmado. Não digitei nem enviei.')
+    if active.get('empty') is not True:
+        return reply('TARGET_REQUIRED','O campo contém um rascunho ou seu estado não foi confirmado. Não o substituí.')
+    data={'field':active['field'],'text':text}
+    budget.check_active()
+    write=operation(host,context,'field_write',budget=budget,data=data)
+    if not write.get('ok') or write.get('status')!='OBSERVED' or write.get('field_match') is not True or write.get('written') is not True:
+        return reply('GOAL_UNVERIFIED','Inserção não confirmada ('+str(write.get('reason') or write.get('status'))+'); não repeti nem solicitei envio.')
+    budget.check_active()
+    verify=operation(host,context,'field_verify',budget=budget,data=data)
+    confirmed=(verify.get('ok') is True and verify.get('status')=='OBSERVED' and
+        verify.get('field_match') is True and verify.get('focused') is True and verify.get('exact') is True)
+    if not confirmed:
+        return reply('GOAL_UNVERIFIED','A inserção foi solicitada, mas a leitura posterior não confirmou o texto exato. Não repeti nem solicitei envio.')
+    return reply('EFFECT_VERIFIED','Texto inserido e verificado no campo em foco; não solicitei envio.',
+        composition_receipt={'insert_requested':True,'exact':True,'focused':True,'submit_requested':False})

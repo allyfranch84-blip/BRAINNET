@@ -15,6 +15,15 @@ def normalized_words(value):
     text=unicodedata.normalize('NFKD',value.casefold())
     return ''.join(c if c.isalnum() else ' ' for c in text if not unicodedata.combining(c)).split()
 
+def explicit_composition(request):
+    """Delimited literal payload, not a new instruction within the payload."""
+    if not isinstance(request,str):return None
+    prefix,sep,payload=request.partition(':')
+    if not sep or prefix.strip().casefold() not in ('escreva','digite','insira'):return None
+    from browser_composer_goal import valid_composition_text
+    payload=payload[1:] if payload.startswith(' ') else payload
+    return payload if valid_composition_text(payload) else None
+
 def observation_only(request):
     """Conservative authority boundary, not a grammar for executing tasks.
 
@@ -201,6 +210,7 @@ def parse_intent(raw,request):
     if rank:return None
     if action in ('activate_control','compose_text'):
         if domain or engine or not literal_target(target,request):return None
+        if action=='compose_text' and target not in request:return None
         return constrain_authority({'action':action,'target':target,'domain':'','engine':''},request)
     if action in ('navigate','search','navigate_search'):
         if not literal_target(target,request):return None

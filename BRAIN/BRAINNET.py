@@ -2548,7 +2548,7 @@ class BrainnetBridge:
             return reply('UNAVAILABLE','A tradução situada ainda não foi concluída ('+type(exc).__name__+'). Não recorri ao mouse físico.')
 
     def _situated_web_request(self,text):
-        from situated_web_intent import situation,intent_prompt,parse_intent,resolve_web_goal,still_matches,observation_fallback,observation_only,direct_relation_intent,explicit_click_reference
+        from situated_web_intent import situation,intent_prompt,parse_intent,resolve_web_goal,still_matches,observation_fallback,observation_only,direct_relation_intent,explicit_click_reference,explicit_composition
         from inference_backend import InferenceError
         from adaptive_resource_controller import current_task_budget,BudgetExhausted
         shell=_shell_browser_for_command.get()
@@ -2558,6 +2558,12 @@ class BrainnetBridge:
         budget=current_task_budget.get()
         def reply(status,message,**extra):
             return {'status':status,'reply':message,'logs':[],'dispatched':False,**extra}
+        payload=explicit_composition(text)
+        if payload is not None:
+            from browser_composer_goal import write_text_to_focused_field
+            result=write_text_to_focused_field(host,context,payload,budget=budget)
+            result['situated_intent']={'action':'compose_text','source':'LITERAL_PAYLOAD','surface':context['kind']}
+            return result
         intent=direct_relation_intent(text) if context['kind']=='NATIVE_TAB' else None
         relation_source='GROUNDED_RELATION' if intent else 'SEMANTIC_MODEL'
         interpretation_status='DIRECT_RELATION' if intent else 'NOT_EVALUATED'
@@ -2645,7 +2651,8 @@ class BrainnetBridge:
                 finally:current_task_budget.reset(token)
             result=focus_referenced_field(host,context,intent['target'],budget=budget,infer=infer)
         elif action=='compose_text':
-            result=reply('TARGET_REQUIRED','Identifiquei um pedido de composição de texto. A inserção verificada ainda não está integrada; não digitei nem enviei.',code='COMPOSITION_ADAPTER_REQUIRED')
+            from browser_composer_goal import write_text_to_focused_field
+            result=write_text_to_focused_field(host,context,intent['target'],budget=budget)
         elif action=='navigate_search':
             from internal_browser import search_url
             try:url=search_url(intent['engine'].casefold(),intent['target'])
