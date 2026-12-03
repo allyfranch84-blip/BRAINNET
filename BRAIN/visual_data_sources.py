@@ -59,7 +59,7 @@ def query_plan(text, *, year=None):
     elif len(explicit)==2:
         first,last=map(int,explicit)
     elif explicit:return None
-    if not 1960<=first<last<current or last-first>=40:return None
+    if not 1960<=first<last<=current or last-first>=40:return None
     country,name=next(iter(countries))
     indicator,title,unit=INDICATORS[metrics[0]]
     return {'country':country,'country_name':name,'indicator':indicator,'title':title,'unit':unit,'first':first,'last':last}
