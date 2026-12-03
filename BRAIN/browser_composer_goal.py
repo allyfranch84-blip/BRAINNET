@@ -31,6 +31,9 @@ def relative_box(box,w,h):
 def descriptor(row):
     return digest([row.get(k) for k in ('kind','role','label','placeholder')])
 
+def link_descriptor(row):
+    return digest([row.get('href'),row.get('label')])
+
 class ComposerAttention:
     def __init__(self,path=None):
         self.path=Path(path) if path else None
@@ -50,7 +53,7 @@ class ComposerAttention:
     def valid(r):
         if not isinstance(r,dict) or set(r)!={'concept','relation','region','descriptor'}:return False
         b=r['region']
-        return (r['concept']=='message_composer' and r['relation']=='focus_on_activation'
+        return ((r['concept'],r['relation']) in (('message_composer','focus_on_activation'),('service_entry','navigation_to_composer'))
             and isinstance(r['descriptor'],str) and len(r['descriptor'])==64
             and isinstance(b,list) and len(b)==4 and all(type(x) is int and 0<=x<=1000 for x in b)
             and b[0]<b[2] and b[1]<b[3])
@@ -64,6 +67,23 @@ class ComposerAttention:
         key=self.key(target,url);region=relative_box(row.get('box'),probe.get('width'),probe.get('height'))
         if key is None or region is None:return False
         record={'concept':'message_composer','relation':'focus_on_activation','region':region,'descriptor':descriptor(row)}
+        return self.store(key,record)
+    def route_key(self,target,url):
+        host=origin(url)
+        return digest(['service_entry',target.casefold().strip(),host]) if host else None
+    def recall_route(self,target,url):
+        with self.lock:
+            r=self.records.get(self.route_key(target,url))
+            return r if r and r.get('concept')=='service_entry' else None
+    def learn_route(self,target,url,row,point,*,composer_verified=False,destination_observed=False):
+        if composer_verified is not True or destination_observed is not True:return False
+        key=self.route_key(target,url)
+        region=relative_box(row.get('box'),point.get('width'),point.get('height'))
+        if not key or not region or not row.get('href') or not row.get('label'):return False
+        return self.store(key,{'concept':'service_entry','relation':'navigation_to_composer',
+            'region':region,'descriptor':link_descriptor(row)})
+    def store(self,key,record):
+        if not self.valid(record):return False
         with self.lock:
             self.records.pop(key,None);self.records[key]=record
             self.records=dict(list(self.records.items())[-96:])
@@ -144,7 +164,7 @@ class BrowserComposerGoal:
         self.deadline=deadline;self.cancelled=cancelled;self.clock=clock
         self.stage='OBSERVE_COMPOSER';self.detail='Investigando a função dos campos na página de destino.'
         self.future=None;self.probe=None;self.row=None;self.point=None;self.job=None
-        self.attention='EXPLORATION';self.learned=False;self.focused=False
+        self.attention='EXPLORATION';self.learned=False;self.focused=False;self.probe_attempts=0;self.allow_focal=True
     def summary(self):
         return {'stage':self.stage,'detail':self.detail,'composer_focus_verified':self.focused,
                 'attention_mode':self.attention,'schema_learned':self.learned}
@@ -159,16 +179,18 @@ class BrowserComposerGoal:
             return self.finish('COMPOSER_INTERRUPTED','Página mudou antes da confirmação do campo.')
         key=ctx['tab_id'];expected={'expected_url':ctx['url'],'expected_generation':ctx['generation']}
         if self.stage=='OBSERVE_COMPOSER':
-            hint=self.memory.recall(self.target,ctx['url']) if self.memory else None
+            hint=self.memory.recall(self.target,ctx['url']) if self.memory and self.allow_focal else None
             if hint:
                 probe=operation(host,ctx,'field_probe',data={'region':hint['region']})
-                rows=[r for r in probe.get('fields',[]) if descriptor(r)==hint['descriptor']]
+                rows=[r for r in probe.get('fields',[]) if (r.get('label') or r.get('placeholder')) and descriptor(r)==hint['descriptor']]
                 if probe.get('ok') and probe.get('status')=='OBSERVED' and len(rows)==1:
                     self.attention='FOCAL_REVALIDATED';self.probe=probe;self.row=rows[0]
                     self.stage='POSITION_COMPOSER'
             if self.stage=='OBSERVE_COMPOSER':
                 self.probe=operation(host,ctx,'field_probe')
+                self.probe_attempts+=1
                 if not self.probe.get('ok') or self.probe.get('status')!='OBSERVED' or not self.probe.get('fields'):
+                    if self.probe_attempts<3:return self.finish('OBSERVE_COMPOSER','Aguardando novas evidências do campo de composição.')
                     return self.finish('COMPOSER_UNCONFIRMED','Nenhum campo de composição fundamentado.')
                 if self.infer is None:return self.finish('COMPOSER_UNCONFIRMED','Avaliação semântica indisponível.')
                 prompt=composer_prompt(self.target,self.probe)
@@ -191,7 +213,7 @@ class BrowserComposerGoal:
             if not hit.get('ok') or not hit.get('field_match'):
                 if self.attention=='FOCAL_REVALIDATED':
                     self.attention='EXPLORATION';self.stage='OBSERVE_COMPOSER'
-                    self.memory=None
+                    self.allow_focal=False
                     return self.finish('OBSERVE_COMPOSER','Hipótese focal divergente; voltando à exploração.')
                 return self.finish('COMPOSER_UNCONFIRMED','Campo mudou antes do movimento.')
             points=path_to_point(self.point,hit.get('previous'))

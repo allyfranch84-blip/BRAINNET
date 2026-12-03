@@ -9,7 +9,15 @@ LINK_SCRIPT=r"""((args)=>{
  if(location.href!==args.url)return {status:'TARGET_CHANGED'};
  const v=window.visualViewport;
  if(v&&(v.scale!==1||v.offsetLeft||v.offsetTop))return {status:'UNSUPPORTED_VIEWPORT'};
- const all=document.querySelectorAll('a[href]');
+ let all;
+ if(Array.isArray(args.region)){
+   const [l,t,r,b]=args.region,found=new Set();
+   for(const fx of [.2,.5,.8])for(const fy of [.2,.5,.8]){
+     const e=document.elementFromPoint((l+(r-l)*fx)*innerWidth/1000,(t+(b-t)*fy)*innerHeight/1000)?.closest('a[href]');
+     if(e)found.add(e);
+   }
+   all=Array.from(found);
+ }else all=document.querySelectorAll('a[href]');
  if(all.length>1500)return {status:'PARTIAL'};
  const rows=[];
  for(const e of all){

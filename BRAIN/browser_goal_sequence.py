@@ -93,7 +93,8 @@ class BrowserGoalSequence:
         self.pointer_request=None;self.pointer_point=None;self.target=None;self.motor_cancel=None
         self.motor_status=None;self.click_acknowledged=False;self.click_requested=False
         self.prepare_composer=prepare_composer;self.composer_memory=composer_memory;self.composer=None
-        self.destination_observed=False
+        self.destination_observed=False;self.route_attention='EXPLORATION';self.route_learned=False
+        self.route_region=None
     def cancel(self):
         self.cancelled.set()
         if self.future is not None:self.future.cancel()
@@ -107,6 +108,7 @@ class BrowserGoalSequence:
                 'attempts':self.attempts,'motor_status':self.motor_status,
                 'click_requested':self.click_requested,'click_acknowledged':self.click_acknowledged,
                 'physical_input_dispatched':False,'destination_observed':self.destination_observed,
+                'route_attention':self.route_attention,'route_learned':self.route_learned,
                 **(self.composer.summary() if self.composer is not None and not self.cancelled.is_set() and self.stage=='COMPOSER' else {})}
     def observe(self,action,key,state,host,*,requested_url=None,operation=run_local_operation):
         if not self.lock.acquire(blocking=False):return self.summary()
@@ -151,6 +153,9 @@ class BrowserGoalSequence:
                 if not ctx.get('ok') or ctx.get('scope')!='INTERNAL_BROWSER' or ctx.get('tab_id')!=key or ctx.get('status')!='LOADED':
                     return self.summary()
                 self.composer.step(ctx,host,operation)
+                if self.composer.focused and self.composer_memory and self.target and self.pointer_point:
+                    self.route_learned=self.composer_memory.learn_route(self.goal.target_label,self.goal.url,self.target,self.pointer_point,
+                        composer_verified=True,destination_observed=self.destination_observed)
                 return self.summary()
             if self.stage=='WAIT_DESTINATION':
                 if generation<=self.generation:
@@ -227,33 +232,50 @@ class BrowserGoalSequence:
                     self.stage='TARGET_UNCONFIRMED';self.detail='As evidências não sustentaram um destino inequívoco.'
                     return self.summary()
             else:
-                self.attempts+=1
-                # A semantic heading is useful evidence, not a requirement.
-                # If no result was grounded, inspect general content links.
-                self.results_only=self.attempts==1
-                self.first=operation(host,ctx,'link_probe',data={'results_only':self.results_only})
-                self.observation_status=self.first.get('status') if isinstance(self.first,dict) else 'UNAVAILABLE'
-                self.candidates=observed_candidates(self.first)
-                self.candidate_count=len(self.candidates)
-                if not self.candidates:
-                    if self.attempts>=3:
-                        self.stage='TARGET_UNCONFIRMED';self.detail='Nenhum candidato observável ('+str(self.observation_status)+').'
-                    else:self.detail='Investigando outras evidências na página ('+str(self.observation_status)+').'
+                self.attempts+=1;target=None;self.route_region=None
+                hint=self.composer_memory.recall_route(self.goal.target_label,self.goal.url) if self.composer_memory and self.attempts==1 else None
+                if hint:
+                    from browser_composer_goal import link_descriptor
+                    self.results_only=True
+                    focal=operation(host,ctx,'link_probe',data={'results_only':True,'region':hint['region']})
+                    candidates=[r for r in observed_candidates(focal) if link_descriptor(r)==hint['descriptor']]
+                    if len(candidates)==1:
+                        self.first=focal;self.candidates=observed_candidates(focal);target=candidates[0]
+                        self.route_region=hint['region'];self.route_attention='FOCAL_REVALIDATED'
+                        self.observation_status='OBSERVED';self.candidate_count=len(self.candidates)
+                        self.selection_generation=generation
+                if target is None:
+                    self.route_attention='EXPLORATION'
+                    # A semantic heading is useful evidence, not a requirement.
+                    # If no result was grounded, inspect general content links.
+                    self.results_only=self.attempts==1
+                    self.first=operation(host,ctx,'link_probe',data={'results_only':self.results_only})
+                    self.observation_status=self.first.get('status') if isinstance(self.first,dict) else 'UNAVAILABLE'
+                    self.candidates=observed_candidates(self.first)
+                    self.candidate_count=len(self.candidates)
+                    if not self.candidates:
+                        if self.attempts>=3:
+                            self.stage='TARGET_UNCONFIRMED';self.detail='Nenhum candidato observável ('+str(self.observation_status)+').'
+                        else:self.detail='Investigando outras evidências na página ('+str(self.observation_status)+').'
+                        return self.summary()
+                    if self.infer is None:
+                        self.stage='INFERENCE_UNAVAILABLE';self.detail='A avaliação semântica ainda não está disponível.'
+                        return self.summary()
+                    if self.cancelled.is_set() or self.clock()>=self.deadline:return self.summary()
+                    self.selection_generation=generation
+                    self.stage='EVALUATING';self.detail='Avaliando '+str(self.candidate_count)+' candidatos pelo objetivo, não pelo nome.'
+                    prompt=selection_prompt(self.goal,self.candidates)
+                    self.future=self.launch(lambda:self.infer(prompt,self.deadline,self.cancelled))
                     return self.summary()
-                if self.infer is None:
-                    self.stage='INFERENCE_UNAVAILABLE';self.detail='A avaliação semântica ainda não está disponível.'
-                    return self.summary()
-                if self.cancelled.is_set() or self.clock()>=self.deadline:return self.summary()
-                self.selection_generation=generation
-                self.stage='EVALUATING';self.detail='Avaliando '+str(self.candidate_count)+' candidatos pelo objetivo, não pelo nome.'
-                prompt=selection_prompt(self.goal,self.candidates)
-                self.future=self.launch(lambda:self.infer(prompt,self.deadline,self.cancelled))
-                return self.summary()
             if self.cancelled.is_set() or self.clock()>=self.deadline:return self.summary()
-            second=operation(host,ctx,'link_probe',data={'results_only':self.results_only})
+            second=operation(host,ctx,'link_probe',data={'results_only':self.results_only,**({'region':self.route_region} if self.route_region is not None else {})})
             if (not isinstance(second,dict) or second.get('ok') is not True or second.get('status')!='OBSERVED'
                     or self.first.get('links')!=second.get('links') or self.first.get('scroll')!=second.get('scroll')
                     or target not in observed_candidates(second)):
+                if self.route_region is not None:
+                    self.route_region=None;self.route_attention='EXPLORATION';self.stage='WAIT_SEARCH'
+                    self.detail='A região prevista mudou; retornando à exploração.'
+                    return self.summary()
                 self.stage='CONTEXT_CHANGED';self.detail='Os resultados mudaram durante a observação.';return self.summary()
             if self.cancelled.is_set() or self.clock()>=self.deadline:return self.summary()
             viewport=operation(host,ctx,'viewport')
@@ -282,6 +304,7 @@ class BrowserGoalSequence:
                 self.detail='O motor do cursor próprio não iniciou.'
             return self.summary()
         except Exception as exc:
+            if self.composer is not None:self.composer.cancelled.set()
             if self.motor_cancel is not None:self.motor_cancel.set()
             self.stage='FAILED';self.detail='Investigação interrompida ('+type(exc).__name__+').';return self.summary()
         finally:self.lock.release()

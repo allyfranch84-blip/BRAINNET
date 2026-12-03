@@ -56,3 +56,17 @@ def test_script_probes_only_and_revalidates_active_element():
     script=field_script('field_hit',URL,{'x':400,'y':500,'field':ROW})
     assert 'document.activeElement' in script and 'elementFromPoint' in script
     assert '__ARGS__' not in script
+
+
+def test_route_memory_requires_both_effects(tmp_path):
+    from browser_composer_goal import link_descriptor
+    path=tmp_path/'schema.json';mem=ComposerAttention(path)
+    target={'href':'https://assistant.example.org/','label':'Example Assistant','box':[50,100,250,150]}
+    point={'width':800,'height':600}
+    search='https://search.example.org/?q=Example'
+    assert not mem.learn_route('Example',search,target,point,composer_verified=True)
+    assert not mem.recall_route('Example',search)
+    assert mem.learn_route('Example',search,target,point,composer_verified=True,destination_observed=True)
+    route=ComposerAttention(path).recall_route('Example',search)
+    assert route['concept']=='service_entry' and route['descriptor']==link_descriptor(target)
+    assert 'assistant.example.org' not in path.read_text()

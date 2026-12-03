@@ -169,7 +169,10 @@ MARKER_SCRIPT=r"""((args)=>{
 def script_for(mode,url,data):
     if mode=='link_probe':
         from browser_link_grounding import LINK_SCRIPT
-        return LINK_SCRIPT.replace('__ARGS__',json.dumps({'url':url,'results_only':data.get('results_only') is True},ensure_ascii=True))
+        region=data.get('region')
+        if region is not None and (not isinstance(region,list) or len(region)!=4 or any(type(x) is not int or not 0<=x<=1000 for x in region) or region[0]>=region[2] or region[1]>=region[3]):
+            raise ValueError('Região focal inválida.')
+        return LINK_SCRIPT.replace('__ARGS__',json.dumps({'url':url,'results_only':data.get('results_only') is True,'region':region},ensure_ascii=True))
     if mode=='search_probe':return SEARCH_SCRIPT.replace('__ARGS__',json.dumps({'mode':'probe','url':url},ensure_ascii=True))
     if mode=='search_submit':
         query=data.get('query');sig=data.get('signature')

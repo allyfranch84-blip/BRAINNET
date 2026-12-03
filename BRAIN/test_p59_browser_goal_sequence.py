@@ -158,3 +158,33 @@ def test_cross_origin_redirect_is_not_accepted():
     s.stage='WAIT_DESTINATION';s.generation=1;s.destination=DEST
     r=s.observe('status','tab',{**STATE,'generation':2,'url':'https://different.org/'},Mock())
     assert r['stage']=='DESTINATION_UNCONFIRMED'
+
+
+def test_learned_route_revalidates_focal_candidate_without_model(tmp_path):
+    from browser_composer_goal import ComposerAttention
+    from browser_goal_sequence import observed_candidates
+    mem=ComposerAttention(tmp_path/'schema.json')
+    assert mem.learn_route(GOAL.target_label,GOAL.url,observed_candidates(PROBE)[0],
+        {'width':800,'height':600},composer_verified=True,destination_observed=True)
+    model=Mock(side_effect=AssertionError('unnecessary model'))
+    s=BrowserGoalSequence(GOAL,tab_id='tab',infer=model,composer_memory=mem)
+    host=Mock();host.call.side_effect=[CONTEXT,{'ok':True,'request_id':'move'}]
+    viewport={'ok':True,'status':'OBSERVED','url':GOAL.url,'width':800,'height':600}
+    op=Mock(side_effect=[PROBE,PROBE,viewport])
+    r=s.observe('status','tab',STATE,host,operation=op)
+    assert r['stage']=='MOVING_CURSOR' and r['route_attention']=='FOCAL_REVALIDATED'
+    assert op.call_args_list[0].kwargs['data']['region']==op.call_args_list[1].kwargs['data']['region']
+    model.assert_not_called()
+
+def test_changed_learned_route_falls_back_to_semantic_search(tmp_path):
+    from browser_composer_goal import ComposerAttention
+    from browser_goal_sequence import observed_candidates
+    mem=ComposerAttention(tmp_path/'schema.json')
+    assert mem.learn_route(GOAL.target_label,GOAL.url,observed_candidates(PROBE)[0],
+        {'width':800,'height':600},composer_verified=True,destination_observed=True)
+    s=sequence(tab_id='tab',composer_memory=mem)
+    host=Mock();host.call.return_value=CONTEXT
+    op=Mock(side_effect=[{**PROBE,'links':[]},PROBE])
+    r=s.observe('status','tab',STATE,host,operation=op)
+    assert r['stage']=='EVALUATING' and r['route_attention']=='EXPLORATION'
+    assert 'region' not in op.call_args.kwargs['data']
