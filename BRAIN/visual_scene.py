@@ -91,12 +91,12 @@ def visual_output_schema(kind=None):
     def number(lo,hi):
         return {'type':'number','minimum':lo,'maximum':hi}
     variants=[]
-    for kind,fields in SHAPE_FIELDS.items():
-        p={'kind':{'type':'string','enum':[kind]}}
+    for shape_kind,fields in SHAPE_FIELDS.items():
+        p={'kind':{'type':'string','enum':[shape_kind]}}
         for key in fields:
-            if key=='color':p[key]={'type':'string','enum':list(PALETTE if kind not in ('text','arrow') else PALETTE[:-1])}
+            if key=='color':p[key]={'type':'string','enum':list(PALETTE if shape_kind not in ('text','arrow') else PALETTE[:-1])}
             elif key=='label':p[key]=string(90)
-            elif key=='size':p[key]=number(14,42) if kind=='text' else number(1,H)
+            elif key=='size':p[key]=number(14,42) if shape_kind=='text' else number(1,H)
             elif key in ('width','height'):p[key]=number(1,W if key=='width' else H)
             else:p[key]=number(0,H if key in ('y','y1','y2','cy') else W)
         variants.append(obj(p))

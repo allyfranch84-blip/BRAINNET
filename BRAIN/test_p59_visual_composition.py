@@ -110,3 +110,29 @@ def test_failed_hierarchical_revision_keeps_flat_candidate_partial():
     assert result['visual_representation_kind']=='scene'
     assert 'REPRESENTATION_MISMATCH' in result['visual_diagnostic']['errors']
     assert b._budgeted_conversation.call_count==2
+
+
+@pytest.mark.parametrize('kind,required_field',[
+    ('scene','shapes'),('diagram','nodes'),('assembly','objects')])
+def test_schema_selection_is_independent_of_last_shape_kind(kind,required_field):
+    from visual_scene import visual_output_schema
+    visual=visual_output_schema(kind)['properties']['visual']
+    assert visual['properties']['type']['enum']==[kind]
+    assert required_field in visual['required']
+    assert 'anyOf' not in visual
+
+def test_automatic_schema_selection_keeps_all_three_representations():
+    from visual_scene import visual_output_schema
+    branches=visual_output_schema()['properties']['visual']['anyOf']
+    assert [branch['properties']['type']['enum'][0] for branch in branches]==['scene','diagram','assembly']
+    shapes=branches[0]['properties']['shapes']['items']['anyOf']
+    assert shapes[-1]['properties']['kind']['enum']==['text']
+    assert shapes[-1]['properties']['size']['minimum']==14
+    assert shapes[-1]['properties']['size']['maximum']==42
+    parts=branches[2]['properties']['objects']['items']['properties']['parts']['items']['anyOf']
+    assert all(part['properties']['kind']['enum']!=['text'] for part in parts)
+
+def test_schema_rejects_primitive_as_representation():
+    from visual_scene import visual_output_schema
+    with pytest.raises(ValueError,match='Tipo de proposta desconhecido'):
+        visual_output_schema('text')
