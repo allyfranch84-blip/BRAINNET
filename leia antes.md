@@ -967,3 +967,7 @@ A GUI deve expor estado operacional real: eventos recebidos/filtrados, filas lim
 - MOAC.7 / P61.7-9: integração metabólica, REM multimodal, mielinização, transferência entre modalidades e dispositivos autorizados.
 
 Primeira entrega MOAC.1 é somente um catálogo de recibos de tarefas com filtro inicial em RAM; sem aprendizagem semântica/visual automática, novos trabalhadores ou alterações dos bancos. A atenção semântica completa e a aprendizagem autônoma serão integradas e validadas incrementalmente. Consulte [relatório MOAC.1](docs/reports/BRAINNET_MOAC_1_FOCUS.md).
+
+## MOAC.1.1 — regressão de ciclo de vida do observador
+
+Validação Windows relatada pelo usuário em MOAC.1: 52 aprovados, 4 falhas em test_adaptive_observer.py (5,19 s). As falhas partiam da fixture que usa BrainnetKernel.__new__, sem os campos de ciclo de vida inicializados pelo construtor real: _runtime_telemetry, perceptual_present e perfil minimal_mode explícito. Atualizar a fixture para o contrato atual, manter a implementação de produção intacta, detectar falhas prematuras de startup e recuperar/cancelar tarefas durante limpeza. Acrescentados testes do perfil mínimo e recibo de recursos em cache, sem nova leitura de sensores. Resultado local da revisão ainda pendente; não declarar regressão resolvida antes de reexecutar os testes. MOAC.2 permanece separado.
