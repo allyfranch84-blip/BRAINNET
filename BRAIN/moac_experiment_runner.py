@@ -14,25 +14,28 @@ def main():
     parser.add_argument('--output', required=True)
     parser.add_argument('--port', type=int, default=5198)
     parser.add_argument('--timeout', type=float, default=120)
-    parser.add_argument('--scenario', choices=['baseline','memory','acquisition','inverse','operators'], default='baseline')
+    parser.add_argument('--scenario', choices=['baseline','memory','acquisition','inverse','operators','writing'], default='baseline')
+    parser.add_argument('--memory', help='Existing H-MEM experiment database; never an operational database')
+    parser.add_argument('--teach-constructions', action='store_true')
     args = parser.parse_args()
     if args.scenario=='operators':
-        import tempfile
         from moac_conceptual_memory import ConceptualIndex
-        from moac_constructions import learn_operator_frames
-        from moac_operator_probe import training
-        memory=Path(tempfile.mkdtemp(prefix='moac_operator_hmem_'))/'hmem_test.db'
-        frames=learn_operator_frames(training())
-        body=json.dumps(frames,ensure_ascii=False)
-        ConceptualIndex(memory).ingest('experiment',kind='fiction',reference='operator_annotations',
-            label='Experimental learned boundaries',text=body,proposals=[dict(kind='relation',
-                roles={'subject':'operator_frame','predicate':'represents','object':f['operator']},
-                gloss=json.dumps(f,ensure_ascii=False),start=0,end=len(body)) for f in frames])
+        if not args.memory or not Path(args.memory).is_file():
+            parser.error('--memory must identify the existing test H-MEM')
+        memory=Path(args.memory).resolve()
+        if memory.name!='hmem_test.db':parser.error('Only hmem_test.db is allowed')
+        if args.teach_constructions:
+            from moac_constructions import persist_construction_examples
+            from moac_controlled_learning import examples
+            corpus=Path(__file__).resolve().parents[1]/'docs/validation/moac_controlled/train.json'
+            persist_construction_examples(ConceptualIndex(memory),examples(json.loads(corpus.read_text(encoding='utf8'))))
         os.environ['BRAINNET_EXPERIMENT_OPERATOR_MEMORY']=str(memory)
     import webview
     original_create = webview.create_window
     original_start = webview.start
     output = Path(args.output).resolve()
+    if output.exists():
+        output=output.with_name(output.stem+'_'+uuid.uuid4().hex[:10]+output.suffix)
     output.parent.mkdir(parents=True, exist_ok=True)
     records = []
 
@@ -85,6 +88,12 @@ def main():
             messages=['/veiculo operadores Não (Zefa designa Talu)',
                 '/veiculo operadores Se (Não (Zefa designa Talu)), então (É possível (Mera designa Vela))',
                 '/veiculo operadores (Zefa designa Talu) antes de (Mera designa Vela)']
+        if args.scenario=='writing':
+            messages=['/veiculo teste limite 800','/modelo usar qwen2.5:1.5b',
+                '/veiculo modo auto','O que é célula?','O que é membrana celular?',
+                '/veiculo modo llm','Explique célula',
+                '/veiculo modo memoria','Explique célula',
+                '/veiculo modo complementar','Explique célula e membrana celular']
         for text in messages:
             job = uuid.uuid4().hex
             started = time.monotonic()

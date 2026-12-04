@@ -1255,12 +1255,11 @@ class BrainnetBridge:
             import json as operator_json
             from moac_conceptual_memory import ConceptualIndex
             from moac_constructions import interpret_composed,realize_composed
-            from moac_controlled_learning import examples
-            from pathlib import Path
+            from moac_constructions import load_construction_examples
             memory=os.getenv('BRAINNET_EXPERIMENT_OPERATOR_MEMORY')
             if not memory:return {'status':'UNAVAILABLE','reply':'Memória experimental não configurada.','logs':[]}
             frames=[operator_json.loads(u['gloss']) for u in ConceptualIndex(memory).query('experiment','operator_frame',role='subject',limit=32)]
-            learned=examples(operator_json.loads((Path(__file__).resolve().parents[1]/'docs/validation/moac_controlled/train.json').read_text(encoding='utf8')))
+            learned=load_construction_examples(ConceptualIndex(memory))
             parsed=interpret_composed(prompt_raw[len('/veiculo operadores '):],'pt','controlled_word',learned,frames)
             node=parsed['candidates'][0] if parsed['status']=='INTERPRETED' else None
             rendered=realize_composed(node,'pt',frames,lambda r:r['subject_surface']+' designa '+r['object_surface']) if node else None

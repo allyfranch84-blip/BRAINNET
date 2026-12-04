@@ -15,6 +15,32 @@ _MIDDLE=re.compile(r"[^\W\d_]+(?: [^\W\d_]+){0,4}",re.UNICODE)
 _NEGATIVE={"não","not","never","nunca","sem","without","no"}
 
 
+def persist_construction_examples(index, examples):
+    """Explicit acquisition into the existing conceptual index, by scope."""
+    from dataclasses import asdict
+    import json
+    groups=defaultdict(list)
+    for example in examples:groups[example.relation.scope].append(asdict(example))
+    for scope,rows in groups.items():
+        text=json.dumps(rows,ensure_ascii=False)
+        index.ingest('experiment',kind='fiction',reference='constructions:'+scope,
+            label='Experimental aligned constructions',text=text,proposals=[{
+                'kind':'relation','roles':{'subject':'construction_examples','predicate':'represents','object':scope},
+                'gloss':'Experimental annotations, not verified facts','start':0,'end':len(text)}])
+
+
+def load_construction_examples(index):
+    """Reconstruct competence from stored evidence, without a corpus file."""
+    import json
+    result=[]
+    for unit in index.query('experiment','construction_examples',role='subject',limit=32):
+        rows=json.loads(index.evidence('experiment',unit['unit_id']))
+        for row in rows:
+            row['relation']=Relation(**row['relation'])
+            result.append(AlignedExample(**row))
+    return result
+
+
 @dataclass(frozen=True)
 class AlignedExample:
     relation: Relation
