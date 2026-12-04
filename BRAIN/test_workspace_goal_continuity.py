@@ -47,10 +47,10 @@ def test_pending_scope_and_interrupt(env):
         assert chat.handle(b,'titulo Caderno')['status']=='NOTE_SAVED'
         assert db.by_title('Caderno')['body']==''
     b._active_workspace_chat='b'
-    assert chat.handle(b,'mande ela aqui') is None
+    assert chat.handle(b,'mande ela aqui')['status']=='CLARIFICATION_REQUIRED'
     b._active_workspace_chat='a'
     b._cognitive_context.clear_goal_focus('a')
-    assert chat.handle(b,'mande ela aqui') is None
+    assert chat.handle(b,'mande ela aqui')['status']=='CLARIFICATION_REQUIRED'
 
 def test_no_unapproved_write_or_overwrite(env):
     db,b=env
@@ -62,3 +62,13 @@ def test_no_unapproved_write_or_overwrite(env):
     assert db.by_title('A')['body']=='texto original'
     assert chat.compile_literal_goal('não crie uma nota chamada B') is None
     assert chat.compile_literal_goal('crie uma nota chamada B e apague a anterior') is None
+
+
+def test_duplicate_is_readback_not_overwrite(env):
+    db,b=env
+    with authorization_scope(threading.Event()):
+        assert chat.handle(b,'crie uma nota chamada Rascunho')['status']=='NOTE_SAVED'
+        r=chat.handle(b,'crie uma nota chamada Rascunho e mande ela aqui')
+    assert r['status']=='OBSERVED' and r['goal_verified']
+    assert db.by_title('Rascunho')['revision']==1
+    assert '# Rascunho' in chat.handle(b,'mande ela aqui ~')['reply']

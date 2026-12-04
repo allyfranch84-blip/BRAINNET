@@ -142,10 +142,14 @@ def _create_prefix(v):
     return i+1 if v[i:i+1]==['nota'] else None
 
 def _show_here(v):
+    v=list(v)
+    # Ignore a trailing punctuation-only ASR/typing fragment for a read
+    # request; do not modify literal title or body.
+    while v and not any(c.isalnum() for c in v[-1]):v.pop()
     if not v or v[0] not in _SHOW:return False
     tail=v[1:]
-    if tail[:1] in (['ela'],['a'],['isso']):tail=tail[1:]
-    elif tail[:2] in (['a','nota'],['essa','nota'],['esta','nota']):tail=tail[2:]
+    if tail[:2] in (['a','nota'],['essa','nota'],['esta','nota']):tail=tail[2:]
+    elif tail[:1] in (['ela'],['a'],['isso']):tail=tail[1:]
     return tail in (['aqui'],['no','chat'],['nesta','conversa'])
 
 def _title(value):
@@ -246,7 +250,20 @@ def _execute_goal(bridge,frame):
         if budget is not None:budget.check_active()
         require_action_allowed('NOTE_WRITE')
         _clear(bridge)
-        db=Notes();saved=db.save(None,args['title'],args['body'],0)
+        db=Notes()
+        # Repeated identical creates are safe to acknowledge without a
+        # write. Never overwrite a same-title note with different content.
+        existing=None
+        try:existing=db.by_title(args['title'])
+        except ValueError:pass
+        if existing is not None:
+            if existing['title']!=args['title'] or existing['body']!=args['body']:
+                return _goal_reply('CLARIFICATION_REQUIRED','Já existe uma nota com esse título e conteúdo ou grafia diferentes. Não alterei a nota. Se desejar, solicite explicitamente uma edição.',frame,_reference(bridge,existing))
+            show='present_in_reply' in frame.postconditions
+            msg=f"Nota '{existing['title']}' já existe com o conteúdo solicitado (revisão {existing['revision']}). Não a recriei."
+            if show:msg+='\n\n'+_render_note(existing)
+            return _goal_reply('OBSERVED',msg,frame,_reference(bridge,existing),not show or len(existing['body'])<=12000)
+        saved=db.save(None,args['title'],args['body'],0)
     except (ValueError,PermissionError) as exc:
         return _goal_reply('CLARIFICATION_REQUIRED',str(exc),frame)
     # Independent readback from the existing store, not model affirmation.
@@ -317,6 +334,8 @@ def handle(bridge,text):
             elif v[-1]=='titulo':title=_title(text[:tokens[-1][1]])
             if title:
                 return _execute_goal(bridge,_frame(title,'','present_in_reply' in previous.postconditions,'USER_COMPLETED_SLOT'))
+    if _show_here(v) and focus is None:
+        return reply('CLARIFICATION_REQUIRED','Qual objeto ou conteúdo deseja que eu apresente nesta conversa?')
     cmd=note_command(text)
     if cmd and cmd[0]=='criar':
         title,sep,body=cmd[1].partition('|')

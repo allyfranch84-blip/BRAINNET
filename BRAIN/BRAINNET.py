@@ -1356,6 +1356,14 @@ class BrainnetBridge:
             return lab.handle(prompt_raw, getattr(self, '_active_workspace_chat', None))
         from conversation_router import normalize as normalize_conversation
         focus_query = normalize_conversation(prompt_raw).rstrip('?.!').strip()
+        # Resolve the active typed choice and explicit local artifacts
+        # before asking an unrelated situated interpreter to invent a plan.
+        if not physical_lab:
+            pending_browser=self._resume_browser_search_goal(prompt_raw)
+            if pending_browser is not None:return pending_browser
+            from workspace_note_chat import handle as handle_notes
+            note_result=handle_notes(self,prompt_raw)
+            if note_result is not None:return note_result
         # These narrow local skills are independent of the motor and model.
         # Preserve explicit LLM/hybrid/C/D comparison modes unchanged.
         if not physical_lab and getattr(self,'_vehicle_chat_mode','auto')=='auto':
@@ -1556,9 +1564,9 @@ class BrainnetBridge:
                 return workspace_reply('OBSERVED',text)
             except ValueError as exc:
                 return workspace_reply('CLARIFICATION_REQUIRED',str(exc))
-        note_result = handle_notes(self, prompt_raw)
-        if note_result is not None:
-            return note_result
+        if physical_lab:
+            note_result=handle_notes(self,prompt_raw)
+            if note_result is not None:return note_result
         from workspace_runtime import shape_clarification
         clarification = None if local_motion(prompt_raw) is not None else shape_clarification(prompt_raw)
         if clarification is not None:
@@ -3243,18 +3251,60 @@ class BrainnetBridge:
             return {'ok':False,'error':'Não confirmei a gravação da preferência.'}
         return {'ok':True,'mode':mode}
 
+    def _resume_browser_search_goal(self,text):
+        """A popup or a chat answer resolves the same pending objective."""
+        from conversation_router import normalize
+        context=getattr(self,'_cognitive_context',None)
+        scope=getattr(self,'_active_workspace_chat',None)
+        if context is None or not isinstance(scope,str):return None
+        pending=context.goal_focus(scope,resource_kind='browser')
+        if pending is None or pending['status']!='PENDING':return None
+        frame=pending['frame']
+        if frame.operation!='search' or frame.missing!=('scope',):return None
+        choice=normalize(text).strip(' .!?')
+        if choice in ('cancelar','cancele'):
+            context.clear_goal_focus(scope)
+            return {'status':'CONVERSATION','reply':'Pesquisa cancelada. Nenhuma navegação solicitada.','logs':[],'dispatched':False}
+        options={'interno':'interno','navegador interno':'interno','externo':'externo',
+                 'navegador externo':'externo','sempre interno':'interno'}
+        if choice not in options:return None
+        args=frame.arguments()
+        # New explicit choice is authority; a previous pending plan alone
+        # never starts an effect. Reuse the stored literal query, not prose.
+        context.clear_goal_focus(scope)
+        if choice=='sempre interno':
+            pref=self.set_browser_preference('internal')
+            if not pref.get('ok'):
+                return {'status':'UNAVAILABLE','reply':pref.get('error') or 'Preferência não confirmada.','logs':[],'dispatched':False}
+        return self._dispatch_registered_search({'engine':args['engine'],'query':args['query'],
+            'scope':options[choice],'engine_correction':args.get('engine_correction'),
+            'needs_engine_confirmation':False,'compound':args.get('compound')=='yes'})
+
     def _dispatch_registered_search(self,goal):
         from internal_browser import search_url,search_scope
+        from abstract_understanding import GoalFrame
         from adaptive_resource_controller import current_task_budget
         from execution_authority import require_action_allowed
         budget=current_task_budget.get()
         def reply(status,message,**extra):
             return {'status':status,'reply':message,'logs':[],'dispatched':False,**extra}
         scope=search_scope(goal,self.get_browser_preference()['mode'],bool(_shell_browser_for_command.get()))
+        context=getattr(self,'_cognitive_context',None)
+        chat_scope=getattr(self,'_active_workspace_chat',None)
         if scope=='ask':
-            return reply('BROWSER_CHOICE_REQUIRED','Em qual navegador devo pesquisar: interno ou externo?',
+            slots=(('engine',goal['engine']),('query',goal['query']),
+                   ('compound','yes' if goal.get('compound') else 'no'))
+            if goal.get('engine_correction'):slots+=(('engine_correction',goal['engine_correction']),)
+            frame=GoalFrame('browser','search',slots,('scope',),('results_observed',))
+            if context is not None and isinstance(chat_scope,str):
+                context.remember_goal(frame,scope=chat_scope,status='PENDING')
+            correction=(' Interpretei “'+goal['engine_correction']+'” como “'+goal['engine']+'”.' if goal.get('engine_correction') else '')
+            return reply('BROWSER_CHOICE_REQUIRED','Em qual navegador devo pesquisar: interno ou externo?'+correction+
+                         ' Consulta: '+goal['query']+'.',
+                         workspace_goal={'resource_kind':'browser','operation':'search','missing':['scope'],'verified':False},
                          browser_choice={'engine':goal['engine'],'query':goal['query'],
                                          'engine_correction':goal.get('engine_correction')})
+        if context is not None and isinstance(chat_scope,str):context.clear_goal_focus(chat_scope)
         try:url=search_url(goal['engine'],goal['query'])
         except ValueError as exc:return reply('TARGET_REQUIRED',str(exc))
         if budget is not None:budget.check_active()

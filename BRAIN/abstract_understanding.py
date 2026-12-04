@@ -80,7 +80,7 @@ class GoalFrame:
             key,value=item
             if not isinstance(key,str) or not re.fullmatch(r"[a-z_]{1,40}",key) or key in names:
                 raise ValueError("GOAL_SLOT_NAME")
-            if not isinstance(value,str) or len(value)>12000:
+            if not isinstance(value,str) or len(value)>200000:
                 raise ValueError("GOAL_SLOT_VALUE")
             names.add(key)
         for values in (self.missing,self.postconditions):
