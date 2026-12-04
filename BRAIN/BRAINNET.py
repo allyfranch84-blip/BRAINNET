@@ -1356,6 +1356,12 @@ class BrainnetBridge:
         if not physical_lab and getattr(self,'_vehicle_chat_mode','auto')=='auto':
             from conversation_router import local_conversation
             local_reply=local_conversation(prompt_raw)
+            if focus_query in ('qual modelo estou usando','qual modelo voce esta usando','qual modelo esta ativo','qual e o modelo atual'):
+                model=self.get_conversation_status()
+                local_reply={'status':'CONVERSATION','reply':'Modelo conversacional configurado: '+model['model']+
+                    ('. Seleção automática ativa; o modelo efetivo depende da tarefa e da disponibilidade.' if model['automatic'] else '. Seleção manual ativa.')+
+                    ' Nenhuma inferência foi necessária para consultar esta configuração.',
+                    'logs':[],'dispatched':False,'local_conversation':{'skill':'model_configuration','model_used':False}}
             if local_reply is not None:
                 if budget is not None:budget.check_active()
                 return local_reply
@@ -2728,7 +2734,7 @@ class BrainnetBridge:
                 selector=monitor_number(monitor['id'])
                 if selector is None and monitor.get('primary'):selector='principal'
                 return self._desktop_fact_query({'kind':'monitor','selector':selector})
-            if action=='no_action':return reply('CONVERSATION','Não executei nenhuma ação.')
+            if action=='no_action':return {'route':'CONVERSATION'}
             if action in ('ambiguous','unsupported'):
                 logger.info('[SITUATED_GOAL] interpretation=%s windows=%d monitors=%d',action,len(windows),len(monitors))
                 return reply('TARGET_REQUIRED','A tradução semântica ainda não vinculou o pedido a uma ação inspecionável ('+action+'). A capacidade do controle ainda não foi testada.',code='SITUATED_GOAL_UNSUPPORTED',situated_stage='INTENT',semantic_action=action)
@@ -2840,6 +2846,14 @@ class BrainnetBridge:
                 result=focus_referenced_field(host,context,literal,budget=budget,infer=None)
                 result['situated_intent']={'action':'activate_control','source':'OBSERVED_LITERAL_REFERENCE','surface':context['kind']}
                 return result
+            from browser_link_grounding import resolve_named_link,click_observed_link
+            observed=resolve_named_link(host,context,literal,budget=budget)
+            if observed['status']=='OBSERVED':
+                result=click_observed_link(host,context,observed['target'],budget=budget)
+                result['situated_intent']={'action':'follow_link','source':'REVALIDATED_LITERAL_DOM_LABEL','surface':context['kind']}
+                return result
+            if observed['status'] in ('AMBIGUOUS','TARGET_CHANGED'):
+                return reply('TARGET_REQUIRED',observed['reply'])
         if intent is None:
             try:
                 output=self._budgeted_conversation(intent_prompt(text,context,getattr(self,'_chat_history',[])),
@@ -2879,7 +2893,7 @@ class BrainnetBridge:
         if action=='conversation':return {'route':'CONVERSATION'}
         if action=='desktop_action':return {'route':'OTHER_ACTION'}
         if action=='other_action':return reply('TARGET_REQUIRED','Identifiquei uma ação fora das capacidades de navegação aqui disponíveis. Ainda preciso de um plano fundamentado para ela.',code='SITUATED_ACTION_UNSUPPORTED')
-        if action=='no_action':return reply('CONVERSATION','Não executei nenhuma ação.')
+        if action=='no_action':return {'route':'CONVERSATION'}
         if action=='ambiguous':return reply('TARGET_REQUIRED','Ainda não identifiquei de forma suficiente o objetivo dessa solicitação.')
         if action=='open_browser':
             try:native=host.call('active_context') if context['kind']=='NATIVE_TAB' and host is not None else {}

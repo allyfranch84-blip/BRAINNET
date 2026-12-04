@@ -103,6 +103,36 @@ def resolve_visible_link(host,context,rank,*,results_only,budget=None,operation=
     return {'status':'OBSERVED','target':target,'action_authorized':False}
 
 
+def resolve_named_link(host,context,label,*,budget=None,operation=run_local_operation):
+    """Exact normalized label, unique in fresh DOM, then revalidated.
+
+    No fuzzy destination identity, no bypass of sponsored/URL policy.
+    """
+    import unicodedata
+    def key(value):
+        return ' '.join(unicodedata.normalize('NFKC',value).casefold().split())
+    def select(probe):
+        if not isinstance(probe,dict) or probe.get('ok') is not True or probe.get('status')!='OBSERVED':
+            return 'NOT_OBSERVED',None
+        rows=probe.get('links')
+        if not isinstance(rows,list) or len(rows)>80:return 'NOT_OBSERVED',None
+        matches=[r for r in rows if isinstance(r,dict) and isinstance(r.get('label'),str) and key(r['label'])==key(label)]
+        if len(matches)>1:return 'AMBIGUOUS',None
+        if not matches:return 'NOT_OBSERVED',None
+        target=select_link({**probe,'links':matches},1)
+        return ('OBSERVED',target) if target else ('NOT_OBSERVED',None)
+    if host is None or context.get('kind')!='NATIVE_TAB' or context.get('status')!='LOADED':
+        return {'status':'NOT_OBSERVED','reply':'Página não confirmada.'}
+    first=operation(host,context,'link_probe',budget=budget,data={'results_only':False})
+    status,target=select(first)
+    if status!='OBSERVED':
+        return {'status':status,'reply':'Não confirmei um link único com esse texto na área visível.'}
+    second=operation(host,context,'link_probe',budget=budget,data={'results_only':False})
+    if select(second)!=('OBSERVED',target) or first.get('scroll')!=second.get('scroll'):
+        return {'status':'TARGET_CHANGED','reply':'O link ou a região mudou; não cliquei.'}
+    return {'status':'OBSERVED','target':target,'action_authorized':False}
+
+
 def inspect_visible_links(host,context,*,results_only,rank=None,budget=None,operation=run_local_operation):
     """Read-only relation query. Does not grant navigation or move/scroll."""
     def reply(status,message,**extra):
@@ -166,7 +196,8 @@ def click_observed_link(host,context,target,*,budget=None,operation=run_local_op
     url,reason=observed_link_policy(target.get('href'),sponsored=target.get('sponsored') is True)
     if reason or url!=target.get('url'):
         reason=reason or 'target_mismatch'
-        return reply('TARGET_REQUIRED','O objeto nessa posição não é elegível: '+reason+'. Não substituí por outro.',link_rejection=reason)
+        alternative=' Você pode pedir para listar os resultados visíveis e escolher um não patrocinado pelo texto.' if reason=='sponsored' else ''
+        return reply('TARGET_REQUIRED','O objeto nessa posição não é elegível: '+reason+'. Não substituí por outro.'+alternative,link_rejection=reason)
     # Without command authorization do not enqueue a pointer job.
     try:require_action_allowed('BROWSER_NAVIGATE')
     except PermissionError:return reply('ACTION_BLOCKED','Não há autorização de atuação ativa.')

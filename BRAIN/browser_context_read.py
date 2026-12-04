@@ -142,7 +142,8 @@ def parse_interpretation(raw,evidence):
 
 def observed_reply(evidence):
     blocks=evidence.get("blocks",[])
-    snippets=[b["text"] for b in blocks[:6] if isinstance(b,dict) and isinstance(b.get("text"),str) and b["text"]]
+    usable=[b for b in blocks if isinstance(b,dict) and isinstance(b.get("text"),str) and b["text"]]
+    snippets=[b["text"] for b in sorted(usable,key=lambda b:-_attention_score(b))[:6]]
     if not snippets:return "Não confirmei texto nesta amostra da página."
     return "Na página interna observei estes trechos (amostra, não a página inteira):\n\n"+"\n".join("- "+t for t in snippets)
 

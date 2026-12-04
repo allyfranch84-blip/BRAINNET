@@ -88,13 +88,14 @@ def local_conversation(text, *, randint=None):
     def reply(body,skill):
         return {"status":"CONVERSATION","reply":body,"logs":[],"dispatched":False,
                 "local_conversation":{"skill":skill,"model_used":False}}
-    if re.fullmatch(r"(?:oi|ola|opa|bom dia|boa tarde|boa noite)(?:[, ]+(?:como (?:vai|voce esta)|tudo bem))?",s):
+    if re.fullmatch(r"(?:oi|ola|opa|saudacoes|bom dia|boa tarde|boa noite)(?:[, ]+(?:como (?:vai|voce esta)|tudo bem))?",s):
         return reply("Olá! Estou pronta para conversar ou ajudar com uma tarefa.","greeting")
-    if re.fullmatch(r"(?:qual (?:e )?o seu nome|qual (?:e )?seu nome|como voce se chama|quem e voce)",s):
+    if re.fullmatch(r"(?:qual (?:e )?o seu nome|qual (?:e )?seu nome|como voce se chama|quem e voce|que e voce)",s):
         return reply("Sou a BRAINNET, sua assistente cognitiva local.","identity")
-    m=re.fullmatch(r"(?:escolha|escolhe|gere|sorteie|me de|diga) (?:um )?numero aleatorio(?: (?:entre|de) (-?\d{1,9}) (?:e|a|ate) (-?\d{1,9}))?",s)
-    if m:
-        lo,hi=(int(m[1]),int(m[2])) if m[1] is not None else (1,100)
+    integer=r"-?(?:\d{1,3}(?:\.\d{3}){1,2}|\d{1,9})"
+    m=re.fullmatch(r"(?:escolha|escolhe|gere|sorteie|me de|diga) (?:um )?numero(?: (aleatorio))?(?: (?:entre|de) ("+integer+r") (?:e|a|ate) ("+integer+r"))?",s)
+    if m and (m[1] or m[2] is not None):
+        lo,hi=(int(m[2].replace(".","")),int(m[3].replace(".",""))) if m[2] is not None else (1,100)
         if lo>hi:
             return reply("Informe o limite menor antes do maior.","random_integer_range")
         if randint is None:

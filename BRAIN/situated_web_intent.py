@@ -86,7 +86,10 @@ def explicit_click_reference(request):
     """
     if not isinstance(request,str) or observation_only(request):return None
     parts=request.strip().rstrip('.!').split(maxsplit=2)
-    if len(parts)!=3 or parts[0].casefold() not in ('clique','clica','clicar') or parts[1].casefold() not in ('em','no','na'):return None
+    from internal_browser import _one_edit_word
+    if len(parts)!=3 or parts[1].casefold() not in ('em','no','na'):return None
+    verb=parts[0].casefold()
+    if verb not in ('clique','clica','clicar') and not _one_edit_word(verb,'clique'):return None
     ref=parts[2].strip()
     if not ref or len(ref)>120 or any(ord(c)<32 for c in ref):return None
     return ref
