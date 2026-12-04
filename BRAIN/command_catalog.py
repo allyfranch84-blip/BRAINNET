@@ -25,7 +25,7 @@ COMMANDS = (
  ('Sistema','/code | /code on | /code exit | /code off','Ativa ou desativa modo de código legado.','experimental','Coder 7B para geração','sim para escrita'),
  ('Sistema','/switch mode | /modo','Alterna modo legado Trajetória/Consenso.','experimental','Kernel','não'),
  ('Chat','/resposta limite <auto|1024|4096|8192|16384>','Limite opcional de saída conversacional nesta sessão.','experimental','modelo e memória','não'),
- ('Chat','/veiculo antes <tema> | /veiculo depois | /veiculo memoria | /veiculo status','Ensaio A/B do realizador conceitual, plano comum e cronômetro.','experimental','Ollama para plano e baseline','não'),
+ ('Chat','/veiculo | /veiculo plano <tema> | /veiculo antes <tema> | /veiculo depois | /veiculo comparar | /veiculo memoria | /veiculo status','Ensaio A/B do realizador conceitual, plano comum e cronômetro.','experimental','Ollama para plano e baseline','não'),
  ('Chat','/resposta continuar','Continua uma resposta interrompida.','experimental','contexto da conversa','não'),
  ('Criação','/visual criar <objetivo> | /visual montar <objetivo>','Cria uma cena ou composição hierárquica.','experimental','modelo local e renderer','não'),
  ('Criação','/visual monitores | /visual memoria','Mostra monitores ou métricas de memória.','experimental','telemetria local','não'),

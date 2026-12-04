@@ -714,11 +714,11 @@ class BrainnetBridge:
         if override is not None and (classify_message(text)=='CONVERSATION' or text.strip().casefold()=='/resposta continuar'):
             extended_generation=extended_chat_limit(override)
             task_deadline=extended_generation['timeout']
-        from moac_vehicle import topic_command, PLAN_LIMIT, BASE_LIMIT, TIMEOUT
+        from moac_vehicle import topic_command, PLAN_LIMIT, BASE_LIMIT, PLAN_TIMEOUT, BASE_TIMEOUT, TIMEOUT
         trial=topic_command(text)
-        if trial and trial[0]=='antes':
-            # Two bounded calls; separate from ordinary motor and visual budgets.
-            task_deadline=TIMEOUT
+        if trial and trial[0] in ('antes','plano','comparar'):
+            # Separate planning and baseline budgets; no motor limit changes.
+            task_deadline={'antes':TIMEOUT,'plano':PLAN_TIMEOUT,'comparar':BASE_TIMEOUT}[trial[0]]
         from cognitive_artifact_intent import artifact_intent
         artifact=artifact_intent(text)
         if artifact and artifact.kind=='conceptual_visual':
@@ -734,7 +734,7 @@ class BrainnetBridge:
                                        current_authorization(), ExecutionLimits(8, 8, limits['visual_steps'],
                                            task_token_limit(limits['num_predict'],(extended_generation or {}).get('num_predict',0))
                                            + ((extended_generation or {}).get('num_predict',0) if artifact and artifact.kind=='conceptual_visual' else 0)
-                                           + (PLAN_LIMIT+BASE_LIMIT if trial and trial[0]=='antes' else 0)))
+                                           + ({'antes':PLAN_LIMIT+BASE_LIMIT,'plano':PLAN_LIMIT,'comparar':BASE_LIMIT}.get(trial[0],0) if trial else 0)))
         kernel = getattr(self, '_kernel', None)
         registry = getattr(kernel, '_runtime_tasks', None)
         registry_lock = getattr(kernel, '_runtime_task_lock', None)
@@ -3348,58 +3348,95 @@ class BrainnetBridge:
 
 
     def _vehicle_trial(self, route, topic):
-        """Explicit experimental chat path: fixed plan, paired text outputs."""
+        """Explicit experiment; checkpoint the validated plan before baseline."""
         from moac_vehicle import (VehicleSession, MAX_TOPIC, plan_prompt, baseline_prompt,
-                                 parse_plan, realize, verify_realization, measure, summary_metrics)
+                                 parse_plan, realize, verify_realization, measure, summary_metrics, PlanError)
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from inference_backend import InferenceError
+        def response(status,text,**extra):
+            return {'status':status,'reply':text,'logs':[],'dispatched':False,'goal_verified':False,**extra}
+        help_text=("MOAC.V1.1 — veículo linguístico experimental.\n\n"
+                   "/veiculo plano <tema> — prepara apenas o plano compacto.\n"
+                   "/veiculo depois — realiza o plano localmente, sem LLM.\n"
+                   "/veiculo comparar — baseline do LLM usando o mesmo plano.\n"
+                   "/veiculo antes <tema> — plano + baseline.\n"
+                   "/veiculo memoria — relações do plano.\n"
+                   "/veiculo status — tempos e diagnóstico.")
+        if route=='help':
+            return response('VEHICLE_STATUS',help_text,moac_diagnostic=True)
         session=getattr(self,'_vehicle_session',None)
         if session is None:
             session=self._vehicle_session=VehicleSession()
         scope=getattr(self,'_active_workspace_chat',None)
-        def response(status,text,**extra):
-            return {'status':status,'reply':text,'logs':[],'dispatched':False,'goal_verified':False,**extra}
         if not isinstance(scope,str) or not scope or len(scope)>128:
             return response('TARGET_REQUIRED','Abra uma conversa de trabalho identificada antes de iniciar o ensaio.')
         budget=current_task_budget.get()
         if budget is None:
             return response('UNAVAILABLE','Orçamento da tarefa indisponível.')
         budget.check_active()
-        if route=='antes':
+        record=session.get(scope)
+        def failure(stage,exc,start,model_result=None,record=None):
+            # Known validator codes are safe; do not dump raw output or prompt.
+            reason=str(exc) if isinstance(exc,PlanError) else getattr(exc,'code',type(exc).__name__)
+            elapsed=time.perf_counter()-start
+            details=f"{stage}: {reason}; {elapsed:.3f} s"
+            if model_result is not None:
+                details+=f"; modelo {model_result.model}; tokens {model_result.output_tokens if model_result.output_tokens is not None else 'não reportados'}; caracteres {len(model_result.text)}; término {model_result.finish_reason or 'não reportado'}"
+            current=dict(record or {})
+            current['error']=details
+            session.store(scope,current)
+            suffix=" Plano válido preservado; /veiculo depois continua disponível." if current.get('plan') is not None else " Nenhum plano válido; não executei o realizador."
+            return response('INCOMPLETE' if isinstance(exc,BudgetExhausted) else 'UNAVAILABLE',
+                            "MOAC.V1.1 — "+details+"."+suffix)
+        if route in ('antes','plano'):
             if not 1<=len(topic)<=MAX_TOPIC:
-                return response('TARGET_REQUIRED','Use /veiculo antes <tema de até 600 caracteres>.')
+                return response('TARGET_REQUIRED','Use /veiculo plano <tema de até 600 caracteres>.')
             session.clear(scope)
             started=time.perf_counter()
+            planned=None
             try:
                 planned=self._budgeted_conversation(plan_prompt(topic),return_result=True,vehicle_stage='plan')
-                planning_s=time.perf_counter()-started
                 if planned.finish_reason in ('length','max_tokens','timeout_partial'):
-                    raise ValueError('PLAN_TRUNCATED')
+                    raise PlanError('PLAN_TRUNCATED')
                 plan=parse_plan(planned.text)
-                planning_s=time.perf_counter()-started
                 budget.check_active()
-                start_baseline=time.perf_counter()
-                baseline=self._budgeted_conversation(baseline_prompt(plan),return_result=True,
-                    vehicle_stage='baseline',vehicle_model=planned.model)
-                baseline_s=time.perf_counter()-start_baseline
-                if baseline.finish_reason in ('length','max_tokens','timeout_partial'):
-                    return response('INCOMPLETE','Baseline interrompido; ensaio não comparável. Nenhum plano foi consolidado.')
-                if baseline.model!=planned.model:
-                    raise ValueError('MODEL_MISMATCH')
-                if not baseline.text.strip():
-                    raise ValueError('EMPTY_BASELINE')
-                budget.check_active()
-            except (ValueError,TypeError,InferenceError) as exc:
-                return response('UNAVAILABLE','Ensaio interrompido: '+type(exc).__name__+'. Nenhum resultado comparável.')
+            except (ValueError,TypeError,InferenceError,BudgetExhausted) as exc:
+                return failure('PLANEJAMENTO/VALIDAÇÃO',exc,started,planned)
             record={'plan':plan,'topic':topic,'model':planned.model,
-                    'planning':{'seconds':planning_s,'tokens':planned.output_tokens},
-                    'baseline':{**measure(baseline.text,baseline_s),'seconds':baseline_s,'tokens':baseline.output_tokens}}
+                    'planning':{'seconds':time.perf_counter()-started,'tokens':planned.output_tokens}}
             session.store(scope,record)
-            return response('VEHICLE_BASELINE',baseline.text+'\n\n---\n\n'+summary_metrics(record),
-                            vehicle={'phase':'BASELINE','plan_id':plan.identity,'planning':record['planning'],'baseline':record['baseline']})
-        record=session.get(scope)
-        if record is None:
-            return response('TARGET_REQUIRED','Primeiro use /veiculo antes <tema> nesta conversa.')
+            if route=='plano':
+                return response('VEHICLE_PLANNED',
+                    "MOAC.V1.1 — plano compacto validado. "+str(sum(len(cs) for _,cs in plan.sections))+
+                    " relações propostas, não verificadas.\n\n"+summary_metrics(record)+
+                    "\n\nUse /veiculo depois para realizar; /veiculo comparar para obter a baseline.",
+                    vehicle={'phase':'PLANNED','plan_id':plan.identity,'planning':record['planning']})
+        if not record or record.get('plan') is None:
+            last=("\nÚltima falha: "+record['error']) if record and record.get('error') else ""
+            return response('TARGET_REQUIRED','Primeiro use /veiculo plano <tema> nesta conversa.'+last,moac_diagnostic=True)
+        if route in ('antes','comparar'):
+            if route=='comparar' and topic:
+                return response('TARGET_REQUIRED','Use /veiculo comparar sem tema; o plano permanece congelado.')
+            start=time.perf_counter()
+            baseline=None
+            try:
+                baseline=self._budgeted_conversation(baseline_prompt(record['plan']),return_result=True,
+                    vehicle_stage='baseline',vehicle_model=record['model'])
+                elapsed=time.perf_counter()-start
+                if baseline.finish_reason in ('length','max_tokens','timeout_partial'):
+                    raise PlanError('BASELINE_TRUNCATED','baseline')
+                if baseline.model!=record['model']:
+                    raise PlanError('MODEL_MISMATCH','baseline')
+                if not baseline.text.strip():
+                    raise PlanError('EMPTY_BASELINE','baseline')
+                budget.check_active()
+            except (ValueError,TypeError,InferenceError,BudgetExhausted) as exc:
+                return failure('BASELINE',exc,start,baseline,record)
+            record={**record,'baseline':{**measure(baseline.text,elapsed),'seconds':elapsed,'tokens':baseline.output_tokens}}
+            record.pop('error',None)
+            session.store(scope,record)
+            return response('VEHICLE_BASELINE',baseline.text+'\n\n---\n\n'+summary_metrics(record,record.get('after')),
+                            vehicle={'phase':'BASELINE','plan_id':record['plan'].identity,'planning':record['planning'],'baseline':record['baseline']})
         if route=='depois':
             if topic:
                 return response('TARGET_REQUIRED','Use /veiculo depois sem tema; o plano congelado deve ser o mesmo.')
@@ -3447,9 +3484,10 @@ class BrainnetBridge:
         if structured_intent:
             limits={**limits,'num_predict':min(256,limits['num_predict']),'num_ctx':max(4096,limits['num_ctx'])}
         if vehicle_stage in ('plan','baseline'):
-            from moac_vehicle import PLAN_LIMIT, BASE_LIMIT, CTX, TIMEOUT
+            from moac_vehicle import PLAN_LIMIT, BASE_LIMIT, PLAN_CTX, BASE_CTX, PLAN_TIMEOUT, BASE_TIMEOUT
             limits={**limits,'num_predict':PLAN_LIMIT if vehicle_stage=='plan' else BASE_LIMIT,
-                    'num_ctx':CTX,'timeout':TIMEOUT}
+                    'num_ctx':PLAN_CTX if vehicle_stage=='plan' else BASE_CTX,
+                    'timeout':PLAN_TIMEOUT if vehicle_stage=='plan' else BASE_TIMEOUT}
             if isinstance(vehicle_model,str) and vehicle_model:
                 model=vehicle_model
         operation_id = budget.begin_inference(estimated_tokens=limits['num_predict'])

@@ -54,3 +54,57 @@ def test_candidate_receipt_validation():
     assert rows and all(r.source=="MODEL_PLAN_UNVERIFIED" for r in rows)
     good["plan_id"]="wrong"
     assert not plan_candidates(good,"candidate:test")[0]
+
+
+def compact():
+    p=sample()
+    return {"t":p["title"],"s":[{"h":r["heading"],"c":[
+        {"s":q["subject"],"n":"s" if q["number"]=="singular" else "p","p":q["predicate"],"o":q["object"]}
+        for q in r["claims"]]} for r in p["sections"]]}
+
+def test_compact_wire_and_specific_error():
+    import pytest
+    from moac_vehicle import PlanError,plan_schema
+    q=compact()
+    p=parse_plan(json.dumps(q))
+    assert len(p.sections)==3
+    assert sum(len(cs) for _,cs in p.sections)==6
+    assert "O Nexor possui um Tavor." in realize(p)[0]
+    assert plan_schema()["properties"]["s"]["maxItems"]==3
+    with pytest.raises(PlanError,match="INVALID_JSON"):parse_plan("{")
+    q["s"][0]["c"][0]["o"]="Texto. Outra frase."
+    with pytest.raises(PlanError,match=r"FRAGMENT_SYNTAX em sections\[0\]\.claims\[0\]\.object"):
+        parse_plan(json.dumps(q))
+
+def test_plan_then_realization_before_baseline_and_failure_keeps_plan():
+    from test_v97r22_production import make_bridge
+    from inference_backend import InferenceTimeout
+    b=make_bridge();b._active_workspace_chat="trial"
+    b._budgeted_conversation=Mock(side_effect=[
+        InferenceResult("x","local",json.dumps(compact()),"ollama",120,30,"stop"),
+        InferenceTimeout("simulated"),
+        InferenceResult("y","local","Referência do LLM.","ollama",12,40,"stop")])
+    assert b.send_command("/veiculo")["status"]=="VEHICLE_STATUS"
+    planned=b.send_command("/veiculo plano mundo fictício")
+    assert planned["status"]=="VEHICLE_PLANNED"
+    after=b.send_command("/veiculo depois")
+    assert after["status"]=="VEHICLE_READY"
+    assert after["task_budget"]["inference_calls_used"]==0
+    assert "ainda sem baseline comparável" in after["reply"]
+    failed=b.send_command("/veiculo comparar")
+    assert "BASELINE: TIMEOUT" in failed["reply"] and "Plano válido preservado" in failed["reply"]
+    assert b.send_command("/veiculo depois")["vehicle"]["plan_id"]==planned["vehicle"]["plan_id"]
+    compared=b.send_command("/veiculo comparar")
+    assert compared["status"]=="VEHICLE_BASELINE"
+    assert compared["vehicle"]["plan_id"]==planned["vehicle"]["plan_id"]
+
+def test_plan_failure_diagnostic_survives_without_valid_plan():
+    from test_v97r22_production import make_bridge
+    b=make_bridge();b._active_workspace_chat="trial"
+    b._budgeted_conversation=Mock(return_value=InferenceResult("x","local","{","ollama",100,30,"stop"))
+    r=b.send_command("/veiculo plano teste")
+    assert r["status"]=="UNAVAILABLE"
+    assert "INVALID_JSON" in r["reply"] and "tokens 100" in r["reply"]
+    assert "INVALID_JSON" in b.send_command("/veiculo status")["reply"]
+    assert b.send_command("/veiculo depois")["status"]=="TARGET_REQUIRED"
+    assert b._budgeted_conversation.call_count==1

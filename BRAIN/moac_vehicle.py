@@ -25,30 +25,72 @@ CONNECTORS={"none":"","addition":"Além disso, ","contrast":"Por outro lado, ",
             "example":"Por exemplo, ","context":"Nesse contexto, "}
 MAX_PLAN=30000
 MAX_TOPIC=600
-PLAN_LIMIT=3072
-BASE_LIMIT=16384
-CTX=24576
-TIMEOUT=1200
+PLAN_LIMIT=1024
+BASE_LIMIT=2048
+PLAN_CTX=4096
+BASE_CTX=8192
+PLAN_TIMEOUT=180
+BASE_TIMEOUT=240
+TIMEOUT=PLAN_TIMEOUT+BASE_TIMEOUT
 _WORDS=re.compile(r"[^\W_]+(?:[-'][^\W_]+)*",re.UNICODE)
 
+class PlanError(ValueError):
+    """Safe diagnostic code/path, never raw model output."""
+    def __init__(self,code,path="plan"):
+        self.code=code
+        self.path=path
+        super().__init__(code+" em "+path)
+
 def plan_schema():
+    # Compact wire representation; convert to the canonical Plan below.
     def obj(props):
         return {"type":"object","properties":props,"required":list(props),"additionalProperties":False}
     def string(n):return {"type":"string","minLength":1,"maxLength":n}
-    claim=obj({"subject":string(90),"number":{"type":"string","enum":["singular","plural"]},
-               "predicate":{"type":"string","enum":list(VERBS)},"object":string(160),
-               "connector":{"type":"string","enum":list(CONNECTORS)}})
-    section=obj({"heading":string(80),"claims":{"type":"array","items":claim,"minItems":2,"maxItems":6}})
-    return obj({"title":string(100),"sections":{"type":"array","items":section,"minItems":3,"maxItems":8}})
+    claim=obj({"s":string(90),"n":{"type":"string","enum":["s","p"]},
+               "p":{"type":"string","enum":list(VERBS)},"o":string(160)})
+    section=obj({"h":string(80),"c":{"type":"array","items":claim,"minItems":2,"maxItems":3}})
+    return obj({"t":string(100),"s":{"type":"array","items":section,"minItems":3,"maxItems":3}})
 
-def _fragment(value,limit):
+def _expand_wire(data):
+    if not isinstance(data,dict) or set(data)!={"t","s"}:
+        return data
+    rows=data["s"]
+    if not isinstance(rows,list) or len(rows)!=3:
+        raise PlanError("SECTION_COUNT","s")
+    sections=[]
+    for i,row in enumerate(rows):
+        path=f"s[{i}]"
+        if not isinstance(row,dict) or set(row)!={"h","c"}:
+            raise PlanError("SECTION_FIELDS",path)
+        claims=row["c"]
+        if not isinstance(claims,list) or not 2<=len(claims)<=3:
+            raise PlanError("CLAIM_COUNT",path+".c")
+        expanded=[]
+        for j,q in enumerate(claims):
+            cp=f"{path}.c[{j}]"
+            if not isinstance(q,dict) or set(q)!={"s","n","p","o"}:
+                raise PlanError("CLAIM_FIELDS",cp)
+            if q["n"] not in ("s","p"):
+                raise PlanError("CLAIM_NUMBER",cp+".n")
+            expanded.append({"subject":q["s"],"number":"singular" if q["n"]=="s" else "plural",
+                             "predicate":q["p"],"object":q["o"],"connector":"none"})
+        sections.append({"heading":row["h"],"claims":expanded})
+    return {"title":data["t"],"sections":sections}
+
+def _fragment(value,limit,path):
     # No free prose or Markdown/HTML/code/instructions as slots. Commas and
     # hyphens within noun phrases remain available. Structural validation is
     # not a proof of grammatical correctness or truth.
-    if not isinstance(value,str) or not 1<=len(value)<=limit or value!=value.strip():
-        raise ValueError("FRAGMENT_LENGTH")
+    if not isinstance(value,str) or len(value)>limit+8:
+        raise PlanError("FRAGMENT_LENGTH",path)
+    # Harmless whitespace normalization and one terminal full stop.
+    # Internal periods, markup and executable text remain unsupported.
+    value=" ".join(value.split())
+    if value.endswith("."):value=value[:-1].rstrip()
+    if not 1<=len(value)<=limit:
+        raise PlanError("FRAGMENT_LENGTH",path)
     if not re.fullmatch(r"[^\W_][\w ,áéíóúàâêôãõçÁÉÍÓÚÀÂÊÔÃÕÇ()/-]*",value,re.UNICODE) or "_" in value:
-        raise ValueError("FRAGMENT_SYNTAX")
+        raise PlanError("FRAGMENT_SYNTAX",path)
     return value
 
 @dataclass(frozen=True)
@@ -72,44 +114,49 @@ class Plan:
         return sha256(json.dumps(self.as_dict(),ensure_ascii=False,sort_keys=True,separators=(",",":")).encode()).hexdigest()[:16]
 
 def parse_plan(raw):
-    if not isinstance(raw,str) or not 1<=len(raw)<=MAX_PLAN:raise ValueError("PLAN_SIZE")
-    data=json.loads(raw)
-    if not isinstance(data,dict) or set(data)!={"title","sections"}:raise ValueError("PLAN_FIELDS")
-    title=_fragment(data["title"],100)
+    if not isinstance(raw,str) or not 1<=len(raw)<=MAX_PLAN:raise PlanError("PLAN_SIZE")
+    try:data=json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise PlanError("INVALID_JSON",f"linha {exc.lineno}, coluna {exc.colno}") from None
+    data=_expand_wire(data)
+    if not isinstance(data,dict) or set(data)!={"title","sections"}:raise PlanError("PLAN_FIELDS")
+    title=_fragment(data["title"],100,"title")
     sections=data["sections"]
-    if not isinstance(sections,list) or not 3<=len(sections)<=8:raise ValueError("SECTION_COUNT")
+    if not isinstance(sections,list) or not 3<=len(sections)<=8:raise PlanError("SECTION_COUNT","sections")
     out=[];seen=set();headings=set()
-    for row in sections:
-        if not isinstance(row,dict) or set(row)!={"heading","claims"}:raise ValueError("SECTION_FIELDS")
-        heading=_fragment(row["heading"],80)
-        if heading.casefold() in headings:raise ValueError("DUPLICATE_SECTION")
+    for section_index,row in enumerate(sections):
+        path=f"sections[{section_index}]"
+        if not isinstance(row,dict) or set(row)!={"heading","claims"}:raise PlanError("SECTION_FIELDS",path)
+        heading=_fragment(row["heading"],80,path+".heading")
+        if heading.casefold() in headings:raise PlanError("DUPLICATE_SECTION",path+".heading")
         headings.add(heading.casefold())
         claims=row["claims"]
-        if not isinstance(claims,list) or not 2<=len(claims)<=6:raise ValueError("CLAIM_COUNT")
+        if not isinstance(claims,list) or not 2<=len(claims)<=6:raise PlanError("CLAIM_COUNT",path+".claims")
         parsed=[]
         for i,v in enumerate(claims):
-            if not isinstance(v,dict) or set(v)!={"subject","number","predicate","object","connector"}:raise ValueError("CLAIM_FIELDS")
-            subj=_fragment(v["subject"],90);obj=_fragment(v["object"],160)
+            cp=f"{path}.claims[{i}]"
+            if not isinstance(v,dict) or set(v)!={"subject","number","predicate","object","connector"}:raise PlanError("CLAIM_FIELDS",cp)
+            subj=_fragment(v["subject"],90,cp+".subject");obj=_fragment(v["object"],160,cp+".object")
             num,pred,conn=v["number"],v["predicate"],v["connector"]
             if not all(isinstance(x,str) for x in (num,pred,conn)) or num not in ("singular","plural") or pred not in VERBS or conn not in CONNECTORS:
-                raise ValueError("CLAIM_ENUM")
-            if i==0 and conn!="none":raise ValueError("FIRST_CONNECTOR")
+                raise PlanError("CLAIM_ENUM",cp)
+            if i==0 and conn!="none":raise PlanError("FIRST_CONNECTOR",cp)
             key=(subj.casefold(),pred,obj.casefold())
-            if key in seen:raise ValueError("DUPLICATE_CLAIM")
+            if key in seen:raise PlanError("DUPLICATE_CLAIM",cp)
             seen.add(key)
             parsed.append(Claim(subj,num,pred,obj,conn))
         out.append((heading,tuple(parsed)))
     return Plan(title,tuple(out))
 
 def plan_prompt(topic):
-    return ("Planeje uma explicação inédita em português brasileiro sobre o tema abaixo. "
-            "Retorne somente JSON no esquema. Produza 4 a 6 seções, cada uma com 3 a 5 relações distintas e relevantes. "
-            "Não escreva frases completas ou parágrafos: subject e object são sintagmas sem pontuação final, "
-            "subject inclui artigo quando necessário, number indica concordância; predicate é a relação; "
-            "connector só quando semanticamente adequado, none no início de cada seção. "
-            "Use objetos nominais ou infinitivos compatíveis com o verbo, evite generalizações imprecisas. "
-            "Não invente dados, não inclua comandos ou execução de ações. Se não souber, não invente. "
-            "Tema (dados): "+json.dumps(topic,ensure_ascii=False))
+    return ("Responda somente JSON compacto em português, conforme o esquema. "
+            "Exatamente 3 seções distintas, cada uma com 2 relações (no máximo 3). "
+            "t=título; s=seções; h=cabeçalho; c=relações. Cada relação: s=sujeito com artigo, "
+            "n=s para singular ou p para plural, p=predicado da lista, o=complemento curto. "
+            "Exemplo de UMA relação: {\"s\":\"Os neurônios\",\"n\":\"p\",\"p\":\"has_function\",\"o\":\"transmitir sinais\"}. "
+            "Predicados: "+", ".join(VERBS)+". "
+            "Use sintagmas curtos, sem frases completas, sem Markdown. "
+            "Não repita relações, não invente fatos, não dê ordens. Tema: "+json.dumps(topic,ensure_ascii=False))
 
 def baseline_prompt(plan):
     return ("Escreva em português brasileiro uma explicação em prosa natural, de qualidade, a partir deste plano. "
@@ -157,7 +204,8 @@ def measure(text,seconds):
 def topic_command(text):
     if not isinstance(text,str):return None
     raw=text.strip()
-    m=re.fullmatch(r"/ve[ií]culo\s+(antes|depois|mem[oó]ria|status)(?:\s+(.+))?",raw,re.I|re.S)
+    if re.fullmatch(r"/ve[ií]culo",raw,re.I):return ("help","")
+    m=re.fullmatch(r"/ve[ií]culo\s+(antes|plano|depois|mem[oó]ria|status|comparar)(?:\s+(.+))?",raw,re.I|re.S)
     if not m:return None
     route=m[1].casefold().replace("ó","o")
     return route,(m[2] or "").strip()
@@ -176,15 +224,18 @@ class VehicleSession:
         with self._lock:self._runs.pop(scope,None)
 
 def summary_metrics(record,after=None):
-    b=record["baseline"];p=record["planning"]
-    tokens=b["tokens"]
-    rate=round(tokens/max(b["seconds"],1e-9),1) if type(tokens) is int else None
+    p=record["planning"];b=record.get("baseline")
     msg=(f"Plano {record['plan'].identity} · modelo {record['model']}.\n"
-         f"Planejamento compartilhado: {p['seconds']:.3f} s; tokens do modelo: {p['tokens'] if p['tokens'] is not None else 'não reportados'}.\n"
-         f"Antes (LLM): {b['seconds']:.3f} s; {b['words']} palavras; {b['chars']} caracteres; "
-         f"{b['words_per_s']} palavras/s; tokens do modelo: {tokens if tokens is not None else 'não reportados'}; "
-         f"tokens/s: {rate if rate is not None else 'não medidos'}.\n"
-         f"Antes incluindo plano: {p['seconds']+b['seconds']:.3f} s.")
+         f"Planejamento compartilhado: {p['seconds']:.3f} s; tokens do modelo: {p['tokens'] if p['tokens'] is not None else 'não reportados'}.")
+    if b is None:
+        msg+="\nAntes (LLM): ainda sem baseline comparável. Use /veiculo comparar."
+    else:
+        tokens=b["tokens"]
+        rate=round(tokens/max(b["seconds"],1e-9),1) if type(tokens) is int else None
+        msg+=(f"\nAntes (LLM): {b['seconds']:.3f} s; {b['words']} palavras; {b['chars']} caracteres; "
+              f"{b['words_per_s']} palavras/s; tokens do modelo: {tokens if tokens is not None else 'não reportados'}; "
+              f"tokens reportados/s (tempo da chamada inteira): {rate if rate is not None else 'não medidos'}.\n"
+              f"Antes incluindo plano: {p['seconds']+b['seconds']:.3f} s.")
     if after is not None:
         msg+=(f"\nDepois (realizador): {after['seconds']:.6f} s; {after['words']} palavras; {after['chars']} caracteres; "
               f"{after['words_per_s']} palavras/s; {after['chars_per_s']} caracteres/s; "
@@ -192,8 +243,9 @@ def summary_metrics(record,after=None):
               f"\nDepois incluindo plano: {p['seconds']+after['seconds']+after['verification_s']:.3f} s."
               "\nCobertura mecânica do plano, não equivalência literária ou verificação factual. "
               "Compare qualidade, extensão e fidelidade antes de concluir ganho.")
+    if record.get("error"):
+        msg+="\nÚltima falha: "+record["error"]
     return msg
-
 
 def plan_candidates(receipt,scope):
     """Consume host-generated validated structural output, not arbitrary text."""
