@@ -194,6 +194,16 @@ class CognitiveFocus:
         if include_origin:return tuple(rows)
         return tuple(c.source_span or c.render() for c in rows)
 
+    def forget_scope(self, chat_scope):
+        """Drop transient relations for a deleted chat; retain only receipts."""
+        if not isinstance(chat_scope,str) or not chat_scope:return
+        scope="candidate:"+self._digest("TEXT","SCOPE",chat_scope,chat_scope)
+        with self._lock:
+            for event_id,rows in list(self._candidates.items()):
+                remaining=tuple(c for c in rows if c.relation.scope!=scope)
+                if remaining:self._candidates[event_id]=remaining
+                else:self._candidates.pop(event_id,None)
+
     def offer(self, event, *, resources=None):
         if not isinstance(event,CognitiveEvent):
             raise TypeError("CognitiveEvent required")
@@ -237,9 +247,10 @@ class CognitiveFocus:
     def snapshot(self):
         with self._lock:
             kinds=Counter(e.kind for _,e in self._queue.values())
-            return {"scope":"SESSION_ONLY","queued":len(self._queue),"capacity":self.capacity,
+            return {"scope":"SESSION_ONLY","durable_public_adapter":self._durable_public is not None,
+                    "queued":len(self._queue),"capacity":self.capacity,
                     "by_kind":dict(kinds),"counts":{k:self._stats[k] for k in
-                        ("received","cataloged","duplicate","resource_skipped","capacity_skipped","evicted")},
+                        ("received","cataloged","duplicate","resource_skipped","capacity_skipped","evicted","durable_units_added")},
                     "inference_calls_added":0,"worker_started":False,"facts_promoted":0,
                     "semantic_learning":"CANDIDATES_ONLY","visual_learning":"NOT_INTEGRATED",
                     "candidate_relations":sum(len(v) for v in self._candidates.values()),

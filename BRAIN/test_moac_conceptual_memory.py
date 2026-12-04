@@ -36,6 +36,7 @@ def test_public_abstraction_survives_session_and_preserves_source(tmp_path):
     f=CognitiveFocus(durable_public=adapter)
     f.observe_task({"status":"SOURCES_FOUND","reply":"Pesquisa pública","sources":[source],
         "research_origin":"wikipedia_extracts"},{"task_id":"a","inflight":0,"inference_calls_used":0},chat_scope="chat-a")
+    assert f.snapshot()["counts"]["durable_units_added"]==4
     fresh=CognitiveFocus(durable_public=adapter)
     rows=fresh.recall_candidates("sinapse","chat-a",include_origin=True)
     assert len(rows)==4 and all(c.source_url==source["url"] for c in rows)
@@ -86,3 +87,15 @@ def test_deleted_chat_blocks_durable_adapter(tmp_path,monkeypatch):
     b._get_kiwix_hmem=Mock(side_effect=AssertionError("deleted scope"))
     assert b._moac_durable_public("recall","chat-a","sinapse","candidate:test") is None
     b._get_kiwix_hmem.assert_not_called()
+
+
+def test_forget_scope_removes_only_its_transient_candidates():
+    f=CognitiveFocus()
+    source={"title":"Sinapse","url":"https://pt.wikipedia.org/?oldid=71101754",
+            "extract":"Sinapses são zonas ativas de contato entre neurônios."}
+    for scope in ("a","b"):
+        f.observe_task({"status":"SOURCES_FOUND","reply":"Pesquisa pública","sources":[source],
+            "research_origin":"wikipedia_extracts"},{"task_id":scope,"inflight":0,"inference_calls_used":0},chat_scope=scope)
+    f.forget_scope("a")
+    assert not f.recall_candidates("sinapse","a")
+    assert f.recall_candidates("sinapse","b")

@@ -894,16 +894,21 @@ class BrainnetBridge:
         if getattr(self._kernel,'vsa',None) is None:
             return None
         import workspace_chat_archive as archive
-        if not archive.concept_scope_available(scope):
-            return None
-        memory=self._get_kiwix_hmem()
-        if memory is None:return None
-        index=memory.conceptual_index
-        if action=="store":
-            return index.ingest_public(scope,first,second).get("added",0)
-        if action=="recall":
-            return index.recall_public(scope,first,second)
-        raise ValueError("INVALID_CONCEPTUAL_OPERATION")
+        from contextlib import nullcontext
+        # Use the same lifecycle lock as workspace_chat_manage. A chat may
+        # have been switched/deleted after the task registry released it.
+        lock=getattr(self._kernel,'_runtime_task_lock',None)
+        with lock if lock is not None else nullcontext():
+            if not archive.concept_scope_available(scope):
+                return None
+            memory=self._get_kiwix_hmem()
+            if memory is None:return None
+            index=memory.conceptual_index
+            if action=="store":
+                return index.ingest_public(scope,first,second).get("added",0)
+            if action=="recall":
+                return index.recall_public(scope,first,second)
+            raise ValueError("INVALID_CONCEPTUAL_OPERATION")
 
     def _moac_status(self):
         snap = self._get_moac_focus().snapshot()
@@ -914,7 +919,7 @@ class BrainnetBridge:
         origins = snap['candidate_sources']
         return {'status':'MOAC_STATUS','moac_diagnostic':True,'dispatched':False,'logs':[],
                 'moac':snap,
-                'reply':('MOAC — Modelo Operacional Adaptativo Conceitual · MOAC.2A.2 (RAM).\n\n'
+                'reply':('MOAC — Modelo Operacional Adaptativo Conceitual · MOAC.2A.2 / V3.1 (catálogo RAM, índice público H-MEM sob demanda).\n\n'
                          f"Experiências candidatas: {snap['queued']}/{snap['capacity']}. "
                          f"Texto: {kinds.get('TEXT',0)}; visual: {kinds.get('VISUAL',0)}; "
                          f"declarações: {kinds.get('DECLARATION',0)}; falhas: {kinds.get('FAILURE',0)}.\n"
@@ -5388,6 +5393,10 @@ class BrainnetBridge:
                     return {"ok":False,"error":"Troque de conversa antes de remover."}
                 outcome=operations[action](*args)
                 if action=='delete' and args and outcome.get('ok'):
+                    focus=getattr(self,'_moac_focus',None)
+                    if focus is not None:focus.forget_scope(args[0])
+                    trial=getattr(self,'_vehicle_session',None)
+                    if trial is not None:trial.clear(args[0])
                     # The archive tombstone is already committed. Failure to
                     # physically clear derived units cannot re-enable recall.
                     try:
