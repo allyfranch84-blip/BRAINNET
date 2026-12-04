@@ -867,6 +867,11 @@ class BrainnetBridge:
             meta['kernel_seconds']=total
             meta['words']=measure(result.get('reply',''),max(total,1e-9))['words']
             result['reply']+=chat_footer(meta,result['task_budget'],total)
+        # Unrelated turns interrupt transient goal focus. Stored history
+        # is never authorization to replay a pending write.
+        context=getattr(self,'_cognitive_context',None)
+        if context is not None and isinstance(command_chat_scope,str) and not result.get('workspace_goal'):
+            context.clear_goal_focus(command_chat_scope)
         history_command=text.strip().lower()
         if history_command.startswith('/'):history_command='/'+history_command[1:].lstrip()
         if not history_command.startswith(('/copy', '/copie')):

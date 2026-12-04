@@ -1,6 +1,8 @@
 import math
 from types import SimpleNamespace
 import pytest
+import threading
+from execution_authority import authorization_scope
 from workspace_geometry import polygon_plan, compile_polyline, DIRECTION
 from workspace_intent import local_motion
 from workspace_notes import Notes
@@ -36,15 +38,18 @@ def test_real_note_chat(tmp_path,monkeypatch):
     def ask(prompt,return_result):
         calls.append(prompt);return SimpleNamespace(text='Resposta',finish_reason='stop')
     bridge=SimpleNamespace(_push_event=lambda *a:events.append(a),_budgeted_conversation=ask)
-    result=chat.handle(bridge,'crie uma nota com titulo olá que esteja escrito olá 1 dentro dela')
+    with authorization_scope(threading.Event()):
+        result=chat.handle(bridge,'crie uma nota com titulo olá que esteja escrito olá 1 dentro dela')
     assert result['status']=='NOTE_SAVED' and db.by_title('olá')['body']=='olá 1'
     assert not calls and not result['dispatched']
-    assert chat.handle(bridge,'crie uma nota com titulo olá que esteja escrito diferente dentro dela')['status']=='CLARIFICATION_REQUIRED'
+    with authorization_scope(threading.Event()):
+        assert chat.handle(bridge,'crie uma nota com titulo olá que esteja escrito diferente dentro dela')['status']=='CLARIFICATION_REQUIRED'
     assert db.by_title('olá')['body']=='olá 1'
     assert chat.handle(bridge,'o que está escrito na nota [[olá]]')['reply']=='# olá\n\nolá 1'
     assert 'não encontrada' in chat.handle(bridge,'o que está escrito na nota [[teste 1]]')['reply']
     assert not calls
-    chat.handle(bridge,'/nota criar teste 1 | Conteúdo real')
+    with authorization_scope(threading.Event()):
+        chat.handle(bridge,'/nota criar teste 1 | Conteúdo real')
     assert chat.handle(bridge,'ligue a nota [[olá]] à nota [[teste 1]]')['status']=='NOTE_SAVED'
     assert db.by_title('teste 1')['backlinks'][0]['title']=='olá'
     assert chat.handle(bridge,'Compare [[olá]] e [[teste 1]]')['status']=='CONVERSATION'

@@ -68,7 +68,7 @@ def referenced_question(bridge,text):
     return reply('INCOMPLETE' if r.finish_reason in ('length','max_tokens') else 'CONVERSATION',r.text.strip()+'\n\nNotas consultadas: '+sources)
 
 
-def handle(bridge, text):
+def _legacy_handle(bridge, text):
     if text.strip().casefold()=='/nota limpar contexto':
         bridge._workspace_context_ids=[]
         return reply('CONVERSATION','Contexto de notas removido.')
@@ -115,3 +115,237 @@ def handle(bridge, text):
 
 
 def reply(status,text):return {'status':status,'reply':text,'dispatched':False,'logs':[]}
+
+
+# Typed workspace goals. Lexical slots are a bounded adapter, not learned
+# semantic understanding. Unknown constructions use a semantic proposal.
+from abstract_understanding import GoalFrame
+from workspace_intent import fold
+from intent_grounding import _one_edit
+
+_CREATE={'crie','criar','faca','fazer'}
+_SHOW={'mostre','mande','envie','exiba','leia','apresente'}
+_EMPTY={('vazia',),('em','branco'),('sem','conteudo'),('sem','texto'),
+        ('com','nada','escrito','dentro'),('com','nada','escrito'),
+        ('com','conteudo','vazio'),('sem','nada','escrito')}
+_BODY=(('com','o','conteudo'),('com','conteudo'),('que','esteja','escrito'),
+       ('que','tenha','o','conteudo'),('escrevendo',))
+
+def _tokens(text):
+    return [(fold(m.group().strip(',:!?')),m.start(),m.end()) for m in re.finditer(r'\S+',text)]
+
+def _create_prefix(v):
+    i=2 if v[:2]==['por','favor'] else 0
+    if i>=len(v) or v[i] not in _CREATE:return None
+    i+=1
+    if v[i:i+1]==['uma']:i+=1
+    return i+1 if v[i:i+1]==['nota'] else None
+
+def _show_here(v):
+    if not v or v[0] not in _SHOW:return False
+    tail=v[1:]
+    if tail[:1] in (['ela'],['a'],['isso']):tail=tail[1:]
+    elif tail[:2] in (['a','nota'],['essa','nota'],['esta','nota']):tail=tail[2:]
+    return tail in (['aqui'],['no','chat'],['nesta','conversa'])
+
+def _title(value):
+    value=clean_title(value)
+    return value if value and len(value)<=160 and not any(ord(c)<32 or c in '|;' for c in value) else None
+
+def _frame(title,body='',show=False,origin='USER_LITERAL'):
+    return GoalFrame('note','create',(('title',title),('body',body)),(),
+                     ('stored_exactly','present_in_reply') if show else ('stored_exactly',),origin)
+
+def compile_literal_goal(text):
+    if not isinstance(text,str) or len(text)>12000:return None
+    text=text.strip();tokens=_tokens(text);v=[x[0] for x in tokens]
+    i=_create_prefix(v)
+    if i is None:return None
+    if i==len(v):
+        return GoalFrame('note','create',(),('title',),('stored_exactly',))
+    if v[i]=='chamada' or _one_edit(v[i],'chamada',allow_replacement=True):start=i+1
+    elif v[i:i+3]==['com','o','titulo']:start=i+3
+    elif v[i:i+2]==['com','titulo']:start=i+2
+    else:return None
+    end=len(v);show=False
+    for j in range(start,end):
+        if v[j]=='e' and _show_here(v[j+1:]):
+            end=j;show=True;break
+    if start>=end:return None
+    boundary=end;body=''
+    for j in range(start,end):
+        if tuple(v[j:end]) in _EMPTY:
+            boundary=j;break
+        marker=next((m for m in _BODY if tuple(v[j:j+len(m)])==m),None)
+        if marker:
+            boundary=j;k=j+len(marker)
+            if k>=end:return None
+            body=text[tokens[k][1]:tokens[end-1][2]]
+            body=re.sub(r'\s+dentro (?:dela|da nota)[.!]?\s*$','',body,flags=re.I)
+            # Empty literal content must be expressed explicitly.
+            if not body.strip():return None
+            break
+    if boundary<=start:return None
+    raw=text[tokens[start][1]:tokens[boundary-1][2]]
+    title=_title(raw)
+    if not title:return None
+    # Unknown clauses are not part of an undelimited title.
+    if not raw.startswith(('"',"'",'“','[[')) and (set(v[start:boundary])&
+        {'com','sem','depois','mande','envie','mostre','apague','abra','clique','escreva','e'}):
+        return None
+    return _frame(title,body,show)
+
+def _focus(bridge):
+    return getattr(bridge,'_cognitive_context',None),getattr(bridge,'_active_workspace_chat',None)
+
+def _remember(bridge,frame,status,resource=None):
+    context,scope=_focus(bridge)
+    if context is not None and isinstance(scope,str) and scope:
+        context.remember_goal(frame,scope=scope,status=status,resource=resource)
+
+def _recall(bridge):
+    context,scope=_focus(bridge)
+    return context.goal_focus(scope,resource_kind='note') if context is not None and isinstance(scope,str) else None
+
+def _clear(bridge):
+    context,scope=_focus(bridge)
+    if context is not None and isinstance(scope,str):context.clear_goal_focus(scope)
+
+def _goal_reply(status,text,frame,resource=None,verified=False):
+    result=reply(status,text)
+    result['workspace_goal']={'resource_kind':frame.resource_kind,'operation':frame.operation,
+        'origin':frame.origin,'missing':list(frame.missing),'postconditions':list(frame.postconditions),
+        'resource':resource,'verified':bool(verified)}
+    result['goal_verified']=bool(verified)
+    return result
+
+def _reference(bridge,n):
+    ref={'id':n['id'],'title':n['title'],'revision':n['revision']}
+    frame=GoalFrame('note','read',(('title',n['title']),),(),('present_in_reply',),'VERIFIED_RESOURCE')
+    _remember(bridge,frame,'VERIFIED_REFERENCE',ref)
+    return ref
+
+def _render_note(n):
+    body=n['body']
+    return '# '+n['title']+'\n\n'+(body[:12000] if body else '*Nota vazia.*')+(
+        '\n\n[Conteúdo limitado a 12.000 caracteres.]' if len(body)>12000 else '')
+
+def _execute_goal(bridge,frame):
+    from execution_authority import require_action_allowed
+    from adaptive_resource_controller import current_task_budget
+    if frame.resource_kind!='note' or frame.operation!='create':
+        raise ValueError('Competência não registrada.')
+    if frame.missing:
+        _remember(bridge,frame,'PENDING')
+        return _goal_reply('CLARIFICATION_REQUIRED','Qual título deseja dar à nota? Posso criá-la vazia.',frame)
+    args=frame.arguments()
+    if set(args)!={'title','body'} or _title(args['title'])!=args['title']:
+        return _goal_reply('CLARIFICATION_REQUIRED','Título ou conteúdo inválido.',frame)
+    budget=current_task_budget.get()
+    try:
+        if budget is not None:budget.check_active()
+        require_action_allowed('NOTE_WRITE')
+        _clear(bridge)
+        db=Notes();saved=db.save(None,args['title'],args['body'],0)
+    except (ValueError,PermissionError) as exc:
+        return _goal_reply('CLARIFICATION_REQUIRED',str(exc),frame)
+    # Independent readback from the existing store, not model affirmation.
+    try:observed=db.get(saved['id'])
+    except ValueError:
+        return _goal_reply('GOAL_UNVERIFIED','A gravação foi solicitada, mas não confirmei sua leitura. Não repeti a operação.',frame)
+    if any(observed.get(k)!=v for k,v in (('id',saved['id']),('title',args['title']),('body',args['body']),('revision',1))):
+        return _goal_reply('GOAL_UNVERIFIED','A releitura não confirmou título e conteúdo. Não repeti a operação.',frame)
+    ref=_reference(bridge,observed)
+    bridge._push_event('aios:notes_changed',{'id':observed['id']})
+    msg=f"Nota '{observed['title']}' salva (revisão {observed['revision']})."
+    if not observed['body']:msg+=' Está vazia.'
+    show='present_in_reply' in frame.postconditions
+    if show:msg+='\n\n'+_render_note(observed)
+    return _goal_reply('NOTE_SAVED',msg,frame,ref,not show or len(observed['body'])<=12000)
+
+def _propose_note_goal(bridge,text):
+    # Semantic fallback is a proposal only; current explicit note creation
+    # evidence and a new user confirmation are required for the write.
+    from inference_backend import InferenceError
+    from adaptive_resource_controller import current_task_budget
+    if current_task_budget.get() is None:return None
+    prompt=('Identifique somente os papéis do pedido de criar uma nota local. '
+            'Retorne JSON exato {"title":"","body":null,"show":false}. '
+            'title: trecho literal do pedido, sem aspas. body: trecho literal a salvar '
+            'ou null se não há conteúdo ou foi pedida nota vazia. show: true só se '
+            'solicitada apresentação nesta conversa. Não invente dados. '
+            'Se não há título certo, title vazio. Pedido: '+json.dumps(text,ensure_ascii=False))
+    try:
+        out=bridge._budgeted_conversation(prompt,return_result=True,structured_intent=True)
+        if getattr(out,'finish_reason',None) in ('length','max_tokens','timeout_partial'):return None
+        data=json.loads(out.text)
+    except (InferenceError,ValueError,TypeError,AttributeError):return None
+    if not isinstance(data,dict) or set(data)!={'title','body','show'} or type(data['show']) is not bool:return None
+    title=_title(data['title']) if isinstance(data['title'],str) else None
+    body=data['body']
+    if not title or title not in text or (body is not None and (not isinstance(body,str) or body not in text)):
+        return None
+    # Preview the complete content, or refuse to stage a partial approval.
+    if body is not None and len(body)>1000:return None
+    return _frame(title,body or '',data['show'],'MODEL_PROPOSAL')
+
+def handle(bridge,text):
+    text=text.strip();tokens=_tokens(text);v=[x[0] for x in tokens]
+    focus=_recall(bridge)
+    if _show_here(v) and focus is not None:
+        frame=focus['frame']
+        if focus['status']!='VERIFIED_REFERENCE':
+            return _goal_reply('CLARIFICATION_REQUIRED','A nota ainda não foi salva. Complete a solicitação primeiro.',frame)
+        try:n=Notes().get(focus['resource']['id'])
+        except ValueError:
+            _clear(bridge)
+            return _goal_reply('TARGET_REQUIRED','A nota referenciada não foi encontrada.',frame)
+        if n['title']!=focus['resource']['title']:
+            _clear(bridge)
+            return _goal_reply('TARGET_CHANGED','A nota foi renomeada. Indique qual nota deseja ler.',frame)
+        return _goal_reply('OBSERVED',_render_note(n),frame,_reference(bridge,n),len(n['body'])<=12000)
+    if focus is not None and focus['status']=='PENDING':
+        previous=focus['frame']
+        if v in (['nao'],['cancele'],['cancelar']):
+            _clear(bridge)
+            return _goal_reply('CONVERSATION','Objetivo de nota cancelado.',previous)
+        if previous.missing==('confirmation',) and v in (['sim'],['confirmo'],['pode','criar']):
+            return _execute_goal(bridge,GoalFrame('note','create',previous.slots,(),previous.postconditions,'USER_CONFIRMED'))
+        if previous.missing==('title',) and len(v)>1:
+            title=None
+            if v[0]=='titulo':title=_title(text[tokens[1][1]:])
+            elif v[-1]=='titulo':title=_title(text[:tokens[-1][1]])
+            if title:
+                return _execute_goal(bridge,_frame(title,'','present_in_reply' in previous.postconditions,'USER_COMPLETED_SLOT'))
+    cmd=note_command(text)
+    if cmd and cmd[0]=='criar':
+        title,sep,body=cmd[1].partition('|')
+        title=_title(title)
+        if title and sep:return _execute_goal(bridge,_frame(title,body.strip()))
+        return reply('CLARIFICATION_REQUIRED','Informe título | conteúdo; o conteúdo pode ficar vazio.')
+    if _create_prefix(v) is not None:
+        frame=compile_literal_goal(text)
+        if frame is None:
+            proposed=_propose_note_goal(bridge,text)
+            context,scope=_focus(bridge)
+            if proposed is not None and context is not None and isinstance(scope,str):
+                pending=GoalFrame('note','create',proposed.slots,('confirmation',),proposed.postconditions,proposed.origin)
+                _remember(bridge,pending,'PENDING')
+                args=proposed.arguments()
+                return _goal_reply('CLARIFICATION_REQUIRED','Interpretei a nota "'+args['title']+
+                    '" com conteúdo: '+(args['body'] or '(vazia)')+
+                    ('. Também apresentarei a nota nesta conversa.' if 'present_in_reply' in pending.postconditions else '')+
+                    ' Confirma a criação? Responda sim ou cancele.',pending)
+            pending=GoalFrame('note','create',(),('title',),('stored_exactly',))
+            _remember(bridge,pending,'PENDING')
+            return _goal_reply('CLARIFICATION_REQUIRED','Não consegui separar título e conteúdo. Informe o título explicitamente.',pending)
+        return _execute_goal(bridge,frame)
+    # Existing read-by-title contract now contributes an actual resource
+    # reference for subsequent contextual requests, without another model.
+    read_cmd=cmd or natural_note_command(text)
+    if read_cmd and read_cmd[0]=='ler':
+        try:n=Notes().by_title(clean_title(read_cmd[1]))
+        except ValueError as exc:return reply('CLARIFICATION_REQUIRED',str(exc))
+        frame=GoalFrame('note','read',(('title',n['title']),),(),('present_in_reply',))
+        return _goal_reply('OBSERVED',_render_note(n),frame,_reference(bridge,n),len(n['body'])<=12000)
+    return _legacy_handle(bridge,text)
