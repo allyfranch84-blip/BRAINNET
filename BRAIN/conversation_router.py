@@ -80,6 +80,50 @@ def classify_message(text):
     return "CONVERSATION"
 
 
+# Small deterministic competencies: no model, browser, memory admission or
+# actuator. Full matches deliberately avoid interpreting a compound request
+# as a greeting or silently discarding a requested range.
+def local_conversation(text, *, randint=None):
+    s=normalize(text).rstrip("?.!").strip()
+    def reply(body,skill):
+        return {"status":"CONVERSATION","reply":body,"logs":[],"dispatched":False,
+                "local_conversation":{"skill":skill,"model_used":False}}
+    if re.fullmatch(r"(?:oi|ola|opa|bom dia|boa tarde|boa noite)(?:[, ]+(?:como (?:vai|voce esta)|tudo bem))?",s):
+        return reply("Olá! Estou pronta para conversar ou ajudar com uma tarefa.","greeting")
+    if re.fullmatch(r"(?:qual (?:e )?o seu nome|qual (?:e )?seu nome|como voce se chama|quem e voce)",s):
+        return reply("Sou a BRAINNET, sua assistente cognitiva local.","identity")
+    m=re.fullmatch(r"(?:escolha|escolhe|gere|sorteie|me de|diga) (?:um )?numero aleatorio(?: (?:entre|de) (-?\d{1,9}) (?:e|a|ate) (-?\d{1,9}))?",s)
+    if m:
+        lo,hi=(int(m[1]),int(m[2])) if m[1] is not None else (1,100)
+        if lo>hi:
+            return reply("Informe o limite menor antes do maior.","random_integer_range")
+        if randint is None:
+            from random import SystemRandom
+            randint=SystemRandom().randint
+        return reply(f"Escolhi {randint(lo,hi)} (intervalo de {lo} a {hi}, inclusive).","random_integer")
+    return None
+
+
+def clearly_conversational(text):
+    """Read-only routing hint, not authority to execute any action.
+
+    A question or hypothetical with no situated or motor referent should
+    never require desktop/browser grounding merely because it says 'você'.
+    Ambiguous and compound action requests keep the existing router.
+    """
+    s=normalize(text)
+    tokens=set(words(s))
+    if not s or s.startswith("/") or tokens&MOTOR_CUES:
+        return False
+    situated={"navegador","pagina","aba","tela","monitor","janela","link","links",
+              "resultado","resultados","campo","cursor","mouse","ponteiro","aplicativo",
+              "app","aqui","isso","isto","essa","esse","anterior","aberto","aberta"}
+    if tokens&situated or re.search(r"[;\n]",s):
+        return False
+    return bool(QUESTION_PREFIX.match(s) or "?" in s or
+                re.match(r"^se voce (?:fosse|pudesse|tivesse|quisesse)\b",s))
+
+
 def conversation_prompt(text, history, *, effort='BALANCED'):
     recent = []
 

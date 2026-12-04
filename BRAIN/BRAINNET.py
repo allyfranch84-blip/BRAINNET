@@ -720,7 +720,7 @@ class BrainnetBridge:
         chat_mode=getattr(self,'_vehicle_chat_mode','auto')
         # Reserve planning + direct fallback only for eligible ordinary prose.
         chat_extra=0
-        if (getattr(self._kernel,'minimal_mode',False) and os.getenv('BRAINNET_MOTOR_SEMANTIC')=='1'
+        if (getattr(self._kernel,'minimal_mode',False)
                 and isinstance(getattr(self,'_active_workspace_chat',None),str)
                 and chat_mode in ('auto','hibrido') and chat_plan_eligible(text)):
             chat_extra=PLAN_LIMIT
@@ -1351,6 +1351,14 @@ class BrainnetBridge:
             return lab.handle(prompt_raw, getattr(self, '_active_workspace_chat', None))
         from conversation_router import normalize as normalize_conversation
         focus_query = normalize_conversation(prompt_raw).rstrip('?.!').strip()
+        # These narrow local skills are independent of the motor and model.
+        # Preserve explicit LLM/hybrid/C/D comparison modes unchanged.
+        if not physical_lab and getattr(self,'_vehicle_chat_mode','auto')=='auto':
+            from conversation_router import local_conversation
+            local_reply=local_conversation(prompt_raw)
+            if local_reply is not None:
+                if budget is not None:budget.check_active()
+                return local_reply
         from global_proprioception import diagnostic_intent, describe
         if diagnostic_intent(prompt_raw):
             state=self._get_global_proprioception().sample(force=True)
@@ -1420,7 +1428,18 @@ class BrainnetBridge:
             return {'status':'UNAVAILABLE','code':'NO_REGISTERED_PHYSICAL_ACTUATOR',
                     'reply':'Ainda não tenho um atuador físico registrado e verificável para abrir uma geladeira. O motor de mouse e teclado não realiza essa ação. A existência de hardware externo não foi verificada. A lacuna será registrada para investigação.',
                     'logs':[],'dispatched':False}
-        from internal_browser import natural_internal_navigation,explicit_external_navigation,contextual_search_intent
+        from internal_browser import natural_internal_navigation,explicit_external_navigation,contextual_search_intent,compound_search_intent
+        compound=compound_search_intent(prompt_raw)
+        if compound is not None and not physical_lab:
+            from internal_browser import search_url
+            engine,query,explicit_internal=compound
+            # A single navigation to the registered search endpoint is
+            # equivalent to opening that engine and submitting this query.
+            # Existing planner retains tab, scope, cancellation and authority.
+            if explicit_internal:self._browser_scope_hint=None
+            result=self._contextual_site_navigation(search_url(engine,query))
+            result['compound_search']={'engine':engine,'query':query,'search_results_verified':False}
+            return result
         try:
             external=explicit_external_navigation(prompt_raw)
         except ValueError as exc:
@@ -1464,8 +1483,12 @@ class BrainnetBridge:
             if contextual is not None:return contextual
         from browser_context_read import visible_read_intent
         if visible_read_intent(prompt_raw):
-            observation=self._read_contextual_browser(prompt_raw)
+            # Direct inspection is not a question about how browsers work.
+            explicit_internal=bool(re.fullmatch(r'o que (?:esta|tem|ha) no navegador interno',focus_query))
+            observation=self._read_contextual_browser(prompt_raw,extractive_only=explicit_internal) if explicit_internal else self._read_contextual_browser(prompt_raw)
             if observation is not None:return observation
+            if explicit_internal:
+                return {'status':'TARGET_REQUIRED','reply':'Não confirmei uma página interna ativa para observar. Abra ou selecione uma aba interna.','logs':[],'dispatched':False}
         if focus_query in ('/foco', 'o que esta em foco', 'oque esta em foco', 'qual janela esta em foco'):
             from perceptual_present import describe_focus
             present = getattr(self._kernel, 'perceptual_present', None)
@@ -1784,11 +1807,17 @@ class BrainnetBridge:
                     'logs': [], 'pid': os.getpid(), 'minimal': minimal,
                     'active_workers': active_workers, 'direct_move_enabled': direct}
         semantic_route=None
-        if not physical_lab and not prompt_raw.startswith('/'):
+        from conversation_router import clearly_conversational
+        from conversation_policy import independent_question
+        # A read-only intent does not require a motor interpreter. Do not
+        # let disabling the motor disable this conversational path.
+        plain_conversation=not physical_lab and (independent_question(prompt_raw) or clearly_conversational(prompt_raw))
+        if plain_conversation:
+            semantic_route='CONVERSATION'
+        if not physical_lab and not plain_conversation and not prompt_raw.startswith('/'):
             # The selected browser is the situated environment. An incomplete
             # web plan must never fall through to an unrelated desktop window.
-            from conversation_policy import independent_question
-            situated={'route':'CONVERSATION'} if independent_question(prompt_raw) else self._situated_web_request(prompt_raw)
+            situated=self._situated_web_request(prompt_raw)
             if situated is not None and situated.get('route')!='OTHER_ACTION':
                 if situated.get('route')=='CONVERSATION':semantic_route='CONVERSATION'
                 else:return situated
@@ -1802,7 +1831,7 @@ class BrainnetBridge:
                     else:return translated
                 elif situated is not None:semantic_route='MOTOR'
         if (not physical_lab and getattr(self._kernel, 'minimal_mode', False)
-                and os.getenv('BRAINNET_MOTOR_SEMANTIC') == '1' and not prompt_raw.startswith('/')):
+                and (os.getenv('BRAINNET_MOTOR_SEMANTIC') == '1' or plain_conversation) and not prompt_raw.startswith('/')):
             from conversation_router import classify_message, conversation_prompt
 
             route = semantic_route or classify_message(prompt_raw)
@@ -2234,7 +2263,7 @@ class BrainnetBridge:
                 'commands':['/navegador','/navegador observar','/pagina ler'],
                 'content_observed_for_this_turn':False}
 
-    def _read_contextual_browser(self,question,*,semantic_context=None):
+    def _read_contextual_browser(self,question,*,semantic_context=None,extractive_only=False):
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from inference_backend import InferenceError
         from browser_context_read import (read_active_browser, interpretation_prompt, extractive_reply,
@@ -2264,6 +2293,10 @@ class BrainnetBridge:
             evidence={k:v for k,v in result.items() if k not in ('ok','_attention_scene')}
             evidence['presentation']='interpretation'
             evidence['local_model_used']=False
+            if extractive_only:
+                from browser_context_read import observed_reply
+                evidence['presentation']='observed_excerpt'
+                return reply('OBSERVED',observed_reply(evidence),document_evidence=evidence)
             memory=None
             episode=episode_key(ctx['tab_id'],ctx['generation'])
             try:

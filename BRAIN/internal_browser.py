@@ -184,6 +184,31 @@ def active_navigation_intent(text):
     return None
 
 
+def compound_search_intent(text):
+    """Compose two explicit read-only navigation goals into a known search URL.
+
+    Only registered search engines. No clicks, login, executable input or
+    third action. The query is data, never an application name.
+    Returns (engine, query, explicitly_internal) or None.
+    """
+    if not isinstance(text,str) or len(text)>1800 or any(ord(c)<32 for c in text):
+        return None
+    raw=text.strip()
+    scoped=False
+    prefix=re.match(r"^no navegador interno\s*[, :]?\s+",raw,re.I)
+    suffix=re.search(r"\s+no navegador interno[.!]?$",raw,re.I)
+    if prefix:
+        scoped=True;raw=raw[prefix.end():]
+    elif suffix:
+        scoped=True;raw=raw[:suffix.start()]
+    m=re.fullmatch(r"(?:abra|abrir|acesse|acessar)\s+(?:o\s+)?(google|duckduckgo|youtube)\s+(?:e|e depois)\s+(?:pesquise|pesquisar|busque|buscar|procure)\s+(?:por\s+)?(.+?)\s*",raw,re.I)
+    if not m:return None
+    query=m[2].strip()
+    if not query or re.search(r"[;]|\b(?:depois|em seguida|e (?:clique|digite|envie|abra|acesse|pesquise|busque|mova|execute))\b|\b(?:navegador externo|senha|password|token)\b",query,re.I):
+        return None
+    return m[1].casefold(),query,scoped
+
+
 def contextual_search_intent(text):
     """Explicit search verbs; never turn an ordinary question into navigation."""
     if not isinstance(text,str) or len(text)>1800 or any(ord(c)<32 for c in text):

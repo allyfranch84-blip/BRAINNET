@@ -10,7 +10,7 @@ def visible_read_intent(text):
         return False
     normalized=' '.join(''.join(c for c in unicodedata.normalize('NFKD',text.casefold())
         if not unicodedata.combining(c)).split()).rstrip('?.!')
-    return bool(re.fullmatch(r'(?:o que (?:esta|tem|ha) (?:no navegador|na pagina|nesta aba)|(?:o que (?:esta escrito|esta aparecendo|voce (?:esta vendo|ve)|estou vendo)|oque esta escrito|leia (?:a tela|a pagina|o texto)|(?:me )?diga o que esta escrito)(?: (?:aqui|na tela|na pagina|nesta pagina|nesta aba|no navegador))?)',normalized))
+    return bool(re.fullmatch(r'(?:o que (?:esta|tem|ha) (?:no navegador(?: interno)?|na pagina|nesta aba)|(?:o que (?:esta escrito|esta aparecendo|voce (?:esta vendo|ve)|estou vendo)|oque esta escrito|leia (?:a tela|a pagina|o texto)|(?:me )?diga o que esta escrito)(?: (?:aqui|na tela|na pagina|nesta pagina|nesta aba|no navegador))?)',normalized))
 
 
 def _blocks(rows,source):
@@ -138,6 +138,13 @@ def parse_interpretation(raw,evidence):
     return {'answer':answer.strip(),'situation':kind,'evidence_ids':list(dict.fromkeys(ids)),
             'zones':sorted({blocks[i]['zone'] for i in ids if blocks[i].get('zone') and
                             blocks[i].get('region')!='peripheral'})}
+
+
+def observed_reply(evidence):
+    blocks=evidence.get("blocks",[])
+    snippets=[b["text"] for b in blocks[:6] if isinstance(b,dict) and isinstance(b.get("text"),str) and b["text"]]
+    if not snippets:return "Não confirmei texto nesta amostra da página."
+    return "Na página interna observei estes trechos (amostra, não a página inteira):\n\n"+"\n".join("- "+t for t in snippets)
 
 
 def extractive_reply(evidence):
