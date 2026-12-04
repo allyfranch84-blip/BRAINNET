@@ -5,6 +5,7 @@ import time
 import uuid
 import re
 import os
+import hashlib
 from contextlib import contextmanager
 
 
@@ -23,7 +24,9 @@ class Notes:
         c.row_factory = sqlite3.Row
         try:
             with c:
+                c.execute('PRAGMA foreign_keys=ON')
                 c.execute('CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, title TEXT NOT NULL, title_key TEXT UNIQUE NOT NULL, body TEXT NOT NULL, revision INTEGER NOT NULL, updated REAL NOT NULL)')
+                c.execute('CREATE TABLE IF NOT EXISTS note_memory (note_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE, origin TEXT NOT NULL, scope TEXT NOT NULL)')
                 yield c
         finally:
             c.close()
@@ -48,7 +51,8 @@ class Notes:
                 dest = index.get(name.strip().casefold())
                 links.append({'title':name, 'id':dest['id'] if dest else None})
             backlinks = [{'id':n['id'],'title':n['title']} for n in rows if n['id'] != note_id and r['title'].casefold() in [v.strip().casefold() for v in re.findall(r'\[\[([^\[\]\n]{1,160})\]\]',n['body'])]]
-            return {**dict(r), 'links':links, 'backlinks':backlinks}
+            meta=c.execute('SELECT origin,scope FROM note_memory WHERE note_id=?',(note_id,)).fetchone()
+            return {**dict(r), 'links':links, 'backlinks':backlinks, 'memory':dict(meta) if meta else None}
 
     def save(self, note_id, title, body, revision):
         if not isinstance(title,str) or not isinstance(body,str):
@@ -112,5 +116,59 @@ class Notes:
                     if len(edges)>=1000:truncated=True;break
                     edges.append({'source':r['id'],'target':dest,'label':'vínculo','status':'EXPLICIT_LINK'})
                 elif dest is None:unresolved+=1
+        # Suggest associations only; never turn shared words into facts or
+        # save a new link without the user's explicit choice.
+        terms={r['id']:self._terms(r['title']+' '+r['body'][:2500]) for r in rows}
+        linked={frozenset((e['source'],e['target'])) for e in edges}
+        suggestions=[]
+        for i,a in enumerate(rows):
+            for b in rows[i+1:]:
+                if frozenset((a['id'],b['id'])) in linked:continue
+                common=terms[a['id']] & terms[b['id']]
+                if len(common)>=2:
+                    suggestions.append((len(common),a['id'],b['id'],sorted(common)[:5]))
+        suggestions.sort(key=lambda item:(-item[0],item[1],item[2]))
+        for _,a,b,words in suggestions[:50]:
+            edges.append({'source':a,'target':b,'label':'termos em comum','status':'CANDIDATE','terms':words})
         return {'nodes':nodes,'edges':edges,'truncated':truncated,'unresolved':unresolved,
                 'scope':'workspace_notes'}
+
+
+    def remember(self,body,origin,scope):
+        """Only user-declared text, not model guesses. Idempotent exact memory."""
+        if origin not in ('EXPLICIT_USER','AUTO_USER_DECLARATION') or not isinstance(body,str) or not 8<=len(body)<=700:
+            raise ValueError('Memória inválida')
+        if not isinstance(scope,str) or not scope or len(scope)>120:raise ValueError('Escopo inválido')
+        digest=hashlib.sha256(body.strip().casefold().encode()).hexdigest()[:16]
+        title='Memória · '+digest
+        with self.db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            row=c.execute('SELECT n.id,n.body FROM notes n JOIN note_memory m ON m.note_id=n.id WHERE n.title_key=?',(title.casefold(),)).fetchone()
+            if row and row['body']==body:return self.get(row['id']),False
+            if c.execute('SELECT 1 FROM notes WHERE title_key=?',(title.casefold(),)).fetchone():
+                raise ValueError('A memória correspondente foi editada. Não a sobrescrevi.')
+            note_id=uuid.uuid4().hex
+            c.execute('INSERT INTO notes VALUES (?,?,?,?,?,?)',(note_id,title,title.casefold(),body,1,time.time()))
+            c.execute('INSERT INTO note_memory VALUES (?,?,?)',(note_id,origin,scope))
+        return self.get(note_id),True
+
+    @staticmethod
+    def _terms(text):
+        stop={'para','como','sobre','esta','esse','essa','isso','quero','gosto','prefiro','sempre','quando','porque','meu','minha','mais','muito','qual','quais','pelo','pela','cada','deve','usar','entre','nota','notas','memoria','lembre','lembra','voce','você','pode','tenho','fazer','seria','aqui','tudo','tambem','também','conteudo','conteúdo'}
+        return {w for w in re.findall(r'[^\W\d_]{4,}',text.casefold()) if w not in stop}
+
+    def relevant_memories(self,query,limit=3):
+        """Bounded lexical retrieval; not semantic identity or user profiling."""
+        terms=self._terms(query)
+        if not terms:return []
+        with self.db() as c:
+            rows=c.execute('SELECT n.id,n.title,n.body,n.revision,m.origin FROM notes n JOIN note_memory m ON m.note_id=n.id ORDER BY n.updated DESC LIMIT 250').fetchall()
+        ranked=[]
+        for r in rows:
+            common=terms & self._terms(r['body'])
+            if len(common)>=2:
+                ranked.append((len(common),r))
+        ranked.sort(key=lambda pair:-pair[0])
+        return [{'id':r['id'],'title':r['title'],'revision':r['revision'],'body':r['body'][:700],
+                 'origin':r['origin'],'status':'USER_DECLARATION_NOT_VERIFIED','truncated':len(r['body'])>700}
+                for _,r in ranked[:max(0,min(3,limit))]]

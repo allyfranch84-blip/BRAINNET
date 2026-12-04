@@ -5951,6 +5951,28 @@ class BrainnetBridge:
         except Exception as exc:
             return {"ok": False, "error": str(exc)[:300]}
 
+    def workspace_memory_settings(self,enabled=None):
+        config=_load_app_config()
+        if enabled is not None:
+            if type(enabled) is not bool:return {'ok':False,'error':'Opção inválida'}
+            config['selective_memory_auto']=enabled
+            _save_app_config(config)
+            config=_load_app_config()
+        return {'ok':True,'enabled':config.get('selective_memory_auto') is True}
+
+    def workspace_notes_link(self,source,target,revision):
+        from workspace_notes import Notes
+        try:
+            db=Notes();a=db.get(source);b=db.get(target)
+            if a['revision']!=revision:raise ValueError('Nota mudou; atualize o mapa.')
+            if a['id']==b['id']:raise ValueError('Escolha notas distintas.')
+            if any(x['id']==target for x in a['links']):return {'ok':True,'note':a}
+            if any(ch in b['title'] for ch in '[]\r\n'):raise ValueError('Título incompatível com vínculo Markdown.')
+            saved=db.save(source,a['title'],a['body'].rstrip()+'\n\n[['+b['title']+']]\n',revision)
+            self._push_event('aios:notes_changed',{'id':source})
+            return {'ok':True,'note':saved}
+        except Exception as exc:return {'ok':False,'error':str(exc)[:300]}
+
     def workspace_notes_graph(self):
         from workspace_notes import Notes
         try:return {'ok':True,**Notes().graph()}
