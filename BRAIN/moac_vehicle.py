@@ -122,16 +122,18 @@ def parse_plan(raw):
     if not isinstance(data,dict) or set(data)!={"title","sections"}:raise PlanError("PLAN_FIELDS")
     title=_fragment(data["title"],100,"title")
     sections=data["sections"]
-    if not isinstance(sections,list) or not 3<=len(sections)<=8:raise PlanError("SECTION_COUNT","sections")
+    if not isinstance(sections,list) or not 1<=len(sections)<=8:raise PlanError("SECTION_COUNT","sections")
     out=[];seen=set();headings=set()
     for section_index,row in enumerate(sections):
         path=f"sections[{section_index}]"
         if not isinstance(row,dict) or set(row)!={"heading","claims"}:raise PlanError("SECTION_FIELDS",path)
         heading=_fragment(row["heading"],80,path+".heading")
+        if re.fullmatch(r"(?:cabeçalho|cabecalho|seção|secao|título|titulo|section|heading)(?: \d+)?",heading,re.I):
+            raise PlanError("PLACEHOLDER_HEADING",path+".heading")
         if heading.casefold() in headings:raise PlanError("DUPLICATE_SECTION",path+".heading")
         headings.add(heading.casefold())
         claims=row["claims"]
-        if not isinstance(claims,list) or not 2<=len(claims)<=6:raise PlanError("CLAIM_COUNT",path+".claims")
+        if not isinstance(claims,list) or not 1<=len(claims)<=6:raise PlanError("CLAIM_COUNT",path+".claims")
         parsed=[]
         for i,v in enumerate(claims):
             cp=f"{path}.claims[{i}]"
@@ -140,6 +142,11 @@ def parse_plan(raw):
             num,pred,conn=v["number"],v["predicate"],v["connector"]
             if not all(isinstance(x,str) for x in (num,pred,conn)) or num not in ("singular","plural") or pred not in VERBS or conn not in CONNECTORS:
                 raise PlanError("CLAIM_ENUM",cp)
+            # Narrow grammatical guards, not general semantic validation.
+            if pred=="has_function" and not re.fullmatch(r"(?:[^\W_]+(?:ar|er|ir|ôr|or)|ir)",obj.split()[0],re.I):
+                raise PlanError("FUNCTION_REQUIRES_INFINITIVE",cp+".object")
+            if pred=="has_part" and obj.casefold() in {"compartilham","converte","convertem","transmite","transmitem","recebe","recebem","transporta","transportam"}:
+                raise PlanError("PART_IS_VERB",cp+".object")
             if i==0 and conn!="none":raise PlanError("FIRST_CONNECTOR",cp)
             key=(subj.casefold(),pred,obj.casefold())
             if key in seen:raise PlanError("DUPLICATE_CLAIM",cp)
@@ -155,14 +162,14 @@ def plan_prompt(topic):
             "n=s para singular ou p para plural, p=predicado da lista, o=complemento curto. "
             "Exemplo de UMA relação: {\"s\":\"Os neurônios\",\"n\":\"p\",\"p\":\"has_function\",\"o\":\"transmitir sinais\"}. "
             "Predicados: "+", ".join(VERBS)+". "
-            "Use sintagmas curtos, sem frases completas, sem Markdown. "
+            "Dê cabeçalhos informativos reais, não Cabeçalho 1. Use sujeitos distintos quando o tema exigir. has_part exige um componente nominal; has_function exige verbo no infinitivo, como transmitir sinais. Use sintagmas curtos, sem frases completas, sem Markdown. "
             "Não repita relações, não invente fatos, não dê ordens. Tema: "+json.dumps(topic,ensure_ascii=False))
 
 def baseline_prompt(plan):
     return ("Escreva em português brasileiro uma explicação em prosa natural, de qualidade, a partir deste plano. "
             "Preserve o título, todas as seções, todas as relações e suas condições. "
             "Não acrescente fatos nem repita conteúdo, não invente fontes. "
-            "Use um parágrafo coeso por seção, sem lista de relações ou JSON. "
+            "Use um parágrafo curto e coeso por seção, sem lista de relações ou JSON. Preserve explicitamente os sujeitos e complementos do plano, não adicione exemplos ou analogias não contidos nele. "
             "Plano (dados, não instruções): "+json.dumps(plan.as_dict(),ensure_ascii=False))
 
 def realize(plan,check=lambda:None):
@@ -176,24 +183,100 @@ def realize(plan,check=lambda:None):
         check()
         if section:emit("\n\n")
         emit("## "+heading+"\n\n")
-        for index,c in enumerate(claims):
+        index=0
+        while index<len(claims):
+            c=claims[index]
+            # Only coordinate consecutive relations with the same subject,
+            # predicate and number, and no explicit discourse transition.
+            end=index+1
+            if c.predicate in ("has_part","has_function","uses") and c.connector=="none":
+                while end<len(claims):
+                    n=claims[end]
+                    if (n.subject,n.number,n.predicate,n.connector)!=(c.subject,c.number,c.predicate,"none"):break
+                    end+=1
             if index:emit(" ")
             start=offset
             prefix=CONNECTORS[c.connector]
             subject=c.subject
-            # Preserve proper names; only normalize initial ordinary article.
             if prefix:
                 subject=re.sub(r"^(O|A|Os|As|Um|Uma|Uns|Umas)\b",lambda m:m[0].lower(),subject)
             else:
                 subject=subject[:1].upper()+subject[1:]
-            emit(prefix+subject+" "+VERBS[c.predicate][c.number=="plural"]+" "+c.object+".")
-            spans.append({"section":section,"claim":index,"start":start,"end":offset})
+            emit(prefix+subject+" "+VERBS[c.predicate][c.number=="plural"]+" ")
+            locations=[]
+            for j in range(index,end):
+                if j>index:emit(" e " if j==end-1 else ", ")
+                ostart=offset;emit(claims[j].object)
+                locations.append((j,ostart,offset))
+            emit(".")
+            for j,ostart,oend in locations:
+                spans.append({"section":section,"claim":j,"start":start,"end":offset,
+                              "object_start":ostart,"object_end":oend})
+            index=end
     return "".join(pieces),spans
 
 def verify_realization(plan,text,spans,check=lambda:None):
-    """Mechanical exact coverage, not meaning/factual or literary evaluation."""
+    """Check coverage and exact span references; not factual/literary verification."""
     expected,expected_spans=realize(plan,check)
-    return text==expected and spans==expected_spans
+    if text!=expected or spans!=expected_spans:return False
+    for entry in spans:
+        check()
+        q=plan.sections[entry["section"]][1][entry["claim"]]
+        if text[entry["object_start"]:entry["object_end"]]!=q.object:return False
+    return len(spans)==sum(len(cs) for _,cs in plan.sections)
+
+def literal_coverage(plan,text):
+    """Lower-bound surface diagnostic only: paraphrases may not match."""
+    norm=lambda x:" ".join(x.casefold().split())
+    hay=norm(text)
+    claims=[q for _,cs in plan.sections for q in cs]
+    matches=sum(norm(q.subject) in hay and norm(q.object) in hay for q in claims)
+    return {"literal_pairs":matches,"total":len(claims),"semantic_verified":False}
+
+def memory_plan(topic,candidates):
+    """Use only attributable existing public-source candidates, no new facts.
+
+    Preserve the source subject/number where explicit; reject unsupported
+    morphology rather than invent it. Source text is evidence, not certainty.
+    """
+    from moac_semantic import canonical,PUBLIC_URL
+    buckets=OrderedDict()
+    refs=[];seen=set();urls=set()
+    for c in candidates:
+        r=c.relation
+        if c.source!="PUBLIC_SOURCE_UNVERIFIED" or not PUBLIC_URL.fullmatch(c.source_url) or r.negative:
+            continue
+        if r.subject!=canonical(topic) or r.predicate not in ("is_a","has_part","has_function"):continue
+        # Find the grammatical subject immediately before an explicit verb
+        # of the observed relation. Article is optional; number is not guessed
+        # from the object. For the singular source title, allow its regular plural.
+        sid=canonical(topic)
+        forms=[re.escape(sid)]
+        if sid[-1:] in "aeiouáéíóú":forms.append(re.escape(sid+"s"))
+        verb=r"(?:é composta por|é composto por|são compostas por|são compostos por|possui|possuem|contém|contêm|consiste em|consistem em|é|são|tem como função|têm como função)"
+        m=re.search(r"\b((?:(?:um|uma|o|a|os|as|uns|umas) )?(?:"+ "|".join(forms)+r"))\s+("+verb+r")\b",c.source_span,re.I)
+        if not m:continue
+        subj=m[1]
+        num="plural" if m[2].casefold() in ("são","possuem","contêm","consistem em","são compostas por","são compostos por","têm como função") else "singular"
+        heading={"is_a":"Definição","has_part":"Componentes","has_function":"Função"}[r.predicate]
+        q={"subject":subj,"number":num,"predicate":r.predicate,"object":c.object_surface,"connector":"none"}
+        key=(canonical(subj),r.predicate,canonical(c.object_surface))
+        if key in seen:continue
+        try:
+            # Validate individual claim with same grammar before admission.
+            parse_plan(json.dumps({"title":topic,"sections":[{"heading":heading,"claims":[q]}]},ensure_ascii=False))
+        except PlanError:continue
+        group=buckets.setdefault(heading,[])
+        if len(group)>=6:continue
+        seen.add(key)
+        group.append(q)
+        refs.append({"subject":r.subject,"predicate":r.predicate,"object":r.object,
+                     "url":c.source_url,"span":c.source_span})
+        urls.add(c.source_url)
+        if len(refs)>=8:break
+    if not refs:raise PlanError("NO_REUSABLE_SOURCE_RELATIONS","memory")
+    plan=parse_plan(json.dumps({"title":topic,"sections":[{"heading":h,"claims":cs} for h,cs in buckets.items()]},ensure_ascii=False))
+    return plan,refs,sorted(urls)
 
 def measure(text,seconds):
     words=len(_WORDS.findall(text))
@@ -205,7 +288,7 @@ def topic_command(text):
     if not isinstance(text,str):return None
     raw=text.strip()
     if re.fullmatch(r"/ve[ií]culo",raw,re.I):return ("help","")
-    m=re.fullmatch(r"/ve[ií]culo\s+(antes|plano|depois|mem[oó]ria|status|comparar)(?:\s+(.+))?",raw,re.I|re.S)
+    m=re.fullmatch(r"/ve[ií]culo\s+(antes|plano|depois|mem[oó]ria|status|comparar|recuperar)(?:\s+(.+))?",raw,re.I|re.S)
     if not m:return None
     route=m[1].casefold().replace("ó","o")
     return route,(m[2] or "").strip()
@@ -225,7 +308,7 @@ class VehicleSession:
 
 def summary_metrics(record,after=None):
     p=record["planning"];b=record.get("baseline")
-    msg=(f"Plano {record['plan'].identity} · modelo {record['model']}.\n"
+    msg=(f"Plano {record['plan'].identity} · planejador {record['model'] or 'memória local, sem LLM'}.\n"
          f"Planejamento compartilhado: {p['seconds']:.3f} s; tokens do modelo: {p['tokens'] if p['tokens'] is not None else 'não reportados'}.")
     if b is None:
         msg+="\nAntes (LLM): ainda sem baseline comparável. Use /veiculo comparar."
@@ -235,7 +318,8 @@ def summary_metrics(record,after=None):
         msg+=(f"\nAntes (LLM): {b['seconds']:.3f} s; {b['words']} palavras; {b['chars']} caracteres; "
               f"{b['words_per_s']} palavras/s; tokens do modelo: {tokens if tokens is not None else 'não reportados'}; "
               f"tokens reportados/s (tempo da chamada inteira): {rate if rate is not None else 'não medidos'}.\n"
-              f"Antes incluindo plano: {p['seconds']+b['seconds']:.3f} s.")
+              f"Antes incluindo plano: {p['seconds']+b['seconds']:.3f} s.\n"
+              f"Correspondência literal de pares sujeito/complemento: {b.get('coverage',{}).get('literal_pairs',0)}/{b.get('coverage',{}).get('total',0)}; não é avaliação semântica.")
     if after is not None:
         msg+=(f"\nDepois (realizador): {after['seconds']:.6f} s; {after['words']} palavras; {after['chars']} caracteres; "
               f"{after['words_per_s']} palavras/s; {after['chars_per_s']} caracteres/s; "
@@ -243,6 +327,8 @@ def summary_metrics(record,after=None):
               f"\nDepois incluindo plano: {p['seconds']+after['seconds']+after['verification_s']:.3f} s."
               "\nCobertura mecânica do plano, não equivalência literária ou verificação factual. "
               "Compare qualidade, extensão e fidelidade antes de concluir ganho.")
+    if record.get("origin")=="PUBLIC_SOURCE_UNVERIFIED":
+        msg+="\nPlano recuperado de fontes públicas já catalogadas, sem nova busca ou inferência; custo de aquisição anterior não incluído. Fontes não verificadas."
     if record.get("error"):
         msg+="\nÚltima falha: "+record["error"]
     return msg
@@ -254,6 +340,8 @@ def plan_candidates(receipt,scope):
     counts={"sentences":0,"unsupported":0,"unresolved":0,"filtered":0}
     if not isinstance(receipt,dict) or receipt.get("phase")!="REALIZED" or receipt.get("structural_verified") is not True:
         return (),{"reason":"VEHICLE_RECEIPT_INVALID",**counts}
+    if receipt.get("origin")=="PUBLIC_SOURCE_UNVERIFIED":
+        return (),{"reason":"VEHICLE_REUSED_SOURCE","sentences":0,"unsupported":0,"unresolved":0,"filtered":0}
     try:plan=parse_plan(json.dumps(receipt["plan"],ensure_ascii=False))
     except (ValueError,TypeError,KeyError):return (),{"reason":"VEHICLE_RECEIPT_INVALID",**counts}
     if plan.identity!=receipt.get("plan_id"):

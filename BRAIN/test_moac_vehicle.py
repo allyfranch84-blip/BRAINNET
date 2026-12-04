@@ -108,3 +108,45 @@ def test_plan_failure_diagnostic_survives_without_valid_plan():
     assert "INVALID_JSON" in b.send_command("/veiculo status")["reply"]
     assert b.send_command("/veiculo depois")["status"]=="TARGET_REQUIRED"
     assert b._budgeted_conversation.call_count==1
+
+
+def test_bad_real_plan_rejected_and_grouped_composition():
+    import pytest
+    from moac_vehicle import PlanError,literal_coverage
+    q=sample()
+    q["sections"][0]["heading"]="Cabeçalho 1"
+    with pytest.raises(PlanError,match="PLACEHOLDER_HEADING"):parse_plan(json.dumps(q))
+    q=sample();q["sections"][0]["claims"][0]["object"]="compartilham"
+    with pytest.raises(PlanError,match="PART_IS_VERB"):parse_plan(json.dumps(q))
+    q=sample();q["sections"][0]["claims"][1]["object"]="converte em impulsos elétricos"
+    with pytest.raises(PlanError,match="FUNCTION_REQUIRES_INFINITIVE"):parse_plan(json.dumps(q))
+    q={"title":"Estrutura","sections":[{"heading":"Componentes","claims":[
+        {"subject":"A célula","number":"singular","predicate":"has_part","object":x,"connector":"none"}
+        for x in ("membrana","núcleo","citoplasma")]}]}
+    p=parse_plan(json.dumps(q));text,spans=realize(p)
+    assert "A célula possui membrana, núcleo e citoplasma." in text
+    assert verify_realization(p,text,spans) and len(spans)==3
+    assert text[spans[1]["object_start"]:spans[1]["object_end"]]=="núcleo"
+    assert literal_coverage(p,text)["literal_pairs"]==3
+
+def test_public_memory_plan_and_realization_without_inference():
+    from test_v97r22_production import make_bridge
+    from moac_semantic import source_candidates
+    b=make_bridge();b._active_workspace_chat="trial"
+    source=[{"title":"Sinapse","url":"https://pt.wikipedia.org/?oldid=71101754",
+             "extract":"Sinapses são zonas ativas de contato entre neurônios. Do ponto de vista anatômico e funcional, uma sinapse é composta por três grandes compartimentos: membrana da célula pré-sináptica, fenda sináptica e membrana pós-sináptica."}]
+    rows,_=source_candidates(source,"candidate:test")
+    assert len(rows)==4
+    f=b._get_moac_focus()
+    f.recall_candidates=Mock(return_value=rows)
+    b._budgeted_conversation=Mock(side_effect=AssertionError("No inference"))
+    plan=b.send_command("/veiculo recuperar sinapse")
+    assert plan["status"]=="VEHICLE_PLANNED" and plan["task_budget"]["inference_calls_used"]==0
+    after=b.send_command("/veiculo depois")
+    assert after["status"]=="VEHICLE_READY" and after["task_budget"]["inference_calls_used"]==0
+    assert "Sinapses são zonas ativas" in after["reply"]
+    assert "fenda sináptica e membrana pós-sináptica" in after["reply"]
+    assert "https://pt.wikipedia.org/?oldid=71101754" in after["reply"]
+    assert after["vehicle"]["origin"]=="PUBLIC_SOURCE_UNVERIFIED"
+    assert not plan_candidates(after["vehicle"],"candidate:test")[0]
+    b._budgeted_conversation.assert_not_called()

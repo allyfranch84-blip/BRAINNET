@@ -3350,13 +3350,14 @@ class BrainnetBridge:
     def _vehicle_trial(self, route, topic):
         """Explicit experiment; checkpoint the validated plan before baseline."""
         from moac_vehicle import (VehicleSession, MAX_TOPIC, plan_prompt, baseline_prompt,
-                                 parse_plan, realize, verify_realization, measure, summary_metrics, PlanError)
+                                 parse_plan, realize, verify_realization, measure, summary_metrics, PlanError, memory_plan, literal_coverage)
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from inference_backend import InferenceError
         def response(status,text,**extra):
             return {'status':status,'reply':text,'logs':[],'dispatched':False,'goal_verified':False,**extra}
-        help_text=("MOAC.V1.1 — veículo linguístico experimental.\n\n"
+        help_text=("MOAC.V1.2 — veículo linguístico experimental.\n\n"
                    "/veiculo plano <tema> — prepara apenas o plano compacto.\n"
+                   "/veiculo recuperar <conceito> — reutiliza relações de fontes públicas já aprendidas neste chat.\n"
                    "/veiculo depois — realiza o plano localmente, sem LLM.\n"
                    "/veiculo comparar — baseline do LLM usando o mesmo plano.\n"
                    "/veiculo antes <tema> — plano + baseline.\n"
@@ -3387,7 +3388,22 @@ class BrainnetBridge:
             session.store(scope,current)
             suffix=" Plano válido preservado; /veiculo depois continua disponível." if current.get('plan') is not None else " Nenhum plano válido; não executei o realizador."
             return response('INCOMPLETE' if isinstance(exc,BudgetExhausted) else 'UNAVAILABLE',
-                            "MOAC.V1.1 — "+details+"."+suffix)
+                            "MOAC.V1.2 — "+details+"."+suffix)
+        if route=='recuperar':
+            if not 1<=len(topic)<=100:
+                return response('TARGET_REQUIRED','Use /veiculo recuperar <conceito já pesquisado neste chat>.')
+            started=time.perf_counter()
+            try:
+                candidates=self._get_moac_focus().recall_candidates(topic,scope,include_origin=True)
+                plan,refs,urls=memory_plan(topic,candidates)
+                budget.check_active()
+            except (PlanError,TypeError,ValueError,BudgetExhausted) as exc:
+                return failure('RECUPERAÇÃO',exc,started,record=record)
+            record={'plan':plan,'topic':topic,'model':None,'origin':'PUBLIC_SOURCE_UNVERIFIED',
+                    'evidence':refs,'urls':urls,'planning':{'seconds':time.perf_counter()-started,'tokens':0}}
+            session.store(scope,record)
+            return response('VEHICLE_PLANNED','MOAC.V1.2 — plano recuperado da memória, sem inferência.\n\n'+summary_metrics(record),
+                            vehicle={'phase':'PLANNED','plan_id':plan.identity,'planning':record['planning']})
         if route in ('antes','plano'):
             if not 1<=len(topic)<=MAX_TOPIC:
                 return response('TARGET_REQUIRED','Use /veiculo plano <tema de até 600 caracteres>.')
@@ -3407,7 +3423,7 @@ class BrainnetBridge:
             session.store(scope,record)
             if route=='plano':
                 return response('VEHICLE_PLANNED',
-                    "MOAC.V1.1 — plano compacto validado. "+str(sum(len(cs) for _,cs in plan.sections))+
+                    "MOAC.V1.2 — plano compacto validado. "+str(sum(len(cs) for _,cs in plan.sections))+
                     " relações propostas, não verificadas.\n\n"+summary_metrics(record)+
                     "\n\nUse /veiculo depois para realizar; /veiculo comparar para obter a baseline.",
                     vehicle={'phase':'PLANNED','plan_id':plan.identity,'planning':record['planning']})
@@ -3425,14 +3441,15 @@ class BrainnetBridge:
                 elapsed=time.perf_counter()-start
                 if baseline.finish_reason in ('length','max_tokens','timeout_partial'):
                     raise PlanError('BASELINE_TRUNCATED','baseline')
-                if baseline.model!=record['model']:
+                if record['model'] is not None and baseline.model!=record['model']:
                     raise PlanError('MODEL_MISMATCH','baseline')
                 if not baseline.text.strip():
                     raise PlanError('EMPTY_BASELINE','baseline')
                 budget.check_active()
             except (ValueError,TypeError,InferenceError,BudgetExhausted) as exc:
                 return failure('BASELINE',exc,start,baseline,record)
-            record={**record,'baseline':{**measure(baseline.text,elapsed),'seconds':elapsed,'tokens':baseline.output_tokens}}
+            record={**record,'baseline':{**measure(baseline.text,elapsed),'seconds':elapsed,'tokens':baseline.output_tokens,
+                       'model':baseline.model,'coverage':literal_coverage(record['plan'],baseline.text)}}
             record.pop('error',None)
             session.store(scope,record)
             return response('VEHICLE_BASELINE',baseline.text+'\n\n---\n\n'+summary_metrics(record,record.get('after')),
@@ -3452,9 +3469,11 @@ class BrainnetBridge:
             after={**measure(text,elapsed),'seconds':elapsed,'verification_s':verify_s}
             record={**record,'after':after,'spans':spans}
             session.store(scope,record)
-            return response('VEHICLE_READY',text+'\n\n---\n\n'+summary_metrics(record,after),
+            sources=("\n\nFontes das relações (não verificadas):\n"+"\n".join("- "+url for url in record.get('urls',[]))) if record.get('urls') else ""
+            return response('VEHICLE_READY',text+sources+'\n\n---\n\n'+summary_metrics(record,after),
                 vehicle={'phase':'REALIZED','plan_id':record['plan'].identity,'after':after,
                          'plan':record['plan'].as_dict(),'spans':spans,'structural_verified':True,
+                         'origin':record.get('origin','MODEL_PLAN_UNVERIFIED'),
                          'facts_verified':False,'quality_verified':False})
         if route=='memoria':
             rows=[]
@@ -3462,7 +3481,7 @@ class BrainnetBridge:
                 rows.append('**'+heading+'**')
                 rows.extend('- '+q.subject+' → '+q.predicate+' → '+q.object for q in claims)
             return response('VEHICLE_MEMORY','Plano '+record['plan'].identity+
-                            ' · memória operacional em RAM; relações propostas pelo modelo, não verificadas.\n\n'+'\n'.join(rows),
+                            ' · memória operacional em RAM; relações '+('de fontes públicas' if record.get('origin')=='PUBLIC_SOURCE_UNVERIFIED' else 'propostas pelo modelo')+', não verificadas.\n\n'+'\n'.join(rows),
                             moac_diagnostic=True)
         return response('VEHICLE_STATUS',summary_metrics(record,record.get('after')),moac_diagnostic=True)
 
@@ -3503,7 +3522,7 @@ class BrainnetBridge:
                         timeout=min(2,max(.001,budget.deadline_monotonic-time.monotonic()))) as response:
                     catalog=json.loads(response.read(1024*1024))
                 models=[row['name'] for row in catalog.get('models',[]) if isinstance(row,dict) and isinstance(row.get('name'),str)]
-                model=choose_model(models,'BALANCED' if (visual_generation or structured_intent) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
+                model=choose_model(models,'BALANCED' if (visual_generation or structured_intent or vehicle_stage=='plan') and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
             except Exception:
                 logger.warning('[CONVERSATION] Catálogo indisponível; modelo configurado mantido.')
         if settings['profile'] == 'LIVRE':
