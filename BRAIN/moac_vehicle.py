@@ -370,3 +370,69 @@ def plan_candidates(receipt,scope):
             if len(rows)>=MAX_CANDIDATES:
                 return tuple(rows),{"reason":"VEHICLE_EXTRACTED",**counts}
     return tuple(rows),{"reason":"VEHICLE_EXTRACTED" if rows else "VEHICLE_NO_SUPPORTED_CLAUSE",**counts}
+
+
+# V2 chat integration: modes are experimental session preferences, not
+# commands that define a topic or bypass existing action authorization.
+CHAT_MODES=("auto","llm","hibrido")
+def chat_mode_command(text):
+    m=re.fullmatch(r"/ve[ií]culo\s+modo(?:\s+(auto|llm|h[ií]brido))?",text.strip(),re.I)
+    if m is None:return None
+    return (m[1] or "status").casefold().replace("í","i")
+
+def definition_topic(text):
+    from research_sources import research_term
+    if not isinstance(text,str) or len(text)>180:return None
+    if not re.fullmatch(r"o que (?:é|significa) [^\W\d_]+(?:[ -][^\W\d_]+){0,5}[?.!]?",text.strip(),re.I):
+        return None
+    topic=research_term(text)
+    return topic if 1<=len(topic)<=100 else None
+
+def chat_plan_eligible(text):
+    """Intent/expressivity gate, not a subject whitelist or truth test.
+
+    V1's relation plan is inadequate for code, recipes, narratives,
+    quantitative reasoning, contextual references, or length constraints.
+    Do not silently replace those requests by a six-relation definition.
+    """
+    from conversation_policy import independent_question
+    from conversation_router import normalize
+    if not isinstance(text,str) or not 6<=len(text)<=180 or not independent_question(text):
+        return False
+    s=normalize(text).rstrip("?.!")
+    if re.search(r"\d|[;:\n]|\b(?:passo|passos|receita|faca|fazer|crie|escreva|codigo|programa|calcule|calcular|compare|diferenca|historia|conto|poema|livro|palavras|paginas|paragrafos|tabela|lista|em detalhes|exemplos|exemplo|analise|deduza|demonstre|traduza)\b",s):
+        return False
+    return bool(re.match(r"^(?:o que (?:e|significa)|explique|me explique|como funciona|qual a funcao de)\b",s))
+
+def chat_plan_prompt(text):
+    return plan_prompt(text)+(
+        "\nAtenda diretamente à pergunta, não repita seu enunciado como conteúdo. "
+        "Use relações realmente distintas e suficientes para a explicação curta. "
+        "Se não for possível representar a solicitação com essas relações, não invente um plano.")
+
+def chat_receipt(plan,text,spans,origin):
+    return {"phase":"REALIZED","plan_id":plan.identity,"plan":plan.as_dict(),
+            "spans":spans,"origin":origin,"structural_verified":True,
+            "facts_verified":False,"quality_verified":False}
+
+def chat_footer(meta,budget,total_s):
+    # Count actual task calls/tokens, including a failed planning attempt.
+    usage=budget.get("token_usage") or {}
+    reported=usage.get("reported")
+    model=budget.get("selected_model") or meta.get("model") or "nenhum"
+    route=meta["path"]
+    mode=meta["mode"]
+    result=(f"\n\n---\nMOAC.V2 · modo {mode} · rota {route} · "
+            f"{total_s*1000:.1f} ms no kernel · modelo {model} · "
+            f"inferências {budget.get('inference_calls_used','?')} · "
+            f"tokens reportados {reported if reported is not None else 'não informados'}"
+            f" · {meta.get('words',0)} palavras.")
+    if meta.get("planning_s") is not None:
+        result+=f" Plano/recuperação {meta['planning_s']*1000:.2f} ms."
+    if meta.get("realization_s") is not None:
+        result+=f" Realização {meta['realization_s']*1000:.3f} ms; verificação estrutural {meta['verification_s']*1000:.3f} ms."
+    if meta.get("fallback"):
+        result+=" Fallback: "+meta["fallback"]+"."
+    if mode!="auto":
+        result+=" Ensaio sem histórico, recuperação, pesquisa ou admissão no MOAC nesta rota. Não implica cache do modelo frio."
+    return result

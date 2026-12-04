@@ -1,0 +1,80 @@
+from unittest.mock import Mock, patch
+import json
+from moac_vehicle import chat_mode_command,chat_plan_eligible,definition_topic
+from inference_backend import InferenceResult
+from test_moac_vehicle import compact
+
+def setup_bridge(monkeypatch):
+    from test_v97r22_production import make_bridge
+    b=make_bridge()
+    b._kernel.minimal_mode=True
+    b._active_workspace_chat="v2-chat"
+    monkeypatch.setenv("BRAINNET_MOTOR_SEMANTIC","1")
+    b._browser_capability_context=Mock(return_value={})
+    return b
+
+def test_general_intent_gate():
+    assert chat_mode_command("/veículo modo híbrido")=="hibrido"
+    assert definition_topic("O que é uma sinapse?")=="sinapse"
+    assert chat_plan_eligible("Explique a fotossíntese")
+    assert chat_plan_eligible("Como funciona um motor elétrico?")
+    assert not chat_plan_eligible("Como fazer macarrão?")
+    assert not chat_plan_eligible("Explique isso")
+    assert not chat_plan_eligible("Explique a fotossíntese em 500 palavras")
+
+def test_cold_vehicle_first_and_llm_direct_independent(monkeypatch):
+    b=setup_bridge(monkeypatch)
+    focus=b._get_moac_focus()
+    focus.recall_candidates=Mock(side_effect=AssertionError("no retrieval"))
+    b._readonly_research=Mock(side_effect=AssertionError("no research"))
+    b._chat_history=[{"role":"ai","text":"CONTEXT_SENTINEL_987"}]
+    b._budgeted_conversation=Mock(side_effect=[
+        InferenceResult("x","local",json.dumps(compact()),"ollama",120,30,"stop"),
+        InferenceResult("y","local","Resposta independente.","ollama",12,40,"stop")])
+    assert b.send_command("/veiculo modo hibrido")["status"]=="CONFIGURED"
+    r=b.send_command("Explique um mundo fictício")
+    assert r["status"]=="VEHICLE_READY"
+    assert r["chat_vehicle"]["path"]=="VEHICLE_MODEL_PLAN"
+    assert r["moac_diagnostic"] and focus.snapshot()["candidate_relations"]==0
+    assert b.send_command("/veiculo modo llm")["status"]=="CONFIGURED"
+    r=b.send_command("Explique um mundo fictício")
+    assert r["chat_vehicle"]["path"]=="LLM_DIRECT"
+    assert b._budgeted_conversation.call_count==2
+    for call in b._budgeted_conversation.call_args_list:
+        assert "CONTEXT_SENTINEL_987" not in call.args[0]
+    assert "O Nexor" not in b._budgeted_conversation.call_args.args[0]
+    assert focus.snapshot()["candidate_relations"]==0
+
+def test_auto_reuse_in_normal_chat(monkeypatch):
+    from moac_semantic import source_candidates
+    b=setup_bridge(monkeypatch)
+    rows,_=source_candidates([{"title":"Sinapse","url":"https://pt.wikipedia.org/?oldid=71101754",
+        "extract":"Sinapses são zonas ativas de contato entre neurônios."}],"candidate:test")
+    b._get_moac_focus().recall_candidates=Mock(return_value=rows)
+    b._readonly_research=Mock(side_effect=AssertionError("no new search"))
+    b._budgeted_conversation=Mock(side_effect=AssertionError("no inference"))
+    r=b.send_command("O que é uma sinapse?")
+    assert r["status"]=="VEHICLE_READY"
+    assert r["chat_vehicle"]["path"]=="VEHICLE_MEMORY"
+    assert "Sinapses são" in r["reply"]
+    assert r["task_budget"]["inference_calls_used"]==0
+
+def test_hybrid_invalid_plan_fallback_visible(monkeypatch):
+    b=setup_bridge(monkeypatch)
+    b._budgeted_conversation=Mock(side_effect=[
+        InferenceResult("x","local","{","ollama",3,30,"stop"),
+        InferenceResult("y","local","Resposta de fallback.","ollama",12,40,"stop")])
+    b.send_command("/veiculo modo hibrido")
+    r=b.send_command("Explique a fotossíntese")
+    assert r["status"]=="CONVERSATION"
+    assert r["chat_vehicle"]["path"]=="LLM_FALLBACK"
+    assert r["chat_vehicle"]["fallback"]=="INVALID_JSON"
+    assert b._budgeted_conversation.call_count==2
+
+def test_hybrid_procedure_not_misrepresented_as_definition(monkeypatch):
+    b=setup_bridge(monkeypatch)
+    b._budgeted_conversation=Mock(return_value=InferenceResult("y","local","Resposta procedural.","ollama",12,40,"stop"))
+    b.send_command("/veiculo modo hibrido")
+    r=b.send_command("Como fazer macarrão?")
+    assert r["chat_vehicle"]["path"]=="LLM_FALLBACK"
+    assert b._budgeted_conversation.call_count==1
