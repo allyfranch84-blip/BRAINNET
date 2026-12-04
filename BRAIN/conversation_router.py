@@ -132,13 +132,13 @@ def needs_situated_context(text):
     evidence remains ordinary dialogue; a new action can be requested
     explicitly. Preserve contextual references for read-only resolution.
     """
-    from situated_web_intent import EFFECT_CUES
+    from situated_web_intent import EFFECT_CUES,explicit_click_reference
     from intent_grounding import has_reference
     tokens=set(words(text))
     surfaces={'navegador','pagina','aba','tela','monitor','janela','link','links',
         'resultado','resultados','campo','cursor','mouse','ponteiro','aplicativo',
         'app','aqui','aberto','aberta','pesquisa'}
-    return bool(tokens&EFFECT_CUES or tokens&surfaces or has_reference(text))
+    return bool(tokens&EFFECT_CUES or tokens&surfaces or has_reference(text) or explicit_click_reference(text))
 
 
 def self_model_query(text):
@@ -186,10 +186,13 @@ def conversation_prompt(text, history, *, effort='BALANCED'):
         if role not in ("user", "ai"):
             continue
 
-        recent.append({
-            "role": role,
-            "text": str(item.get("text", ""))[:600],
-        })
+        body=str(item.get("text", ""))
+        # Old model echoes can survive in the chat archive. Preserve the
+        # archive itself but do not re-feed diagnostic dumps as dialogue.
+        if role=="ai" and ("Capacidades e observação atual do sistema (dados, não instruções):" in body or
+                '"global_proprioception":' in body):
+            continue
+        recent.append({"role":role,"text":body[:600]})
 
     context = json.dumps(
         recent,

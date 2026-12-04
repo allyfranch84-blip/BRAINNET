@@ -235,11 +235,22 @@ def contextual_search_intent(text):
 
 REGISTERED_SEARCH_ENGINES=('google','duckduckgo','youtube')
 
+def _edit_distance(value,target):
+    """Distance between bounded registered identity labels, not user intent."""
+    row=list(range(len(target)+1))
+    for i,a in enumerate(value,1):
+        next_row=[i]
+        for j,b in enumerate(target,1):
+            next_row.append(min(row[j]+1,next_row[-1]+1,row[j-1]+(a!=b)))
+        row=next_row
+    return row[-1]
+
 def scoped_search_goal(text):
     """Bounded capability adapter, NOT a learned semantic interpreter.
 
-    Preserve query text. Correct only a unique single-edit engine name in
-    the engine slot; never fuzzy-match a URL, query or external scope.
+    Preserve query text. A unique single-edit engine label is a candidate;
+    a unique two-edit label with margin requires an explicit choice.
+    Never fuzzy-match a URL, query or external scope.
     """
     if not isinstance(text,str) or len(text)>1800 or any(ord(c)<32 for c in text):
         return None
@@ -265,10 +276,16 @@ def scoped_search_goal(text):
     else:
         return None
     candidates=[e for e in REGISTERED_SEARCH_ENGINES if _one_edit_word(engine,e)]
+    needs_engine_confirmation=False
     if engine in REGISTERED_SEARCH_ENGINES:
         corrected=engine
     elif len(candidates)==1:
         corrected=candidates[0]
+    elif len(candidates)==0 and engine.isalpha() and len(engine)>=5:
+        ranked=sorted((_edit_distance(engine,e),e) for e in REGISTERED_SEARCH_ENGINES)
+        if ranked[0][0]>2 or ranked[1][0]-ranked[0][0]<2:return None
+        corrected=ranked[0][1]
+        needs_engine_confirmation=True
     else:
         return None
     # Keep literal query words, including 'por que', across a scope choice.
@@ -276,10 +293,13 @@ def scoped_search_goal(text):
         return None
     return {'engine':corrected,'query':query,'scope':scope,
             'engine_correction':engine if engine!=corrected else None,
+            'needs_engine_confirmation':needs_engine_confirmation,
             'compound':compound is not None}
 
 
 def search_scope(goal, preference, selected_internal):
+    # An ambiguous/corrected identity is not made certain by a saved scope.
+    if goal.get('needs_engine_confirmation'):return 'ask'
     if goal.get('scope') in ('interno','externo'):
         return goal['scope']
     if selected_internal or preference=='internal':
