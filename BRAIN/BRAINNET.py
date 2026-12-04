@@ -3426,7 +3426,8 @@ class BrainnetBridge:
         from conversation_router import conversation_prompt
         from conversation_policy import public_question, independent_question
         from moac_vehicle import (chat_plan_eligible, definition_topic, chat_plan_prompt,
-            parse_plan, memory_plan, realize, verify_realization, chat_receipt, PlanError)
+            parse_plan, memory_plan, realize, verify_realization, chat_receipt, PlanError,
+            expand_memory_plan, explanation_topic)
         from moac_semantic import source_candidates
         budget=current_task_budget.get()
         scope=getattr(self,'_active_workspace_chat',None)
@@ -3449,6 +3450,7 @@ class BrainnetBridge:
             meta['path']='BENCHMARK_CONTEXT_REQUIRED'
             return result('TARGET_REQUIRED','O ensaio independente requer uma pergunta autônoma, sem referências à conversa, à tela ou a notas selecionadas. Use modo auto para pedidos contextuais.')
         topic=definition_topic(question)
+        memory_topic=topic or explanation_topic(question)
         eligible=chat_plan_eligible(question)
         def local(plan,origin,urls=()):
             budget.check_active()
@@ -3467,17 +3469,27 @@ class BrainnetBridge:
             else:
                 text+='\n\n*Relações propostas pelo modelo; exatidão factual não verificada.*'
             return text,receipt
-        if mode=='auto' and topic and not notes:
+        def recall_concept(name):
+            budget.check_active()
+            return self._get_moac_focus().recall_candidates(name,scope,include_origin=True)
+
+        def composed(name,rows):
+            plan,refs,urls,expansion=expand_memory_plan(name,rows,recall_concept,budget.check_active)
+            text,receipt=local(plan,'PUBLIC_SOURCE_UNVERIFIED',urls)
+            receipt['evidence']=refs
+            receipt['expansion']=expansion
+            meta['concept_expansion']=expansion
+            if expansion['related_concepts']:
+                text+='\n\n*Conceitos relacionados recuperados por correspondência lexical; a identidade entre os contextos não foi verificada.*'
+            return text,receipt,expansion
+
+        if mode=='auto' and memory_topic and not notes:
             start=time.perf_counter()
             try:
-                rows=self._get_moac_focus().recall_candidates(topic,scope,include_origin=True)
-                plan,refs,urls=memory_plan(topic,rows)
-                # Do not substitute a component-only plan for a definition.
-                if not any(q.predicate=='is_a' for _,cs in plan.sections for q in cs):
-                    raise PlanError('DEFINITION_MISSING')
-                meta['planning_s']=time.perf_counter()-start
-                text,receipt=local(plan,'PUBLIC_SOURCE_UNVERIFIED',urls)
-                meta['path']='VEHICLE_MEMORY'
+                rows=recall_concept(memory_topic)
+                text,receipt,expansion=composed(memory_topic,rows)
+                meta['planning_s']=max(0,time.perf_counter()-start-meta['realization_s']-meta['verification_s'])
+                meta['path']='VEHICLE_MEMORY_COMPOSED' if expansion['related_concepts'] else 'VEHICLE_MEMORY'
                 return result('VEHICLE_READY',text,vehicle=receipt)
             except (ValueError,TypeError):
                 pass
@@ -3488,12 +3500,9 @@ class BrainnetBridge:
                 start=time.perf_counter()
                 try:
                     candidates,_=source_candidates(research.get('sources'),"candidate:chat-vehicle")
-                    plan,refs,urls=memory_plan(topic,candidates)
-                    if not any(q.predicate=='is_a' for _,cs in plan.sections for q in cs):
-                        raise PlanError('DEFINITION_MISSING')
-                    meta['planning_s']=time.perf_counter()-start
-                    text,receipt=local(plan,'PUBLIC_SOURCE_UNVERIFIED',urls)
-                    meta['path']='VEHICLE_SOURCE'
+                    text,receipt,expansion=composed(topic,candidates)
+                    meta['planning_s']=max(0,time.perf_counter()-start-meta['realization_s']-meta['verification_s'])
+                    meta['path']='VEHICLE_SOURCE_COMPOSED' if expansion['related_concepts'] else 'VEHICLE_SOURCE'
                     # Preserve full attributable excerpt and original source
                     # receipt for MOAC; partial synthesis is not the full article.
                     research['reply']=text+'\n\n### Trecho original consultado\n\n'+research['reply']

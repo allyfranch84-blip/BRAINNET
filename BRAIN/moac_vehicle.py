@@ -413,6 +413,105 @@ def chat_plan_eligible(text):
         return False
     return bool(re.match(r"^(?:o que (?:e|significa)|explique|me explique|como funciona|qual a funcao de)\b",s))
 
+
+def explanation_topic(text):
+    """Recognize bare independent explanations, not mechanisms/procedures."""
+    if not chat_plan_eligible(text):
+        return None
+    match=re.fullmatch(r"(?:me explique|explique) ([^\W\d_]+(?:[ -][^\W\d_]+){0,5})[?.!]?",text.strip(),re.I)
+    if not match:
+        return None
+    from moac_semantic import canonical
+    return canonical(match[1]) or None
+
+
+def expand_memory_plan(topic,candidates,recall,check=lambda:None,*,max_lookups=8,max_depth=2):
+    """Bounded composition of attributable claims via explicit lexical links.
+
+    Matching a name is not proof of cross-source identity. Do not infer
+    causality or merge subjects. No model, network, or memory writes here.
+    """
+    from moac_semantic import canonical
+    from collections import deque
+    if not 0<=max_lookups<=8 or not 0<=max_depth<=2:
+        raise ValueError("INVALID_EXPANSION_BUDGET")
+    check()
+    plan,refs,urls=memory_plan(topic,candidates)
+    if not any(q.predicate=="is_a" for _,cs in plan.sections for q in cs):
+        raise PlanError("DEFINITION_MISSING","memory")
+    sections=list(plan.sections)
+    keys={(canonical(q.subject),q.predicate,canonical(q.object)) for _,cs in sections for q in cs}
+    headings={h.casefold() for h,_ in sections}
+    source_urls=set(urls)
+    visited={canonical(topic),*(canonical(r["subject"]) for r in refs)}
+    queue=deque()
+    associations=[]
+    lookup_count=0
+
+    def enqueue(rows,depth,parent):
+        if depth>max_depth:
+            return
+        for r in rows:
+            if r["predicate"] not in ("is_a","has_part"):
+                continue
+            target=canonical(r["object"])
+            if re.fullmatch(r"[^\W\d_]+(?:[- ][^\W\d_]+){0,5}",target) and len(target)<=60 and target not in visited:
+                queue.append((target,depth,parent,r["predicate"]))
+
+    enqueue(refs,1,canonical(topic))
+    while queue and lookup_count<max_lookups and len(sections)<8:
+        check()
+        target,depth,parent,predicate=queue.popleft()
+        if target in visited:
+            continue
+        visited.add(target)
+        lookup_count+=1
+        try:
+            child,child_refs,child_urls=memory_plan(target,recall(target))
+        except PlanError:
+            continue
+        if not any(q.predicate=="is_a" for _,cs in child.sections for q in cs):
+            continue
+        identities={canonical(r["subject"]) for r in child_refs}
+        if len(identities)!=1:
+            continue
+        identity=next(iter(identities))
+        if identity!=target and identity in visited:
+            continue
+        visited.add(identity)
+        heading="Conceito relacionado "+target
+        if heading.casefold() in headings:
+            continue
+        selected=[]
+        selected_keys=set()
+        for _,claims in child.sections:
+            for q in claims:
+                key=(canonical(q.subject),q.predicate,canonical(q.object))
+                if key not in keys and key not in selected_keys and len(selected)<6:
+                    selected.append(q)
+                    selected_keys.add(key)
+        if not selected:
+            continue
+        selected_refs=[r for r in child_refs if any(
+            q.predicate==r["predicate"] and canonical(q.object)==canonical(r["object"])
+            for q in selected)]
+        if not selected_refs:
+            continue
+        sections.append((heading,tuple(selected)))
+        headings.add(heading.casefold())
+        keys.update(selected_keys)
+        refs.extend(selected_refs)
+        source_urls.update(r["url"] for r in selected_refs)
+        associations.append({"from":parent,"to":target,"predicate":predicate,"depth":depth,
+                             "status":"LEXICAL_CANDIDATE"})
+        enqueue(selected_refs,depth+1,identity)
+    expanded=parse_plan(json.dumps(Plan(plan.title,tuple(sections)).as_dict(),ensure_ascii=False))
+    return expanded,refs,sorted(source_urls),{
+        "lookups":lookup_count,"related_concepts":len(associations),
+        "associations":associations,"identity_verified":False,
+        "claims":sum(len(cs) for _,cs in expanded.sections)}
+
+
 def chat_plan_prompt(text):
     return plan_prompt(text)+(
         "\nTransmita a chave t antes de s e cada seção completa em ordem de leitura. "
@@ -525,6 +624,9 @@ def chat_footer(meta,budget,total_s):
         result+=f" Prévia procedural: {meta['preview_sections']} seções; primeira expressão em {meta['first_expression_s']*1000:.1f} ms após início do pedido ao professor."
         if meta.get("preview_superseded"):
             result+=" Prévia substituída pela resposta final; não consolidada."
+    if meta.get("concept_expansion") is not None:
+        expansion=meta["concept_expansion"]
+        result+=f" Expansão: {expansion['related_concepts']} conceitos associados, {expansion['lookups']} consultas, {expansion['claims']} relações; identidade associativa não verificada."
     if meta.get("fallback"):
         result+=" Fallback: "+meta["fallback"]+"."
     if mode!="auto":
