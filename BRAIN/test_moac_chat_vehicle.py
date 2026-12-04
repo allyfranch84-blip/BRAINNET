@@ -87,3 +87,34 @@ def test_hybrid_procedure_not_misrepresented_as_definition(monkeypatch):
     r=b.send_command("Como fazer macarrão?")
     assert r["chat_vehicle"]["path"]=="LLM_FALLBACK"
     assert b._budgeted_conversation.call_count==1
+
+
+def test_chat_realizes_section_before_teacher_finishes(monkeypatch):
+    b=setup_bridge(monkeypatch)
+    b.get_conversation_status=Mock(return_value={"model":"local","profile":"PADRAO","automatic":False})
+    b._push_event=Mock()
+    q=compact()
+    prefix='{"t":'+json.dumps(q["t"],ensure_ascii=False)+',"s":['
+    first=json.dumps(q["s"][0],ensure_ascii=False)
+    tail=','.join(json.dumps(x,ensure_ascii=False) for x in q["s"][1:])+']}'
+    def stream(request):
+        assert request.json_schema is not None
+        yield {"channel":"CONTENT","text":prefix+first+","}
+        # Observe the UI event before the teacher supplies the rest.
+        content=[c.args[1]["text"] for c in b._push_event.call_args_list
+                 if c.args[0]=="aios:stream" and c.args[1]["channel"]=="CONTENT"]
+        assert content and "O Nexor possui um Tavor." in content[0]
+        assert "A cidade" not in content[0]
+        yield {"channel":"CONTENT","text":tail}
+        yield {"channel":"OPERATIONAL","finish_reason":"stop","output_tokens":120}
+    backend=Mock()
+    backend.stream_events.side_effect=stream
+    b.send_command("/veiculo modo hibrido")
+    with patch("inference_backend.HTTPInferenceBackend",return_value=backend):
+        result=b.send_command("Explique um mundo fictício")
+    assert result["status"]=="VEHICLE_READY"
+    assert result["chat_vehicle"]["preview_sections"]==3
+    assert result["chat_vehicle"]["first_expression_s"]>=0
+    assert result["task_budget"]["inference_calls_used"]==1
+    assert "Prévia procedural em construção" not in result["reply"]
+    backend.generate.assert_not_called()

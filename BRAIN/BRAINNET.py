@@ -3433,6 +3433,12 @@ class BrainnetBridge:
         mode=getattr(self,'_vehicle_chat_mode','auto')
         cold=mode in ('llm','hibrido')
         meta={'mode':mode,'path':'LLM_DIRECT'}
+        preview_prefix=''
+        def on_preview(delta,count,elapsed):
+            nonlocal preview_prefix
+            preview_prefix+=delta
+            meta.setdefault('first_expression_s',elapsed)
+            meta['preview_sections']=count
         def result(status,reply,**extra):
             out={'status':status,'reply':reply,'logs':[],'dispatched':False,
                  'goal_verified':False,'chat_vehicle':dict(meta),**extra}
@@ -3453,6 +3459,8 @@ class BrainnetBridge:
             verified=verify_realization(plan,text,spans,budget.check_active)
             meta['verification_s']=time.perf_counter()-start
             if not verified:raise PlanError('REALIZATION_MISMATCH')
+            if preview_prefix and not text.startswith(preview_prefix):
+                raise PlanError('PREVIEW_MISMATCH')
             receipt=chat_receipt(plan,text,spans,origin)
             if urls:
                 text+='\n\nFontes das relações (não verificadas):\n'+'\n'.join('- '+url for url in urls)
@@ -3499,7 +3507,7 @@ class BrainnetBridge:
             planned=None
             try:
                 planned=self._budgeted_conversation(chat_plan_prompt(question),return_result=True,
-                                                    vehicle_stage='chat_plan')
+                                                    vehicle_stage='chat_plan',vehicle_progress=on_preview)
                 meta['model']=planned.model
                 if planned.finish_reason in ('length','max_tokens','timeout_partial'):
                     raise PlanError('PLAN_TRUNCATED')
@@ -3511,6 +3519,7 @@ class BrainnetBridge:
             except (ValueError,TypeError,InferenceError) as exc:
                 meta['planning_s']=time.perf_counter()-start
                 meta['fallback']=exc.code if isinstance(exc,PlanError) else type(exc).__name__
+                if preview_prefix:meta['preview_superseded']=True
                 meta['path']='LLM_FALLBACK'
                 budget.check_active()
         elif mode!='llm':
@@ -3693,7 +3702,7 @@ class BrainnetBridge:
                             moac_diagnostic=True)
         return response('VEHICLE_STATUS',summary_metrics(record,record.get('after')),moac_diagnostic=True)
 
-    def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False, structured_intent=False, visual_kind=None, vehicle_stage=None, vehicle_model=None):
+    def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False, structured_intent=False, visual_kind=None, vehicle_stage=None, vehicle_model=None, vehicle_progress=None):
         """Main conversational inference; no retry or implicit backend fallback."""
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from inference_backend import HTTPInferenceBackend, InferenceRequest, InferenceResult, InvalidResponse, ConfigurationError
@@ -3795,6 +3804,43 @@ class BrainnetBridge:
                             last_report=time.monotonic()
                 finally:
                     events.close()
+                result=InferenceResult(budget.task_id,model,''.join(chunks),'ollama',
+                    reported_tokens,None,finish_reason)
+            elif vehicle_stage=='chat_plan':
+                from moac_vehicle import IncrementalPlanPreview
+                preview=IncrementalPlanPreview()
+                finish_reason=None
+                reported_tokens=None
+                events=backend.stream_events(request)
+                try:
+                    for fragment in events:
+                        budget.check_active()
+                        if fragment['channel']=='CONTENT':
+                            chunks.append(fragment['text'])
+                            delta=preview.feed(fragment['text'],budget.check_active)
+                            if delta:
+                                budget.check_active()
+                                if callable(vehicle_progress):
+                                    vehicle_progress(delta,preview.sections,time.perf_counter()-inference_started)
+                                prefix=''
+                                if message_id is None:
+                                    message_id=uuid.uuid4().hex
+                                    prefix='*Prévia procedural em construção; relações ainda não verificadas. A resposta final pode substituí-la.*\n\n'
+                                self._push_event('aios:stream',{'task_id':budget.task_id,
+                                    'message_id':message_id,'sequence':sequence,'channel':'CONTENT',
+                                    'text':prefix+delta,'state':'STREAMING','source':'MOACVehicle',
+                                    'timestamp':time.time()})
+                                sequence+=1
+                        elif fragment['channel']=='OPERATIONAL':
+                            finish_reason=fragment.get('finish_reason')
+                            value=fragment.get('output_tokens')
+                            reported_tokens=value if type(value) is int and value>=0 else None
+                finally:
+                    events.close()
+                if message_id:
+                    self._push_event('aios:stream',{'task_id':budget.task_id,'message_id':message_id,
+                        'sequence':sequence,'channel':'OPERATIONAL','text':'','state':'COMPLETED',
+                        'source':'MOACVehicle','timestamp':time.time()})
                 result=InferenceResult(budget.task_id,model,''.join(chunks),'ollama',
                     reported_tokens,None,finish_reason)
             elif (budget.reasoning_mode == 'DEEP' or getattr(self._kernel,'minimal_mode',False)) and not return_result:

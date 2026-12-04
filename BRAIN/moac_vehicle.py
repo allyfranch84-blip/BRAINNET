@@ -51,11 +51,19 @@ def plan_schema():
     section=obj({"h":string(80),"c":{"type":"array","items":claim,"minItems":2,"maxItems":3}})
     return obj({"t":string(100),"s":{"type":"array","items":section,"minItems":3,"maxItems":3}})
 
-def _expand_wire(data):
+def _unique_object(pairs):
+    result={}
+    for key,value in pairs:
+        if key in result:raise PlanError("DUPLICATE_JSON_KEY")
+        result[key]=value
+    return result
+
+
+def _expand_wire(data, *, partial=False):
     if not isinstance(data,dict) or set(data)!={"t","s"}:
         return data
     rows=data["s"]
-    if not isinstance(rows,list) or len(rows)!=3:
+    if not isinstance(rows,list) or not (1<=len(rows)<=3 if partial else len(rows)==3):
         raise PlanError("SECTION_COUNT","s")
     sections=[]
     for i,row in enumerate(rows):
@@ -115,7 +123,7 @@ class Plan:
 
 def parse_plan(raw):
     if not isinstance(raw,str) or not 1<=len(raw)<=MAX_PLAN:raise PlanError("PLAN_SIZE")
-    try:data=json.loads(raw)
+    try:data=json.loads(raw,object_pairs_hook=_unique_object)
     except json.JSONDecodeError as exc:
         raise PlanError("INVALID_JSON",f"linha {exc.lineno}, coluna {exc.colno}") from None
     data=_expand_wire(data)
@@ -407,9 +415,90 @@ def chat_plan_eligible(text):
 
 def chat_plan_prompt(text):
     return plan_prompt(text)+(
-        "\nAtenda diretamente à pergunta, não repita seu enunciado como conteúdo. "
+        "\nTransmita a chave t antes de s e cada seção completa em ordem de leitura. "
+        "Atenda diretamente à pergunta, não repita seu enunciado como conteúdo. "
         "Use relações realmente distintas e suficientes para a explicação curta. "
         "Se não for possível representar a solicitação com essas relações, não invente um plano.")
+
+class IncrementalPlanPreview:
+    """Realize complete, validated prefixes of the compact teacher plan.
+
+    Only the ordered wire shape t, then s, is eligible for a live preview.
+    Other valid ordering is handled by the final parser without preview.
+    No partial JSON, incomplete claim, or native thinking is published.
+    The full plan remains the only source of the final answer/learning.
+    """
+    def __init__(self):
+        self.raw=""
+        self.text=""
+        self.sections=0
+        self.disabled=False
+        self._decoder=json.JSONDecoder(object_pairs_hook=_unique_object)
+
+    def _prefix(self):
+        # A bounded prefix scan; at most three sections. Never use regex
+        # to locate braces inside JSON strings.
+        raw=self.raw;size=len(raw)
+        def ws(i):
+            while i<size and raw[i] in " \t\r\n":i+=1
+            return i
+        def literal(i,value):
+            i=ws(i)
+            if raw[i:i+len(value)]!=value:
+                raise ValueError("prefix incomplete or unordered")
+            return i+len(value)
+        def value(i):
+            return self._decoder.raw_decode(raw,ws(i))
+        i=literal(0,"{")
+        key,i=value(i)
+        if key!="t":return None
+        i=literal(i,":")
+        title,i=value(i)
+        i=literal(i,",")
+        key,i=value(i)
+        if key!="s":return None
+        i=literal(i,":")
+        i=literal(i,"[")
+        rows=[]
+        while len(rows)<3:
+            try:
+                row,end=value(i)
+            except json.JSONDecodeError:
+                break
+            end=ws(end)
+            if end>=size or raw[end] not in ",]":
+                break
+            rows.append(row)
+            i=end+1
+            if raw[end]=="]":break
+        if not rows:return None
+        canonical=_expand_wire({"t":title,"s":rows},partial=True)
+        return parse_plan(json.dumps(canonical,ensure_ascii=False))
+
+    def feed(self,fragment,check=lambda:None):
+        if self.disabled:return ""
+        if not isinstance(fragment,str) or len(self.raw)+len(fragment)>MAX_PLAN:
+            self.disabled=True
+            return ""
+        self.raw+=fragment
+        if not any(ch in fragment for ch in "},]"):return ""
+        check()
+        try:
+            plan=self._prefix()
+        except (ValueError,TypeError,OverflowError):
+            # Incomplete or invalid prefix is not a final plan failure.
+            # Keep waiting for the final parser; never publish this prefix.
+            return ""
+        if plan is None or len(plan.sections)<=self.sections:return ""
+        text,spans=realize(plan,check)
+        if not verify_realization(plan,text,spans,check) or not text.startswith(self.text):
+            self.disabled=True
+            return ""
+        delta=text[len(self.text):]
+        self.text=text
+        self.sections=len(plan.sections)
+        return delta
+
 
 def chat_receipt(plan,text,spans,origin):
     return {"phase":"REALIZED","plan_id":plan.identity,"plan":plan.as_dict(),
@@ -432,6 +521,10 @@ def chat_footer(meta,budget,total_s):
         result+=f" Plano/recuperação {meta['planning_s']*1000:.2f} ms."
     if meta.get("realization_s") is not None:
         result+=f" Realização {meta['realization_s']*1000:.3f} ms; verificação estrutural {meta['verification_s']*1000:.3f} ms."
+    if meta.get("preview_sections"):
+        result+=f" Prévia procedural: {meta['preview_sections']} seções; primeira expressão em {meta['first_expression_s']*1000:.1f} ms após início do pedido ao professor."
+        if meta.get("preview_superseded"):
+            result+=" Prévia substituída pela resposta final; não consolidada."
     if meta.get("fallback"):
         result+=" Fallback: "+meta["fallback"]+"."
     if mode!="auto":

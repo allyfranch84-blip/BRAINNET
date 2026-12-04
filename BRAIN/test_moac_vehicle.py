@@ -174,3 +174,43 @@ def test_literal_coverage_does_not_treat_rephrased_subject_as_missing_object():
     report=literal_coverage(p,"A sinapse possui fenda sináptica.")
     assert report["literal_pairs"]==0 and report["literal_objects"]==1
     assert report["semantic_verified"] is False
+
+
+def test_incremental_preview_emits_only_complete_valid_sections():
+    from moac_vehicle import IncrementalPlanPreview
+    q=compact()
+    raw=json.dumps(q,ensure_ascii=False)
+    preview=IncrementalPlanPreview()
+    deltas=[]
+    first=None
+    for i,ch in enumerate(raw):
+        delta=preview.feed(ch)
+        if delta:
+            if first is None:first=i
+            deltas.append(delta)
+    assert first is not None and first<len(raw)-2
+    assert len(deltas)==3
+    assert "".join(deltas)==realize(parse_plan(raw))[0]
+    assert preview.sections==3
+
+def test_incremental_preview_does_not_publish_unfinished_invalid_or_unordered_sections():
+    from moac_vehicle import IncrementalPlanPreview
+    q=compact()
+    p=IncrementalPlanPreview()
+    first=json.dumps(q["s"][0],ensure_ascii=False)
+    prefix='{"t":'+json.dumps(q["t"])+',"s":['
+    assert p.feed(prefix+first[:-1])==""
+    assert p.feed(first[-1:])==""
+    assert p.feed(",") and p.sections==1
+    q["s"][1]["h"]=q["s"][0]["h"]
+    assert p.feed(json.dumps(q["s"][1])+",")==""
+    assert p.sections==1
+    assert IncrementalPlanPreview().feed(json.dumps({"s":compact()["s"],"t":"Outro"}))==""
+
+def test_duplicate_json_keys_are_rejected_for_final_plan():
+    import pytest
+    from moac_vehicle import PlanError
+    raw=json.dumps(compact())
+    raw=raw.replace('{"t":', '{"t":"Título anterior","t":',1)
+    with pytest.raises(PlanError,match="DUPLICATE_JSON_KEY"):
+        parse_plan(raw)
