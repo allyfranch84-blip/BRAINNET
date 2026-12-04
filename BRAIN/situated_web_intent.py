@@ -41,6 +41,47 @@ def observation_only(request):
             or NEGATION_PREFIX.match(text) is not None
             or text.startswith(('"',"'","“","‘")))
 
+# Evidence for SIDE EFFECTS, not a classifier of natural language or a
+# learned grammar. The model can propose a goal, but a literal target alone
+# is not user authorization. Unknown formulations need clarification.
+from intent_grounding import OPEN_CUES, CLICK_CUES, MOVE_CUES, SCROLL_CUES
+NAVIGATION_CUES=OPEN_CUES | frozenset(('entre','entrar','adentre','adentrar','acesse','acessar','navegue','navegar','bote','botar','coloque','colocar','va','ir'))
+SEARCH_CUES=frozenset(('pesquise','pesquisar','busque','buscar','procure','procurar'))
+CONTROL_CUES=CLICK_CUES | MOVE_CUES | frozenset(('click','foque','focar','ative','ativar'))
+TEXT_CUES=frozenset(('escreva','escrever','digite','digitar','insira','inserir','preencha','preencher'))
+EFFECT_CUES=NAVIGATION_CUES | SEARCH_CUES | CONTROL_CUES | TEXT_CUES | SCROLL_CUES
+_EFFECTS={
+    'navigate':NAVIGATION_CUES, 'open_browser':NAVIGATION_CUES,
+    'search':SEARCH_CUES, 'navigate_search':SEARCH_CUES,
+    'follow_link':CLICK_CUES | frozenset(('click',)),
+    'follow_result':CLICK_CUES | frozenset(('click',)),
+    'activate_control':CONTROL_CUES, 'compose_text':TEXT_CUES,
+    'focus_field':CONTROL_CUES, 'move_to_control':CONTROL_CUES,
+    'interact_control':CONTROL_CUES,
+}
+def effect_evidence(request, action):
+    """Independent, conservative speech-act veto for model-suggested input."""
+    allowed=_EFFECTS.get(action)
+    if allowed is None or observation_only(request):
+        return False
+    tokens=normalized_words(request)
+    if not tokens or set(tokens)&{'nao','nunca','jamais','nem','evite'}:
+        return False
+    if tokens[:2] in (['por','favor'],['por','gentileza']):
+        tokens=tokens[2:]
+    if tokens[:3]==['quero','que','voce']:tokens=tokens[3:]
+    elif tokens[:2]==['quero','que']:tokens=tokens[2:]
+    if not tokens:return False
+    if tokens[0] in allowed:return True
+    # An explicit scope may precede the verb ("no Paint ... clique").
+    # No ordinary utterance with an unrelated verb is authorized this way.
+    if tokens[0] in ('no','na','nos','nas','em'):
+        first=next((w for w in tokens[1:] if w in EFFECT_CUES),None)
+        return first in allowed
+    # A composed request may start with navigation then explicitly search.
+    return action=='navigate_search' and tokens[0] in NAVIGATION_CUES and bool(set(tokens)&SEARCH_CUES)
+
+
 ORDINALS=('primeiro','segundo','terceiro','quarto','quinto','sexto','setimo','oitavo','nono','decimo')
 
 def ordinal_values(tokens):
@@ -71,8 +112,8 @@ def direct_relation_intent(request):
     vocabulary={'no','na','o','a','em','de','do','da','pesquisa','link','links','resultado','resultados',
                 'principal','visivel','por','favor','navegador','interno','nesta','aba'}
     ord_words={x for i,w in enumerate(ORDINALS,1) for x in (w,w[:-1]+'a',str(i))}
-    if (not observation_only(request) and len(ranks)==1 and tokens[0] in CLICK_CUES
-            and tokens[0] in ('clique','clica','clicar')
+    if (not observation_only(request) and len(ranks)==1 and tokens[0] in (CLICK_CUES | {'click'})
+            and tokens[0] in ('clique','clica','clicar','click')
             and all(w in vocabulary or w in ord_words for w in tokens[1:])
             and not (set(tokens)&{'link','links'} and set(tokens)&{'resultado','resultados'})):
         return {'action':'follow_'+kind,'rank':next(iter(ranks)),'target':'','domain':'','engine':''}
@@ -89,7 +130,7 @@ def explicit_click_reference(request):
     from internal_browser import _one_edit_word
     if len(parts)!=3 or parts[1].casefold() not in ('em','no','na'):return None
     verb=parts[0].casefold()
-    if verb not in ('clique','clica','clicar') and not _one_edit_word(verb,'clique'):return None
+    if verb not in ('clique','clica','clicar','click') and not _one_edit_word(verb,'clique'):return None
     ref=parts[2].strip()
     if not ref or len(ref)>120 or any(ord(c)<32 for c in ref):return None
     return ref
