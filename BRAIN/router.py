@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: router.py
 # FUNCAO: Hiper-Roteador Fasorial Zero-LLM em C^10.000 (<0.08ms no Xeon),
 #         Decomposição de Ondas de Probabilidade e Roteamento Não-Linear.

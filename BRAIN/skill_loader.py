@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: skill_loader.py
 # FUNCAO: Carregador Dinamico de Habilidades em Tempo Real com Inspecao Defensiva.
 # TAGS DE BUSCA:

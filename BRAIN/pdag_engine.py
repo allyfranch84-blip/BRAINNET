@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: pdag_engine.py
 # FUNCAO: Grafo Causal com Memoria Sinaptica Hibrida (RAM <-> SQLite WAL).
 #         Plasticidade Hebbiana log-regularizada, Mielinizacao e Ebbinghaus.

@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: cybernetic_verifier.py
 # FUNCAO: Operador de Medicao Fisica M_SO (PID ∧ HWND ∧ NCD).
 # Tag: [BN_CYBERNETIC_VERIFIER]

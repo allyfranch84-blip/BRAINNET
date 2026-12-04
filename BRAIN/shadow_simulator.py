@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: shadow_simulator.py
 # FUNCAO: Simulador Mental "As-If Loop", Inspecao Profunda de Chromium/Electron (UIA),
 #         Verificador de Realidade do SO e Colapso de Multiverso em 10.000D.

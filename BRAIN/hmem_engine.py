@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - MEMÓRIA HÍBRIDA MULTI-DIMENSIONAL (H-MEM)
+# BRAINNET V8 - MEMÓRIA HÍBRIDA MULTI-DIMENSIONAL (H-MEM)
 # Árvore Temporal (Ano->Mês->Dia->Ação) + Árvore Semântica FHRR 10.000D.
 # ==============================================================================
 

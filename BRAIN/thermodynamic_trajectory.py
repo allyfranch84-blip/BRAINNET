@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - FRONTEIRA CIENTÍFICA: CONTROLE TERMODINÂMICO POR ENERGIA LIVRE
+# BRAINNET V8 - FRONTEIRA CIENTÍFICA: CONTROLE TERMODINÂMICO POR ENERGIA LIVRE
 # MÓDULO: thermodynamic_trajectory.py
 # FUNÇÃO: Minimização de Energia Livre de Friston (Active Inference), Colapso de
 #         Superposição Multiversal de Hipóteses e Trajetórias de Mínima Ação.

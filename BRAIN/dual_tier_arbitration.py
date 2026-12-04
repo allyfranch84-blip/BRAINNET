@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: dual_tier_arbitration.py
 # FUNCAO: Decisao por Consenso em Duas Camadas com Gramatica Fasorial Alinhada.
 # ==============================================================================
@@ -187,7 +187,7 @@ class DualTierArbitrator:
 
 if __name__ == "__main__":
     print("=" * 70)
-    print("BRAINNET v7 - TESTE DO MOTOR DE ARBITRAGEM POR CONSENSO (DUAL-TIER)")
+    print("BRAINNET V8 - TESTE DO MOTOR DE ARBITRAGEM POR CONSENSO (DUAL-TIER)")
     print("=" * 70)
 
     ctx = ContextCapture()

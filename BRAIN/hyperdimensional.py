@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: hyperdimensional.py
 # FUNCAO: Algebra Hiperdimensional Fourier (FHRR) pura em T^10.000 (complex64).
 # Tag: [BN_FHRR_CORE]

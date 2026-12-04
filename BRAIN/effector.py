@@ -1,6 +1,6 @@
 # Teste de Integridade v1
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: effector.py
 # FUNCAO: Atuador Biomecanico (Bezier Cubico, Jitter Gaussiano e Injecao Win32).
 # ==============================================================================

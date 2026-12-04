@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: error_blackbox.py
 # FUNCAO: Caixa Preta de Erros (Punishment-Activated Black Box), Punicao Hebbiana
 #         e Malha de Auto-Cura Causal (Self-Healing Loop) via Qwen-Coder 7B.
@@ -363,7 +363,7 @@ Se decision nao for PATCH, patches deve ser uma lista vazia.
 # ==============================================================================
 if __name__ == "__main__":
     print("=" * 70)
-    print("BRAINNET v7 - TESTE DA CAIXA PRETA DE ERROS & AUTO-CURA CAUSAL")
+    print("BRAINNET V8 - TESTE DA CAIXA PRETA DE ERROS & AUTO-CURA CAUSAL")
     print("=" * 70)
 
     ctx = ContextCapture()

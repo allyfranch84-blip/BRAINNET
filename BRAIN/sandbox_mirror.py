@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: sandbox_mirror.py
 # FUNCAO: Confinamento Seguro de Codigo Dinamico (AST Sanitizer + Win32 Job Objects).
 # TAGS DE BUSCA:

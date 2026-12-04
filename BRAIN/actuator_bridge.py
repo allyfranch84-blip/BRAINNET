@@ -1,5 +1,5 @@
 """
-AI OS v7 - Actuator Bridge Subsystem (Windows 11 LTSC | Python 3.12)
+BRAINNET V8 - Actuator Bridge Subsystem (Windows 11 LTSC | Python 3.12)
 Asynchronous hardware isolation bridge between Kernel 1 (Mind) and Kernel 2 (Body).
 """
 

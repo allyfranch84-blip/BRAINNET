@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: theory_of_mind.py
 # FUNCAO: Teoria da Mente, Afeto Humano, Rejeição de Inviabilidade Pragmática
 #         e Gating Motor Go / No-Go (Gânglios da Base).

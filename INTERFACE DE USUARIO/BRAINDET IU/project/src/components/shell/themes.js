@@ -61,6 +61,19 @@ export const THEMES = Object.freeze({
     "--edge":"#d8dde4", "--glow":"rgba(37,99,235,.10)"
   }),
 
+  aurora: palette("dark", {
+    "--bg-a":"#172239", "--bg-b":"#0b1020", "--glass":"#1a233c", "--cell":"#222d49",
+    "--cyan":"#76edd1", "--violet":"#c1b1ff", "--text":"#f1f4ff", "--muted":"#b8c4df", "--bubble-user":"#343758", "--rim":"#76edd1"
+  }),
+  cobre: palette("dark", {
+    "--bg-a":"#2b1c17", "--bg-b":"#140d0b", "--glass":"#30201b", "--cell":"#402b23",
+    "--cyan":"#ffc08d", "--violet":"#edaa9a", "--text":"#fff0e7", "--muted":"#dfbeae", "--bubble-user":"#52352a", "--rim":"#ffc08d"
+  }),
+  ceramica: palette("light", {
+    "--bg-a":"#faf4e9", "--bg-b":"#e9dcc6", "--glass":"#fffbf3", "--cell":"#fffdf8",
+    "--cyan":"#235f5a", "--violet":"#774d3e", "--text":"#292622", "--muted":"#62584c", "--bubble-user":"#dcebe4", "--rim":"#235f5a"
+  }),
+
   lavender: palette("light", {
     "--bg-a":"#eeeaf6", "--bg-b":"#ded6ed",
     "--glass":"#faf8ff", "--cell":"#ffffff",
@@ -78,7 +91,10 @@ export const THEME_NAMES = Object.freeze({
   forest:"Forest",
   light:"Claro original",
   paper:"Paper",
-  lavender:"Lavender"
+  lavender:"Lavender",
+  aurora:"Aurora",
+  cobre:"Cobre",
+  ceramica:"Cerâmica"
 });
 
 export function validTheme(value) {
@@ -86,5 +102,5 @@ export function validTheme(value) {
 }
 
 export function isLightTheme(value) {
-  return ["light", "paper", "lavender"].includes(value);
+  return ["light", "paper", "lavender", "ceramica"].includes(value);
 }

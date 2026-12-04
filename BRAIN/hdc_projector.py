@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: hdc_projector.py
 # FUNCAO: Projetor Hiperdimensional FHRR N-Gram Nativo (<0.1ms na CPU Xeon,
 #         Zero VRAM, Imune a Falhas HTTP do Ollama) com Suporte a Modelos de Embedding.

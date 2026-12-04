@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: speech_voice.py
 # FUNCAO: Sintese de Voz Neural Humana em Portugues (pt-BR-FranciscaNeural)
 #         com Tratamento de Buffer, Respeito a Sentencas e Fila Assincrona.

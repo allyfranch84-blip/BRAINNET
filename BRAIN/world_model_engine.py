@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: world_model_engine.py
 # FUNCAO: Motor de Modelo de Mundo, Autoconsciencia de Hardware (Win11 LTSC),
 #         Inspecao Semantica de Aplicativos e Projecao Passado/Futuro.
@@ -182,7 +182,7 @@ class WorldModelEngine:
 # ==============================================================================
 if __name__ == "__main__":
     print("=" * 70)
-    print("BRAINNET v7 - TESTE DO MOTOR DE AUTOCONSCIÊNCIA (WORLD MODEL ENGINE)")
+    print("BRAINNET V8 - TESTE DO MOTOR DE AUTOCONSCIÊNCIA (WORLD MODEL ENGINE)")
     print("=" * 70)
 
     ctx = ContextCapture()

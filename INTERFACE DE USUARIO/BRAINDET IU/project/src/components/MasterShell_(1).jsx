@@ -1,5 +1,5 @@
 /**
- * AI OS v7 — Master Shell · "Living Organism" v2 (React 18 + Tailwind 3.3+ + Framer Motion 11)
+ * BRAINNET V8 — Master Shell · "Living Organism" v2 (React 18 + Tailwind 3.3+ + Framer Motion 11)
  *
  * O QUE MUDOU NESTA VERSÃO
  *   • GridCraft removido (Sub-GUI, registry e mock). Se o Kernel ainda listar "gridcraft",
@@ -114,7 +114,7 @@ const mockApi = {
   },
   async get_logs() {
     return [
-      { level: "INFO", core: "Core1", msg: "AI OS Core 1 Kernel online." },
+      { level: "INFO", core: "Core1", msg: "BRAINNET Core 1 Kernel online." },
       { level: "INFO", core: "Core1", msg: "Habilidades recarregadas (5 itens)." },
     ];
   },
@@ -712,7 +712,7 @@ function Omnibar({ messages, pending, onSend, voice }) {
         )}
       </AnimatePresence>
       <form onSubmit={submit} className="flex items-center gap-2 rounded-full py-2 pl-6 pr-2" style={{ ...GLASS_FX, border: "1px solid var(--edge)", boxShadow: "inset 0 1px 0 var(--spec),0 24px 50px -24px var(--shadow)" }}>
-        <EditableChatInput inputRef={inputRef} value={text} onValueChange={setText} placeholder={isSearchMode ? "🔍 O que você quer pesquisar?" : "Peça algo ao AI OS… ou use /comando"} className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
+        <EditableChatInput inputRef={inputRef} value={text} onValueChange={setText} placeholder={isSearchMode ? "🔍 O que você quer pesquisar?" : "Peça algo ao BRAINNET… ou use /comando"} className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
         <motion.button type="button" aria-label="Comando por voz" onClick={voice.onToggle} whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.88 }} transition={JELLY}
           className="grid h-11 w-11 place-items-center rounded-full" style={{ color: voice.active ? "var(--cyan)" : "var(--muted)", background: "var(--chip)", boxShadow: voice.active ? "0 0 22px var(--glow)" : "none" }}>
           <Icon name="mic" className="h-5 w-5" />
@@ -745,8 +745,8 @@ function Home({ groups, messages, logs, theme, onToggleTheme, voice, onNavigate,
                 {/* HERO */}
                 <div className="flex flex-wrap items-end justify-between gap-6 pt-3">
                   <div>
-                    <div className="mb-1 text-[11px] tracking-[0.3em]" style={{ ...MONO, color: "var(--cyan)" }}>{greet(d.getHours()).toUpperCase()} · v7 · <span>Interface local</span></div>
-                    <Kinetic text="AI OS" weight={200} />
+                    <div className="mb-1 text-[11px] tracking-[0.3em]" style={{ ...MONO, color: "var(--cyan)" }}>{greet(d.getHours()).toUpperCase()} · V8 · <span>Interface local</span></div>
+                    <Kinetic text="BRAINNET" weight={200} />
                     <LiveLine lines={["o que vamos fazer hoje?", "toque num bloco para abrir uma habilidade", "ou fale / digite na barra abaixo", "conhecimento, projetos e conversa"]} className="mt-2 text-sm" style={{ ...MONO, color: "var(--muted)" }} />
                   </div>
                   <div className="text-right">
@@ -924,8 +924,8 @@ function Menu({ expanded, onToggle, view, onNavigate, skills, groups, voice, con
         <AnimatePresence initial={false}>
           {expanded && (
             <motion.div key="brand" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex-1 leading-tight">
-              <div className="text-xl font-light tracking-[0.2em]" style={{ fontFamily: DISPLAY }}>ai os</div>
-              <div className="text-[9px] tracking-[0.3em]" style={{ ...MONO, color: "var(--cyan)" }}>v7 · tecla M</div>
+              <div className="text-xl font-light tracking-[0.2em]" style={{ fontFamily: DISPLAY }}>BRAINNET</div>
+              <div className="text-[9px] tracking-[0.3em]" style={{ ...MONO, color: "var(--cyan)" }}>V8 · tecla M</div>
             </motion.div>
           )}
         </AnimatePresence>
@@ -2019,7 +2019,7 @@ export default function MasterShell() {
   const [logs, setLogs] = useState([]);
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [messages, setMessages] = useState([
-    { id: uid(), role: "ai", text: "BRAINNET v7 pronto. Toque num bloco, fale ou digite um comando." }
+    { id: uid(), role: "ai", text: "BRAINNET V8 pronto. Toque num bloco, fale ou digite um comando." }
   ]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isStopping, setIsStopping] = useState(false);

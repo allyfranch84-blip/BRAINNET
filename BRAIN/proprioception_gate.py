@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: proprioception_gate.py
 # FUNCAO: Auto-Modelo de Affordances do SO, Ortogonalidade Ontologica (FHRR 10.000D)
 #         e Extincao do "Problema da Geladeira" em < 0.3ms (Zero-LLM).

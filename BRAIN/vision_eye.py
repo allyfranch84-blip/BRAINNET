@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: vision_eye.py
 # FUNCAO: Visao Ocular Otimizada (Monitor 1 Padrao 1:1, Monitor 2 sob Demanda)
 #         Calibrada para Xeon E5-2680v4 (14c) + RX 580 8GB VRAM (Anti-Timeout).

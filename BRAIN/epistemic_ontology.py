@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: epistemic_ontology.py
 # FUNCAO: Motor de Auto-Interrogação Epistêmica, Ontologia Dinâmica Viva (Zero-APP_MAP)
 #         e Projeção de Conceitos em Hipervetores C^10.000 (FHRR).
@@ -130,7 +130,7 @@ class EpistemicOntologyEngine:
 
         # Prompt restrito ao Qwen 1.5B para destilação ontológica
         prompt = (
-            "Você é o Córtex de Conceitualização da BRAINNET v7.\n"
+            "Você é o Córtex de Conceitualização da BRAINNET V8.\n"
             f"Analise o conceito ou aplicativo: '{alvo}'.\n"
             "Responda EXCLUSIVAMENTE um JSON estruturado:\n"
             "{\n"

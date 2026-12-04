@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: rem_sleep_engine.py
 # FUNCAO: Motor de Sono REM, Poda Sinaptica (Curva de Ebbinghaus),
 #         Imunizacao de Fase FHRR e Cristalizacao de Habitos em Scripts Python.

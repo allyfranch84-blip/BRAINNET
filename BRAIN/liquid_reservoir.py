@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - FRONTEIRA CIENTÍFICA: RESERVATÓRIO LÍQUIDO EM RAM (AVX2 MMSE)
+# BRAINNET V8 - FRONTEIRA CIENTÍFICA: RESERVATÓRIO LÍQUIDO EM RAM (AVX2 MMSE)
 # MODULO: liquid_reservoir.py
 # FUNCAO: Digestão Contínua de Entropia (64 Canais), Predição por Filtro de Wiener
 #         e Sinalizador de Incerteza Homeostática (Friston Free Energy).

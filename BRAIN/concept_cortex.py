@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: concept_cortex.py
 # FUNCAO: Cortéx de Conceitos. Resonator 3-fatores (multiplicativo com permutação)
 #         Grounding via Resolver.probe, Z-score determinístico, SQLite WAL.

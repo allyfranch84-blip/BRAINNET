@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: context_capture.py
 # FUNCAO: Extracao ultrarrapida de contexto da janela ativa e sensor DWM de Menu Iniciar.
 # ==============================================================================

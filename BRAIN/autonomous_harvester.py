@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: autonomous_harvester.py
 # FUNCAO: Modo Treinamento Contínuo com Autolimitação de Hardware (Xeon/RAM),
 #         Busca Multi-Aba em Thorium/Chromium, Rotação Anti-Bloqueio e Poda.

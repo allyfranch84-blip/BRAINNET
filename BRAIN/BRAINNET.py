@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: BRAINNET.PY (O MAESTRO E INTEGRATION ENGINE UNIFICADO)
 # FUNCAO: Núcleo Factual Grounded, Teoria da Mente, Gating Go/No-Go,
 #         Metas Compostas (HTN), Mielinização Zero-LLM e P-DAG SQLite WAL.
@@ -613,7 +613,7 @@ class BrainnetBridge:
             return None
 
         prompt_coder = (
-            "Você é o Engenheiro de Software do BRAINNET v7.\n"
+            "Você é o Engenheiro de Software do BRAINNET V8.\n"
             "Sua raiz permitida é estritamente 'A:\\BRAINNET'. NUNCA altere arquivos em 'AUTOrecover' ou 'BRAINNET_LOG.txt'.\n"
             "Retorne EXCLUSIVAMENTE um JSON estruturado:\n"
             '{"acao": "criar" ou "editar", "caminho_relativo": "...", "conteudo_novo": "...", "trecho_antigo": "...", "trecho_novo": "...", "resumo": "..."}\n'
@@ -1559,7 +1559,7 @@ class BrainnetBridge:
                 history = history[-2:]
             if not history:
                 return {'reply':'O histórico de conversa ainda está vazio.', 'logs':[]}
-            lines = ['=== HISTÓRICO DE CONVERSA - BRAINNET v7 ===']
+            lines = ['=== HISTÓRICO DE CONVERSA - BRAINNET V8 ===']
             for msg in history:
                 author = 'USUÁRIO' if msg['role'] == 'user' else 'BRAINNET'
                 lines.append(f"\n[{author}]:\n{msg['text']}")
@@ -4714,7 +4714,7 @@ class BrainnetBridge:
                 return {"reply": f"⚠️ **Falha na Navegação:** {res_multi.get('error')}", "logs": []}
 
             prompt_res = (
-                f"Você é a BRAINNET v7. Com base nos textos extraídos das abas reais do navegador abaixo sobre '{termo}', "
+                f"Você é a BRAINNET V8. Com base nos textos extraídos das abas reais do navegador abaixo sobre '{termo}', "
                 f"escreva uma explicação detalhada e estruturada com os principais pontos descobertos.\n\n"
                 f"{res_multi['texto_total'][:3000]}\n\nResposta:"
             )
@@ -4946,7 +4946,7 @@ class BrainnetBridge:
                 return {"reply": "Quem é? 😄", "logs": []}
 
             prefixo_estatico = (
-                "SISTEMA: Você é a BRAINNET v7, uma inteligência artificial em português brasileiro.\n"
+                "SISTEMA: Você é a BRAINNET V8, uma inteligência artificial em português brasileiro.\n"
                 "DIRETRIZES: Compreenda linguagem coloquial, ditados e tecnologia. Responda com clareza objetiva sem frases cortadas.\n"
             )
             prompt_chat = f"{prefixo_estatico}OPERADOR: {prompt_raw}\nRESPOSTA:"
@@ -4965,7 +4965,7 @@ class BrainnetBridge:
         # 8. TRAVA TÔNICA DOS GÂNGLIOS DA BASE: SÓ LIBERA ATUADORES SE FOR 'GO'!
         # ----------------------------------------------------------------------
         if julgamento.gate != MotorGateState.GO:
-            prefixo_estatico = "SISTEMA: Você é a BRAINNET v7. Responda de forma compreensiva e prestativa.\n"
+            prefixo_estatico = "SISTEMA: Você é a BRAINNET V8. Responda de forma compreensiva e prestativa.\n"
             prompt_chat = f"{prefixo_estatico}OPERADOR: {prompt_raw}\nRESPOSTA:"
             try:
                 resp_txt = self._budgeted_conversation(prompt_chat)
@@ -4983,7 +4983,7 @@ class BrainnetBridge:
         # Toda ordem operacional flui sem interferência de regras rígidas
         # ----------------------------------------------------------------------
         if julgamento.gate != MotorGateState.GO:
-            prefixo_estatico = "SISTEMA: Você é a BRAINNET v7. Responda de forma compreensiva e prestativa.\n"
+            prefixo_estatico = "SISTEMA: Você é a BRAINNET V8. Responda de forma compreensiva e prestativa.\n"
             prompt_chat = f"{prefixo_estatico}OPERADOR: {prompt_raw}\nRESPOSTA:"
             try:
                 resp_txt = self._budgeted_conversation(prompt_chat)
@@ -5962,7 +5962,7 @@ if __name__ == "__main__":
     else:
         shell_url = "http://localhost:5173"
     window = webview.create_window(
-        title="BRAINNET v7 - Master Shell (Kernel mínimo experimental)" if kernel.minimal_mode else "BRAINNET v7 - Master Shell",
+        title="BRAINNET V8 - Master Shell (Kernel mínimo experimental)" if kernel.minimal_mode else "BRAINNET V8 - Master Shell",
         url=shell_url,
         js_api=bridge,
         transparent=False,

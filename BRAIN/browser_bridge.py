@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: browser_bridge.py
 # FUNCAO: Ponte Local HTTP Long-Polling (127.0.0.1:9876) com Extensão Chromium,
 #         Abertura Preferencial no Thorium, Pesquisa Multi-Aba com Histórico Real (Ctrl+H),

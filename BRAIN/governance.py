@@ -1,5 +1,5 @@
 """
-AI OS v7 - System Governance Subsystem
+BRAINNET V8 - System Governance Subsystem
 Target Architecture:
   - CPU: Intel Xeon E5-2680 v4 (14 Cores / 28 Threads)
   - RAM: 16 GB DDR4

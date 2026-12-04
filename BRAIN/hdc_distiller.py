@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: hdc_distiller.py
 # FUNCAO: Destilacao Contrastiva Coletiva Multi-Modelo (0.5B + Coder 7B)
 #         sem Backpropagation para Substrato Compartilhado FHRR 10.000D.
@@ -107,7 +107,7 @@ class HDCDistiller:
 # ==============================================================================
 if __name__ == "__main__":
     print("=" * 70)
-    print("BRAINNET v7 - DESTILACAO MULTI-MODELO EM SUPERPOSICAO (0.5B + 7B)")
+    print("BRAINNET V8 - DESTILACAO MULTI-MODELO EM SUPERPOSICAO (0.5B + 7B)")
     print("=" * 70)
 
     distiller = HDCDistiller()

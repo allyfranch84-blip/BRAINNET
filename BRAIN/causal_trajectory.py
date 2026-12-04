@@ -1,5 +1,5 @@
 # ==============================================================================
-# BRAINNET v7 - SISTEMA OPERACIONAL COGNITIVO
+# BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: causal_trajectory.py
 # FUNCAO: Motor de Invariância Conceitual, Superposição Probabilística de
 #         Affordances e Prova Factual de Transição de Estado (PoST).
