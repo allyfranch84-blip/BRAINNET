@@ -63,7 +63,7 @@ class CognitiveFocus:
     content is not hashed and uses task identity. Never retain raw content or
     expose digests in status. A receipt is not proof of a fact or goal.
     """
-    def __init__(self, *, capacity=MAX_QUEUE, clock=time.monotonic):
+    def __init__(self, *, capacity=MAX_QUEUE, clock=time.monotonic, durable_public=None):
         if type(capacity) is not int or not 1<=capacity<=MAX_QUEUE:
             raise ValueError("Invalid capacity")
         self.capacity=capacity
@@ -76,6 +76,7 @@ class CognitiveFocus:
         self._semantic_stats=Counter()
         self._last_semantic="NOT_ATTEMPTED"
         self._lock=RLock()
+        self._durable_public=durable_public
 
     def _digest(self, kind, status, value, task_id):
         # Bounded canonicalization: only complete short strings; no sampling
@@ -158,6 +159,13 @@ class CognitiveFocus:
                 if event.event_id in self._queue and candidates:
                     self._candidates[event.event_id]=candidates
                     self._stats["relations_extracted"]+=len(candidates)
+            if status=="SOURCES_FOUND" and candidates and self._durable_public is not None:
+                try:
+                    stored=self._durable_public("store",chat_scope,result["sources"][0],candidates)
+                    with self._lock:
+                        self._stats["durable_units_added"]+=int(stored or 0)
+                except Exception:
+                    self._semantic_note("DURABLE_STORE_UNAVAILABLE")
         return decisions
 
     def recall_candidates(self, subject, chat_scope, *, include_origin=False):
@@ -175,8 +183,16 @@ class CognitiveFocus:
                     if r.scope==scope and r.subject==subject:
                         unique[(r.fingerprint,candidate.source,candidate.source_url)]=candidate
             rows=list(unique.values())[:8]
-            if include_origin:return tuple(rows)
-            return tuple(c.source_span or c.render() for c in rows)
+        if self._durable_public is not None and not any(c.source=="PUBLIC_SOURCE_UNVERIFIED" for c in rows):
+            try:
+                durable=self._durable_public("recall",chat_scope,subject,scope) or ()
+                # Prefer attributable source units over model candidates in the
+                # bounded result, without turning either into certified facts.
+                rows=(list(durable)+rows)[:8]
+            except Exception:
+                self._semantic_note("DURABLE_RECALL_UNAVAILABLE")
+        if include_origin:return tuple(rows)
+        return tuple(c.source_span or c.render() for c in rows)
 
     def offer(self, event, *, resources=None):
         if not isinstance(event,CognitiveEvent):

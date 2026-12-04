@@ -61,18 +61,27 @@ class HMemEngine:
     CREATE INDEX IF NOT EXISTS idx_hmem_concept ON hmem_nodes (concept_label);
     """
 
-    __slots__ = ("vsa", "db_path", "_conn", "semantic_codebook")
+    __slots__ = ("vsa", "db_path", "_conn", "semantic_codebook", "_conceptual_index")
 
     def __init__(self, vsa_engine: FHRRHyperdimensionalEngine, db_path: str = "hmem_memory.db") -> None:
         self.vsa = vsa_engine
         self.db_path = str(BRAIN_DIR / db_path)
         self.semantic_codebook: OrderedDict[str, np.ndarray] = OrderedDict()
+        self._conceptual_index = None
         self._conn = sqlite3.connect(self.db_path, check_same_thread=False, isolation_level=None)
         self._conn.executescript(self.SCHEMA)
         columns = {row[1] for row in self._conn.execute("PRAGMA table_info(hmem_nodes)")}
         if "access_count" not in columns:
             with self._conn:
                 self._conn.execute("ALTER TABLE hmem_nodes ADD COLUMN access_count INTEGER DEFAULT 0")
+
+    @property
+    def conceptual_index(self):
+        """Additional indexed abstractions in this H-MEM, not a new database."""
+        if self._conceptual_index is None:
+            from moac_conceptual_memory import ConceptualIndex
+            self._conceptual_index = ConceptualIndex(self.db_path)
+        return self._conceptual_index
 
     def record_episodic_node(
         self,

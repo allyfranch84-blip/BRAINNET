@@ -1,0 +1,255 @@
+"""MOAC.V3.1: indexed conceptual units in the existing H-MEM database.
+
+Exact symbolic roles are authoritative for retrieval of *proposals*, not
+truth. A compressed, immutable source excerpt is stored once per scope and
+version; units point to character ranges. No LLM, background thread, file
+reading, execution, or automatic factual promotion. The public-source
+adapter is the first runtime producer; code/story units require a trusted
+host to supply an abstraction proposal and source text.
+"""
+import hashlib
+import json
+import re
+import sqlite3
+import time
+import unicodedata
+import zlib
+from contextlib import closing
+
+SCHEMA="""
+CREATE TABLE IF NOT EXISTS hmem_concept_sources (
+ scope TEXT NOT NULL, source_id TEXT NOT NULL, kind TEXT NOT NULL,
+ reference TEXT NOT NULL, label TEXT NOT NULL, digest TEXT NOT NULL,
+ compressed BLOB NOT NULL, chars INTEGER NOT NULL, raw_bytes INTEGER NOT NULL,
+ created REAL NOT NULL, PRIMARY KEY(scope,source_id)
+);
+CREATE TABLE IF NOT EXISTS hmem_concept_units (
+ scope TEXT NOT NULL, unit_id TEXT NOT NULL, source_id TEXT NOT NULL,
+ kind TEXT NOT NULL, roles TEXT NOT NULL, gloss TEXT NOT NULL,
+ start INTEGER NOT NULL, end INTEGER NOT NULL, ordinal INTEGER NOT NULL,
+ PRIMARY KEY(scope,unit_id),
+ FOREIGN KEY(scope,source_id) REFERENCES hmem_concept_sources(scope,source_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS hmem_concept_roles (
+ scope TEXT NOT NULL, role TEXT NOT NULL, value TEXT NOT NULL, unit_id TEXT NOT NULL,
+ PRIMARY KEY(scope,role,value,unit_id),
+ FOREIGN KEY(scope,unit_id) REFERENCES hmem_concept_units(scope,unit_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_hmem_concept_value ON hmem_concept_roles(scope,value,role);
+"""
+MAX_SOURCE=16000
+MAX_UNITS=32
+KINDS={"relation","event","purpose","state"}
+SOURCE_KINDS={"public","document","code","fiction"}
+ROLE=re.compile(r"[a-z][a-z0-9_]{0,31}")
+
+def normalized(value):
+    if not isinstance(value,str):raise ValueError("INVALID_CONCEPT_VALUE")
+    return " ".join(unicodedata.normalize("NFC",value).casefold().split())
+
+def _json(value):
+    return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(",",":"))
+
+def _sha(value):
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+def _scope(value):
+    if not isinstance(value,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",value):
+        raise ValueError("INVALID_SCOPE")
+    return value
+
+def _string(value,limit):
+    if not isinstance(value,str) or not value.strip() or len(value)>limit or any(ord(c)<32 for c in value):
+        raise ValueError("INVALID_FIELD")
+    return value
+
+def _unit(proposal,text):
+    if not isinstance(proposal,dict) or set(proposal)!={"kind","roles","gloss","start","end"}:
+        raise ValueError("INVALID_UNIT_FIELDS")
+    kind=proposal["kind"]
+    if kind not in KINDS:raise ValueError("INVALID_UNIT_KIND")
+    roles=proposal["roles"]
+    if not isinstance(roles,dict) or not 2<=len(roles)<=12:raise ValueError("INVALID_ROLES")
+    for role,value in roles.items():
+        if not isinstance(role,str) or not ROLE.fullmatch(role):raise ValueError("INVALID_ROLE")
+        _string(value,256)
+    required={"relation":{"subject","predicate","object"},
+              "event":{"actor","action"},
+              "purpose":{"operation","goal"},
+              "state":{"entity","state"}}[kind]
+    if not required.issubset(roles):raise ValueError("MISSING_ROLE")
+    start,end=proposal["start"],proposal["end"]
+    if type(start) is not int or type(end) is not int or not 0<=start<end<=len(text):
+        raise ValueError("INVALID_EVIDENCE_RANGE")
+    gloss=_string(proposal["gloss"],384) if proposal["gloss"] else ""
+    return {"kind":kind,"roles":dict(roles),"gloss":gloss,"start":start,"end":end}
+
+class ConceptualIndex:
+    """An additive H-MEM index; source bodies are never read by role search."""
+    def __init__(self,db_path):
+        self.db_path=str(db_path)
+
+    def _connect(self):
+        con=sqlite3.connect(self.db_path,timeout=.5)
+        con.execute("PRAGMA foreign_keys=ON")
+        return con
+
+    def _ensure(self,con):
+        con.executescript(SCHEMA)
+
+    def ingest(self,scope,*,kind,reference,label,text,proposals):
+        """Host-supplied proposals; ranges validate location, not meaning.
+
+        A source version and all its units/index entries commit together.
+        Repeated identical acquisition is idempotent.
+        """
+        scope=_scope(scope)
+        if kind not in SOURCE_KINDS:raise ValueError("INVALID_SOURCE_KIND")
+        reference=_string(reference,512);label=_string(label,160)
+        if not isinstance(text,str) or not 1<=len(text)<=MAX_SOURCE:
+            raise ValueError("SOURCE_SIZE")
+        if not isinstance(proposals,(list,tuple)) or not 1<=len(proposals)<=MAX_UNITS:
+            raise ValueError("UNIT_COUNT")
+        units=[_unit(p,text) for p in proposals]
+        digest=_sha(text)
+        sid=_sha(_json([kind,reference,digest]))
+        raw=text.encode("utf-8")
+        compressed=zlib.compress(raw,6)
+        added=0
+        with closing(self._connect()) as con:
+            self._ensure(con)
+            with con:
+                con.execute("BEGIN IMMEDIATE")
+                con.execute("INSERT OR IGNORE INTO hmem_concept_sources VALUES(?,?,?,?,?,?,?,?,?,?)",
+                            (scope,sid,kind,reference,label,digest,compressed,len(text),len(raw),time.time()))
+                for index,u in enumerate(units):
+                    uid=_sha(_json([sid,u]))
+                    cur=con.execute("INSERT OR IGNORE INTO hmem_concept_units VALUES(?,?,?,?,?,?,?,?,?)",
+                        (scope,uid,sid,u["kind"],_json(u["roles"]),u["gloss"],u["start"],u["end"],index))
+                    if not cur.rowcount:continue
+                    added+=1
+                    con.executemany("INSERT INTO hmem_concept_roles VALUES(?,?,?,?)",
+                        [(scope,r,normalized(v),uid) for r,v in u["roles"].items()
+                         if not r.endswith("_surface") and r!="predicate"])
+        return {"source_id":sid,"added":added,"units":len(units),
+                "original_bytes":len(raw),"compressed_bytes":len(compressed),
+                "status":"PROPOSED","facts_verified":False}
+
+    def query(self,scope,value,*,role=None,limit=16,source_kind=None):
+        """Indexed exact-role lookup across sources. Does not decompress pages."""
+        scope=_scope(scope);value=normalized(_string(value,256))
+        if type(limit) is not int or not 1<=limit<=32:raise ValueError("INVALID_LIMIT")
+        if role is not None and (not isinstance(role,str) or not ROLE.fullmatch(role)):
+            raise ValueError("INVALID_ROLE")
+        if source_kind is not None and source_kind not in SOURCE_KINDS:
+            raise ValueError("INVALID_SOURCE_KIND")
+        sql=("SELECT DISTINCT u.unit_id,u.source_id,u.kind,u.roles,u.gloss,u.start,u.end,"
+             "s.kind,s.reference,s.label,s.digest,s.created,u.ordinal "
+             "FROM hmem_concept_roles r JOIN hmem_concept_units u "
+             "ON r.scope=u.scope AND r.unit_id=u.unit_id JOIN hmem_concept_sources s "
+             "ON s.scope=u.scope AND s.source_id=u.source_id WHERE r.scope=? AND r.value=?")
+        args=[scope,value]
+        if role is not None:sql+=" AND r.role=?";args.append(role)
+        if source_kind is not None:sql+=" AND s.kind=?";args.append(source_kind)
+        sql+=" ORDER BY s.created DESC,u.ordinal ASC,u.unit_id ASC LIMIT ?";args.append(limit)
+        with closing(self._connect()) as con:
+            self._ensure(con)
+            rows=con.execute(sql,args).fetchall()
+        return [{"unit_id":r[0],"source_id":r[1],"kind":r[2],"roles":json.loads(r[3]),
+                 "gloss":r[4],"start":r[5],"end":r[6],"source_kind":r[7],
+                 "reference":r[8],"label":r[9],"digest":r[10],"status":"PROPOSED",
+                 "facts_verified":False} for r in rows]
+
+    def evidence(self,scope,unit_id):
+        """Exact span recovery, bounded source decompression and integrity check."""
+        scope=_scope(scope)
+        if not isinstance(unit_id,str) or not re.fullmatch(r"[0-9a-f]{64}",unit_id):
+            raise ValueError("INVALID_UNIT_ID")
+        with closing(self._connect()) as con:
+            self._ensure(con)
+            row=con.execute(
+                "SELECT s.compressed,s.digest,s.chars,s.raw_bytes,u.start,u.end "
+                "FROM hmem_concept_units u JOIN hmem_concept_sources s "
+                "ON s.scope=u.scope AND s.source_id=u.source_id WHERE u.scope=? AND u.unit_id=?",
+                (scope,unit_id)).fetchone()
+        if row is None:return None
+        data,digest,chars,nbytes,start,end=row
+        if not 1<=chars<=MAX_SOURCE or not 1<=nbytes<=4*MAX_SOURCE:
+            raise ValueError("SOURCE_CORRUPT")
+        decoder=zlib.decompressobj()
+        raw=decoder.decompress(data,nbytes+1)
+        if len(raw)!=nbytes or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
+            raise ValueError("SOURCE_CORRUPT")
+        text=raw.decode("utf-8")
+        if len(text)!=chars or _sha(text)!=digest or not 0<=start<end<=chars:
+            raise ValueError("SOURCE_CORRUPT")
+        return text[start:end]
+
+    def delete_scope(self,scope):
+        with closing(self._connect()) as con:
+            self._ensure(con)
+            with con:
+                con.execute("DELETE FROM hmem_concept_sources WHERE scope=?",(_scope(scope),))
+
+    def ingest_public(self,scope,source,candidates):
+        from moac_semantic import PUBLIC_URL,SOURCE_ORIGIN
+        if not isinstance(source,dict):raise ValueError("INVALID_SOURCE")
+        url=source.get("url");body=source.get("extract");title=source.get("title")
+        if not isinstance(url,str) or not PUBLIC_URL.fullmatch(url) or not isinstance(body,str):
+            raise ValueError("INVALID_PUBLIC_SOURCE")
+        proposals=[]
+        for c in candidates[:8]:
+            if c.source!=SOURCE_ORIGIN or c.source_url!=url or c.source_title!=title or c.relation.negative:
+                continue
+            span=c.source_span
+            if not span:continue
+            start=body.find(span)
+            if start<0:continue
+            r=c.relation
+            proposals.append({"kind":"relation","roles":{"subject":r.subject,"predicate":r.predicate,
+                "object":r.object,"subject_surface":c.subject_surface,"object_surface":c.object_surface},
+                "gloss":"","start":start,"end":start+len(span)})
+        if not proposals:return {"added":0,"status":"NO_SUPPORTED_UNITS"}
+        return self.ingest(scope,kind="public",reference=url,label=title,text=body,proposals=proposals)
+
+    def recall_public(self,scope,subject,relation_scope):
+        from abstract_understanding import Relation
+        from moac_semantic import Candidate,canonical,SOURCE_ORIGIN
+        rows=self.query(scope,canonical(subject),role="subject",source_kind="public",limit=16)
+        if not rows:return ()
+        # Do not merge different revisions merely because the subject agrees.
+        newest=rows[0]["source_id"]
+        out=[]
+        for row in rows:
+            if row["source_id"]!=newest or row["kind"]!="relation":continue
+            roles=row["roles"]
+            try:
+                evidence=self.evidence(scope,row["unit_id"])
+                if not evidence:continue
+                rel=Relation(roles["subject"],roles["predicate"],roles["object"],relation_scope)
+                out.append(Candidate(rel,roles["subject_surface"],roles["object_surface"],
+                    SOURCE_ORIGIN,evidence,row["reference"],row["label"]))
+            except (ValueError,KeyError,zlib.error):continue
+            if len(out)>=8:break
+        return tuple(out)
+
+def packed_signature(units,vsa):
+    """Bounded associative hint using existing FHRR and QFHRR masked format.
+
+    Quantization is lossy; never decode facts from this vector. No per-unit
+    dense vector is persisted. Intended for calibration of aggregate indexes.
+    """
+    import numpy as np
+    from qfhrr_core import QFHRRHyperdimensionalEngine
+    if not 1<=len(units)<=32:raise ValueError("SIGNATURE_SIZE")
+    vectors=[]
+    for u in units:
+        roles=u["roles"]
+        pairs=[vsa.bind(vsa.generate_vector("MRC:role:"+r),
+                        vsa.generate_vector("MRC:value:"+normalized(v)))
+               for r,v in sorted(roles.items()) if not r.endswith("_surface")]
+        vectors.append(vsa.bundle(pairs))
+    dense=vsa.bundle(vectors)
+    phases=np.rint(np.angle(dense)*8/(2*np.pi)).astype(np.int16)%8
+    return QFHRRHyperdimensionalEngine(dimension=vsa.dim).pack_masked_v2(
+        phases,np.ones(vsa.dim,dtype=bool))

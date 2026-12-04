@@ -168,3 +168,11 @@ def fork(chat_id,index):
         con.execute("INSERT INTO chats VALUES (?,?,?,?)",(key,("Branch: "+title)[:80],json.dumps(prefix,ensure_ascii=False),time()))
         con.execute("INSERT INTO chat_metadata(id,folder_id,parent_id,fork_index) VALUES (?,?,?,?)",(key,folder_id,chat_id,index))
     return {"ok":True,"id":key}
+
+
+def concept_scope_available(chat_id):
+    """An unsaved new chat is allowed; a deleted chat never is."""
+    chat_id=_id(chat_id)
+    with closing(_db()) as con:
+        row=con.execute("SELECT deleted FROM chat_metadata WHERE id=?",(chat_id,)).fetchone()
+    return not (row and row[0])

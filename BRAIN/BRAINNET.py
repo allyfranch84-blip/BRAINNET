@@ -698,6 +698,7 @@ class BrainnetBridge:
         effective = _effective_effort(configured, text)
         limits = _EFFORT_LIMITS[effective]
         command_started = time.perf_counter()
+        command_chat_scope=getattr(self,'_active_workspace_chat',None)
         p4_requested = getattr(getattr(self, '_kernel', None), 'minimal_mode', False) and os.getenv('BRAINNET_P4_PHYSICAL_PROPOSALS') == '1' and text.strip().casefold() == '/mouse fisico mova o mouse em qualquer direção'
         semantic_motor = getattr(self._kernel, 'minimal_mode', False) and os.getenv('BRAINNET_MOTOR_SEMANTIC') == '1' and not text.strip().startswith('/')
         task_deadline = 60 if semantic_motor else (180 if p4_requested else limits['timeout'])
@@ -832,7 +833,7 @@ class BrainnetBridge:
             observer = getattr(kernel, '_adaptive_observer', None)
             resources = observer.latest_resource_receipt() if observer is not None else None
             decisions = focus.observe_task(result, result['task_budget'], resources=resources,
-                                           chat_scope=getattr(self, '_active_workspace_chat', None))
+                                           chat_scope=command_chat_scope)
             if decisions:
                 result['moac'] = {'decisions': decisions, **focus.snapshot()}
         except Exception as exc:
@@ -881,8 +882,28 @@ class BrainnetBridge:
         focus = getattr(self, '_moac_focus', None)
         if focus is None:
             from moac_focus import CognitiveFocus
-            focus = self._moac_focus = CognitiveFocus()
+            focus = self._moac_focus = CognitiveFocus(durable_public=self._moac_durable_public)
         return focus
+
+    def _moac_durable_public(self, action, scope, first, second):
+        """Lazy public-only abstraction adapter to the existing H-MEM.
+
+        No private chat/model output is written through this adapter.
+        Chat deletion prevents recall even if physical index cleanup fails.
+        """
+        if getattr(self._kernel,'vsa',None) is None:
+            return None
+        import workspace_chat_archive as archive
+        if not archive.concept_scope_available(scope):
+            return None
+        memory=self._get_kiwix_hmem()
+        if memory is None:return None
+        index=memory.conceptual_index
+        if action=="store":
+            return index.ingest_public(scope,first,second).get("added",0)
+        if action=="recall":
+            return index.recall_public(scope,first,second)
+        raise ValueError("INVALID_CONCEPTUAL_OPERATION")
 
     def _moac_status(self):
         snap = self._get_moac_focus().snapshot()
@@ -901,7 +922,8 @@ class BrainnetBridge:
                          f"adiados por pressão de recursos: {counts['resource_skipped']}; "
                          f"descartados por capacidade: {counts['capacity_skipped']}; substituídos: {counts['evicted']}.\n\n"
                          "Inferências adicionais do MOAC: 0. Nenhum trabalhador novo iniciado. "
-                         f"Relações candidatas não verificadas: {snap['candidate_relations']}; extraídas nesta sessão: {snap['relations_extracted']}.\n"
+                         f"Relações candidatas não verificadas: {snap['candidate_relations']}; extraídas nesta sessão: {snap['relations_extracted']}. "
+                         f"Unidades públicas adicionadas ao H-MEM nesta sessão: {counts.get('durable_units_added',0)}.\n"
                          f"Último resultado de extração na sessão: {semantic['last']}. "
                          f"Frases examinadas: {sc.get('sentences',0)}; estrutura não suportada: {sc.get('unsupported',0)}; referência ambígua: {sc.get('unresolved',0)}; filtradas: {sc.get('filtered',0)}. "
                          f"Sem escopo de conversa: {sc.get('CHAT_SCOPE_MISSING',0)}; origem de modelo não confirmada: {sc.get('MODEL_ORIGIN_UNCONFIRMED',0)}.\n"
@@ -5364,7 +5386,19 @@ class BrainnetBridge:
                     return {"ok":False,"error":"Operação desconhecida."}
                 if action=='delete' and args and args[0]==getattr(self,'_active_workspace_chat',None):
                     return {"ok":False,"error":"Troque de conversa antes de remover."}
-                return operations[action](*args)
+                outcome=operations[action](*args)
+                if action=='delete' and args and outcome.get('ok'):
+                    # The archive tombstone is already committed. Failure to
+                    # physically clear derived units cannot re-enable recall.
+                    try:
+                        path=Path(__file__).resolve().parent/'hmem_memory.db'
+                        if path.is_file():
+                            from moac_conceptual_memory import ConceptualIndex
+                            ConceptualIndex(path).delete_scope(args[0])
+                    except Exception as exc:
+                        outcome['concept_cleanup']='PENDING'
+                        logger.warning('[MOAC] concept scope cleanup: %s',type(exc).__name__)
+                return outcome
         except Exception as exc:
             return {"ok":False,"error":str(exc)[:300]}
 
