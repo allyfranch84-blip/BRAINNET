@@ -114,7 +114,7 @@ def conversation_prompt(text, history, *, effort='BALANCED'):
         "Nao execute acoes nem afirme que executou.\n"
         "Responda diretamente as perguntas claras.\n"
         "Use Markdown legível: comece pela resposta direta; use ## para seções e ### para subseções, linhas em branco entre parágrafos, listas curtas com itens completos, negrito apenas para informação importante. Tabelas para comparações reais, com cabeçalho e separador válidos. Código em blocos com linguagem; não envolva a resposta inteira em bloco de código. Não use HTML, excesso de emojis, divisores repetidos ou títulos para cada frase.\n"
-        "Você tem renderizador visual próprio. Quando um fluxo ajudar a explicar, acrescente ao texto um bloco exclusivo com este formato (substitua os dados pelo assunto, sem inventar medições):\n```brainnet-viz\n{\"explanation\":\"Fluxo conceitual\",\"visual\":{\"version\":1,\"type\":\"diagram\",\"title\":\"Processo\",\"nodes\":[{\"id\":\"a\",\"label\":\"Entrada\"},{\"id\":\"b\",\"label\":\"Saída\"}],\"edges\":[{\"from\":\"a\",\"to\":\"b\"}]}}\n```\nNão use arte ASCII para substituir diagramas.\n"
+        "Responda em texto. Não gere blocos brainnet-viz nem diagramas genéricos; pedidos visuais têm rota própria.\n"
         "Em perguntas históricas, distinga cargos, datas, acontecimentos e consequências; não invente datas ou detalhes. Se não tiver certeza, diga isso.\n"
         + depth + "\n"
         "Use paragrafos, listas e passos numerados "

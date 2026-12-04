@@ -36,6 +36,7 @@ class Candidate:
     source_span: str = ""
     source_url: str = ""
     source_title: str = ""
+    source_alias: str = ""
 
     def render(self):
         r=self.relation
@@ -89,6 +90,25 @@ def extract_candidates(text, scope):
 PUBLIC_URL=re.compile(r"https://pt\.wikipedia\.org/\?(?:oldid|curid)=[1-9][0-9]{0,19}")
 SOURCE_ORIGIN="PUBLIC_SOURCE_UNVERIFIED"
 
+def source_plain(span):
+    """Remove balanced parenthetical material for parsing, not evidence."""
+    plain=span
+    for _ in range(8):
+        new=re.sub(r"\([^()]*\)"," ",plain)
+        if new==plain:break
+        plain=new
+    return " ".join(plain.split()) if "(" not in plain and ")" not in plain else ""
+
+def source_forms(title,alias=""):
+    forms={canonical(x) for x in (title,alias) if x}
+    forms.update(x+"s" for x in tuple(forms) if x[-1:] in "aeiouáéíóú")
+    return forms
+
+def source_subject_matches(subject,forms):
+    # An explicit "X ou Y" heading is acceptable only if both forms were
+    # already grounded in the article identity or redirect.
+    return all(canonical(x) in forms for x in re.split(r"\s+ou\s+",subject,flags=re.I))
+
 def source_candidates(rows, scope):
     """Bounded, attributable extraction from retrieved article records only.
 
@@ -100,14 +120,14 @@ def source_candidates(rows, scope):
         return (), {"reason":"SOURCE_RECEIPT_MISSING","sentences":0,"unsupported":0,"unresolved":0,"filtered":0}
     out=[];seen=set()
     counters={"sentences":0,"unsupported":0,"unresolved":0,"filtered":0}
-    def append(subject,predicate,obj,span,title,url):
+    def append(subject,predicate,obj,span,title,url,alias=""):
         sid,oid=canonical(subject),canonical(obj)
         if not sid or not oid or sid==oid or len(oid)>256 or any(ord(c)<32 for c in oid):return
         relation=Relation(sid,predicate,oid,scope)
         key=(relation.fingerprint,url)
         if key in seen or len(out)>=MAX_CANDIDATES:return
         seen.add(key)
-        out.append(Candidate(relation,subject,obj,SOURCE_ORIGIN,span,url,title))
+        out.append(Candidate(relation,subject,obj,SOURCE_ORIGIN,span,url,title,alias))
     for row in rows[:1]:
         if not isinstance(row,dict):continue
         title,body,url=(row.get(key) for key in ("title","extract","url"))
@@ -118,20 +138,12 @@ def source_candidates(rows, scope):
             counters["filtered"]+=1
             continue
         sid=canonical(title)
-        # Only the simple regular plural of the explicit article title.
-        forms={sid}
-        if sid[-1:] in "aeiouáéíóú":forms.add(sid+"s")
-        # Remove parenthetical etymology for matching only; preserve original.
-        # No nesting or unbalanced delimiters are silently repaired.
-        depth=0;balanced=True
-        for ch in body:
-            if ch=="(":depth+=1
-            elif ch==")":
-                depth-=1
-                if depth<0:balanced=False;break
-        if depth or not balanced:
-            counters["filtered"]+=1
-            continue
+        alias=row.get("resolved_from","") if row.get("identity_resolution")=="MEDIAWIKI_REDIRECT" else ""
+        if not isinstance(alias,str) or not re.fullmatch(PHRASE_TITLE,alias):alias=""
+        alias=canonical(alias) if alias else ""
+        forms=source_forms(title,alias)
+        # A truncated final parenthesis must not invalidate complete earlier
+        # sentences. Reject unmatched closing delimiters in each span.
         # For original evidence use sentence boundaries outside parentheses.
         spans=[];start=0;depth=0
         for i,ch in enumerate(body):
@@ -142,31 +154,25 @@ def source_candidates(rows, scope):
                 start=i+1
         for span in spans[:16]:
             counters["sentences"]+=1
-            if len(span)>600 or EXCLUDED.search(span):
+            if len(span)>600:
                 counters["filtered"]+=1;continue
-            # Strip nested parenthetical segments iteratively, bounded by span.
-            plain=span
-            for _ in range(8):
-                new=re.sub(r"\([^()]*\)"," ",plain)
-                if new==plain:break
-                plain=new
-            plain=" ".join(plain.split()).rstrip(".").strip()
-            if "(" in plain or ")" in plain:
+            plain=source_plain(span).rstrip(".").strip()
+            if not plain or EXCLUDED.search(plain):
                 counters["filtered"]+=1;continue
             # Exact article-subject match; optional introductory article.
             defn=re.fullmatch(rf"({SUBJECT}) (?:é|são) (.+)",plain,re.I)
-            if defn and canonical(defn.group(1)) in forms:
+            if defn and source_subject_matches(defn.group(1),forms):
                 obj=defn.group(2)
                 # Do not turn subordinate clauses or qualifications into
                 # independent assertions. Store the complete description.
                 if len(obj)<=256 and len(obj.split())<=40 and ":" not in obj and ";" not in obj:
-                    append(sid,"is_a",obj,span,title,url)
+                    append(sid,"is_a",obj,span,title,url,alias)
                     continue
             parts=re.fullmatch(rf"(?:[^,:]{{1,100}}, )?({SUBJECT}) (?:é composta por|é composto por|consiste em|possui|contém) (?:[^:;]{{1,100}}): (.+)",plain,re.I)
-            if parts and canonical(parts.group(1)) in forms:
+            if parts and source_subject_matches(parts.group(1),forms):
                 names=[x.strip() for x in re.split(r",\s*| e ",parts.group(2))]
                 if 2<=len(names)<=8 and all(re.fullmatch(r"[^\W\d_]+(?:[- ][^\W\d_]+)*",n) and len(n)<=100 for n in names):
-                    for name in names:append(sid,"has_part",name,span,title,url)
+                    for name in names:append(sid,"has_part",name,span,title,url,alias)
                     continue
             # Existing explicit-clause extractor remains reusable.
             rows2,_=extraction_report(plain+".",scope)
@@ -175,7 +181,7 @@ def source_candidates(rows, scope):
                 for c in supported:
                     if c.relation.negative:
                         continue # negative source adapter not yet normalized
-                    append(sid,c.relation.predicate,c.object_surface,span,title,url)
+                    append(sid,c.relation.predicate,c.object_surface,span,title,url,alias)
             else:counters["unsupported"]+=1
             if len(out)>=MAX_CANDIDATES:break
     return tuple(out), {"reason":"SOURCE_EXTRACTED" if out else "SOURCE_NO_SUPPORTED_CLAUSE",**counters}

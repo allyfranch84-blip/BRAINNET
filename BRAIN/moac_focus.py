@@ -149,6 +149,9 @@ class CognitiveFocus:
                 from moac_semantic import source_candidates
                 candidates,report=source_candidates(result.get("sources"),scope)
             else:
+                if result.get("semantic_learning_blocked"):
+                    self._semantic_note("UNVERIFIED_PROCEDURE_SKIPPED")
+                    continue
                 if calls is None or calls<=0 or budget.get("backend")!="ollama":
                     self._semantic_note("MODEL_ORIGIN_UNCONFIRMED")
                     continue
@@ -180,7 +183,7 @@ class CognitiveFocus:
             for candidates in self._candidates.values():
                 for candidate in candidates:
                     r=candidate.relation
-                    if r.scope==scope and r.subject==subject:
+                    if r.scope==scope and (r.subject==subject or candidate.source_alias==subject):
                         unique[(r.fingerprint,candidate.source,candidate.source_url)]=candidate
             rows=list(unique.values())[:8]
         if self._durable_public is not None and not any(c.source=="PUBLIC_SOURCE_UNVERIFIED" for c in rows):

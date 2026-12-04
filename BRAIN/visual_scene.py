@@ -250,6 +250,10 @@ def extract_optional_visual(reply):
         _,spec=parse_generated_visual(m[1])
     except (ValueError,TypeError,OverflowError):
         return (reply[:m.start()]+reply[m.end():]).strip()+'\n\nRepresentação visual não validada.',None
+    if spec.get("type")=="diagram":
+        labels={" ".join(str(n.get("label","")).casefold().split()) for n in spec.get("nodes",[])}
+        if labels and labels<={"entrada","saída","saida","processo","início","inicio","fim","input","output","start","end"}:
+            return (reply[:m.start()]+reply[m.end():]).strip() or "Representação visual genérica descartada.",None
     return (reply[:m.start()]+reply[m.end():]).strip() or spec['title'],spec
 
 

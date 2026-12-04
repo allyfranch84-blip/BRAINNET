@@ -206,8 +206,10 @@ class ConceptualIndex:
             start=body.find(span)
             if start<0:continue
             r=c.relation
-            proposals.append({"kind":"relation","roles":{"subject":r.subject,"predicate":r.predicate,
-                "object":r.object,"subject_surface":c.subject_surface,"object_surface":c.object_surface},
+            roles={"subject":r.subject,"predicate":r.predicate,
+                   "object":r.object,"subject_surface":c.subject_surface,"object_surface":c.object_surface}
+            if c.source_alias:roles["alias"]=c.source_alias
+            proposals.append({"kind":"relation","roles":roles,
                 "gloss":"","start":start,"end":start+len(span)})
         if not proposals:return {"added":0,"status":"NO_SUPPORTED_UNITS"}
         return self.ingest(scope,kind="public",reference=url,label=title,text=body,proposals=proposals)
@@ -216,6 +218,7 @@ class ConceptualIndex:
         from abstract_understanding import Relation
         from moac_semantic import Candidate,canonical,SOURCE_ORIGIN
         rows=self.query(scope,canonical(subject),role="subject",source_kind="public",limit=16)
+        if not rows:rows=self.query(scope,canonical(subject),role="alias",source_kind="public",limit=16)
         if not rows:return ()
         # Do not merge different revisions merely because the subject agrees.
         newest=rows[0]["source_id"]
@@ -228,7 +231,7 @@ class ConceptualIndex:
                 if not evidence:continue
                 rel=Relation(roles["subject"],roles["predicate"],roles["object"],relation_scope)
                 out.append(Candidate(rel,roles["subject_surface"],roles["object_surface"],
-                    SOURCE_ORIGIN,evidence,row["reference"],row["label"]))
+                    SOURCE_ORIGIN,evidence,row["reference"],row["label"],roles.get("alias","")))
             except (ValueError,KeyError,zlib.error):continue
             if len(out)>=8:break
         return tuple(out)

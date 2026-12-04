@@ -62,15 +62,63 @@ def select_article(term,rows):
     key=entity_key(term)
     if not key or not isinstance(rows,list):return None
     matches=[r for r in rows if isinstance(r,dict) and entity_key(r.get("title"))==key]
-    return matches[0] if len(matches)==1 else None
+    if len(matches)==1:return matches[0]
+    if matches:return None
+    aliases=[row for row in rows if isinstance(row,dict)
+             and row.get("identity_resolution")=="MEDIAWIKI_REDIRECT"
+             and entity_key(row.get("resolved_from"))==key
+             and entity_key(row.get("title"))]
+    return aliases[0] if len(aliases)==1 else None
+
+
+def _redirect_article(term,*,timeout,opener=None):
+    """Resolve the exact requested title using MediaWiki's redirect evidence.
+
+    Never infer aliases from similar spellings or search rank. Reject
+    missing/disambiguation pages and unconnected redirects.
+    """
+    query=urlencode({"action":"query","titles":term,"redirects":1,
+        "prop":"extracts|revisions|pageprops","ppprop":"disambiguation",
+        "exintro":1,"explaintext":1,"exchars":2400,"rvprop":"ids",
+        "format":"json","formatversion":2})
+    req=Request(f"{_WIKIPEDIA}/w/api.php?{query}",headers={
+        "Accept":"application/json","User-Agent":"BRAINNET/9.8 (local user search)"})
+    with (opener or urlopen)(req,timeout=timeout) as response:
+        raw=response.read(_MAX_BYTES+1)
+    if len(raw)>_MAX_BYTES:raise ValueError("Resposta acima do limite.")
+    query_data=json.loads(raw).get("query",{})
+    pages=query_data.get("pages",[])
+    if not isinstance(pages,list) or len(pages)!=1:return None
+    page=pages[0]
+    if not isinstance(page,dict) or page.get("missing") or "disambiguation" in (page.get("pageprops") or {}):return None
+    target=entity_key(term)
+    redirects=query_data.get("redirects",[])
+    if not isinstance(redirects,list) or len(redirects)>8:return None
+    seen={target}
+    for redirect in redirects:
+        if not isinstance(redirect,dict) or entity_key(redirect.get("from"))!=target:return None
+        if redirect.get("tofragment"):return None
+        target=entity_key(redirect.get("to"))
+        if not target or target in seen:return None
+        seen.add(target)
+    pid,title,extract=page.get("pageid"),page.get("title"),page.get("extract")
+    if (type(pid) is not int or pid<=0 or not isinstance(title,str) or entity_key(title)!=target
+            or not isinstance(extract,str) or not extract.strip()):return None
+    revs=page.get("revisions") or []
+    rev=revs[0].get("revid") if revs and isinstance(revs[0],dict) else None
+    url=f"{_WIKIPEDIA}/?oldid={rev}" if type(rev) is int and rev>0 else f"{_WIKIPEDIA}/?curid={pid}"
+    row={"title":title[:220],"extract":extract.strip()[:2400],"url":url,"rank":0}
+    if redirects:row.update(identity_resolution="MEDIAWIKI_REDIRECT",resolved_from=term)
+    return row
 
 
 def wikipedia_extracts(term, *, timeout=8, opener=None):
     """Retrieve actual introductory article text, not search-result snippets."""
     if not isinstance(term,str) or not 1<=len(term.strip())<=300:
         raise ValueError("Termo de pesquisa inválido.")
+    started=time.monotonic()
     params=urlencode({"action":"query","generator":"search","gsrsearch":term.strip(),
-        "gsrnamespace":0,"gsrlimit":3,"prop":"extracts|revisions","exintro":1,
+        "gsrnamespace":0,"gsrlimit":3,"prop":"extracts|revisions|pageprops","ppprop":"disambiguation","exintro":1,
         "explaintext":1,"exchars":2400,"rvprop":"ids","format":"json","formatversion":2})
     req=Request(f"{_WIKIPEDIA}/w/api.php?{params}",headers={
         "Accept":"application/json","User-Agent":"BRAINNET/9.8 (local user search)"})
@@ -84,7 +132,7 @@ def wikipedia_extracts(term, *, timeout=8, opener=None):
         raise ValueError("Resposta da fonte inválida.")
     results=[]
     for page in pages[:3]:
-        if not isinstance(page,dict):
+        if not isinstance(page,dict) or "disambiguation" in (page.get("pageprops") or {}):
             continue
         pid,title,extract=page.get("pageid"),page.get("title"),page.get("extract")
         if type(pid) is not int or pid<=0 or not isinstance(title,str) or not isinstance(extract,str) or not extract.strip():
@@ -95,7 +143,17 @@ def wikipedia_extracts(term, *, timeout=8, opener=None):
         index=page.get("index")
         results.append({"title":title[:220],"extract":extract.strip()[:2400],"url":url,
                         "rank":index if type(index) is int else 999})
-    return sorted(results,key=lambda row:row["rank"])
+    results=sorted(results,key=lambda row:row["rank"])
+    if select_article(term,results) is None:
+        remaining=timeout-(time.monotonic()-started)
+        if remaining>.05:
+            try:
+                exact=_redirect_article(term.strip(),timeout=remaining,opener=opener)
+            except (OSError,ValueError,TypeError,AttributeError):
+                exact=None
+            if exact is not None:
+                return [exact]+[row for row in results if entity_key(row["title"])!=entity_key(exact["title"])]
+    return results
 
 
 def format_research(rows):

@@ -243,22 +243,23 @@ def memory_plan(topic,candidates):
     Preserve the source subject/number where explicit; reject unsupported
     morphology rather than invent it. Source text is evidence, not certainty.
     """
-    from moac_semantic import canonical,PUBLIC_URL
+    from moac_semantic import canonical,PUBLIC_URL,source_plain,source_forms
     buckets=OrderedDict()
     refs=[];seen=set();urls=set()
     for c in candidates:
         r=c.relation
         if c.source!="PUBLIC_SOURCE_UNVERIFIED" or not PUBLIC_URL.fullmatch(c.source_url) or r.negative:
             continue
-        if r.subject!=canonical(topic) or r.predicate not in ("is_a","has_part","has_function"):continue
+        if canonical(topic) not in (r.subject,c.source_alias) or r.predicate not in ("is_a","has_part","has_function"):continue
         # Find the grammatical subject immediately before an explicit verb
         # of the observed relation. Article is optional; number is not guessed
         # from the object. For the singular source title, allow its regular plural.
-        sid=canonical(topic)
-        forms=[re.escape(sid)]
-        if sid[-1:] in "aeiouáéíóú":forms.append(re.escape(sid+"s"))
+        forms=[re.escape(x) for x in sorted(source_forms(r.subject,c.source_alias),key=lambda x:(-len(x),x))]
+        form="(?:"+"|".join(forms)+")"
+        # Preserve an explicit synonymous subject with its grammatical number.
+        subject=r"(?:(?:um|uma|o|a|os|as|uns|umas) )?"+form+r"(?: ou "+form+r")?"
         verb=r"(?:é composta por|é composto por|são compostas por|são compostos por|possui|possuem|contém|contêm|consiste em|consistem em|é|são|tem como função|têm como função)"
-        m=re.search(r"\b((?:(?:um|uma|o|a|os|as|uns|umas) )?(?:"+ "|".join(forms)+r"))\s+("+verb+r")\b",c.source_span,re.I)
+        m=re.search(r"\b("+subject+r")\s+("+verb+r")\b",source_plain(c.source_span),re.I)
         if not m:continue
         subj=m[1]
         num="plural" if m[2].casefold() in ("são","possuem","contêm","consistem em","são compostas por","são compostos por","têm como função") else "singular"
@@ -422,7 +423,7 @@ def chat_footer(meta,budget,total_s):
     model=budget.get("selected_model") or meta.get("model") or "nenhum"
     route=meta["path"]
     mode=meta["mode"]
-    result=(f"\n\n---\nMOAC.V2 · modo {mode} · rota {route} · "
+    result=(f"\n\n---\nMOAC.V2.1 · modo {mode} · rota {route} · "
             f"{total_s*1000:.1f} ms no kernel · modelo {model} · "
             f"inferências {budget.get('inference_calls_used','?')} · "
             f"tokens reportados {reported if reported is not None else 'não informados'}"
