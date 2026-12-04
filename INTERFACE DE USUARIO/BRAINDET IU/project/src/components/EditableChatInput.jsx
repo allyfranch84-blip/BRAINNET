@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState, useId} from "react";
-import {paletteQuery, matchingCommands, insertion} from "./shell/commandPalette.mjs";
+import {paletteQuery, matchingCommands, insertion, shouldCompleteOnEnter} from "./shell/commandPalette.mjs";
 import "./shell/commandPalette.css";
 import {createPortal} from "react-dom";
 
@@ -59,7 +59,7 @@ export default function EditableChatInput({inputRef,value,onValueChange,...props
   },[slashOpen,value,inputRef]);
   useEffect(()=>{if(slashOpen)paletteRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({block:"nearest"});},[slashOpen,current,value]);
   const choose=row=>{
-    const next=insertion(row);
+    const next=insertion(row,value);
     setDismissed(next);onValueChange(next);
     requestAnimationFrame(()=>{inputRef.current?.focus({preventScroll:true});inputRef.current?.setSelectionRange(next.length,next.length);});
   };
@@ -71,6 +71,11 @@ export default function EditableChatInput({inputRef,value,onValueChange,...props
       e.preventDefault();setActive((current+(e.key==="ArrowDown"?1:-1)+matches.length)%matches.length);return;
     }
     if(e.key==="Enter"&&matches.length){
+      // A literal registered command (including its arguments) is submitted
+      // unchanged. Enter completes only an unfinished search/prefix.
+      if(!shouldCompleteOnEnter(commands,value)){
+        setDismissed(value);return;
+      }
       e.preventDefault();choose(matches[current]);return;
     }
   };
@@ -164,7 +169,7 @@ export default function EditableChatInput({inputRef,value,onValueChange,...props
       onChange={e=>{if(menu)close();setDismissed(null);setActive(0);onValueChange(e.target.value);}} onContextMenu={open} onPointerUp={open}
       style={{...props.style,userSelect:"text",WebkitUserSelect:"text"}} />
     {slashOpen&&position&&createPortal(<div className="bn-slash-palette" ref={paletteRef} style={position} id={paletteId} role="listbox" aria-label="Comandos da BRAINNET">
-      <header>Comandos <small>↑ ↓ selecionar · Enter preencher · Esc fechar</small></header>
+      <header>Comandos <small>↑ ↓ selecionar · Enter completar ou enviar · Esc fechar</small></header>
       {catalogState!=="ready"?<p>{catalogState==="unavailable"?"Catálogo indisponível neste kernel.":"Consultando catálogo local…"}</p>:!matches.length?<p>Nenhum comando encontrado.</p>:matches.map((r,i)=><div key={r.command} id={paletteId+"-"+i} role="option" aria-selected={i===current}
         onMouseDown={e=>e.preventDefault()} onClick={()=>choose(r)} className="bn-slash-option">
         <span><strong>{r.syntax}</strong><small>{r.category} · {r.state}</small></span>

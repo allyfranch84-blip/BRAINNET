@@ -13,4 +13,22 @@ export function matchingCommands(rows,value){
   .map((r,i)=>({r,i,priority:fold(r.command.slice(1)).startsWith(q)?0:1}))
   .sort((a,b)=>a.priority-b.priority||a.i-b.i).map(x=>x.r);
 }
-export function insertion(row){return row.command+(row.requires_arguments?" ":"");}
+// Match command tokens, not arbitrary substrings of a description.
+// A complete command with arguments belongs to the form submit path.
+export function hasCommandPrefix(value,row){
+ const input=fold(value).replace(/\s+/g," ");
+ const command=fold(row?.command).replace(/\s+/g," ");
+ return command.startsWith("/")&&(input===command||input.startsWith(command+" "));
+}
+export function shouldCompleteOnEnter(rows,value){
+ return !rows.some(row=>hasCommandPrefix(value,row));
+}
+export function insertion(row,value=""){
+ // Preserve everything the user typed after a recognized command,
+ // including quoted strings, accents and argument whitespace.
+ if(hasCommandPrefix(value,row)){
+  const raw=String(value);
+  if(fold(raw)!==fold(row.command)||/\s$/.test(raw))return raw;
+ }
+ return row.command+(row.requires_arguments?" ":"");
+}
