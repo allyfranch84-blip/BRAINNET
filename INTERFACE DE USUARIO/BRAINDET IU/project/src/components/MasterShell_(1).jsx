@@ -35,6 +35,9 @@ import {useShellSettings} from "./shell/useShellSettings";
 import ThemePicker from "./shell/ThemePicker";
 import "./shell/performance.css";
 import WorkspaceNotes from "./shell/WorkspaceNotes";
+import KnowledgeGraph from "./shell/KnowledgeGraph";
+import NoteCard from "./shell/NoteCard";
+import "./shell/knowledge.css";
 import {WorkspaceSidebar, WorkspaceTabs, WorkspaceHome, CognitiveStatus, VoiceReview, WORKSPACE_LABELS} from "./shell/WorkspaceShell";
 import "./shell/workspace.css";
 import "./shell/p48.css";
@@ -1067,7 +1070,7 @@ function ReasoningPanel({ events, stream }) {
 function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort, effortError, reasoningByTask, streamByTask, currentTaskId, conversationStatus, compact=false, peek=false }) {
   const [isDragging, setIsDragging] = useState(false);
   const [dropNotice, setDropNotice] = useState("");
-  const { stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab } = useContext(ShellFxCtx);
+  const { stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab, openNoteTab } = useContext(ShellFxCtx);
   const [text, setText] = useState("");
   const [visibleCount, setVisibleCount] = useState(100);
   const visibleMessages = useMemo(() => peek?messages.slice(-2):visibleChatMessages(messages, visibleCount), [messages, visibleCount, peek]);
@@ -1144,6 +1147,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
               className={`bn-message ${m.role === "user" ? "max-w-[86%] self-end items-end rounded-[1.9rem] rounded-br-lg" : "bn-answer self-start items-start rounded-xl"} px-5 py-3 text-sm leading-relaxed whitespace-pre-wrap flex flex-col`}
               style={{ background: m.role === "user" ? "var(--bubble-user)" : "var(--chip)", border: `1px solid ${m.role === "user" ? "var(--violet)" : "var(--edge)"}`, boxShadow: m.role === "user" ? "0 0 22px -8px var(--violet)" : "none" }}>
               {renderReply(m)}
+              {m.role==="ai"&&m.noteRef&&<NoteCard reference={m.noteRef} kernel={kernel} onOpen={openNoteTab}/>}
               {m.role==="ai"&&m.visual&&<StructuredVisual data={m.visual}/> }
               {m.role==="ai"&&m.documentEvidence&&<details className="bn-document-evidence" open={m.documentEvidence.presentation!=="interpretation"?true:undefined}>
                 <summary>{m.documentEvidence.presentation==="interpretation"?"Evidências da leitura · expandir":"Observação DOM · instantâneo temporário"}</summary>
@@ -2005,8 +2009,23 @@ export default function MasterShell() {
   },[]);
   const titleBrowserTab=useCallback((id,title,url)=>{const next=browserTabsRef.current.map(t=>t.id===id?{...t,title,url}:t);browserTabsRef.current=next;setBrowserTabs(next);},[]);
   const [notesVisited, setNotesVisited] = useState(false);
+  const [noteTabs,setNoteTabs]=useState([]);
+  const dirtyNotes=useRef(new Set());
+  const [noteTabError,setNoteTabError]=useState('');
+  const openNoteTab=useCallback(async(id,title)=>{
+    if(typeof id!=='string'||! /^[a-f0-9]{32}$/.test(id))return;
+    const r=await kernel.call('workspace_note_get',id);
+    if(!r?.ok){setNoteTabError(r?.error||'Nota indisponível');return;}
+    setNoteTabs(old=>old.some(t=>t.id===id)?old.map(t=>t.id===id?{id,title:r.note.title}:t):[...old,{id,title:r.note.title}]);
+    setView('note-'+id);setNoteTabError('');
+  },[kernel.call]);
+  const closeNoteTab=id=>{
+    if(dirtyNotes.current.has(id)){setNoteTabError('Salve ou descarte a edição antes de fechar a aba.');return;}
+    setNoteTabs(old=>old.filter(t=>t.id!==id));setView(old=>old==='note-'+id?'notes':old);
+  };
+  const noteDeleted=id=>{if(!dirtyNotes.current.has(id))closeNoteTab(id);};
   useEffect(() => {
-    if(!view.startsWith("web-"))setTabs(old => old.includes(view) ? old : [...old, view]);
+    if(!view.startsWith("web-")&&!view.startsWith("note-"))setTabs(old => old.includes(view) ? old : [...old, view]);
     if (view === "notes") setNotesVisited(true);
   }, [view]);
   const closeTab = id => {
@@ -2192,7 +2211,7 @@ export default function MasterShell() {
         setMessages(previous => previous.some(message => message.id === id)
           ? previous.map(message => message.id === id ? { ...message, text: res.reply, taskId:res?.task_budget?.task_id, longDone: true, longTaskId:res.long_task_id, longResumable:['PARTIAL_ERROR','CANCELLED'].includes(res.status) } : message)
           : [...previous, { id, role:'ai', text:res.reply, taskId:res?.task_budget?.task_id, longDone:true, longTaskId:res.long_task_id, longResumable:['PARTIAL_ERROR','CANCELLED'].includes(res.status) }]);
-      } else if (res?.reply) pushMessage({ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status, liveProgressive:!!res.chat_vehicle, ...(res.visual?{visual:res.visual}:{}), ...(res.document_evidence?{documentEvidence:res.document_evidence}:{}) });
+      } else if (res?.reply) pushMessage({ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status, liveProgressive:!!res.chat_vehicle, ...(res.visual?{visual:res.visual}:{}), ...(res.note_ref?{noteRef:res.note_ref}:{}), ...(res.document_evidence?{documentEvidence:res.document_evidence}:{}) });
       if(res?.status==="BROWSER_CHOICE_REQUIRED"&&res.browser_choice&&["google","duckduckgo","youtube"].includes(res.browser_choice.engine)&&typeof res.browser_choice.query==="string"){
         setBrowserChoice({...res.browser_choice,chat:archive.id});
         if(!selected)setView("chat");
@@ -2359,12 +2378,16 @@ export default function MasterShell() {
     browserTabsRef.current=browserTabsRef.current.filter(t=>t.id!==id);setBrowserTabs(old=>old.filter(t=>t.id!==id));
     setView(old=>old===id?(browserTabsRef.current.at(-1)?.id||browserReturnView.current||"home"):old);
   };
-  const known = !!activeBrowser || view === "notes" || view === "automations" || view === "home" || view === "chat" || view === "semantic" || view === "telemetry" || view === "schema" || skills.some((s) => s.id === view);
+  const known = !!activeBrowser || noteTabs.some(t=>view==='note-'+t.id) || view === "notes" || view === "automations" || view === "home" || view === "chat" || view === "semantic" || view === "telemetry" || view === "schema" || skills.some((s) => s.id === view);
   const v = known ? view : "home";
   const activeSkill = skills.find((s) => s.id === v) || null;
   const activity = Math.min(1, 0.22 + (voiceOn ? 0.35 : 0) + (pending ? 0.4 : 0));
   const navigate = useCallback((id) => { setView(old=>{if(id.startsWith("web-")&&!old.startsWith("web-"))browserReturnView.current=old;return id;}); if (id === "home") setOpenFolder(null); }, []);
   const openChatTab=async id=>{if(id===archive.id||await archive.open(id))navigate("chat");};
+  const dropWorkspaceTab=item=>{
+    if(item?.kind==='chat'&&archive.rows.some(r=>r.id===item.id))openChatTab(item.id);
+    if(item?.kind==='note')openNoteTab(item.id,item.title);
+  };
   const closeChatTab=async id=>{
     const last=archive.openIds.length===1&&archive.openIds[0]===id;
     // Leave the chat view before removing the last tab, otherwise its
@@ -2430,7 +2453,7 @@ export default function MasterShell() {
   }, [dynamicSchema, kernel, pushLog]);
 
   return (
-    <ShellFxCtx.Provider value={{ lite: lite || widgetMode, stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab }}>
+    <ShellFxCtx.Provider value={{ lite: lite || widgetMode, stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab, openNoteTab }}>
       <style>{`
         @keyframes aios-iris{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
         @keyframes aios-breathe{0%,100%{opacity:.5}50%{opacity:1}}
@@ -2482,16 +2505,18 @@ export default function MasterShell() {
 
           <main className="flex min-w-0 flex-1 flex-col gap-4">
 
-            <WorkspaceTabs tabs={tabs} view={v} onNavigate={navigate} onClose={closeTab} skills={skills} archive={archive} pending={pending} onChatTab={openChatTab} onCloseChat={closeChatTab} browserTabs={browserTabs} onCloseBrowser={closeBrowserTab} onNewBrowser={()=>openBrowserTab("")}/>
+            <WorkspaceTabs tabs={tabs} view={v} onNavigate={navigate} onClose={closeTab} skills={skills} archive={archive} pending={pending} onChatTab={openChatTab} onCloseChat={closeChatTab} browserTabs={browserTabs} onCloseBrowser={closeBrowserTab} onNewBrowser={()=>openBrowserTab("")} noteTabs={noteTabs} onNoteTab={openNoteTab} onCloseNote={closeNoteTab} onDropTab={dropWorkspaceTab}/> 
+            {noteTabError&&<div role="alert" className="bn-note-error">{noteTabError} <button onClick={()=>setNoteTabError('')}>×</button></div>}
             {activeBrowser&&<BrowserDockLayout mode={browserChatMode} width={browserChatWidth} onMode={setBrowserChatMode} onWidth={setBrowserChatWidth} localPage={!activeBrowser.url}
               main={<BrowserPane key={activeBrowser.id} tab={activeBrowser} kernel={kernel} onTitle={titleBrowserTab} onClose={()=>closeBrowserTab(activeBrowser.id)} onBackChat={()=>navigate("chat")} recentSites={recentWebSites} onVisit={recordWebVisit} onClearRecent={clearWebVisits} chatOpen={browserChatMode!=='hidden'} nativePeek={browserChatMode==='compact'&&!!activeBrowser.url} overlayMessages={messages} onSendChat={sendCommand} pendingChat={pending} onToggleChat={()=>setBrowserChatMode(v=>v==='hidden'||v==='compact'?'split':'hidden')}/>}
               chat={<ChatPanel compact peek={browserChatMode==='compact'} messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} conversationStatus={conversationStatus}/>}
             />}
-            {notesVisited && <div className="min-h-0 flex-1" style={{display:v === "notes" ? undefined : "none"}}><WorkspaceNotes kernel={kernel}/></div>}
+            {notesVisited && <div className="min-h-0 flex-1" style={{display:v === "notes" ? undefined : "none"}}><WorkspaceNotes kernel={kernel} onOpenTab={openNoteTab} onDeleted={noteDeleted}/></div>}
+            {noteTabs.map(t=><div key={t.id} className="min-h-0 flex-1" style={{display:v==='note-'+t.id?undefined:'none'}}><WorkspaceNotes kernel={kernel} initialNoteId={t.id} onOpenTab={openNoteTab} onDeleted={noteDeleted} onDirtyChange={dirty=>{if(dirty)dirtyNotes.current.add(t.id);else dirtyNotes.current.delete(t.id);}}/></div>)}
 
-            <div ref={wrapRef} className="flex min-h-0 flex-1 items-stretch" style={{display:v === "notes" || activeBrowser ? "none" : undefined}}>
+            <div ref={wrapRef} className="flex min-h-0 flex-1 items-stretch" style={{display:v === "notes" || v.startsWith("note-") || activeBrowser ? "none" : undefined}}>
               <AnimatePresence mode="wait" initial={false}>
-                {v === "notes" || activeBrowser ? null : v === "home" ? (
+                {v === "notes" || v.startsWith("note-") || activeBrowser ? null : v === "home" ? (
                   <motion.div key="home" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}>
                     <div className="flex h-full min-h-0 flex-col gap-3">
                       <div className="bn-home-settings"><label>Tema <ThemePicker theme={theme} onToggle={toggleTheme}/></label><label>Navegador <select value={browserPreference} onChange={e=>changeBrowserPreference(e.target.value)} style={{background:"var(--chip)",color:"var(--text)"}}><option value="ask">Perguntar</option><option value="internal">Interno por padrão</option></select></label>{browserPreferenceError&&<span role="alert">{browserPreferenceError}</span>}<label><input type="checkbox" checked={lite} onChange={e=>setLite(e.target.checked)}/> Modo leve</label><label><input type="checkbox" checked={showPointers} onChange={e=>setShowPointers(e.target.checked)}/> Indicadores de ações</label><button onClick={toggleWidget} disabled={kernel.bridge!=="pywebview"}>Hotbar</button></div>
@@ -2514,7 +2539,7 @@ export default function MasterShell() {
                 ) : v === "telemetry" ? (
                   <motion.div key="telemetry" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><Suspense fallback={<p role="status">Carregando telemetria…</p>}><TelemetryDashboard task={taskTelemetry} bridge={kernel.bridge} conversationStatus={conversationStatus} skills={skills} /></Suspense></motion.div>
                 ) : ["semantic","automations"].includes(v) ? (
-                  <motion.div key={v} className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><CognitiveStatus type={v} task={taskTelemetry} conversationStatus={conversationStatus} skills={skills}/></motion.div>
+                  <motion.div key={v} className="h-full min-h-0 min-w-0 flex-1" {...PAGE}>{v==="semantic"?<KnowledgeGraph kernel={kernel} kind="concept" scopeKey={archive.id}/>:<CognitiveStatus type={v} task={taskTelemetry} conversationStatus={conversationStatus} skills={skills}/>}</motion.div>
                 ) : v === "chat" ? (
                   <motion.div key="chat" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><ChatPanel messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} conversationStatus={conversationStatus} /></motion.div>
                 ) : (

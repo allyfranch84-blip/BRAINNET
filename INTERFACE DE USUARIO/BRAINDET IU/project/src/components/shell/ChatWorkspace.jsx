@@ -91,7 +91,7 @@ export function ChatArchiveMenu({archive,pending,onNavigate}){
  const create=async()=>{if(await archive.create())onNavigate?.();};
  const remove=async key=>{if(await archive.manage("delete",key))setConfirm(null);};
  const row=x=><div key={x.id} className="bn-chat-archive-row">
-   <div className="bn-archive-line"><button type="button" className="bn-archive-title" title={x.title} aria-current={x.id===archive.id?"true":undefined} disabled={blocked} onClick={()=>choose(x.id)}>{x.parent_id?"↳ ":""}{x.title}</button>
+   <div className="bn-archive-line"><button type="button" className="bn-archive-title" draggable={!blocked} onDragStart={e=>{e.dataTransfer.setData("application/x-brainnet-tab",JSON.stringify({kind:"chat",id:x.id}));e.dataTransfer.effectAllowed="copy";}} title={x.title+" · arraste para a barra de abas"} aria-current={x.id===archive.id?"true":undefined} disabled={blocked} onClick={()=>choose(x.id)}>{x.parent_id?"↳ ":""}{x.title}</button>
    <button type="button" className="bn-archive-x" title="Remover conversa" aria-label={"Remover "+x.title} disabled={blocked} onClick={()=>setConfirm(x.id)}>×</button></div>
    {confirm===x.id&&<div className="bn-delete-confirm"><small>Remover esta conversa? As ramificações serão mantidas.</small><button type="button" disabled={blocked} onClick={()=>remove(x.id)}>Remover</button><button type="button" onClick={()=>setConfirm(null)}>Cancelar</button></div>}
    <details><summary aria-label={"Mover "+x.title}>Mover para pasta</summary>
