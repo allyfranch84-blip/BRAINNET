@@ -1,0 +1,56 @@
+import json
+from unittest.mock import Mock
+from moac_vehicle import parse_plan,realize,verify_realization,plan_candidates,topic_command
+from inference_backend import InferenceResult
+from conversation_policy import extended_chat_limit
+
+def sample():
+    return {"title":"Um mundo fictício","sections":[
+        {"heading":"Estrutura","claims":[{"subject":"O Nexor","number":"singular","predicate":"has_part","object":"um Tavor","connector":"none"},{"subject":"Os Tavor","number":"plural","predicate":"has_function","object":"transportar luz","connector":"addition"}]},
+        {"heading":"Ambiente","claims":[{"subject":"A cidade","number":"singular","predicate":"has_part","object":"uma torre","connector":"none"},{"subject":"A torre","number":"singular","predicate":"depends_on","object":"energia","connector":"none"}]},
+        {"heading":"Uso","claims":[{"subject":"O Nexor","number":"singular","predicate":"uses","object":"energia","connector":"none"},{"subject":"O Tavor","number":"singular","predicate":"enables","object":"comunicação","connector":"none"}]}]}
+
+def test_realizer_novel_composition_and_span_map():
+    p=parse_plan(json.dumps(sample()))
+    text,spans=realize(p)
+    assert "O Nexor possui um Tavor." in text
+    assert "Além disso, os Tavor têm como função transportar luz." in text
+    assert len(spans)==6 and verify_realization(p,text,spans)
+    assert text[spans[0]["start"]:spans[0]["end"]]=="O Nexor possui um Tavor."
+    assert not verify_realization(p,text+" extra",spans)
+
+def test_invalid_plan_and_limits():
+    import pytest
+    q=sample();q["sections"][0]["claims"][0]["object"]="Texto. Outra frase."
+    with pytest.raises(ValueError):parse_plan(json.dumps(q))
+    assert extended_chat_limit(16384)["num_predict"]==16384
+    assert extended_chat_limit(16384)["num_ctx"]==24576
+    with pytest.raises(ValueError):extended_chat_limit(1000000)
+    assert topic_command("/veículo depois")==("depois","")
+
+def test_bridge_same_plan_no_inference_after_and_learns():
+    from test_v97r22_production import make_bridge
+    b=make_bridge();b._active_workspace_chat="trial"
+    b._budgeted_conversation=Mock(side_effect=[
+        InferenceResult("x","local",json.dumps(sample()),"ollama",120,30,"stop"),
+        InferenceResult("y","local","Explicação de referência.","ollama",12,40,"stop")])
+    before=b.send_command("/veiculo antes mundo fictício")
+    assert before["status"]=="VEHICLE_BASELINE"
+    after=b.send_command("/veiculo depois")
+    assert after["status"]=="VEHICLE_READY"
+    assert before["vehicle"]["plan_id"]==after["vehicle"]["plan_id"]
+    assert after["task_budget"]["inference_calls_used"]==0
+    assert b._budgeted_conversation.call_count==2
+    assert after["moac"]["candidate_sources"]["MODEL_PLAN_UNVERIFIED"]>0
+    assert after["moac"]["facts_promoted"]==0
+    assert "Nexor" in b.send_command("/veiculo memoria")["reply"]
+    b._active_workspace_chat="other"
+    assert b.send_command("/veiculo depois")["status"]=="TARGET_REQUIRED"
+
+def test_candidate_receipt_validation():
+    p=parse_plan(json.dumps(sample()))
+    good={"phase":"REALIZED","structural_verified":True,"plan":p.as_dict(),"plan_id":p.identity}
+    rows,_=plan_candidates(good,"candidate:test")
+    assert rows and all(r.source=="MODEL_PLAN_UNVERIFIED" for r in rows)
+    good["plan_id"]="wrong"
+    assert not plan_candidates(good,"candidate:test")[0]

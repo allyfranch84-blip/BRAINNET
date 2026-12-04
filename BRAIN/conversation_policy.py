@@ -99,3 +99,10 @@ def continuation_prompt(history):
             'Respeite a solicitação original e conclua quando suficiente.\n'
             'Pedido original: '+json.dumps(original[:3000],ensure_ascii=False)+
             '\nFinal da resposta anterior: '+json.dumps(partial[-6000:],ensure_ascii=False)+'\nContinuação:')
+
+
+# Explicit opt-in, scoped to prose only; not a hardware guarantee.
+def extended_chat_limit(value):
+    if type(value) is not int or value not in (1024,4096,8192,16384):
+        raise ValueError("Limites aceitos: 1024, 4096, 8192 ou 16384.")
+    return {"num_predict":value,"num_ctx":max(4096,value+8192),"timeout":max(90,min(1200,value//12))}

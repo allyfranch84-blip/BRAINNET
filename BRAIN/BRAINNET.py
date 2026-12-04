@@ -708,6 +708,17 @@ class BrainnetBridge:
             if classify_message(text)=='CONVERSATION' or text.strip().casefold()==CONTINUE_COMMAND:
                 extended_generation=conversation_generation(effective)
                 task_deadline=extended_generation['timeout']
+        from conversation_router import classify_message
+        from conversation_policy import extended_chat_limit
+        override=getattr(self,'_chat_output_limit',None)
+        if override is not None and (classify_message(text)=='CONVERSATION' or text.strip().casefold()=='/resposta continuar'):
+            extended_generation=extended_chat_limit(override)
+            task_deadline=extended_generation['timeout']
+        from moac_vehicle import topic_command, PLAN_LIMIT, BASE_LIMIT, TIMEOUT
+        trial=topic_command(text)
+        if trial and trial[0]=='antes':
+            # Two bounded calls; separate from ordinary motor and visual budgets.
+            task_deadline=TIMEOUT
         from cognitive_artifact_intent import artifact_intent
         artifact=artifact_intent(text)
         if artifact and artifact.kind=='conceptual_visual':
@@ -722,7 +733,8 @@ class BrainnetBridge:
         task_budget = SharedTaskBudget(uuid.uuid4().hex, effective, time.monotonic() + task_deadline,
                                        current_authorization(), ExecutionLimits(8, 8, limits['visual_steps'],
                                            task_token_limit(limits['num_predict'],(extended_generation or {}).get('num_predict',0))
-                                           + ((extended_generation or {}).get('num_predict',0) if artifact and artifact.kind=='conceptual_visual' else 0)))
+                                           + ((extended_generation or {}).get('num_predict',0) if artifact and artifact.kind=='conceptual_visual' else 0)
+                                           + (PLAN_LIMIT+BASE_LIMIT if trial and trial[0]=='antes' else 0)))
         kernel = getattr(self, '_kernel', None)
         registry = getattr(kernel, '_runtime_tasks', None)
         registry_lock = getattr(kernel, '_runtime_task_lock', None)
@@ -877,7 +889,7 @@ class BrainnetBridge:
                          f"Último resultado de extração na sessão: {semantic['last']}. "
                          f"Frases examinadas: {sc.get('sentences',0)}; estrutura não suportada: {sc.get('unsupported',0)}; referência ambígua: {sc.get('unresolved',0)}; filtradas: {sc.get('filtered',0)}. "
                          f"Sem escopo de conversa: {sc.get('CHAT_SCOPE_MISSING',0)}; origem de modelo não confirmada: {sc.get('MODEL_ORIGIN_UNCONFIRMED',0)}.\n"
-                         f"Candidatos de fontes públicas: {origins.get('PUBLIC_SOURCE_UNVERIFIED',0)}; do LLM: {origins.get('MODEL_OUTPUT_UNVERIFIED',0)}. "
+                         f"Candidatos de fontes públicas: {origins.get('PUBLIC_SOURCE_UNVERIFIED',0)}; do LLM: {origins.get('MODEL_OUTPUT_UNVERIFIED',0)}; de planos conceituais: {origins.get('MODEL_PLAN_UNVERIFIED',0)}. "
                          f"Extrações de fontes: {sc.get('SOURCE_EXTRACTED',0)}; fontes sem relação extraída: {sc.get('SOURCE_NO_SUPPORTED_CLAUSE',0)}; recibo de fonte ausente: {sc.get('SOURCE_RECEIPT_MISSING',0)}.\n"
                          "Nenhum fato promovido. Aprendizagem semântica candidata, não conhecimento factual ou reconhecimento visual consolidado.")}
 
@@ -1184,6 +1196,19 @@ class BrainnetBridge:
             prompt_raw='/'+prompt_raw[1:].lstrip()
         p_low = prompt_raw.lower()
         p_norm = re.sub(r"\s+", " ", p_low).strip()
+        from moac_vehicle import topic_command
+        trial=topic_command(prompt_raw)
+        if trial:
+            return self._vehicle_trial(*trial)
+        limit_match=re.fullmatch(r'/resposta limite(?: (auto|1024|4096|8192|16384))?',p_norm)
+        if limit_match:
+            value=limit_match.group(1)
+            if value:
+                self._chat_output_limit=None if value=='auto' else int(value)
+            active=getattr(self,'_chat_output_limit',None)
+            return {'status':'CONFIGURED','moac_diagnostic':True,'logs':[],'dispatched':False,
+                    'reply':('Limite de saída conversacional nesta sessão: '+(str(active)+' tokens' if active is not None else 'automático por esforço')+'. '
+                             'O contexto e o prazo são limitados; a capacidade efetiva depende do modelo e da memória. Não altera atuadores.')}
         from moac_semantic import moac_status_intent
         if moac_status_intent(prompt_raw):
             return self._moac_status()
@@ -1197,7 +1222,7 @@ class BrainnetBridge:
                         r=c.relation
                         lines.append("- "+r.subject+" → "+r.predicate+" → "+r.object+" [Fonte: "+c.source_url+"] (não verificada)")
                     else:
-                        lines.append("- "+(c.source_span or c.render())+" (LLM, não verificada)")
+                        lines.append("- "+(c.source_span or c.render())+(" (plano do LLM, não verificada)" if c.source=="MODEL_PLAN_UNVERIFIED" else " (LLM, não verificada)"))
                 message="Relações candidatas recuperadas, ainda não verificadas:\n\n"+"\n".join(lines)
             else:
                 message="Ainda não extraí relações candidatas sobre esse conceito nesta conversa."
@@ -3321,7 +3346,90 @@ class BrainnetBridge:
         return {'status':'INCOMPLETE' if _conversation_finish_reason.get() in ('length','max_tokens','timeout_partial') else 'CONVERSATION',
                 'reply':reply,'logs':[],'dispatched':False}
 
-    def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False, structured_intent=False, visual_kind=None):
+
+    def _vehicle_trial(self, route, topic):
+        """Explicit experimental chat path: fixed plan, paired text outputs."""
+        from moac_vehicle import (VehicleSession, MAX_TOPIC, plan_prompt, baseline_prompt,
+                                 parse_plan, realize, verify_realization, measure, summary_metrics)
+        from adaptive_resource_controller import current_task_budget, BudgetExhausted
+        from inference_backend import InferenceError
+        session=getattr(self,'_vehicle_session',None)
+        if session is None:
+            session=self._vehicle_session=VehicleSession()
+        scope=getattr(self,'_active_workspace_chat',None)
+        def response(status,text,**extra):
+            return {'status':status,'reply':text,'logs':[],'dispatched':False,'goal_verified':False,**extra}
+        if not isinstance(scope,str) or not scope or len(scope)>128:
+            return response('TARGET_REQUIRED','Abra uma conversa de trabalho identificada antes de iniciar o ensaio.')
+        budget=current_task_budget.get()
+        if budget is None:
+            return response('UNAVAILABLE','Orçamento da tarefa indisponível.')
+        budget.check_active()
+        if route=='antes':
+            if not 1<=len(topic)<=MAX_TOPIC:
+                return response('TARGET_REQUIRED','Use /veiculo antes <tema de até 600 caracteres>.')
+            session.clear(scope)
+            started=time.perf_counter()
+            try:
+                planned=self._budgeted_conversation(plan_prompt(topic),return_result=True,vehicle_stage='plan')
+                planning_s=time.perf_counter()-started
+                if planned.finish_reason in ('length','max_tokens','timeout_partial'):
+                    raise ValueError('PLAN_TRUNCATED')
+                plan=parse_plan(planned.text)
+                planning_s=time.perf_counter()-started
+                budget.check_active()
+                start_baseline=time.perf_counter()
+                baseline=self._budgeted_conversation(baseline_prompt(plan),return_result=True,
+                    vehicle_stage='baseline',vehicle_model=planned.model)
+                baseline_s=time.perf_counter()-start_baseline
+                if baseline.finish_reason in ('length','max_tokens','timeout_partial'):
+                    return response('INCOMPLETE','Baseline interrompido; ensaio não comparável. Nenhum plano foi consolidado.')
+                if baseline.model!=planned.model:
+                    raise ValueError('MODEL_MISMATCH')
+                if not baseline.text.strip():
+                    raise ValueError('EMPTY_BASELINE')
+                budget.check_active()
+            except (ValueError,TypeError,InferenceError) as exc:
+                return response('UNAVAILABLE','Ensaio interrompido: '+type(exc).__name__+'. Nenhum resultado comparável.')
+            record={'plan':plan,'topic':topic,'model':planned.model,
+                    'planning':{'seconds':planning_s,'tokens':planned.output_tokens},
+                    'baseline':{**measure(baseline.text,baseline_s),'seconds':baseline_s,'tokens':baseline.output_tokens}}
+            session.store(scope,record)
+            return response('VEHICLE_BASELINE',baseline.text+'\n\n---\n\n'+summary_metrics(record),
+                            vehicle={'phase':'BASELINE','plan_id':plan.identity,'planning':record['planning'],'baseline':record['baseline']})
+        record=session.get(scope)
+        if record is None:
+            return response('TARGET_REQUIRED','Primeiro use /veiculo antes <tema> nesta conversa.')
+        if route=='depois':
+            if topic:
+                return response('TARGET_REQUIRED','Use /veiculo depois sem tema; o plano congelado deve ser o mesmo.')
+            start=time.perf_counter()
+            text,spans=realize(record['plan'],budget.check_active)
+            elapsed=time.perf_counter()-start
+            start=time.perf_counter()
+            verified=verify_realization(record['plan'],text,spans,budget.check_active)
+            verify_s=time.perf_counter()-start
+            budget.check_active()
+            if not verified:
+                return response('UNAVAILABLE','Realização divergiu do plano; nenhum resultado consolidado.')
+            after={**measure(text,elapsed),'seconds':elapsed,'verification_s':verify_s}
+            record={**record,'after':after,'spans':spans}
+            session.store(scope,record)
+            return response('VEHICLE_READY',text+'\n\n---\n\n'+summary_metrics(record,after),
+                vehicle={'phase':'REALIZED','plan_id':record['plan'].identity,'after':after,
+                         'plan':record['plan'].as_dict(),'spans':spans,'structural_verified':True,
+                         'facts_verified':False,'quality_verified':False})
+        if route=='memoria':
+            rows=[]
+            for heading,claims in record['plan'].sections:
+                rows.append('**'+heading+'**')
+                rows.extend('- '+q.subject+' → '+q.predicate+' → '+q.object for q in claims)
+            return response('VEHICLE_MEMORY','Plano '+record['plan'].identity+
+                            ' · memória operacional em RAM; relações propostas pelo modelo, não verificadas.\n\n'+'\n'.join(rows),
+                            moac_diagnostic=True)
+        return response('VEHICLE_STATUS',summary_metrics(record,record.get('after')),moac_diagnostic=True)
+
+    def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False, structured_intent=False, visual_kind=None, vehicle_stage=None, vehicle_model=None):
         """Main conversational inference; no retry or implicit backend fallback."""
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from inference_backend import HTTPInferenceBackend, InferenceRequest, InferenceResult, InvalidResponse, ConfigurationError
@@ -3338,13 +3446,19 @@ class BrainnetBridge:
         limits = {**_EFFORT_LIMITS[budget.reasoning_mode], **(extended or {})}
         if structured_intent:
             limits={**limits,'num_predict':min(256,limits['num_predict']),'num_ctx':max(4096,limits['num_ctx'])}
+        if vehicle_stage in ('plan','baseline'):
+            from moac_vehicle import PLAN_LIMIT, BASE_LIMIT, CTX, TIMEOUT
+            limits={**limits,'num_predict':PLAN_LIMIT if vehicle_stage=='plan' else BASE_LIMIT,
+                    'num_ctx':CTX,'timeout':TIMEOUT}
+            if isinstance(vehicle_model,str) and vehicle_model:
+                model=vehicle_model
         operation_id = budget.begin_inference(estimated_tokens=limits['num_predict'])
         remaining = budget.deadline_monotonic - time.monotonic()
         if remaining <= 0 or budget.cancellation_event.is_set():
             budget.cancellation_event.set()
             budget.finish_inference(operation_id)
             raise BudgetExhausted('Prazo ou cancelamento antes da inferência')
-        if getattr(self._kernel,'minimal_mode',False) and settings.get('automatic'):
+        if getattr(self._kernel,'minimal_mode',False) and settings.get('automatic') and not vehicle_model:
             from conversation_policy import choose_model
             try:
                 with urllib.request.urlopen(OLLAMA_GENERATE_URL.removesuffix('/api/generate')+'/api/tags',
@@ -3371,6 +3485,11 @@ class BrainnetBridge:
             remaining=budget.deadline_monotonic-time.monotonic()
             budget.check_active()
             schema=None
+            if vehicle_stage in ('plan','baseline'):
+                timeout=limits['timeout']
+            if vehicle_stage=='plan':
+                from moac_vehicle import plan_schema
+                schema=plan_schema()
             if visual_generation:
                 from visual_scene import visual_output_schema
                 schema=visual_output_schema(visual_kind)
@@ -3382,8 +3501,8 @@ class BrainnetBridge:
             remaining=budget.deadline_monotonic-time.monotonic()
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
-                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation,json_schema=schema,
-                cancellation_event=budget.cancellation_event if visual_generation else None)
+                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage=='plan',json_schema=schema,
+                cancellation_event=budget.cancellation_event if visual_generation or vehicle_stage else None)
             if visual_generation:
                 # Structured content remains private until the whole proposal
                 # passes the compiler. Report operational progress, not JSON.

@@ -116,9 +116,9 @@ class CognitiveFocus:
         elif result.get("learning_acquired") is True and result.get("cognition_lab") and status in ("LAB_ASSUMED_IN_SCOPE","LAB_DECLARED_IN_SCOPE","LAB_ALREADY_ASSUMED","LAB_ALREADY_DECLARED"):
             # Declaration acknowledgment text is generic; dedup by task only.
             events.append(self._event(task,"DECLARATION",status,"DECLARATION_RECEIPT",task,calls))
-        elif isinstance(result.get("reply"),str) and result["reply"].strip() and status in ("CONVERSATION","VISUAL_READY","SOURCES_FOUND"):
+        elif isinstance(result.get("reply"),str) and result["reply"].strip() and status in ("CONVERSATION","VISUAL_READY","SOURCES_FOUND","VEHICLE_READY"):
             event=self._event(task,"TEXT",status,"TASK_RECEIPT",result["reply"],calls)
-            if status in ("CONVERSATION","SOURCES_FOUND") and isinstance(chat_scope,str) and 0<len(chat_scope)<=128:
+            if status in ("CONVERSATION","SOURCES_FOUND","VEHICLE_READY") and isinstance(chat_scope,str) and 0<len(chat_scope)<=128:
                 event=replace(event,digest=self._digest("TEXT","SCOPED",chat_scope+":"+event.digest,task))
             events.append(event)
         visual=result.get("visual")
@@ -129,7 +129,7 @@ class CognitiveFocus:
         for event in events:
             decision=self.offer(event,resources=resources)
             decisions.append(decision)
-            if event.kind!="TEXT" or status not in ("CONVERSATION","SOURCES_FOUND"):
+            if event.kind!="TEXT" or status not in ("CONVERSATION","SOURCES_FOUND","VEHICLE_READY"):
                 continue
             if decision!="CATALOGED":
                 self._semantic_note(decision)
@@ -138,7 +138,10 @@ class CognitiveFocus:
                 self._semantic_note("CHAT_SCOPE_MISSING")
                 continue
             scope="candidate:"+self._digest("TEXT","SCOPE",chat_scope,chat_scope)
-            if status=="SOURCES_FOUND":
+            if status=="VEHICLE_READY":
+                from moac_vehicle import plan_candidates
+                candidates,report=plan_candidates(result.get("vehicle"),scope)
+            elif status=="SOURCES_FOUND":
                 if result.get("research_origin")!="wikipedia_extracts":
                     self._semantic_note("SOURCE_RECEIPT_MISSING")
                     continue
