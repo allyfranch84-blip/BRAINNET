@@ -1,6 +1,7 @@
 """Explicit chat-to-notes operations, bounded retrieval, no motor authority."""
 import re
 import json
+import sqlite3
 from workspace_intent import note_command
 from workspace_notes import Notes
 
@@ -407,7 +408,7 @@ def selective_memory_turn(bridge,text,*,automatic=False):
     try:
         require_action_allowed('NOTE_WRITE')
         n,created=Notes().remember(body,origin,scope)
-    except (ValueError,PermissionError) as exc:return reply('CLARIFICATION_REQUIRED',str(exc))
+    except (ValueError,PermissionError,sqlite3.Error) as exc:return reply('CLARIFICATION_REQUIRED',str(exc))
     if created:bridge._push_event('aios:notes_changed',{'id':n['id']})
     ref={'id':n['id'],'title':n['title'],'revision':n['revision']}
     frame=GoalFrame('note','read',(('title',n['title']),),(),('present_in_reply',),'VERIFIED_RESOURCE')
@@ -424,6 +425,6 @@ def relevant_note_memories(query,selected=()):
     result=list(selected)
     if len(result)>=3:return result
     try:rows=Notes().relevant_memories(query,limit=3-len(result))
-    except (ValueError,OSError):return result
+    except (ValueError,OSError,sqlite3.Error):return result
     seen={n['title'] for n in result}
     return result+[n for n in rows if n['title'] not in seen]

@@ -1087,17 +1087,24 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
     lastLive.current={taskId:currentTaskId,messageId:liveStream?.messageId,shown,firstMs};
     endRef.current?.scrollIntoView({behavior:"auto",block:"end"});
   };
+  const splitReceipt=text=>{
+    const value=String(text||"");
+    const at=value.lastIndexOf("\n\n---\nMOAC.V2.1 · modo ");
+    return at<0?{body:value,receipt:""}:{body:value.slice(0,at),receipt:value.slice(at+6)};
+  };
   const renderReply=m=>{
+    const {body,receipt}=splitReceipt(m.text);
+    const footer=receipt?<details className="bn-model-receipt"><summary>Processamento · detalhes técnicos</summary><small>{receipt}</small></details>:null;
     const stream=streamByTask[m.taskId];
     const recent=m.role==="ai"&&m===messages[messages.length-1]&&m.taskId===currentTaskId&&m.liveProgressive;
     const props={kernel,onOpenWeb:openBrowserTab,onNote:title=>onSend("/nota ler "+title)};
-    if(!recent)return <RichText text={m.text} {...props}/>;
+    if(!recent)return <><RichText text={body} {...props}/>{footer}</>;
     const last=lastLive.current;
     const same=last?.taskId===m.taskId&&last?.messageId===stream?.messageId;
-    const seed=finalSeed(m.text,same?last.shown:"");
-    return <ProgressiveReply key={m.id} text={m.text} initial={seed}
+    const seed=finalSeed(body,same?last.shown:"");
+    return <><ProgressiveReply key={m.id} text={body} initial={seed}
       startedAt={stream?.startedAt} initialFirstMs={same?last.firstMs:null}
-      onFrame={()=>endRef.current?.scrollIntoView({behavior:"auto",block:"end"})} {...props}/>;
+      onFrame={()=>endRef.current?.scrollIntoView({behavior:"auto",block:"end"})} {...props}/>{footer}</>;
   };
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "auto", block: "end" }); }, [messages, pending, liveStream?.content]);
   const submit = (e) => { e.preventDefault(); if (pending) return; const v = text.trim(); if (!v) return; onSend(isSearchMode && !v.startsWith("/") ? `/pesquise ${v}` : v); setText(""); };
@@ -2017,7 +2024,7 @@ export default function MasterShell() {
   const [noteTabError,setNoteTabError]=useState('');
   const openNoteTab=useCallback(async(id,title)=>{
     if(typeof id!=='string'||! /^[a-f0-9]{32}$/.test(id))return;
-    const r=await kernel.call('workspace_note_get',id);
+    let r;try{r=await kernel.call('workspace_note_get',id);}catch(e){setNoteTabError(String(e.message||e));return;}
     if(!r?.ok){setNoteTabError(r?.error||'Nota indisponível');return;}
     setNoteTabs(old=>old.some(t=>t.id===id)?old.map(t=>t.id===id?{id,title:r.note.title}:t):[...old,{id,title:r.note.title}]);
     setView('note-'+id);setNoteTabError('');

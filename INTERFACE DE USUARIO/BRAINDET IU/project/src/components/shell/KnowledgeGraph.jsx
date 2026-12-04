@@ -17,7 +17,8 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
  useEffect(()=>{setData(null);setSelected(null);load();return()=>{++generation.current;};},[kind,scopeKey,kernel.call]);
  useEffect(()=>{if(kind!=='notes')return;const f=()=>load();window.addEventListener('aios:notes_changed',f);return()=>window.removeEventListener('aios:notes_changed',f);},[kind,kernel.call]);
  const layout=useMemo(()=>{
-   const nodes=(data?.nodes||[]).slice(0,500),edges=(data?.edges||[]).slice(0,1500);
+   const nodes=(data?.nodes||[]).slice(0,500),ids=new Set(nodes.map(n=>n.id));
+   const edges=(data?.edges||[]).filter(e=>ids.has(e.source)&&ids.has(e.target)).slice(0,1500);
    const adj=new Map(nodes.map(n=>[n.id,new Set()]));
    edges.forEach(e=>{if(adj.has(e.source)&&adj.has(e.target)){adj.get(e.source).add(e.target);adj.get(e.target).add(e.source);}});
    const seen=new Set(),groups=[];
@@ -39,7 +40,7 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
  const related=layout.edges.filter(e=>e.source===selected||e.target===selected);
  const labels=new Map(layout.nodes.map(n=>[n.id,n.label]));
  return <div className="bn-knowledge">
-   <header><div><h2>{kind==='notes'?'Mapa de notas':'Mapa de conceitos e abstrações'}</h2><small>{layout.nodes.length} nós · {layout.edges.length} relações{data?.truncated?' · recorte limitado':''}</small></div>
+   <header><div><h2>{kind==='notes'?'Mapa de notas':'Mapa de conceitos e abstrações'}</h2><small>{layout.nodes.length} nós · {layout.edges.length} relações{data?.truncated||(data?.nodes?.length||0)>500||(data?.edges?.length||0)>1500?' · recorte limitado':''}</small></div>
    <div className="bn-actions"><button aria-pressed={mode==='2D'} onClick={()=>setMode('2D')}>2D</button><button aria-pressed={mode==='3D'} onClick={()=>setMode('3D')}>3D</button><button onClick={()=>{setPan([0,0]);setZoom(1);setAngle(0);}}>Centralizar</button><button onClick={load}>Atualizar</button></div></header>
    {kind==='concept'&&<small>H-MEM da conversa ativa e conceitos registrados · relações candidatas ou composições registradas, não fatos verificados.</small>}
    {error&&<p role="alert">{error}</p>}
