@@ -1251,6 +1251,20 @@ class BrainnetBridge:
         p_low = prompt_raw.lower()
         p_norm = re.sub(r"\s+", " ", p_low).strip()
         from moac_vehicle import topic_command, chat_mode_command
+        from moac_benchmark import limit_command, MIN_CHARS, MAX_CHARS
+        benchmark_command=limit_command(prompt_raw)
+        if benchmark_command is not None:
+            if benchmark_command=="off":
+                self._vehicle_benchmark_limit=None
+            elif type(benchmark_command) is int:
+                if not MIN_CHARS<=benchmark_command<=MAX_CHARS:
+                    return {'status':'TARGET_REQUIRED','moac_diagnostic':True,'logs':[],'dispatched':False,
+                            'reply':f'Limite experimental: {MIN_CHARS} a {MAX_CHARS} caracteres ou off.'}
+                self._vehicle_benchmark_limit=benchmark_command
+            active=getattr(self,'_vehicle_benchmark_limit',None)
+            return {'status':'CONFIGURED','moac_diagnostic':True,'logs':[],'dispatched':False,
+                    'reply':('MOAC.V3.4B · limite experimental: '+(str(active)+' caracteres' if active else 'desativado')+
+                             '. Somente llm/hibrido; auto permanece livre. Sem fallback no ensaio limitado.')}
         chat_mode=chat_mode_command(prompt_raw)
         if chat_mode is not None:
             if chat_mode!='status':self._vehicle_chat_mode=chat_mode
@@ -3434,6 +3448,10 @@ class BrainnetBridge:
         mode=getattr(self,'_vehicle_chat_mode','auto')
         cold=mode in ('llm','hibrido')
         meta={'mode':mode,'path':'LLM_DIRECT'}
+        benchmark_limit=getattr(self,'_vehicle_benchmark_limit',None) if cold else None
+        if benchmark_limit:
+            import moac_benchmark as benchmark
+            meta['benchmark_limit']=benchmark_limit
         preview_prefix=''
         route_started=time.perf_counter()
         memory_message_id=None
@@ -3466,14 +3484,14 @@ class BrainnetBridge:
         topic=definition_topic(question)
         memory_topic=topic or explanation_topic(question)
         eligible=chat_plan_eligible(question)
-        def local(plan,origin,urls=(),learned=None):
+        def local(plan,origin,urls=(),learned=None,body_only=False):
             budget.check_active()
             start=time.perf_counter()
-            text,spans=realize(plan,budget.check_active,learned=learned,
+            text,spans=realize(plan,budget.check_active,learned=learned,body_only=body_only,
                 on_chunk=memory_chunk if origin=='PUBLIC_SOURCE_UNVERIFIED' else None)
             meta['realization_s']=time.perf_counter()-start
             start=time.perf_counter()
-            verified=verify_realization(plan,text,spans,budget.check_active,learned=learned)
+            verified=verify_realization(plan,text,spans,budget.check_active,learned=learned,body_only=body_only)
             meta['verification_s']=time.perf_counter()-start
             if not verified:raise PlanError('REALIZATION_MISMATCH')
             if preview_prefix and not text.startswith(preview_prefix):
@@ -3481,6 +3499,9 @@ class BrainnetBridge:
             receipt=chat_receipt(plan,text,spans,origin)
             from moac_vehicle import measure
             meta['vehicle_words']=measure(text,max(meta['realization_s'],1e-9))['words']
+            if body_only:
+                receipt['body_only']=True
+                return text,receipt
             if origin=='PUBLIC_SOURCE_UNVERIFIED' and memory_message_id:
                 self._push_event('aios:stream',{'task_id':budget.task_id,'message_id':memory_message_id,
                     'sequence':memory_sequence,'channel':'OPERATIONAL','text':'','state':'COMPLETED',
@@ -3555,6 +3576,51 @@ class BrainnetBridge:
                         return result('INCOMPLETE','Realização de memória interrompida; conteúdo parcial não consolidado.')
             research['chat_vehicle']=dict(meta)
             return research
+        if benchmark_limit:
+            # One inference per independent condition. A failure is data,
+            # never a second hidden LLM generation.
+            start=time.perf_counter()
+            if mode=='hibrido':
+                if not eligible:
+                    meta['path']='BENCHMARK_UNSUPPORTED'
+                    meta['benchmark']=benchmark.receipt(benchmark_limit,'',valid=False)
+                    return result('TARGET_REQUIRED','Ensaio limitado: solicitação fora da competência relacional atual.')
+                try:
+                    planned=self._budgeted_conversation(benchmark.plan_prompt(question,benchmark_limit),
+                        return_result=True,vehicle_stage='chat_benchmark_plan',
+                        vehicle_progress=on_preview,benchmark_limit=benchmark_limit)
+                    meta['model']=planned.model
+                    if planned.finish_reason in ('length','max_tokens','timeout_partial'):
+                        raise PlanError('BENCHMARK_PLAN_TRUNCATED')
+                    plan=benchmark.parse_compact(planned.text)
+                    plan,truncated=benchmark.fit_plan(plan,benchmark_limit,budget.check_active)
+                    meta['planning_s']=time.perf_counter()-start
+                    body,receipt=local(plan,'MODEL_PLAN_UNVERIFIED',body_only=True)
+                    meta['path']='VEHICLE_BENCHMARK_COMPACT'
+                    meta['benchmark']=benchmark.receipt(benchmark_limit,body,truncated=truncated)
+                    return result('INCOMPLETE' if truncated else 'VEHICLE_READY',body,vehicle=receipt)
+                except (ValueError,TypeError,InferenceError) as exc:
+                    meta['planning_s']=time.perf_counter()-start
+                    meta['path']='BENCHMARK_PLAN_FAILED'
+                    meta['fallback']=exc.code if isinstance(exc,PlanError) else type(exc).__name__
+                    meta['benchmark']=benchmark.receipt(benchmark_limit,'',valid=False)
+                    if preview_prefix:meta['preview_superseded']=True
+                    return result('INCOMPLETE','Ensaio híbrido falhou; nenhuma segunda inferência foi solicitada.')
+            try:
+                direct=self._budgeted_conversation(benchmark.direct_prompt(question,benchmark_limit),
+                    return_result=True,vehicle_stage='chat_benchmark_direct',benchmark_limit=benchmark_limit)
+                meta['model']=direct.model
+                clean=direct.text.split(chr(96)*3+'brainnet-viz',1)[0]
+                body,truncated=benchmark.fit_text(clean,benchmark_limit)
+                truncated=truncated or clean!=direct.text or direct.finish_reason in ('length','max_tokens','timeout_partial')
+                meta['path']='LLM_BENCHMARK_DIRECT'
+                meta['benchmark']=benchmark.receipt(benchmark_limit,body,truncated=truncated)
+                return result('INCOMPLETE' if truncated else 'CONVERSATION',body)
+            except InferenceError as exc:
+                meta['path']='BENCHMARK_DIRECT_FAILED'
+                meta['fallback']=type(exc).__name__
+                meta['benchmark']=benchmark.receipt(benchmark_limit,'',valid=False)
+                return result('UNAVAILABLE','Ensaio direto indisponível.')
         if mode!='llm' and eligible and not notes:
             start=time.perf_counter()
             planned=None
@@ -3755,7 +3821,7 @@ class BrainnetBridge:
                             moac_diagnostic=True)
         return response('VEHICLE_STATUS',summary_metrics(record,record.get('after')),moac_diagnostic=True)
 
-    def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False, structured_intent=False, visual_kind=None, vehicle_stage=None, vehicle_model=None, vehicle_progress=None):
+    def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False, structured_intent=False, visual_kind=None, vehicle_stage=None, vehicle_model=None, vehicle_progress=None, benchmark_limit=None):
         """Main conversational inference; no retry or implicit backend fallback."""
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from inference_backend import HTTPInferenceBackend, InferenceRequest, InferenceResult, InvalidResponse, ConfigurationError
@@ -3781,6 +3847,9 @@ class BrainnetBridge:
                 model=vehicle_model
         if isinstance(vehicle_model,str) and vehicle_model:
             model=vehicle_model
+        if vehicle_stage in ('chat_benchmark_plan','chat_benchmark_direct'):
+            from moac_benchmark import token_cap
+            limits={**limits,'num_predict':token_cap(benchmark_limit),'num_ctx':4096,'timeout':90}
         operation_id = budget.begin_inference(estimated_tokens=limits['num_predict'])
         remaining = budget.deadline_monotonic - time.monotonic()
         if remaining <= 0 or budget.cancellation_event.is_set():
@@ -3819,6 +3888,11 @@ class BrainnetBridge:
             if vehicle_stage in ('plan','chat_plan'):
                 from moac_vehicle import plan_schema
                 schema=plan_schema()
+            if vehicle_stage=='chat_benchmark_plan':
+                from moac_benchmark import schema as compact_schema
+                schema=compact_schema()
+            if vehicle_stage in ('chat_benchmark_plan','chat_benchmark_direct'):
+                timeout=limits['timeout']
             if visual_generation:
                 from visual_scene import visual_output_schema
                 schema=visual_output_schema(visual_kind)
@@ -3830,7 +3904,7 @@ class BrainnetBridge:
             remaining=budget.deadline_monotonic-time.monotonic()
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
-                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan'),json_schema=schema,
+                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan'),json_schema=schema,
                 cancellation_event=budget.cancellation_event if visual_generation or vehicle_stage else None)
             if visual_generation:
                 # Structured content remains private until the whole proposal
@@ -3859,9 +3933,13 @@ class BrainnetBridge:
                     events.close()
                 result=InferenceResult(budget.task_id,model,''.join(chunks),'ollama',
                     reported_tokens,None,finish_reason)
-            elif vehicle_stage=='chat_plan':
+            elif vehicle_stage in ('chat_plan','chat_benchmark_plan'):
                 from moac_vehicle import IncrementalPlanPreview
-                preview=IncrementalPlanPreview()
+                if vehicle_stage=='chat_benchmark_plan':
+                    from moac_benchmark import CompactPreview
+                    preview=CompactPreview(benchmark_limit)
+                else:
+                    preview=IncrementalPlanPreview()
                 finish_reason=None
                 reported_tokens=None
                 events=backend.stream_events(request)
@@ -3896,7 +3974,7 @@ class BrainnetBridge:
                         'source':'MOACVehicle','timestamp':time.time()})
                 result=InferenceResult(budget.task_id,model,''.join(chunks),'ollama',
                     reported_tokens,None,finish_reason)
-            elif vehicle_stage in ('chat_direct','chat_quality'):
+            elif vehicle_stage in ('chat_direct','chat_quality','chat_benchmark_direct'):
                 # Real text streaming for baseline and fallback. Hold a
                 # small suffix so the optional structured visual fence is
                 # never exposed as JSON in the live conversation.
@@ -3906,9 +3984,13 @@ class BrainnetBridge:
                 pending=''
                 hidden=False
                 marker=chr(96)*3+'brainnet-viz'
+                published_chars=0
                 def publish(delta):
-                    nonlocal sequence
+                    nonlocal sequence,published_chars
+                    if vehicle_stage=='chat_benchmark_direct':
+                        delta=delta[:max(0,benchmark_limit-published_chars)]
                     if not delta:return
+                    published_chars+=len(delta)
                     budget.check_active()
                     self._push_event('aios:stream',{'task_id':budget.task_id,
                         'message_id':message_id,'sequence':sequence,'channel':'CONTENT',
