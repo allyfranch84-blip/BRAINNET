@@ -3435,6 +3435,20 @@ class BrainnetBridge:
         cold=mode in ('llm','hibrido')
         meta={'mode':mode,'path':'LLM_DIRECT'}
         preview_prefix=''
+        route_started=time.perf_counter()
+        memory_message_id=None
+        memory_sequence=0
+        def memory_chunk(delta):
+            nonlocal memory_message_id,memory_sequence
+            budget.check_active()
+            if memory_message_id is None:
+                memory_message_id=uuid.uuid4().hex
+                meta['memory_first_expression_s']=time.perf_counter()-route_started
+            self._push_event('aios:stream',{'task_id':budget.task_id,'message_id':memory_message_id,
+                'sequence':memory_sequence,'channel':'CONTENT','text':delta,'state':'STREAMING',
+                'source':'MOACMemory','timestamp':time.time()})
+            memory_sequence+=1
+            meta['memory_stream_chunks']=memory_sequence
         def on_preview(delta,count,elapsed):
             nonlocal preview_prefix
             preview_prefix+=delta
@@ -3452,18 +3466,25 @@ class BrainnetBridge:
         topic=definition_topic(question)
         memory_topic=topic or explanation_topic(question)
         eligible=chat_plan_eligible(question)
-        def local(plan,origin,urls=()):
+        def local(plan,origin,urls=(),learned=None):
             budget.check_active()
             start=time.perf_counter()
-            text,spans=realize(plan,budget.check_active)
+            text,spans=realize(plan,budget.check_active,learned=learned,
+                on_chunk=memory_chunk if origin=='PUBLIC_SOURCE_UNVERIFIED' else None)
             meta['realization_s']=time.perf_counter()-start
             start=time.perf_counter()
-            verified=verify_realization(plan,text,spans,budget.check_active)
+            verified=verify_realization(plan,text,spans,budget.check_active,learned=learned)
             meta['verification_s']=time.perf_counter()-start
             if not verified:raise PlanError('REALIZATION_MISMATCH')
             if preview_prefix and not text.startswith(preview_prefix):
                 raise PlanError('PREVIEW_MISMATCH')
             receipt=chat_receipt(plan,text,spans,origin)
+            from moac_vehicle import measure
+            meta['vehicle_words']=measure(text,max(meta['realization_s'],1e-9))['words']
+            if origin=='PUBLIC_SOURCE_UNVERIFIED' and memory_message_id:
+                self._push_event('aios:stream',{'task_id':budget.task_id,'message_id':memory_message_id,
+                    'sequence':memory_sequence,'channel':'OPERATIONAL','text':'','state':'COMPLETED',
+                    'source':'MOACMemory','timestamp':time.time()})
             if urls:
                 text+='\n\nFontes das relações (não verificadas):\n'+'\n'.join('- '+url for url in urls)
             else:
@@ -3477,7 +3498,12 @@ class BrainnetBridge:
 
         def composed(name,rows):
             plan,refs,urls,expansion=expand_memory_plan(name,rows,recall_concept,budget.check_active)
-            text,receipt=local(plan,'PUBLIC_SOURCE_UNVERIFIED',urls)
+            from moac_constructions import learn_portuguese_plan
+            learned,language_learning=learn_portuguese_plan(plan,refs,scope)
+            meta['language_learning']=language_learning
+            text,receipt=local(plan,'PUBLIC_SOURCE_UNVERIFIED',urls,learned=learned)
+            receipt['learned_constructions']=[{'section':i,'claim':j,'bridge':bridge}
+                for (i,j),bridge in sorted(learned.items())]
             receipt['evidence']=refs
             receipt['expansion']=expansion
             meta['concept_expansion']=expansion
@@ -3495,6 +3521,9 @@ class BrainnetBridge:
                 return result('VEHICLE_READY',text,vehicle=receipt)
             except (ValueError,TypeError) as exc:
                 meta['memory_miss']=exc.code if isinstance(exc,PlanError) else type(exc).__name__
+                if memory_sequence:
+                    # Do not mix a partially emitted answer with another route.
+                    return result('INCOMPLETE','Realização de memória interrompida; conteúdo parcial não consolidado.')
         if mode=='auto' and not notes and _load_app_config().get('research_auto',True) is True and public_question(question):
             research=self._readonly_research(question,automatic=True)
             meta['path']='PUBLIC_SOURCE'
@@ -3510,7 +3539,8 @@ class BrainnetBridge:
                     research['reply']=text+'\n\n### Trecho original consultado\n\n'+research['reply']
                     research['vehicle']=receipt
                 except (ValueError,TypeError):
-                    pass
+                    if memory_sequence:
+                        return result('INCOMPLETE','Realização de memória interrompida; conteúdo parcial não consolidado.')
             research['chat_vehicle']=dict(meta)
             return research
         if mode!='llm' and eligible and not notes:
@@ -3852,6 +3882,57 @@ class BrainnetBridge:
                     self._push_event('aios:stream',{'task_id':budget.task_id,'message_id':message_id,
                         'sequence':sequence,'channel':'OPERATIONAL','text':'','state':'COMPLETED',
                         'source':'MOACVehicle','timestamp':time.time()})
+                result=InferenceResult(budget.task_id,model,''.join(chunks),'ollama',
+                    reported_tokens,None,finish_reason)
+            elif vehicle_stage in ('chat_direct','chat_quality'):
+                # Real text streaming for baseline and fallback. Hold a
+                # small suffix so the optional structured visual fence is
+                # never exposed as JSON in the live conversation.
+                message_id=uuid.uuid4().hex
+                finish_reason=None
+                reported_tokens=None
+                pending=''
+                hidden=False
+                marker=chr(96)*3+'brainnet-viz'
+                def publish(delta):
+                    nonlocal sequence
+                    if not delta:return
+                    budget.check_active()
+                    self._push_event('aios:stream',{'task_id':budget.task_id,
+                        'message_id':message_id,'sequence':sequence,'channel':'CONTENT',
+                        'text':delta,'state':'STREAMING','source':'HTTPInferenceBackend',
+                        'replace':sequence==0,'timestamp':time.time()})
+                    sequence+=1
+                events=backend.stream_events(request)
+                try:
+                    for fragment in events:
+                        budget.check_active()
+                        if fragment['channel']=='CONTENT':
+                            chunks.append(fragment['text'])
+                            if hidden:continue
+                            pending+=fragment['text']
+                            pos=pending.find(marker)
+                            if pos>=0:
+                                publish(pending[:pos])
+                                pending=''
+                                hidden=True
+                            elif len(pending)>=len(marker):
+                                keep=next((n for n in range(len(marker)-1,0,-1)
+                                           if pending.endswith(marker[:n])),0)
+                                if keep:
+                                    publish(pending[:-keep]);pending=pending[-keep:]
+                                else:
+                                    publish(pending);pending=''
+                        elif fragment['channel']=='OPERATIONAL':
+                            finish_reason=fragment.get('finish_reason')
+                            value=fragment.get('output_tokens')
+                            reported_tokens=value if type(value) is int and value>=0 else None
+                    if not hidden:publish(pending)
+                finally:
+                    events.close()
+                self._push_event('aios:stream',{'task_id':budget.task_id,'message_id':message_id,
+                    'sequence':sequence,'channel':'OPERATIONAL','text':'','state':'COMPLETED',
+                    'source':'HTTPInferenceBackend','replace':sequence==0,'timestamp':time.time()})
                 result=InferenceResult(budget.task_id,model,''.join(chunks),'ollama',
                     reported_tokens,None,finish_reason)
             elif (budget.reasoning_mode == 'DEEP' or getattr(self._kernel,'minimal_mode',False)) and not return_result:

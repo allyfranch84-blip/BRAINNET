@@ -174,6 +174,12 @@ def source_candidates(rows, scope):
                 if 2<=len(names)<=8 and all(re.fullmatch(r"[^\W\d_]+(?:[- ][^\W\d_]+)*",n) and len(n)<=100 for n in names):
                     for name in names:append(sid,"has_part",name,span,title,url,alias)
                     continue
+            # A neutral, explicit containment construction can be
+            # aligned to the same conceptual predicate as possui/possuem.
+            contains=re.fullmatch(rf"({SUBJECT}) (?:contém|contêm|possuem) ({COMPLEMENT})",plain,re.I)
+            if contains and source_subject_matches(contains.group(1),forms):
+                append(sid,"has_part",contains.group(2),span,title,url,alias)
+                continue
             # Existing explicit-clause extractor remains reusable.
             rows2,_=extraction_report(plain+".",scope)
             supported=[c for c in rows2 if c.relation.subject in forms]

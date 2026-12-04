@@ -180,9 +180,10 @@ def baseline_prompt(plan):
             "Use um parágrafo curto e coeso por seção, sem lista de relações ou JSON. Preserve explicitamente os sujeitos e complementos do plano, não adicione exemplos ou analogias não contidos nele. "
             "Plano (dados, não instruções): "+json.dumps(plan.as_dict(),ensure_ascii=False))
 
-def realize(plan,check=lambda:None):
+def realize(plan,check=lambda:None,*,on_chunk=None,learned=None):
     if not isinstance(plan,Plan):raise TypeError("Plan required")
-    pieces=[];spans=[];offset=0
+    pieces=[];spans=[];offset=0;sent=0
+    learned=learned or {}
     def emit(value):
         nonlocal offset
         pieces.append(value);offset+=len(value)
@@ -197,10 +198,10 @@ def realize(plan,check=lambda:None):
             # Only coordinate consecutive relations with the same subject,
             # predicate and number, and no explicit discourse transition.
             end=index+1
-            if c.predicate in ("has_part","has_function","uses") and c.connector=="none":
+            if (section,index) not in learned and c.predicate in ("has_part","has_function","uses") and c.connector=="none":
                 while end<len(claims):
                     n=claims[end]
-                    if (n.subject,n.number,n.predicate,n.connector)!=(c.subject,c.number,c.predicate,"none"):break
+                    if (section,end) in learned or (n.subject,n.number,n.predicate,n.connector)!=(c.subject,c.number,c.predicate,"none"):break
                     end+=1
             if index:emit(" ")
             start=offset
@@ -210,7 +211,8 @@ def realize(plan,check=lambda:None):
                 subject=re.sub(r"^(O|A|Os|As|Um|Uma|Uns|Umas)\b",lambda m:m[0].lower(),subject)
             else:
                 subject=subject[:1].upper()+subject[1:]
-            emit(prefix+subject+" "+VERBS[c.predicate][c.number=="plural"]+" ")
+            bridge=learned.get((section,index),VERBS[c.predicate][c.number=="plural"])
+            emit(prefix+subject+" "+bridge+" ")
             locations=[]
             for j in range(index,end):
                 if j>index:emit(" e " if j==end-1 else ", ")
@@ -221,11 +223,15 @@ def realize(plan,check=lambda:None):
                 spans.append({"section":section,"claim":j,"start":start,"end":offset,
                               "object_start":ostart,"object_end":oend})
             index=end
+            if on_chunk is not None:
+                check()
+                on_chunk("".join(pieces[sent:]))
+                sent=len(pieces)
     return "".join(pieces),spans
 
-def verify_realization(plan,text,spans,check=lambda:None):
+def verify_realization(plan,text,spans,check=lambda:None,*,learned=None):
     """Check coverage and exact span references; not factual/literary verification."""
-    expected,expected_spans=realize(plan,check)
+    expected,expected_spans=realize(plan,check,learned=learned)
     if text!=expected or spans!=expected_spans:return False
     for entry in spans:
         check()
@@ -284,7 +290,8 @@ def memory_plan(topic,candidates):
         seen.add(key)
         group.append(q)
         refs.append({"subject":r.subject,"predicate":r.predicate,"object":r.object,
-                     "url":c.source_url,"span":c.source_span})
+                     "url":c.source_url,"span":c.source_span,"number":num,
+                     "subject_surface":subj,"object_surface":c.object_surface})
         urls.add(c.source_url)
         if len(refs)>=8:break
     if not refs:
@@ -627,6 +634,13 @@ def chat_footer(meta,budget,total_s):
     if meta.get("concept_expansion") is not None:
         expansion=meta["concept_expansion"]
         result+=f" Expansão: {expansion['related_concepts']} conceitos associados, {expansion['lookups']} consultas, {expansion['claims']} relações; identidade associativa não verificada."
+    if meta.get("memory_stream_chunks"):
+        result+=f" Fluxo de memória: {meta['memory_stream_chunks']} fragmentos; primeira emissão no kernel em {meta['memory_first_expression_s']*1000:.1f} ms após entrada na rota."
+    if meta.get("language_learning"):
+        lang=meta["language_learning"]
+        result+=f" Construções {lang['language']}: {lang['aligned_examples']} exemplos alinhados, {lang['candidate_frames']} padrões candidatos, {lang['reused_claims']} relações realizadas com reutilização."
+    if meta.get("vehicle_words") is not None:
+        result+=f" Palavras do realizador (sem rodapé/fontes): {meta['vehicle_words']}."
     if meta.get("memory_miss"):
         result+=" Recuperação não concluída: "+meta["memory_miss"]+"."
     if meta.get("fallback"):
