@@ -627,6 +627,8 @@ def chat_footer(meta,budget,total_s):
     if meta.get("concept_expansion") is not None:
         expansion=meta["concept_expansion"]
         result+=f" Expansão: {expansion['related_concepts']} conceitos associados, {expansion['lookups']} consultas, {expansion['claims']} relações; identidade associativa não verificada."
+    if meta.get("memory_miss"):
+        result+=" Recuperação não concluída: "+meta["memory_miss"]+"."
     if meta.get("fallback"):
         result+=" Fallback: "+meta["fallback"]+"."
     if mode!="auto":

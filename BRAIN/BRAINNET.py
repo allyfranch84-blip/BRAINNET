@@ -3428,7 +3428,7 @@ class BrainnetBridge:
         from moac_vehicle import (chat_plan_eligible, definition_topic, chat_plan_prompt,
             parse_plan, memory_plan, realize, verify_realization, chat_receipt, PlanError,
             expand_memory_plan, explanation_topic)
-        from moac_semantic import source_candidates
+        from moac_semantic import source_candidates, canonical
         budget=current_task_budget.get()
         scope=getattr(self,'_active_workspace_chat',None)
         mode=getattr(self,'_vehicle_chat_mode','auto')
@@ -3471,7 +3471,9 @@ class BrainnetBridge:
             return text,receipt
         def recall_concept(name):
             budget.check_active()
-            return self._get_moac_focus().recall_candidates(name,scope,include_origin=True)
+            # Keep the displayed topic intact, but use one canonical identity
+            # at the recall boundary for root and expanded concepts alike.
+            return self._get_moac_focus().recall_candidates(canonical(name),scope,include_origin=True)
 
         def composed(name,rows):
             plan,refs,urls,expansion=expand_memory_plan(name,rows,recall_concept,budget.check_active)
@@ -3491,8 +3493,8 @@ class BrainnetBridge:
                 meta['planning_s']=max(0,time.perf_counter()-start-meta['realization_s']-meta['verification_s'])
                 meta['path']='VEHICLE_MEMORY_COMPOSED' if expansion['related_concepts'] else 'VEHICLE_MEMORY'
                 return result('VEHICLE_READY',text,vehicle=receipt)
-            except (ValueError,TypeError):
-                pass
+            except (ValueError,TypeError) as exc:
+                meta['memory_miss']=exc.code if isinstance(exc,PlanError) else type(exc).__name__
         if mode=='auto' and not notes and _load_app_config().get('research_auto',True) is True and public_question(question):
             research=self._readonly_research(question,automatic=True)
             meta['path']='PUBLIC_SOURCE'

@@ -59,7 +59,8 @@ def test_unrelated_and_model_candidates_not_admitted():
     assert "segredo" not in realize(plan)[0]
 
 
-def test_chat_expands_normal_question_without_inference(monkeypatch):
+@pytest.mark.parametrize("question", ["O que é um Nexor?", "O que é um nexor?", "Explique o NEXOR"])
+def test_chat_expands_normal_question_without_inference(monkeypatch,question):
     from test_moac_chat_vehicle import setup_bridge
     b=setup_bridge(monkeypatch)
     data=corpus()
@@ -69,7 +70,8 @@ def test_chat_expands_normal_question_without_inference(monkeypatch):
     b._get_moac_focus().recall_candidates=Mock(side_effect=scoped)
     b._readonly_research=Mock(side_effect=AssertionError("network"))
     b._budgeted_conversation=Mock(side_effect=AssertionError("LLM"))
-    r=b.send_command("O que é um Nexor?")
+    r=b.send_command(question)
+    assert b._get_moac_focus().recall_candidates.call_args_list[0].args[0]=="nexor"
     assert r["status"]=="VEHICLE_READY"
     assert r["chat_vehicle"]["path"]=="VEHICLE_MEMORY_COMPOSED"
     assert r["chat_vehicle"]["concept_expansion"]["related_concepts"]==2
