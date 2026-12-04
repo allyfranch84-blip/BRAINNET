@@ -81,7 +81,8 @@ def test_direct_stream_replaces_old_preview_and_hides_visual_json(monkeypatch):
         yield {"channel":"CONTENT","text":"Primeira frase. "}
         assert any(x.args[0]=="aios:stream" and x.args[1]["text"]=="Primeira frase. "
                    for x in b._push_event.call_args_list)
-        yield {"channel":"CONTENT","text":"Segunda frase."}
+        yield {"channel":"CONTENT","text":"Segunda frase.\n\n"+chr(96)*3+"brain"}
+        yield {"channel":"CONTENT","text":"net-viz\n{\"private_wire\":123}\n"+chr(96)*3}
         yield {"channel":"OPERATIONAL","finish_reason":"stop","output_tokens":12}
     backend=Mock()
     backend.stream_events.side_effect=stream
@@ -90,4 +91,35 @@ def test_direct_stream_replaces_old_preview_and_hides_visual_json(monkeypatch):
         r=b.send_command("Explique a fotossíntese")
     assert r["chat_vehicle"]["path"]=="LLM_DIRECT"
     assert "Primeira frase. Segunda frase." in r["reply"]
+    live="".join(x.args[1]["text"] for x in b._push_event.call_args_list
+                 if x.args[0]=="aios:stream" and x.args[1]["channel"]=="CONTENT")
+    assert "private_wire" not in live and "brainnet-viz" not in live
     backend.generate.assert_not_called()
+
+
+def test_live_chat_reuses_construction_from_unrelated_prior_topics(monkeypatch):
+    from test_moac_chat_vehicle import setup_bridge
+    b=setup_bridge(monkeypatch)
+    focus=b._get_moac_focus()
+    def observe(subject,body,revision,scope="v2-chat"):
+        focus.observe_task({"status":"SOURCES_FOUND","reply":body,
+            "research_origin":"wikipedia_extracts","sources":[{"title":subject,
+            "extract":body,"url":"https://pt.wikipedia.org/?oldid="+str(revision)}]},
+            {"task_id":"source-"+str(revision),"inflight":0,"inference_calls_used":0},
+            chat_scope=scope)
+    observe("Rotor","O Rotor contém um eixo.",301)
+    observe("Relógio","O Relógio contém uma mola.",302)
+    observe("Nexor","O Nexor é um aparelho experimental. O Nexor possui um Tavor.",303)
+    observe("Frasco","O Frasco contém água.",304,"other")
+    assert len(focus.public_construction_candidates("other"))==1
+    b._readonly_research=Mock(side_effect=AssertionError("network"))
+    b._budgeted_conversation=Mock(side_effect=AssertionError("LLM"))
+    r=b.send_command("O que é um Nexor?")
+    assert r["status"]=="VEHICLE_READY"
+    assert "O Nexor contém um Tavor." in r["reply"]
+    assert "O Rotor" not in r["reply"] and "O Relógio" not in r["reply"]
+    assert r["chat_vehicle"]["language_learning"]["reused_claims"]>=1
+    used=r["chat_vehicle"]["language_learning"]["used"]
+    assert any(x["bridge"]=="contém" and x["support"]==2 for x in used)
+    assert r["task_budget"]["inference_calls_used"]==0
+    assert all("304" not in ref for x in used for ref in x["evidence"])

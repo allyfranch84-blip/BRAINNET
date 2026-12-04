@@ -197,6 +197,25 @@ class CognitiveFocus:
         if include_origin:return tuple(rows)
         return tuple(c.source_span or c.render() for c in rows)
 
+    def public_construction_candidates(self, chat_scope, *, limit=32):
+        """Recent public evidence in the same chat, not a new corpus or bank."""
+        if not isinstance(chat_scope,str) or not 0<len(chat_scope)<=128:
+            return ()
+        if type(limit) is not int or not 1<=limit<=32:
+            raise ValueError("INVALID_CONSTRUCTION_LIMIT")
+        scope="candidate:"+self._digest("TEXT","SCOPE",chat_scope,chat_scope)
+        selected={}
+        with self._lock:
+            for rows in reversed(tuple(self._candidates.values())):
+                for c in rows:
+                    if c.relation.scope!=scope or c.source!="PUBLIC_SOURCE_UNVERIFIED":
+                        continue
+                    key=(c.relation.fingerprint,c.source_url,c.source_span)
+                    selected.setdefault(key,c)
+                    if len(selected)>=limit:
+                        return tuple(selected.values())
+        return tuple(selected.values())
+
     def forget_scope(self, chat_scope):
         """Drop transient relations for a deleted chat; retain only receipts."""
         if not isinstance(chat_scope,str) or not chat_scope:return

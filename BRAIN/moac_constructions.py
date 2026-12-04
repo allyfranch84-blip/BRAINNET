@@ -6,6 +6,7 @@ network, private corpus scan or new database. Callers own scope and alignment.
 """
 from dataclasses import dataclass
 from collections import defaultdict
+from itertools import islice,chain
 import re
 from abstract_understanding import Relation
 
@@ -55,7 +56,7 @@ def learn_frames(examples):
     the learned bridge beyond the short connecting construction.
     """
     groups=defaultdict(dict)
-    for e in list(examples)[:128]:
+    for e in islice(examples,128):
         middle=frame_of(e)
         if middle is None:
             continue
@@ -93,7 +94,7 @@ def realize_relation(relation,language,number,examples):
     """
     if relation.negative:
         return None
-    examples=list(examples)[:128]
+    examples=list(islice(examples,128))
     frames=learn_frames(examples)
     frame=choose_frame(frames,relation,language,number)
     if frame is None:
@@ -126,13 +127,13 @@ PT_SAFE={
 }
 
 
-def learn_portuguese_plan(plan,refs,scope):
+def learn_portuguese_plan(plan,refs,scope,*,training_refs=()):
     """Derive constructions from actual source-aligned claims, no new model."""
     from moac_semantic import source_plain,canonical
     if not isinstance(scope,str) or not scope:
         return {},{}
     examples=[]
-    for r in refs[:128]:
+    for r in islice(chain(refs,training_refs),128):
         try:
             rel=Relation(r["subject"],r["predicate"],r["object"],scope)
             e=AlignedExample(rel,"pt",r["number"],r["subject_surface"],
@@ -143,18 +144,28 @@ def learn_portuguese_plan(plan,refs,scope):
             continue
     frames=learn_frames(examples)
     selected={}
+    used=[]
     for i,(_,claims) in enumerate(plan.sections):
         for j,c in enumerate(claims):
             allowed=PT_SAFE.get((c.predicate,c.number))
             if not allowed:
                 continue
+            identities={r["subject"] for r in refs if
+                        r.get("subject_surface")==c.subject and
+                        r.get("predicate")==c.predicate and
+                        r.get("object_surface")==c.object}
+            # Do not count a plural/alias of the target itself as independent
+            # support. Keep canonical source identity rather than surface.
+            if len(identities)!=1:
+                continue
             try:
-                rel=Relation(canonical(c.subject),c.predicate,canonical(c.object),scope)
+                rel=Relation(next(iter(identities)),c.predicate,canonical(c.object),scope)
             except ValueError:
                 continue
             frame=choose_frame(frames,rel,"pt",c.number,allowed=allowed)
             if frame is not None:
                 selected[(i,j)]=frame["bridge"]
+                used.append({"section":i,"claim":j,**frame})
     return selected,{"aligned_examples":len(examples),"candidate_frames":len(frames),
                      "reused_claims":len(selected),"language":"pt",
-                     "grammar_verified":False}
+                     "used":used,"grammar_verified":False}

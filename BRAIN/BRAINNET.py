@@ -3499,7 +3499,19 @@ class BrainnetBridge:
         def composed(name,rows):
             plan,refs,urls,expansion=expand_memory_plan(name,rows,recall_concept,budget.check_active)
             from moac_constructions import learn_portuguese_plan
-            learned,language_learning=learn_portuguese_plan(plan,refs,scope)
+            training_refs=[]
+            training_started=time.perf_counter()
+            for candidate in self._get_moac_focus().public_construction_candidates(scope):
+                budget.check_active()
+                try:
+                    _,examples,_=memory_plan(candidate.relation.subject,(candidate,))
+                    training_refs.extend(examples)
+                except PlanError:
+                    continue
+            learned,language_learning=learn_portuguese_plan(plan,refs,scope,training_refs=training_refs)
+            if language_learning:
+                language_learning['prior_examples']=len(training_refs)
+                language_learning['seconds']=time.perf_counter()-training_started
             meta['language_learning']=language_learning
             text,receipt=local(plan,'PUBLIC_SOURCE_UNVERIFIED',urls,learned=learned)
             receipt['learned_constructions']=[{'section':i,'claim':j,'bridge':bridge}

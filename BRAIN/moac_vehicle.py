@@ -638,7 +638,7 @@ def chat_footer(meta,budget,total_s):
         result+=f" Fluxo de memória: {meta['memory_stream_chunks']} fragmentos; primeira emissão no kernel em {meta['memory_first_expression_s']*1000:.1f} ms após entrada na rota."
     if meta.get("language_learning"):
         lang=meta["language_learning"]
-        result+=f" Construções {lang['language']}: {lang['aligned_examples']} exemplos alinhados, {lang['candidate_frames']} padrões candidatos, {lang['reused_claims']} relações realizadas com reutilização."
+        result+=f" Construções {lang['language']}: {lang['aligned_examples']} exemplos alinhados ({lang.get('prior_examples',0)} candidatos da memória anterior), {lang['candidate_frames']} padrões candidatos, {lang['reused_claims']} relações realizadas com reutilização."
     if meta.get("vehicle_words") is not None:
         result+=f" Palavras do realizador (sem rodapé/fontes): {meta['vehicle_words']}."
     if meta.get("memory_miss"):
