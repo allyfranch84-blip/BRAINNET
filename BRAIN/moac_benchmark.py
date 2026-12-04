@@ -86,6 +86,31 @@ def parse_compact(raw):
     return rows_plan(data["r"])
 
 
+def recover_compact(raw):
+    """Retain independently validated propositions; never invent replacements."""
+    data=json.loads(raw,object_pairs_hook=_unique_object)
+    if not isinstance(data,dict) or set(data)!={'r'} or not isinstance(data['r'],list) or len(data['r'])>MAX_RELATIONS:
+        raise PlanError('BENCHMARK_PLAN_FIELDS')
+    valid=[]; rejected=[]; repairs=[]
+    for index,row in enumerate(data['r']):
+        candidate=dict(row) if isinstance(row,dict) else row
+        if isinstance(candidate,dict) and candidate.get('p')=='fn' and isinstance(candidate.get('o'),str):
+            # Only strip the explicit grammatical wrapper; no verb conjugation.
+            match=re.fullmatch(r'tem como função (.+)',candidate['o'],re.I)
+            if match:
+                candidate['o']=match[1]
+                repairs.append(index)
+        try:
+            rows_plan([candidate],partial=True)
+            rows_plan(valid+[candidate],partial=True)
+            valid.append(candidate)
+        except (ValueError,TypeError) as exc:
+            rejected.append({'index':index,'code':getattr(exc,'code',type(exc).__name__)})
+    if not valid:raise PlanError('NO_VALID_RELATIONS')
+    return rows_plan(valid,partial=True),{'total':len(data['r']),'retained':len(valid),
+        'rejected':rejected,'repairs':repairs,'incomplete':bool(rejected)}
+
+
 def fit_plan(plan,limit,check=lambda:None):
     """Keep complete relations only; never chop a realized proposition."""
     sections=[]

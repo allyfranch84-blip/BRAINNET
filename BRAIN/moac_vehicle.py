@@ -390,9 +390,9 @@ def plan_candidates(receipt,scope):
 
 # V2 chat integration: modes are experimental session preferences, not
 # commands that define a topic or bypass existing action authorization.
-CHAT_MODES=("auto","llm","hibrido")
+CHAT_MODES=("auto","llm","hibrido","memoria","complementar")
 def chat_mode_command(text):
-    m=re.fullmatch(r"/ve[ií]culo\s+modo(?:\s+(auto|llm|h[ií]brido))?",text.strip(),re.I)
+    m=re.fullmatch(r"/ve[ií]culo\s+modo(?:\s+(auto|llm|h[ií]brido|memoria|complementar))?",text.strip(),re.I)
     if m is None:return None
     return (m[1] or "status").casefold().replace("í","i")
 

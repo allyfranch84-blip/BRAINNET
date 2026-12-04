@@ -21,6 +21,20 @@ PREDICATES = {
     "has_function": "tem como função",
 }
 MAX_RELATIONS = 256
+OPERATOR_ARITY = {'not':1,'possible':1,'and':2,'or':2,'if':2,'cause':2,'before':2}
+
+def semantic_operator(operator, children, *, context):
+    """Structural proposal only; no entailment or execution authority.
+
+    if(A,B) means sufficient antecedent A; never infer if(B,A).
+    possible(A) does not assert A; cause and before stay distinct.
+    """
+    if operator not in OPERATOR_ARITY or len(children)!=OPERATOR_ARITY[operator]:
+        raise ValueError('OPERATOR_ARITY')
+    if not isinstance(context,str) or not context or any(not isinstance(c,dict) for c in children):
+        raise ValueError('OPERATOR_CONTEXT')
+    return {'operator':operator,'children':list(children),'context':context,
+            'verification':'PROPOSAL'}
 DAY = 86400
 DETAIL_TTL = 7 * DAY
 VAGUE_TTL = 30 * DAY

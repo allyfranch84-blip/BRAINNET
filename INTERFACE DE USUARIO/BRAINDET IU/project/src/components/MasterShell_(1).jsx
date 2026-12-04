@@ -2179,6 +2179,7 @@ export default function MasterShell() {
       res?.logs?.forEach(pushLog);
       const incoming = extractSchema(res);
       if (incoming) { setDynamicSchema(incoming); setView("schema"); }
+      return res;
     } catch (error) {
       if (request === executionRef.current.id && !executionRef.current.stopping) {
         pushLog({ level: "ERROR", core: "Shell", msg: error?.message || String(error) });
@@ -2191,6 +2192,37 @@ export default function MasterShell() {
       }
     }
   }, [kernel.call, pushLog, pushMessage, archive.ready,openBrowserTab,titleBrowserTab]);
+
+  // Local development harness uses the exact compositor callback, including
+  // its archive, context, execution lock and rendering behavior.
+  useEffect(() => {
+    if (!import.meta.env.DEV || !new URLSearchParams(location.search).has('moac_experiment')) return;
+    const harness = {
+      running: false,
+      ready: () => archive.ready.current && !executionRef.current.processing && !executionRef.current.stopping,
+      async run(text) {
+        if (this.running) throw new Error('EXPERIMENT_BUSY');
+        if (!window.pywebview?.api) throw new Error('REAL_BRIDGE_REQUIRED');
+        this.running = true;
+        const events = [];
+        const started = performance.now();
+        const observe = event => { if (events.length < 10000) events.push(event.detail); };
+        window.addEventListener('aios:stream', observe);
+        try {
+          const response = await sendCommand(text);
+          if (!response) throw new Error('MESSAGE_NOT_ACCEPTED');
+          const taskId = response.task_budget?.task_id;
+          return {response, taskId, elapsedMs: performance.now()-started,
+            events: events.filter(event => taskId && event?.task_id === taskId)};
+        } finally {
+          window.removeEventListener('aios:stream', observe);
+          this.running = false;
+        }
+      }
+    };
+    window.moacExperiment = harness;
+    return () => { if (window.moacExperiment === harness) delete window.moacExperiment; };
+  }, [sendCommand, archive.ready]);
 
   useEffect(() => {
     const selectNote = e => {

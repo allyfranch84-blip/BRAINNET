@@ -1251,6 +1251,42 @@ class BrainnetBridge:
         p_low = prompt_raw.lower()
         p_norm = re.sub(r"\s+", " ", p_low).strip()
         from moac_vehicle import topic_command, chat_mode_command
+        if os.getenv('BRAINNET_MOAC_EXPERIMENT')=='1' and prompt_raw.startswith('/veiculo operadores '):
+            import json as operator_json
+            from moac_conceptual_memory import ConceptualIndex
+            from moac_constructions import interpret_composed,realize_composed
+            from moac_controlled_learning import examples
+            from pathlib import Path
+            memory=os.getenv('BRAINNET_EXPERIMENT_OPERATOR_MEMORY')
+            if not memory:return {'status':'UNAVAILABLE','reply':'Memória experimental não configurada.','logs':[]}
+            frames=[operator_json.loads(u['gloss']) for u in ConceptualIndex(memory).query('experiment','operator_frame',role='subject',limit=32)]
+            learned=examples(operator_json.loads((Path(__file__).resolve().parents[1]/'docs/validation/moac_controlled/train.json').read_text(encoding='utf8')))
+            parsed=interpret_composed(prompt_raw[len('/veiculo operadores '):],'pt','controlled_word',learned,frames)
+            node=parsed['candidates'][0] if parsed['status']=='INTERPRETED' else None
+            rendered=realize_composed(node,'pt',frames,lambda r:r['subject_surface']+' designa '+r['object_surface']) if node else None
+            return {'status':parsed['status'],'reply':rendered or 'Estrutura experimental inconclusiva.',
+                'experimental_semantics':parsed,'operator_memory':'HMEM_TEST_INDEX','logs':[],'dispatched':False}
+        if os.getenv('BRAINNET_MOAC_EXPERIMENT')=='1' and prompt_raw.startswith('/veiculo ler '):
+            # Explicit development corpus; never a production knowledge source.
+            from pathlib import Path
+            from moac_controlled_learning import examples
+            from moac_constructions import interpret_frames,realize_interpretation
+            training=Path(__file__).resolve().parents[1]/'docs/validation/moac_controlled/train.json'
+            import json as experiment_json
+            learned=examples(experiment_json.loads(training.read_text(encoding='utf8')))
+            text=prompt_raw[len('/veiculo ler '):]
+            observations=[]
+            for scope in sorted({e.relation.scope for e in learned}):
+                for lang in ('pt','en'):
+                    parsed=interpret_frames(text,lang,scope,learned)
+                    observations.extend(parsed['candidates'])
+            status='INTERPRETED' if len(observations)==1 else 'AMBIGUOUS' if observations else 'ABSTAIN'
+            rendered=realize_interpretation(observations[0],learned) if len(observations)==1 else None
+            return {'status':status,'reply':('Construção experimental interpretada. Reconstrução: '+rendered) if rendered else
+                'Interpretação experimental inconclusiva; nenhuma relação consolidada.',
+                'experimental_interpretation':{'candidates':observations,'rendered':rendered,
+                    'training_source':'controlled_70_annotations','facts_verified':False},
+                'dispatched':False,'logs':[]}
         from moac_benchmark import limit_command, MIN_CHARS, MAX_CHARS
         benchmark_command=limit_command(prompt_raw)
         if benchmark_command is not None:
@@ -3544,6 +3580,55 @@ class BrainnetBridge:
                 text+='\n\n*Conceitos relacionados recuperados por correspondência lexical; a identidade entre os contextos não foi verificada.*'
             return text,receipt,expansion
 
+        if mode in ('memoria','complementar') and not notes:
+            # Experimental discourse composition: retrieve each requested concept
+            # separately; the teacher receives only missing concept identities.
+            meta['condition']='C' if mode=='memoria' else 'D'
+            meta['path']='VEHICLE_MEMORY_DISCOURSE'
+            start=time.perf_counter()
+            topics=[memory_topic] if memory_topic else []
+            if memory_topic and ' e ' in memory_topic:
+                topics=[canonical(part) for part in memory_topic.split(' e ') if part.strip()][:3]
+            if not topics:
+                meta['path']='MEMORY_INTENT_REQUIRED'
+                return result('TARGET_REQUIRED','Use uma explicação conceitual explícita; intenção discursiva não identificada.')
+            plans=[]; evidence=[]; gaps=[]; sources=set()
+            for name in topics:
+                try:
+                    p,refs,urls,exp=expand_memory_plan(name,recall_concept(name),recall_concept,budget.check_active)
+                    plans.append(p);evidence.extend(refs);sources.update(urls)
+                    meta['concept_expansion']=exp
+                except PlanError as exc:
+                    gaps.append({'topic':name,'reason':exc.code})
+            meta['semantic_gaps']=gaps
+            if gaps and mode=='complementar':
+                from moac_vehicle import chat_plan_prompt,parse_plan
+                missing=', '.join(g['topic'] for g in gaps)
+                supplement=self._budgeted_conversation(chat_plan_prompt('Explique '+missing),
+                    return_result=True,vehicle_stage='memory_gap_only')
+                if supplement.finish_reason in ('length','max_tokens','timeout_partial'):
+                    meta['supplement_error']='SUPPLEMENT_TRUNCATED'
+                else:
+                    try:
+                        plans.append(parse_plan(supplement.text))
+                    except PlanError as exc:
+                        meta['supplement_error']=exc.code
+                meta['teacher_gap_topics']=[g['topic'] for g in gaps]
+                meta['model']=supplement.model
+            if not plans:
+                return result('INCOMPLETE','Conhecimento conceitual insuficiente na memória desta conversa.')
+            # Existing realizer and stream channel preserve evidence per block.
+            bodies=[];receipts=[]
+            for plan in plans:
+                body,receipt=local(plan,'PUBLIC_SOURCE_UNVERIFIED' if not gaps else 'MIXED_UNVERIFIED',sources)
+                bodies.append(body);receipts.append(receipt)
+            meta['planning_s']=time.perf_counter()-start-meta['realization_s']
+            meta['retrieved_relations']=len(evidence)
+            meta['evidence']=evidence
+            meta['coverage_verified']=False
+            meta['coherence_verified']=False
+            return result('INCOMPLETE' if gaps or len(evidence)<2 else 'VEHICLE_READY','\n\n'.join(bodies),vehicle={'blocks':receipts})
+
         if mode=='auto' and memory_topic and not notes:
             start=time.perf_counter()
             try:
@@ -3590,15 +3675,24 @@ class BrainnetBridge:
                         return_result=True,vehicle_stage='chat_benchmark_plan',
                         vehicle_progress=on_preview,benchmark_limit=benchmark_limit)
                     meta['model']=planned.model
+                    if os.getenv('BRAINNET_MOAC_EXPERIMENT')=='1':
+                        meta['experimental_raw_plan']=planned.text
                     if planned.finish_reason in ('length','max_tokens','timeout_partial'):
                         raise PlanError('BENCHMARK_PLAN_TRUNCATED')
-                    plan=benchmark.parse_compact(planned.text)
+                    recovery=None
+                    if os.getenv('BRAINNET_MOAC_EXPERIMENT')=='1':
+                        plan,recovery=benchmark.recover_compact(planned.text)
+                        meta['recovery']=recovery
+                    else:
+                        plan=benchmark.parse_compact(planned.text)
                     plan,truncated=benchmark.fit_plan(plan,benchmark_limit,budget.check_active)
                     meta['planning_s']=time.perf_counter()-start
                     body,receipt=local(plan,'MODEL_PLAN_UNVERIFIED',body_only=True)
                     meta['path']='VEHICLE_BENCHMARK_COMPACT'
                     meta['benchmark']=benchmark.receipt(benchmark_limit,body,truncated=truncated)
-                    return result('INCOMPLETE' if truncated else 'VEHICLE_READY',body,vehicle=receipt)
+                    incomplete=truncated or bool(recovery and recovery['incomplete'])
+                    if incomplete:meta['benchmark']['size_eligible']=False
+                    return result('INCOMPLETE' if incomplete else 'VEHICLE_READY',body,vehicle=receipt)
                 except (ValueError,TypeError,InferenceError) as exc:
                     meta['planning_s']=time.perf_counter()-start
                     meta['path']='BENCHMARK_PLAN_FAILED'

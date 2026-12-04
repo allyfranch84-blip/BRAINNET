@@ -67,6 +67,12 @@ def independent_question(text):
         'resultado','resultados','campo','cursor','mouse','aplicativo','app','brainnet',
         'aqui','isso','isto','essa','esse','esta','este','anterior','falha','erro',
         'voce','seu','sua','meu','minha','nele','nela','agora','aberto','aberta'}
+    # A possessive inside an explicit comparison can bind to the noun phrase
+    # within this sentence. This changes a read-only routing hint only.
+    import re
+    if re.search(r'\bentre\s+(?:um|uma|o|a)\s+[\w ]+\s+e\s+(?:seu|sua)\s+\w+',normalized):
+        remaining=set(words(normalized))-{'seu','sua'}
+        return not bool(remaining&references)
     return not bool(set(words(normalized))&references)
 
 

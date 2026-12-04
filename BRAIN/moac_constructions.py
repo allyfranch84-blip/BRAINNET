@@ -49,6 +49,27 @@ def frame_of(example):
     return bridge
 
 
+def teacher_aligned_examples(report, scope, language, evidence_ref):
+    """Share evidence-aligned roles with reading/writing frame induction.
+
+    Conditional or negative propositions cannot be generalized by the current
+    unconditional frame learner. This returns examples, not verified facts.
+    """
+    examples=[]
+    for row in report.get('proposals',[]):
+        if row.get('negative') or row.get('conditions') or row.get('context'):
+            continue
+        relation=Relation(row['subject'],row['predicate'],row['object'],scope)
+        # Number cannot safely be guessed from spelling. Require an explicit
+        # alignment annotation before this adapter can learn concordance.
+        number=row.get('number')
+        if number not in ('singular','plural'):continue
+        example=AlignedExample(relation,language,number,row['subject'],row['object'],
+            row['evidence'],evidence_ref)
+        if frame_of(example) is not None:examples.append(example)
+    return examples
+
+
 def learn_frames(examples):
     """Group candidate constructions by scope/language/predicate/number.
 
@@ -113,6 +134,117 @@ def realize_relation(relation,language,number,examples):
     s,o=next(iter(subjects)),next(iter(objects))
     return {"text":s+" "+frame["bridge"]+" "+o+".","frame":frame,
             "language":language,"grammar_verified":False,"facts_verified":False}
+
+
+def interpret_frames(text, language, scope, examples):
+    """Invert the learned frames; unknown referents remain local hypotheses.
+
+    No ontology identity is inferred from a surface string. Unsupported
+    operators/word order abstain; competing predicates remain candidates.
+    """
+    if not isinstance(text,str) or not 1<=len(text)<=400:
+        return {'status':'ABSTAIN','reason':'TEXT_LIMIT','candidates':[]}
+    normalized=' '.join(text.strip().rstrip('.').split())
+    if set(normalized.casefold().split())&_NEGATIVE:
+        return {'status':'ABSTAIN','reason':'UNSUPPORTED_POLARITY','candidates':[]}
+    candidates=[]
+    for (ctx,lang,predicate,number,bridge),support in learn_frames(examples).items():
+        if ctx!=scope or lang!=language:continue
+        needle=' '+bridge+' '
+        start=0
+        while True:
+            at=normalized.casefold().find(needle,start)
+            if at<0:break
+            start=at+len(needle)
+            subject,obj=normalized[:at],normalized[start:]
+            if not _NOMINAL.fullmatch(subject) or not _NOMINAL.fullmatch(obj):continue
+            candidates.append({'subject_surface':subject,'object_surface':obj,
+                'predicate':predicate,'number':number,'scope':scope,'language':language,
+                'negative':False,'conditions':[], 'bridge':bridge,
+                'identity_status':'UNRESOLVED_REFERENTS','evidence':text,
+                'support':[r[2] for r in support]})
+    status='INTERPRETED' if len(candidates)==1 else 'AMBIGUOUS' if candidates else 'ABSTAIN'
+    return {'status':status,'candidates':candidates,'facts_verified':False,
+            'agreement_verified':False}
+
+
+def realize_interpretation(candidate, examples):
+    """Write with the very same learned frame and freshly observed surfaces."""
+    key=tuple(candidate[k] for k in ('scope','language','predicate','number','bridge'))
+    if key not in learn_frames(examples) or candidate.get('negative') or candidate.get('conditions'):
+        return None
+    s,o=candidate['subject_surface'],candidate['object_surface']
+    if not _NOMINAL.fullmatch(s) or not _NOMINAL.fullmatch(o):return None
+    return s+' '+candidate['bridge']+' '+o+'.'
+
+
+# The live Portuguese realizer only admits finite, gender-invariant
+def learn_operator_frames(annotations):
+    """Induce literal boundaries around annotated clause spans, not words.
+
+    A frame needs two distinct aligned examples; no language-specific regex.
+    Parenthesized controlled language keeps scope explicit in this experiment.
+    """
+    from abstract_understanding import OPERATOR_ARITY
+    groups=defaultdict(set)
+    for row in annotations:
+        op=row['operator'];parts=row['parts'];text=row['text']
+        if op not in OPERATOR_ARITY or len(parts)!=OPERATOR_ARITY[op]:continue
+        constants=[];offset=0;valid=True
+        for part in parts:
+            at=text.find(part,offset)
+            if at<0 or not part:valid=False;break
+            constants.append(text[offset:at]);offset=at+len(part)
+        if not valid:continue
+        constants.append(text[offset:])
+        key=(row['language'],op,tuple(constants))
+        groups[key].add(tuple(parts))
+    return [dict(language=lang,operator=op,constants=list(constants))
+            for (lang,op,constants),pairs in groups.items() if len(pairs)>=2]
+
+
+def interpret_composed(text,language,scope,examples,operators,*,depth=0):
+    """Bounded inversion of shared learned boundaries and lexical frames."""
+    from abstract_understanding import semantic_operator
+    if not isinstance(text,str) or len(text)>1200 or depth>6:
+        return {'status':'ABSTAIN','candidates':[]}
+    def balanced(value):
+        count=0
+        for ch in value:
+            count+=(ch=='(')-(ch==')')
+            if count<0:return False
+        return count==0
+    candidates=[]
+    for frame in operators:
+        if frame['language']!=language:continue
+        constants=frame['constants']
+        pattern='^'+('(.*?)'.join(re.escape(c) for c in constants))+'$'
+        match=re.fullmatch(pattern,text,flags=re.DOTALL)
+        if not match or not all(balanced(p) for p in match.groups()):continue
+        children=[]
+        for part in match.groups():
+            parsed=interpret_composed(part,language,scope,examples,operators,depth=depth+1)
+            if parsed['status']!='INTERPRETED':break
+            children.append(parsed['candidates'][0])
+        else:
+            candidates.append(semantic_operator(frame['operator'],children,context=scope))
+    if not candidates:
+        parsed=interpret_frames(text,language,scope,examples)
+        candidates=[{'relation':{k:c[k] for k in ('subject_surface','predicate','object_surface','negative')},
+            'context':scope,'verification':'PROPOSAL'} for c in parsed['candidates']]
+    return {'status':'INTERPRETED' if len(candidates)==1 else 'AMBIGUOUS' if candidates else 'ABSTAIN',
+            'candidates':candidates}
+
+
+def realize_composed(node,language,operators,leaf_writer):
+    if 'relation' in node:return leaf_writer(node['relation'])
+    frames=[f for f in operators if f['language']==language and f['operator']==node.get('operator')]
+    if len(frames)!=1:return None
+    parts=[realize_composed(c,language,operators,leaf_writer) for c in node['children']]
+    if any(p is None for p in parts):return None
+    constants=frames[0]['constants'];result=constants[0]
+    for part,end in zip(parts,constants[1:]):result+=part+end
+    return result
 
 
 # The live Portuguese realizer only admits finite, gender-invariant
