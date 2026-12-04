@@ -34,6 +34,8 @@ class Candidate:
     object_surface: str
     source: str = "MODEL_OUTPUT_UNVERIFIED"
     source_span: str = ""
+    source_url: str = ""
+    source_title: str = ""
 
     def render(self):
         r=self.relation
@@ -80,3 +82,118 @@ def extraction_report(text, scope):
 
 def extract_candidates(text, scope):
     return extraction_report(text,scope)[0]
+
+
+# The public-source adapter deliberately uses the existing Relation/Candidate
+# contract. Source title anchors the subject but does not prove the claim.
+PUBLIC_URL=re.compile(r"https://pt\.wikipedia\.org/\?(?:oldid|curid)=[1-9][0-9]{0,19}")
+SOURCE_ORIGIN="PUBLIC_SOURCE_UNVERIFIED"
+
+def source_candidates(rows, scope):
+    """Bounded, attributable extraction from retrieved article records only.
+
+    Source relevance is provisional. No search, model, source voting or
+    factual promotion. Extract an explicit definition or component list of
+    the article's subject; never assign a different subject by proximity.
+    """
+    if not isinstance(rows,list) or not rows:
+        return (), {"reason":"SOURCE_RECEIPT_MISSING","sentences":0,"unsupported":0,"unresolved":0,"filtered":0}
+    out=[];seen=set()
+    counters={"sentences":0,"unsupported":0,"unresolved":0,"filtered":0}
+    def append(subject,predicate,obj,span,title,url):
+        sid,oid=canonical(subject),canonical(obj)
+        if not sid or not oid or sid==oid or len(oid)>256 or any(ord(c)<32 for c in oid):return
+        relation=Relation(sid,predicate,oid,scope)
+        key=(relation.fingerprint,url)
+        if key in seen or len(out)>=MAX_CANDIDATES:return
+        seen.add(key)
+        out.append(Candidate(relation,subject,obj,SOURCE_ORIGIN,span,url,title))
+    for row in rows[:1]:
+        if not isinstance(row,dict):continue
+        title,body,url=(row.get(key) for key in ("title","extract","url"))
+        if (not isinstance(title,str) or not 1<=len(title)<=100
+                or not re.fullmatch(PHRASE_TITLE,title)
+                or not isinstance(body,str) or not 1<=len(body)<=2400
+                or not isinstance(url,str) or not PUBLIC_URL.fullmatch(url)):
+            counters["filtered"]+=1
+            continue
+        sid=canonical(title)
+        # Only the simple regular plural of the explicit article title.
+        forms={sid}
+        if sid[-1:] in "aeiouáéíóú":forms.add(sid+"s")
+        # Remove parenthetical etymology for matching only; preserve original.
+        # No nesting or unbalanced delimiters are silently repaired.
+        depth=0;balanced=True
+        for ch in body:
+            if ch=="(":depth+=1
+            elif ch==")":
+                depth-=1
+                if depth<0:balanced=False;break
+        if depth or not balanced:
+            counters["filtered"]+=1
+            continue
+        # For original evidence use sentence boundaries outside parentheses.
+        spans=[];start=0;depth=0
+        for i,ch in enumerate(body):
+            if ch=="(":depth+=1
+            elif ch==")":depth=max(0,depth-1)
+            elif ch in ".!?" and depth==0:
+                if ch==".":spans.append(body[start:i+1].strip())
+                start=i+1
+        for span in spans[:16]:
+            counters["sentences"]+=1
+            if len(span)>600 or EXCLUDED.search(span):
+                counters["filtered"]+=1;continue
+            # Strip nested parenthetical segments iteratively, bounded by span.
+            plain=span
+            for _ in range(8):
+                new=re.sub(r"\([^()]*\)"," ",plain)
+                if new==plain:break
+                plain=new
+            plain=" ".join(plain.split()).rstrip(".").strip()
+            if "(" in plain or ")" in plain:
+                counters["filtered"]+=1;continue
+            # Exact article-subject match; optional introductory article.
+            defn=re.fullmatch(rf"({SUBJECT}) (?:é|são) (.+)",plain,re.I)
+            if defn and canonical(defn.group(1)) in forms:
+                obj=defn.group(2)
+                # Do not turn subordinate clauses or qualifications into
+                # independent assertions. Store the complete description.
+                if len(obj)<=256 and len(obj.split())<=40 and ":" not in obj and ";" not in obj:
+                    append(sid,"is_a",obj,span,title,url)
+                    continue
+            parts=re.fullmatch(rf"(?:[^,:]{{1,100}}, )?({SUBJECT}) (?:é composta por|é composto por|consiste em|possui|contém) (?:[^:;]{{1,100}}): (.+)",plain,re.I)
+            if parts and canonical(parts.group(1)) in forms:
+                names=[x.strip() for x in re.split(r",\s*| e ",parts.group(2))]
+                if 2<=len(names)<=8 and all(re.fullmatch(r"[^\W\d_]+(?:[- ][^\W\d_]+)*",n) and len(n)<=100 for n in names):
+                    for name in names:append(sid,"has_part",name,span,title,url)
+                    continue
+            # Existing explicit-clause extractor remains reusable.
+            rows2,_=extraction_report(plain+".",scope)
+            supported=[c for c in rows2 if c.relation.subject in forms]
+            if supported:
+                for c in supported:
+                    if c.relation.negative:
+                        continue # negative source adapter not yet normalized
+                    append(sid,c.relation.predicate,c.object_surface,span,title,url)
+            else:counters["unsupported"]+=1
+            if len(out)>=MAX_CANDIDATES:break
+    return tuple(out), {"reason":"SOURCE_EXTRACTED" if out else "SOURCE_NO_SUPPORTED_CLAUSE",**counters}
+
+PHRASE_TITLE=rf"{WORD}(?: {WORD}){{0,5}}"
+
+
+def moac_status_intent(text):
+    """Local identity/status only; never interpret a model's guess as telemetry."""
+    if not isinstance(text,str) or len(text)>160:return False
+    q=unicodedata.normalize("NFD",text.casefold())
+    q=" ".join("".join(c for c in q if not unicodedata.combining(c)).strip().rstrip("?.!").split())
+    if q in ("/moac","/moac status","moac","o que e moac","o que e o moac",
+             "o que significa moac","o que significa o moac","qual o significado do moac"):
+        return True
+    if not re.fullmatch(r"[a-z ]+",q):return False
+    words=q.split()
+    allowed={"qual","e","o","a","do","da","de","moac","estado","status","situacao",
+             "mostre","exiba","informe","me","como","esta","atual","agora"}
+    return "moac" in words and set(words)<=allowed and (
+        bool(set(words)&{"estado","status","situacao"}) or {"como","esta"}<=set(words))

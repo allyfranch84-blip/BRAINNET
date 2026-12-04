@@ -862,9 +862,10 @@ class BrainnetBridge:
         kinds = snap['by_kind']
         semantic = snap['semantic_diagnostic']
         sc = semantic['counts']
+        origins = snap['candidate_sources']
         return {'status':'MOAC_STATUS','moac_diagnostic':True,'dispatched':False,'logs':[],
                 'moac':snap,
-                'reply':('MOAC — foco cognitivo experimental (RAM).\n\n'
+                'reply':('MOAC — Modelo Operacional Adaptativo Conceitual · MOAC.2A.2 (RAM).\n\n'
                          f"Experiências candidatas: {snap['queued']}/{snap['capacity']}. "
                          f"Texto: {kinds.get('TEXT',0)}; visual: {kinds.get('VISUAL',0)}; "
                          f"declarações: {kinds.get('DECLARATION',0)}; falhas: {kinds.get('FAILURE',0)}.\n"
@@ -876,6 +877,8 @@ class BrainnetBridge:
                          f"Último resultado de extração na sessão: {semantic['last']}. "
                          f"Frases examinadas: {sc.get('sentences',0)}; estrutura não suportada: {sc.get('unsupported',0)}; referência ambígua: {sc.get('unresolved',0)}; filtradas: {sc.get('filtered',0)}. "
                          f"Sem escopo de conversa: {sc.get('CHAT_SCOPE_MISSING',0)}; origem de modelo não confirmada: {sc.get('MODEL_ORIGIN_UNCONFIRMED',0)}.\n"
+                         f"Candidatos de fontes públicas: {origins.get('PUBLIC_SOURCE_UNVERIFIED',0)}; do LLM: {origins.get('MODEL_OUTPUT_UNVERIFIED',0)}. "
+                         f"Extrações de fontes: {sc.get('SOURCE_EXTRACTED',0)}; fontes sem relação extraída: {sc.get('SOURCE_NO_SUPPORTED_CLAUSE',0)}; recibo de fonte ausente: {sc.get('SOURCE_RECEIPT_MISSING',0)}.\n"
                          "Nenhum fato promovido. Aprendizagem semântica candidata, não conhecimento factual ou reconhecimento visual consolidado.")}
 
     def get_command_catalog(self):
@@ -1065,6 +1068,7 @@ class BrainnetBridge:
         reply=format_research(selected)
         if from_cache:reply+='\n\n*Fonte recuperada da memória de sessão; não consultada novamente nesta tarefa.*'
         return {'status':'SOURCES_FOUND','reply':reply,'sources':selected,'source_cache_hit':from_cache,
+                'research_origin':'wikipedia_extracts',
                 'goal_verified':False,'logs':[],'dispatched':False}
 
     def _read_visible_content(self, *, number=None, app_name=None):
@@ -1180,12 +1184,23 @@ class BrainnetBridge:
             prompt_raw='/'+prompt_raw[1:].lstrip()
         p_low = prompt_raw.lower()
         p_norm = re.sub(r"\s+", " ", p_low).strip()
-        if p_norm.rstrip('?.!') in ('/moac','/moac status','mostre o estado do moac','como está o moac','como esta o moac'):
+        from moac_semantic import moac_status_intent
+        if moac_status_intent(prompt_raw):
             return self._moac_status()
         recall=re.fullmatch(r'(?:o que (?:você|voce) aprendeu sobre|mostre as hipóteses sobre)\s+([^\W\d_]+(?: [^\W\d_]+){0,5})[?.!]?',prompt_raw,re.I)
         if recall:
-            rows=self._get_moac_focus().recall_candidates(recall.group(1),getattr(self,'_active_workspace_chat',None))
-            message=("Afirmações candidatas extraídas de respostas do modelo (não verificadas):\n\n"+"\n".join("- "+row for row in rows)) if rows else "Ainda não extraí relações candidatas sobre esse conceito nesta conversa."
+            rows=self._get_moac_focus().recall_candidates(recall.group(1),getattr(self,'_active_workspace_chat',None),include_origin=True)
+            if rows:
+                lines=[]
+                for c in rows:
+                    if c.source_url:
+                        r=c.relation
+                        lines.append("- "+r.subject+" → "+r.predicate+" → "+r.object+" [Fonte: "+c.source_url+"] (não verificada)")
+                    else:
+                        lines.append("- "+(c.source_span or c.render())+" (LLM, não verificada)")
+                message="Relações candidatas recuperadas, ainda não verificadas:\n\n"+"\n".join(lines)
+            else:
+                message="Ainda não extraí relações candidatas sobre esse conceito nesta conversa."
             return {'status':'MOAC_RECALL','reply':message,'moac_diagnostic':True,'logs':[],'dispatched':False}
         from cognitive_chat_lab import CognitiveChatLab
         lab = getattr(self, '_cognitive_chat_lab', None)

@@ -118,7 +118,7 @@ class CognitiveFocus:
             events.append(self._event(task,"DECLARATION",status,"DECLARATION_RECEIPT",task,calls))
         elif isinstance(result.get("reply"),str) and result["reply"].strip() and status in ("CONVERSATION","VISUAL_READY","SOURCES_FOUND"):
             event=self._event(task,"TEXT",status,"TASK_RECEIPT",result["reply"],calls)
-            if status=="CONVERSATION" and isinstance(chat_scope,str) and 0<len(chat_scope)<=128:
+            if status in ("CONVERSATION","SOURCES_FOUND") and isinstance(chat_scope,str) and 0<len(chat_scope)<=128:
                 event=replace(event,digest=self._digest("TEXT","SCOPED",chat_scope+":"+event.digest,task))
             events.append(event)
         visual=result.get("visual")
@@ -129,20 +129,27 @@ class CognitiveFocus:
         for event in events:
             decision=self.offer(event,resources=resources)
             decisions.append(decision)
-            if event.kind!="TEXT" or status!="CONVERSATION":
+            if event.kind!="TEXT" or status not in ("CONVERSATION","SOURCES_FOUND"):
                 continue
             if decision!="CATALOGED":
                 self._semantic_note(decision)
                 continue
-            if calls is None or calls<=0 or budget.get("backend")!="ollama":
-                self._semantic_note("MODEL_ORIGIN_UNCONFIRMED")
-                continue
             if not isinstance(chat_scope,str) or not 0<len(chat_scope)<=128:
                 self._semantic_note("CHAT_SCOPE_MISSING")
                 continue
-            from moac_semantic import extraction_report
             scope="candidate:"+self._digest("TEXT","SCOPE",chat_scope,chat_scope)
-            candidates,report=extraction_report(result["reply"],scope)
+            if status=="SOURCES_FOUND":
+                if result.get("research_origin")!="wikipedia_extracts":
+                    self._semantic_note("SOURCE_RECEIPT_MISSING")
+                    continue
+                from moac_semantic import source_candidates
+                candidates,report=source_candidates(result.get("sources"),scope)
+            else:
+                if calls is None or calls<=0 or budget.get("backend")!="ollama":
+                    self._semantic_note("MODEL_ORIGIN_UNCONFIRMED")
+                    continue
+                from moac_semantic import extraction_report
+                candidates,report=extraction_report(result["reply"],scope)
             self._semantic_note(report["reason"],report)
             with self._lock:
                 if event.event_id in self._queue and candidates:
@@ -150,7 +157,7 @@ class CognitiveFocus:
                     self._stats["relations_extracted"]+=len(candidates)
         return decisions
 
-    def recall_candidates(self, subject, chat_scope):
+    def recall_candidates(self, subject, chat_scope, *, include_origin=False):
         """Explicit introspection only; not a factual answer route."""
         from moac_semantic import canonical
         if not isinstance(chat_scope,str) or not 0<len(chat_scope)<=128:
@@ -163,8 +170,10 @@ class CognitiveFocus:
                 for candidate in candidates:
                     r=candidate.relation
                     if r.scope==scope and r.subject==subject:
-                        unique[r.fingerprint]=candidate
-            return tuple(c.source_span or c.render() for c in list(unique.values())[:8])
+                        unique[(r.fingerprint,candidate.source,candidate.source_url)]=candidate
+            rows=list(unique.values())[:8]
+            if include_origin:return tuple(rows)
+            return tuple(c.source_span or c.render() for c in rows)
 
     def offer(self, event, *, resources=None):
         if not isinstance(event,CognitiveEvent):
@@ -216,4 +225,5 @@ class CognitiveFocus:
                     "semantic_learning":"CANDIDATES_ONLY","visual_learning":"NOT_INTEGRATED",
                     "candidate_relations":sum(len(v) for v in self._candidates.values()),
                     "relations_extracted":self._stats["relations_extracted"],
+                    "candidate_sources":dict(Counter(c.source for group in self._candidates.values() for c in group)),
                     "semantic_diagnostic":{"last":self._last_semantic,"counts":dict(self._semantic_stats)}}

@@ -87,3 +87,54 @@ def test_pressure_skip_not_permanent_dedup():
     assert f.observe_task(r,task("a"),chat_scope="a",resources={"state":"HIGH_LOAD","timestamp":100})==["RESOURCE_SKIPPED"]
     assert f.observe_task(r,task("b"),chat_scope="a")==["CATALOGED"]
     assert f.snapshot()["candidate_relations"]==1
+
+
+def public_result(title,extract,url="https://pt.wikipedia.org/?oldid=71101754"):
+    return {"status":"SOURCES_FOUND","reply":"Trechos públicos recuperados.",
+            "research_origin":"wikipedia_extracts","sources":[{"title":title,"extract":extract,"url":url}]}
+
+def test_public_source_real_chat_sinapse_without_model():
+    f=CognitiveFocus()
+    text=("Sinapses são zonas ativas de contato entre uma terminação nervosa e outros neurônios, células musculares ou células glandulares. "
+          "Do ponto de vista anatômico e funcional, uma sinapse é composta por três grandes compartimentos: membrana da célula pré-sináptica, fenda sináptica e membrana pós-sináptica.")
+    b={"task_id":"a","inference_calls_used":0,"inflight":0}
+    assert f.observe_task(public_result("Sinapse",text),b,chat_scope="a")==["CATALOGED"]
+    rows=f.recall_candidates("sinapse","a",include_origin=True)
+    assert len(rows)==4
+    assert {c.relation.object for c in rows if c.relation.predicate=="has_part"}=={"membrana da célula pré-sináptica","fenda sináptica","membrana pós-sináptica"}
+    assert all(c.source=="PUBLIC_SOURCE_UNVERIFIED" and c.source_url.endswith("71101754") for c in rows)
+    assert f.snapshot()["facts_promoted"]==0
+    assert f.snapshot()["candidate_sources"]=={"PUBLIC_SOURCE_UNVERIFIED":4}
+    assert not f.recall_candidates("sinapse","b")
+
+def test_public_source_parenthetical_definition_and_reject_false_receipt():
+    f=CognitiveFocus()
+    text='A mitocôndria (do Grego μίτος ou mitos (fio/linha) + χονδρίοv ou "chondrion" (grânulo).) é uma das organelas celulares mais importantes, também sendo extremamente relevante para a respiração celular.'
+    r=public_result("Mitocôndria",text,"https://pt.wikipedia.org/?oldid=72846712")
+    f.observe_task(r,{"task_id":"a","inference_calls_used":0,"inflight":0},chat_scope="a")
+    rows=f.recall_candidates("mitocôndria","a",include_origin=True)
+    assert len(rows)==1 and rows[0].source_span==text
+    assert rows[0].relation.predicate=="is_a"
+    assert rows[0].source_url.endswith("72846712")
+    r=public_result("Sinapse","A sinapse possui receptores.","https://invalid.example/?oldid=1")
+    r["reply"]="Outra pesquisa"
+    f.observe_task(r,{"task_id":"b","inference_calls_used":0,"inflight":0},chat_scope="a")
+    assert not f.recall_candidates("sinapse","a")
+    r=public_result("Sinapse","A sinapse possui receptores.")
+    r["reply"]="Pesquisa sem recibo"
+    r.pop("research_origin")
+    f.observe_task(r,{"task_id":"c","inference_calls_used":0,"inflight":0},chat_scope="a")
+    assert f.snapshot()["semantic_diagnostic"]["last"]=="SOURCE_RECEIPT_MISSING"
+
+def test_moac_identity_status_is_local_no_inference():
+    from test_v97r22_production import make_bridge
+    from unittest.mock import Mock
+    b=make_bridge()
+    b._budgeted_conversation=Mock(side_effect=AssertionError("LLM proibido"))
+    for q in ("qual o estado MOAC?","O que significa MOAC?","Como está o MOAC agora?"):
+        r=b.send_command(q)
+        assert r["status"]=="MOAC_STATUS"
+        assert "Modelo Operacional Adaptativo Conceitual" in r["reply"]
+        assert "MOAC.2A.2" in r["reply"]
+        assert r["task_budget"]["inference_calls_used"]==0
+    b._budgeted_conversation.assert_not_called()
