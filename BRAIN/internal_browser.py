@@ -271,7 +271,7 @@ def scoped_search_goal(text):
         corrected=candidates[0]
     else:
         return None
-    if query.casefold().startswith('por '):query=query[4:].strip()
+    # Keep literal query words, including 'por que', across a scope choice.
     if not query or len(query)>1600 or re.search(r"[;]|\b(?:depois|em seguida|e (?:clique|digite|envie|abra|acesse|pesquise|busque|mova|execute|apague|compre))\b|\b(?:senha|password|token)\b",query,re.I):
         return None
     return {'engine':corrected,'query':query,'scope':scope,

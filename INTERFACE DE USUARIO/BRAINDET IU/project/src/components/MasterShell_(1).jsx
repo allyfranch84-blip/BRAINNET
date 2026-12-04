@@ -2033,7 +2033,7 @@ export default function MasterShell() {
   const [voiceQueue,setVoiceQueue] = useState([]);
   const voiceQueueRef=useRef(voiceQueue);voiceQueueRef.current=voiceQueue;
   const [voiceOverflow,setVoiceOverflow]=useState(0);
-  const voiceDraft=voiceQueue[0]?.chat===archive.id?(voiceQueue[0]?.text??null):null;
+  const voiceDraft=archive.id&&voiceQueue[0]?.chat===archive.id?(voiceQueue[0]?.text??null):null;
   const setVoiceDraft=useCallback(value=>setVoiceQueue(old=>value===null?old.slice(1):
     old.length?[{...old[0],text:value,edited:true},...old.slice(1)]:old),[]);
   const [voiceMode,setVoiceMode] = useState(()=>{const v=readLS("bn_voice_mode","review");return ["auto","direct","review"].includes(v)?v:"review";});
