@@ -1361,7 +1361,10 @@ class BrainnetBridge:
         if not physical_lab:
             pending_browser=self._resume_browser_search_goal(prompt_raw)
             if pending_browser is not None:return pending_browser
-            from workspace_note_chat import handle as handle_notes
+            from workspace_note_chat import handle as handle_notes,selective_memory_turn
+            if getattr(self,'_vehicle_chat_mode','auto')=='auto':
+                remembered=selective_memory_turn(self,prompt_raw,automatic=_load_app_config().get('selective_memory_auto') is True)
+                if remembered is not None:return remembered
             note_result=handle_notes(self,prompt_raw)
             if note_result is not None:return note_result
         # These narrow local skills are independent of the motor and model.
@@ -3632,6 +3635,9 @@ class BrainnetBridge:
         scope=getattr(self,'_active_workspace_chat',None)
         mode=getattr(self,'_vehicle_chat_mode','auto')
         cold=mode in ('llm','hibrido')
+        if mode=='auto':
+            from workspace_note_chat import relevant_note_memories
+            notes=relevant_note_memories(question,notes)
         meta={'mode':mode,'path':'LLM_DIRECT'}
         benchmark_limit=getattr(self,'_vehicle_benchmark_limit',None) if cold else None
         if benchmark_limit:
@@ -5986,7 +5992,17 @@ class BrainnetBridge:
         try:
             memory=self._get_kiwix_hmem()
             if memory is None:return {'ok':False,'error':'H-MEM indisponível.'}
-            return {'ok':True,**memory.conceptual_index.graph(scope)}
+            data=memory.conceptual_index.graph(scope)
+            # Also project existing globally registered concepts and explicit
+            # composition parents without merging their identities into H-MEM.
+            from semantic_concepts import registered_graph
+            pdag=getattr(self._kernel,'pdag',None)
+            if pdag is not None and getattr(pdag,'db_path',None):
+                registered=registered_graph(pdag.db_path)
+                data['nodes']+=registered['nodes']
+                data['edges']+=registered['edges']
+                data['truncated']=data['truncated'] or registered['truncated']
+            return {'ok':True,**data}
         except Exception as exc:return {'ok':False,'error':str(exc)[:300]}
 
     def workspace_note_delete(self,note_id,revision):

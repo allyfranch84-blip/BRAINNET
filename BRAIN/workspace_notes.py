@@ -140,11 +140,17 @@ class Notes:
             raise ValueError('Memória inválida')
         if not isinstance(scope,str) or not scope or len(scope)>120:raise ValueError('Escopo inválido')
         digest=hashlib.sha256(body.strip().casefold().encode()).hexdigest()[:16]
-        title='Memória · '+digest
+        label=' '.join(body.split())[:65]
+        title='Memória · '+label+' · '+digest
         with self.db() as c:
             c.execute('BEGIN IMMEDIATE')
             row=c.execute('SELECT n.id,n.body FROM notes n JOIN note_memory m ON m.note_id=n.id WHERE n.title_key=?',(title.casefold(),)).fetchone()
-            if row and row['body']==body:return self.get(row['id']),False
+            if row and row['body']==body:
+                existing_id=row['id']
+            else:existing_id=None
+            if existing_id is not None:
+                c.commit()
+                return self.get(existing_id),False
             if c.execute('SELECT 1 FROM notes WHERE title_key=?',(title.casefold(),)).fetchone():
                 raise ValueError('A memória correspondente foi editada. Não a sobrescrevi.')
             note_id=uuid.uuid4().hex

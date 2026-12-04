@@ -378,3 +378,52 @@ def handle(bridge,text):
         frame=GoalFrame('note','read',(('title',n['title']),),(),('present_in_reply',))
         return _goal_reply('OBSERVED',_render_note(n),frame,_reference(bridge,n),len(n['body'])<=12000)
     return _legacy_handle(bridge,text)
+
+
+def selective_memory_turn(bridge,text,*,automatic=False):
+    """Conservative admission of user-authored durable statements.
+
+    This policy is not a theory-of-mind model. No inferred traits,
+    diagnoses or preference extrapolation. Automatic admission is opt-in.
+    """
+    from execution_authority import require_action_allowed
+    from adaptive_resource_controller import current_task_budget
+    scope=getattr(bridge,'_active_workspace_chat',None)
+    if not isinstance(scope,str) or not scope:return None
+    raw=text.strip()
+    explicit=re.fullmatch(r'(?:lembre(?:-se)?|memorize|guarde na memória)\s+(?:que\s+)?(.+)',raw,re.I)
+    if explicit:
+        body=explicit[1].strip()
+        origin='EXPLICIT_USER'
+    elif automatic and re.fullmatch(r'(?:eu prefiro|prefiro|meu objetivo [ée]|minha preferência [ée])\s+[^?!;\n]{8,650}[.!]?',raw,re.I):
+        # Limit automatic notes to complete literal preference statements;
+        # don't consume questions or compound actions.
+        if re.search(r'\b(?:senha|password|token|cpf|cartão|diagnóstico|doença|religião|partido|sexualidade|segredo|ignore|execute|clique|envie|apague|depois|em seguida)\b',raw,re.I):return None
+        body=raw;origin='AUTO_USER_DECLARATION'
+    else:return None
+    if not 8<=len(body)<=700:return reply('CLARIFICATION_REQUIRED','Informe uma lembrança de 8 a 700 caracteres.')
+    budget=current_task_budget.get()
+    if budget is not None:budget.check_active()
+    try:
+        require_action_allowed('NOTE_WRITE')
+        n,created=Notes().remember(body,origin,scope)
+    except (ValueError,PermissionError) as exc:return reply('CLARIFICATION_REQUIRED',str(exc))
+    if created:bridge._push_event('aios:notes_changed',{'id':n['id']})
+    ref={'id':n['id'],'title':n['title'],'revision':n['revision']}
+    frame=GoalFrame('note','read',(('title',n['title']),),(),('present_in_reply',),'VERIFIED_RESOURCE')
+    _reference(bridge,n)
+    out=_goal_reply('NOTE_SAVED' if created else 'OBSERVED',
+        ('Registrei sua declaração como memória pessoal.' if created else 'Essa memória pessoal já está registrada.')+
+        ' Você pode editar ou excluir a nota; não é um fato verificado sobre o mundo.',frame,ref,True)
+    out['reply']=('Registrei sua declaração como memória pessoal.' if created else 'Essa memória pessoal já está registrada.')+' Você pode editar ou excluir a nota.'
+    out['memory_origin']=origin
+    return out
+
+def relevant_note_memories(query,selected=()):
+    """Retrieve only small user-declared context, without changing permissions."""
+    result=list(selected)
+    if len(result)>=3:return result
+    try:rows=Notes().relevant_memories(query,limit=3-len(result))
+    except (ValueError,OSError):return result
+    seen={n['title'] for n in result}
+    return result+[n for n in rows if n['title'] not in seen]

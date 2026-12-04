@@ -2010,6 +2010,9 @@ export default function MasterShell() {
   const titleBrowserTab=useCallback((id,title,url)=>{const next=browserTabsRef.current.map(t=>t.id===id?{...t,title,url}:t);browserTabsRef.current=next;setBrowserTabs(next);},[]);
   const [notesVisited, setNotesVisited] = useState(false);
   const [noteTabs,setNoteTabs]=useState([]);
+  const [autoMemory,setAutoMemory]=useState(false);
+  useEffect(()=>{let live=true;kernel.call('workspace_memory_settings').then(r=>{if(live&&r?.ok)setAutoMemory(r.enabled);}).catch(()=>{});return()=>{live=false;};},[kernel.call]);
+  const toggleAutoMemory=async value=>{try{const r=await kernel.call('workspace_memory_settings',value);if(!r?.ok||r.enabled!==value)throw Error(r?.error||'Preferência não confirmada');setAutoMemory(r.enabled);}catch(e){setNoteTabError(String(e.message||e));}};
   const dirtyNotes=useRef(new Set());
   const [noteTabError,setNoteTabError]=useState('');
   const openNoteTab=useCallback(async(id,title)=>{
@@ -2519,7 +2522,7 @@ export default function MasterShell() {
                 {v === "notes" || v.startsWith("note-") || activeBrowser ? null : v === "home" ? (
                   <motion.div key="home" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}>
                     <div className="flex h-full min-h-0 flex-col gap-3">
-                      <div className="bn-home-settings"><label>Tema <ThemePicker theme={theme} onToggle={toggleTheme}/></label><label>Navegador <select value={browserPreference} onChange={e=>changeBrowserPreference(e.target.value)} style={{background:"var(--chip)",color:"var(--text)"}}><option value="ask">Perguntar</option><option value="internal">Interno por padrão</option></select></label>{browserPreferenceError&&<span role="alert">{browserPreferenceError}</span>}<label><input type="checkbox" checked={lite} onChange={e=>setLite(e.target.checked)}/> Modo leve</label><label><input type="checkbox" checked={showPointers} onChange={e=>setShowPointers(e.target.checked)}/> Indicadores de ações</label><button onClick={toggleWidget} disabled={kernel.bridge!=="pywebview"}>Hotbar</button></div>
+                      <div className="bn-home-settings"><label>Tema <ThemePicker theme={theme} onToggle={toggleTheme}/></label><label>Navegador <select value={browserPreference} onChange={e=>changeBrowserPreference(e.target.value)} style={{background:"var(--chip)",color:"var(--text)"}}><option value="ask">Perguntar</option><option value="internal">Interno por padrão</option></select></label>{browserPreferenceError&&<span role="alert">{browserPreferenceError}</span>}<label title="Registra declarações explícitas de preferência e objetivo como notas locais; não infere traços pessoais"><input type="checkbox" checked={autoMemory} onChange={e=>toggleAutoMemory(e.target.checked)}/> Memória seletiva automática</label><label><input type="checkbox" checked={lite} onChange={e=>setLite(e.target.checked)}/> Modo leve</label><label><input type="checkbox" checked={showPointers} onChange={e=>setShowPointers(e.target.checked)}/> Indicadores de ações</label><button onClick={toggleWidget} disabled={kernel.bridge!=="pywebview"}>Hotbar</button></div>
                       <div className="min-h-0 flex-1"><Home groups={groups} messages={messages} logs={logs} theme={theme} onToggleTheme={toggleTheme} voice={voice} onNavigate={navigate} consoleOpen={consoleOpen} onToggleConsole={()=>setConsoleOpen(o=>!o)} activity={activity} openFolder={openFolder} setOpenFolder={setOpenFolder} onSend={sendCommand} pending={pending} bridge={kernel.bridge}/></div>
                     </div>
                   </motion.div>

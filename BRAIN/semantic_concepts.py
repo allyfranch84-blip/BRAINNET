@@ -257,3 +257,31 @@ def handle_concept_command(bridge, prompt_raw, p_norm):
         return {"reply": reply, "logs": []}
     except (ValueError, TypeError, KeyError, OSError, sqlite3.Error) as ex:
         return {"reply": f"❌ Operação semântica não concluída: {ex}", "logs": [{"level": "ERROR", "core": "Conceitos", "msg": str(ex)}]}
+
+
+def registered_graph(db_path,limit=200):
+    """Read-only graph of existing concept registrations/composition provenance."""
+    path=Path(db_path).resolve()
+    if not path.is_file():return {'nodes':[],'edges':[],'truncated':False}
+    from contextlib import closing
+    with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=.5)) as con:
+        tables={r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if 'concepts' not in tables:return {'nodes':[],'edges':[],'truncated':False}
+        rows=con.execute("SELECT id,is_primario FROM concepts ORDER BY id LIMIT ?",(limit+1,)).fetchall()
+        ids={r[0] for r in rows[:limit]}
+        key=lambda value:'registered:'+hashlib.sha256(value.encode()).hexdigest()
+        nodes=[{'id':key(name),'label':name,'kind':'registered' if primary else 'composition'} for name,primary in rows[:limit]]
+        edges=[]
+        if 'concept_sources' in tables:
+            for name in ids:
+                row=con.execute('SELECT evidence_json FROM concept_sources WHERE concept_id=?',(name,)).fetchone()
+                if not row:continue
+                try:evidence=json.loads(row[0])
+                except (ValueError,TypeError):continue
+                if not isinstance(evidence,dict):continue
+                parents=evidence.get('parents')
+                if not isinstance(parents,list):continue
+                for parent in parents[:8]:
+                    if isinstance(parent,str) and parent in ids and parent!=name:
+                        edges.append({'source':key(parent),'target':key(name),'label':'composição registrada','status':'REGISTERED_UNVERIFIED','origin':'ConceptGraph'})
+        return {'nodes':nodes,'edges':edges,'truncated':len(rows)>limit}

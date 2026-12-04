@@ -41,7 +41,7 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
  return <div className="bn-knowledge">
    <header><div><h2>{kind==='notes'?'Mapa de notas':'Mapa de conceitos e abstrações'}</h2><small>{layout.nodes.length} nós · {layout.edges.length} relações{data?.truncated?' · recorte limitado':''}</small></div>
    <div className="bn-actions"><button aria-pressed={mode==='2D'} onClick={()=>setMode('2D')}>2D</button><button aria-pressed={mode==='3D'} onClick={()=>setMode('3D')}>3D</button><button onClick={()=>{setPan([0,0]);setZoom(1);setAngle(0);}}>Centralizar</button><button onClick={load}>Atualizar</button></div></header>
-   {kind==='concept'&&<small>H-MEM da conversa ativa · relações candidatas com origem, não fatos verificados.</small>}
+   {kind==='concept'&&<small>H-MEM da conversa ativa e conceitos registrados · relações candidatas ou composições registradas, não fatos verificados.</small>}
    {error&&<p role="alert">{error}</p>}
    <div className="bn-graph-stage">
    <svg viewBox="0 0 800 520" role="img" aria-label="Mapa de relações reais"
@@ -49,13 +49,13 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
      onPointerDown={e=>{if(e.target!==e.currentTarget)return;drag.current=[e.clientX,e.clientY];e.currentTarget.setPointerCapture(e.pointerId);}}
      onPointerMove={e=>{if(!drag.current)return;const dx=e.clientX-drag.current[0],dy=e.clientY-drag.current[1];drag.current=[e.clientX,e.clientY];if(mode==='3D')setAngle(v=>v+dx*.008);else setPan(v=>[v[0]+dx,v[1]+dy]);}}
      onPointerUp={()=>drag.current=null} onPointerCancel={()=>drag.current=null}>
-     {layout.edges.map((e,i)=>{const a=project(e.source),b=project(e.target);return a&&b?<line key={i} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="var(--cyan)" strokeOpacity={selected?(e.source===selected||e.target===selected ? .85 : .08):.25} strokeDasharray={e.status==='PROPOSED'?'4 3':undefined}/>:null;})}
+     {layout.edges.map((e,i)=>{const a=project(e.source),b=project(e.target);return a&&b?<line key={i} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="var(--cyan)" strokeOpacity={selected?(e.source===selected||e.target===selected ? .85 : .08):.25} strokeDasharray={e.status!=='EXPLICIT_LINK'?'4 3':undefined}/>:null;})}
      {layout.nodes.map(n=>{const p=project(n.id);return <g key={n.id} tabIndex={0} role="button" aria-label={n.label} onClick={()=>setSelected(n.id)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setSelected(n.id);}}} style={{cursor:'pointer'}}>
        <circle cx={p[0]} cy={p[1]} r={(selected===n.id?9:5)*p[2]} fill={selected===n.id?'var(--cyan)':'var(--violet)'} stroke="var(--text)" strokeOpacity=".45"/>
        {(layout.nodes.length<=28||selected===n.id)&&<text x={p[0]+9} y={p[1]+3} fontSize="11" fill="var(--text)">{n.label.slice(0,32)}</text>}<title>{n.label}</title></g>;})}
      {!layout.nodes.length&&<text x="400" y="260" textAnchor="middle" fill="var(--muted)">{data?'Nenhum registro neste mapa':'Carregando…'}</text>}
    </svg>
-   {current&&<aside className="bn-graph-detail"><strong>{current.label}</strong>{kind==='notes'&&<button onClick={()=>onOpen?.(current.id)}>Abrir nota</button>}<small>{related.length} relações</small>{related.slice(0,30).map((e,i)=><div key={i}><b>{labels.get(e.source)} → {labels.get(e.target)}</b><small>{e.label} · {e.status}{e.source_label?' · '+e.source_label:''}</small>{e.reference&&<small>{e.reference}</small>}</div>)}</aside>}
+   {current&&<aside className="bn-graph-detail"><strong>{current.label}</strong>{kind==='notes'&&<button onClick={()=>onOpen?.(current.id)}>Abrir nota</button>}<small>{related.length} relações</small>{related.slice(0,30).map((e,i)=><div key={i}><b>{labels.get(e.source)} → {labels.get(e.target)}</b><small>{e.label} · {e.status}{e.source_label?' · '+e.source_label:''}</small>{e.reference&&<small>{e.reference}</small>}{e.status==='CANDIDATE'&&<><small>Termos: {e.terms?.join(', ')}</small><button onClick={async()=>{try{const src=layout.nodes.find(n=>n.id===e.source);const r=await kernel.call('workspace_notes_link',e.source,e.target,src?.revision);if(!r?.ok)throw Error(r?.error||'Vínculo indisponível');await load();}catch(err){setError(String(err.message||err));}}}>Confirmar vínculo</button></>}</div>)}</aside>}
    </div><small>Arraste para {mode==='3D'?'girar':'mover'} · roda para zoom · clique em um nó. Posição gráfica não significa similaridade semântica.</small>
  </div>;
 }
