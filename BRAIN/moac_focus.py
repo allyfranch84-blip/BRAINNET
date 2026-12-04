@@ -18,7 +18,7 @@ FAILURES = frozenset(("ACTION_BLOCKED", "UNAVAILABLE", "TARGET_REQUIRED",
     "TARGET_CHANGED", "GOAL_UNVERIFIED", "BUDGET_EXHAUSTED", "FAILED_FACTUAL",
     "VISUAL_INVALID", "VISUAL_INCOMPLETE", "INCOMPLETE", "ERROR"))
 VISUAL_TYPES = frozenset(("scene","assembly","diagram","bar_chart","line_chart",
-                          "pie_chart","simulation","monitor_map","layout"))
+                          "pie_chart","simulation","monitor_map","monitor_layout","layout"))
 MAX_CONTENT = 4096
 MAX_QUEUE = 64
 MAX_SEEN = 256
@@ -70,6 +70,7 @@ class CognitiveFocus:
         self.clock=clock
         self._key=os.urandom(32)
         self._queue=OrderedDict()
+        self._candidates={}
         self._seen=OrderedDict()
         self._stats=Counter()
         self._lock=RLock()
@@ -84,7 +85,7 @@ class CognitiveFocus:
         ident=self._digest(kind,"EVENT",task_id,task_id)[:32]
         return CognitiveEvent(ident,kind,status,source,self._digest(kind,status,value,task_id),calls,visual,goal)
 
-    def observe_task(self, result, budget, *, resources=None):
+    def observe_task(self, result, budget, *, resources=None, chat_scope=None):
         """Observe completed task receipts only. Never block the user's task."""
         if not isinstance(result,dict) or not isinstance(budget,dict):
             return []
@@ -102,16 +103,46 @@ class CognitiveFocus:
             # Preserve category of failure; repeat of a *code* is not identical
             # experience. Do not merge separate tasks by code.
             events.append(self._event(task,"FAILURE",status,"FAILURE_RECEIPT",task,calls))
-        elif result.get("cognition_lab") and status in ("LAB_ASSUMED_IN_SCOPE","LAB_DECLARED_IN_SCOPE","LAB_ALREADY_ASSUMED","LAB_ALREADY_DECLARED"):
+        elif result.get("learning_acquired") is True and result.get("cognition_lab") and status in ("LAB_ASSUMED_IN_SCOPE","LAB_DECLARED_IN_SCOPE","LAB_ALREADY_ASSUMED","LAB_ALREADY_DECLARED"):
             # Declaration acknowledgment text is generic; dedup by task only.
             events.append(self._event(task,"DECLARATION",status,"DECLARATION_RECEIPT",task,calls))
         elif isinstance(result.get("reply"),str) and result["reply"].strip() and status in ("CONVERSATION","VISUAL_READY","SOURCES_FOUND"):
             events.append(self._event(task,"TEXT",status,"TASK_RECEIPT",result["reply"],calls))
         visual=result.get("visual")
-        if isinstance(visual,dict) and visual.get("type") in VISUAL_TYPES:
+        if isinstance(visual,dict) and visual.get("type") in VISUAL_TYPES and status not in FAILURES:
             # Structural output receipt, not a rendered observation.
             events.append(self._event(task,"VISUAL",status,"ARTIFACT_RECEIPT",task,calls,visual["type"],False))
-        return [self.offer(event, resources=resources) for event in events]
+        decisions=[]
+        for event in events:
+            decision=self.offer(event,resources=resources)
+            decisions.append(decision)
+            if (decision=="CATALOGED" and event.kind=="TEXT" and status=="CONVERSATION"
+                    and calls is not None and calls>0 and budget.get("backend")=="ollama"
+                    and isinstance(chat_scope,str) and 0<len(chat_scope)<=128):
+                from moac_semantic import extract_candidates
+                scope="candidate:"+self._digest("TEXT","SCOPE",chat_scope,chat_scope)
+                candidates=extract_candidates(result["reply"],scope)
+                with self._lock:
+                    if event.event_id in self._queue and candidates:
+                        self._candidates[event.event_id]=candidates
+                        self._stats["relations_extracted"]+=len(candidates)
+        return decisions
+
+    def recall_candidates(self, subject, chat_scope):
+        """Explicit introspection only; not a factual answer route."""
+        from moac_semantic import canonical
+        if not isinstance(chat_scope,str) or not 0<len(chat_scope)<=128:
+            return ()
+        scope="candidate:"+self._digest("TEXT","SCOPE",chat_scope,chat_scope)
+        subject=canonical(subject)
+        with self._lock:
+            unique={}
+            for candidates in self._candidates.values():
+                for candidate in candidates:
+                    r=candidate.relation
+                    if r.scope==scope and r.subject==subject:
+                        unique[r.fingerprint]=candidate
+            return tuple(c.render() for c in list(unique.values())[:8])
 
     def offer(self, event, *, resources=None):
         if not isinstance(event,CognitiveEvent):
@@ -147,6 +178,7 @@ class CognitiveFocus:
                     self._stats["capacity_skipped"]+=1
                     return "CAPACITY_SKIPPED"
                 del self._queue[victim]
+                self._candidates.pop(victim,None)
                 self._stats["evicted"]+=1
             self._queue[event.event_id]=(priority,event)
             self._stats["cataloged"]+=1
@@ -159,4 +191,6 @@ class CognitiveFocus:
                     "by_kind":dict(kinds),"counts":{k:self._stats[k] for k in
                         ("received","cataloged","duplicate","resource_skipped","capacity_skipped","evicted")},
                     "inference_calls_added":0,"worker_started":False,"facts_promoted":0,
-                    "semantic_learning":"NOT_INTEGRATED","visual_learning":"NOT_INTEGRATED"}
+                    "semantic_learning":"CANDIDATES_ONLY","visual_learning":"NOT_INTEGRATED",
+                    "candidate_relations":sum(len(v) for v in self._candidates.values()),
+                    "relations_extracted":self._stats["relations_extracted"]}

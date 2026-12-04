@@ -137,7 +137,9 @@ class CognitiveChatLab:
                     "CONFLICT": "Registrei uma relação contraditória; não vou tratá-la como conhecimento consistente.",
                     "CAPACITY_LIMIT": "Limite de relações atingido.",
                 }
-                return reply("LAB_"+status, messages.get(status, "Relação não registrada."))
+                result=reply("LAB_"+status, messages.get(status, "Relação não registrada."))
+                result["learning_acquired"]=status in ("ASSUMED_IN_SCOPE","DECLARED_IN_SCOPE","ALREADY_ASSUMED","ALREADY_DECLARED")
+                return result
             match = DESCRIBE.fullmatch(text) or PARTS.fullmatch(text) or RECALL.fullmatch(text)
             if match:
                 predicate = "has_part" if PARTS.fullmatch(text) else None

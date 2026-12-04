@@ -46,3 +46,16 @@ def artifact_intent(text):
     if re.match(r'^(?:por favor[, ]+)?(?:crie|criar|gere|gerar|faca|fazer|desenhe|monte)\s+(?:(?:um|uma|o|a)\s+)?(?:imagem|foto|fotografia)\b',q):
         return CAPABILITIES['image']
     return None
+
+
+def simple_shape(text):
+    """Exact bounded geometry on the internal renderer; no motor action."""
+    if not isinstance(text,str) or len(text)>160:return None
+    q=normalize_creation_verb(text).rstrip(" .!?")
+    m=re.fullmatch(r"(?:por favor[, ]+)?(?:crie|criar|gere|gerar|faca|fazer|desenhe|desenhar|monte)\s+(?:(?:um|uma|o|a)\s+)?(circulo|quadrado)\s+(vermelho|vermelha|azul|verde|roxo|roxa|laranja|cinza)",q)
+    if not m:return None
+    shape,color=m.groups()
+    palette={"vermelho":"red","vermelha":"red","azul":"blue","verde":"green","roxo":"purple","roxa":"purple","laranja":"orange","cinza":"gray"}
+    from visual_scene import validate_scene
+    return validate_scene({"version":1,"type":"scene","title":("Círculo" if shape=="circulo" else "Quadrado")+" "+color,
+                           "shapes":[["ellipse" if shape=="circulo" else "rect",350,200,300,300,palette[color]]]})

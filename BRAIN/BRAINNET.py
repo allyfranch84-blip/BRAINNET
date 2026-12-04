@@ -810,7 +810,8 @@ class BrainnetBridge:
             focus = self._get_moac_focus()
             observer = getattr(kernel, '_adaptive_observer', None)
             resources = observer.latest_resource_receipt() if observer is not None else None
-            decisions = focus.observe_task(result, result['task_budget'], resources=resources)
+            decisions = focus.observe_task(result, result['task_budget'], resources=resources,
+                                           chat_scope=getattr(self, '_active_workspace_chat', None))
             if decisions:
                 result['moac'] = {'decisions': decisions, **focus.snapshot()}
         except Exception as exc:
@@ -869,7 +870,8 @@ class BrainnetBridge:
                          f"adiados por pressão de recursos: {counts['resource_skipped']}; "
                          f"descartados por capacidade: {counts['capacity_skipped']}; substituídos: {counts['evicted']}.\n\n"
                          "Inferências adicionais do MOAC: 0. Nenhum trabalhador novo iniciado. "
-                         "Nenhum fato promovido. Catálogo de metadados, não conhecimento semântico ou reconhecimento visual consolidado.")}
+                         f"Relações candidatas não verificadas: {snap['candidate_relations']}; extraídas nesta sessão: {snap['relations_extracted']}. "
+                         "Nenhum fato promovido. Aprendizagem semântica candidata, não conhecimento factual ou reconhecimento visual consolidado.")}
 
     def get_command_catalog(self):
         from command_catalog import palette_commands
@@ -1175,6 +1177,11 @@ class BrainnetBridge:
         p_norm = re.sub(r"\s+", " ", p_low).strip()
         if p_norm.rstrip('?.!') in ('/moac','/moac status','mostre o estado do moac','como está o moac','como esta o moac'):
             return self._moac_status()
+        recall=re.fullmatch(r'(?:o que (?:você|voce) aprendeu sobre|mostre as hipóteses sobre)\s+([^\W\d_]+(?: [^\W\d_]+){0,5})[?.!]?',prompt_raw,re.I)
+        if recall:
+            rows=self._get_moac_focus().recall_candidates(recall.group(1),getattr(self,'_active_workspace_chat',None))
+            message=("Afirmações candidatas extraídas de respostas do modelo (não verificadas):\n\n"+"\n".join("- "+row for row in rows)) if rows else "Ainda não extraí relações candidatas sobre esse conceito nesta conversa."
+            return {'status':'MOAC_RECALL','reply':message,'moac_diagnostic':True,'logs':[],'dispatched':False}
         from cognitive_chat_lab import CognitiveChatLab
         lab = getattr(self, '_cognitive_chat_lab', None)
         if lab is None:
@@ -1197,7 +1204,11 @@ class BrainnetBridge:
             return self._desktop_fact_query(fact)
         if p_norm == '/resposta continuar':
             return self._continue_conversation()
-        from cognitive_artifact_intent import artifact_intent
+        from cognitive_artifact_intent import artifact_intent, simple_shape
+        primitive=simple_shape(prompt_raw)
+        if primitive is not None:
+            return {'status':'VISUAL_READY','reply':primitive['title']+' — representação geométrica preparada. Renderização na GUI ainda não observada.',
+                    'visual':primitive,'goal_verified':False,'logs':[],'dispatched':False}
         artifact=artifact_intent(prompt_raw)
         if artifact and artifact.kind=='conceptual_visual':
             return self._generate_explanatory_visual(prompt_raw)
@@ -1670,7 +1681,8 @@ class BrainnetBridge:
                         + capability_json.dumps(self._browser_capability_context(),ensure_ascii=False)
                         + "\nO navegador interno é uma capacidade do próprio sistema, não um aplicativo Windows enumerado. "
                           "Ausência de observação nova não significa tela vazia. Histórico de solicitação de navegação não descreve o estado atual. "
-                          "Não alegue leitura, execução ou conteúdo que não tenha sido observado nesta tarefa.")
+                          "Não alegue leitura, execução ou conteúdo que não tenha sido observado nesta tarefa. "
+                          "Se não reconhecer um termo ou entidade, diga que não sabe; não invente definições. Separe analogias de mecanismos reais e hipóteses de fatos.")
                     notes = note_context(self)
                     if notes:
                         import json as note_json

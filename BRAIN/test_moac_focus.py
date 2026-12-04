@@ -41,7 +41,7 @@ def test_pending_and_diagnostic_not_learned():
 
 def test_distinct_declarations_and_long_text_not_collapsed():
     f=CognitiveFocus()
-    r={"status":"LAB_DECLARED_IN_SCOPE","cognition_lab":True,"reply":"Registrei."}
+    r={"status":"LAB_DECLARED_IN_SCOPE","cognition_lab":True,"learning_acquired":True,"reply":"Registrei."}
     assert f.observe_task(r,budget("a"))==["CATALOGED"]
     assert f.observe_task(r,budget("b"))==["CATALOGED"]
     assert f.observe_task(response("x"*5000),budget("c"))==["CATALOGED"]
