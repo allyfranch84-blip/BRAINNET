@@ -1428,7 +1428,10 @@ class BrainnetBridge:
             return {'status':'UNAVAILABLE','code':'NO_REGISTERED_PHYSICAL_ACTUATOR',
                     'reply':'Ainda não tenho um atuador físico registrado e verificável para abrir uma geladeira. O motor de mouse e teclado não realiza essa ação. A existência de hardware externo não foi verificada. A lacuna será registrada para investigação.',
                     'logs':[],'dispatched':False}
-        from internal_browser import natural_internal_navigation,explicit_external_navigation,contextual_search_intent,compound_search_intent
+        from internal_browser import natural_internal_navigation,explicit_external_navigation,contextual_search_intent,compound_search_intent,scoped_search_goal
+        search_goal=scoped_search_goal(prompt_raw) if not physical_lab else None
+        if search_goal is not None:
+            return self._dispatch_registered_search(search_goal)
         compound=compound_search_intent(prompt_raw)
         if compound is not None and not physical_lab:
             from internal_browser import search_url
@@ -3205,6 +3208,49 @@ class BrainnetBridge:
                 'trajectory':observed,'coordinate_space':'BROWSER_CSS_VIEWPORT','physical_input_dispatched':False,
                 'event_dispatched':bool(result.get('events_dispatched')),'marker_dom_verified':bool(verified),'pixels_verified':False},
             logs=[{'level':'INFO','core':'BrowserMotor','msg':f'Gesto {direction}: {len(observed)} pontos observados'}])
+
+    def get_browser_preference(self):
+        value=_load_app_config().get('browser_preference','ask')
+        return {'ok':True,'mode':value if value in ('ask','internal') else 'ask'}
+
+    def set_browser_preference(self,mode):
+        if mode not in ('ask','internal'):return {'ok':False,'error':'Preferência inválida.'}
+        cfg=_load_app_config()
+        cfg['browser_preference']=mode
+        _save_app_config(cfg)
+        if self.get_browser_preference()['mode']!=mode:
+            return {'ok':False,'error':'Não confirmei a gravação da preferência.'}
+        return {'ok':True,'mode':mode}
+
+    def _dispatch_registered_search(self,goal):
+        from internal_browser import search_url,search_scope
+        from adaptive_resource_controller import current_task_budget
+        from execution_authority import require_action_allowed
+        budget=current_task_budget.get()
+        def reply(status,message,**extra):
+            return {'status':status,'reply':message,'logs':[],'dispatched':False,**extra}
+        scope=search_scope(goal,self.get_browser_preference()['mode'],bool(_shell_browser_for_command.get()))
+        if scope=='ask':
+            return reply('BROWSER_CHOICE_REQUIRED','Em qual navegador devo pesquisar: interno ou externo?',
+                         browser_choice={'engine':goal['engine'],'query':goal['query'],
+                                         'engine_correction':goal.get('engine_correction')})
+        try:url=search_url(goal['engine'],goal['query'])
+        except ValueError as exc:return reply('TARGET_REQUIRED',str(exc))
+        if budget is not None:budget.check_active()
+        if scope=='externo':
+            require_action_allowed('BROWSER_NAVIGATE')
+            outcome=self.open_external_url(url)
+            if outcome.get('ok'):
+                self._browser_scope_hint='EXTERNAL_REQUESTED'
+                return reply('BROWSER_REQUESTED','Solicitei a pesquisa ao navegador externo. Não confirmei a janela nem os resultados.')
+            return reply('UNAVAILABLE',outcome.get('error') or 'Abertura externa não confirmada.')
+        self._browser_scope_hint=None
+        result=self._contextual_site_navigation(url)
+        result['browser_search_goal']={'engine':goal['engine'],'query':goal['query'],
+                                       'scope':'interno','engine_correction':goal.get('engine_correction')}
+        if goal.get('compound'):
+            result['compound_search']={'engine':goal['engine'],'query':goal['query'],'search_results_verified':False}
+        return result
 
     def _contextual_browser_search(self,engine,query,*,semantic_context=None):
         """Preserve an action goal, inspect the live interface if no known route."""

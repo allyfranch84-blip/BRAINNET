@@ -2040,6 +2040,19 @@ export default function MasterShell() {
   useEffect(()=>{try{localStorage.setItem("bn_voice_mode",voiceMode);}catch{}},[voiceMode]);
   const voiceChatRef=useRef(archive.id);voiceChatRef.current=archive.id;
   const voiceAutoCandidate=useRef(null);
+  const [browserChoice,setBrowserChoice]=useState(null);
+  const [browserPreference,setBrowserPreference]=useState("ask");
+  const [browserPreferenceError,setBrowserPreferenceError]=useState("");
+  const [choiceResolving,setChoiceResolving]=useState(false);
+  const choiceLock=useRef(false);
+  useEffect(()=>{let alive=true;kernel.call("get_browser_preference").then(r=>{if(alive&&r?.ok)setBrowserPreference(r.mode);}).catch(()=>{});return()=>{alive=false;};},[kernel.call]);
+  const changeBrowserPreference=useCallback(async mode=>{
+    try{const r=await kernel.call("set_browser_preference",mode);
+      if(!r?.ok)throw Error(r?.error||"Preferência não confirmada.");
+      setBrowserPreference(r.mode);setBrowserPreferenceError("");return true;
+    }catch(e){setBrowserPreferenceError(String(e.message||e));return false;}
+  },[kernel.call]);
+  useEffect(()=>{setBrowserChoice(null);},[archive.id]);
   const voiceRevision = useRef(-1);
   const applyVoice = useCallback(value => {
     if (value?.ok !== true || !Number.isInteger(value.revision) || value.revision < voiceRevision.current) return;
@@ -2144,6 +2157,7 @@ export default function MasterShell() {
 
   const sendCommand = useCallback(async (text) => {
     if (!archive.ready.current || executionRef.current.processing || executionRef.current.stopping) return;
+    setBrowserChoice(null);
     const request = ++executionRef.current.id;
     executionRef.current.processing = true;
     activeTask.current=null;setTaskTelemetry(null);
@@ -2179,6 +2193,10 @@ export default function MasterShell() {
           ? previous.map(message => message.id === id ? { ...message, text: res.reply, taskId:res?.task_budget?.task_id, longDone: true, longTaskId:res.long_task_id, longResumable:['PARTIAL_ERROR','CANCELLED'].includes(res.status) } : message)
           : [...previous, { id, role:'ai', text:res.reply, taskId:res?.task_budget?.task_id, longDone:true, longTaskId:res.long_task_id, longResumable:['PARTIAL_ERROR','CANCELLED'].includes(res.status) }]);
       } else if (res?.reply) pushMessage({ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status, liveProgressive:!!res.chat_vehicle, ...(res.visual?{visual:res.visual}:{}), ...(res.document_evidence?{documentEvidence:res.document_evidence}:{}) });
+      if(res?.status==="BROWSER_CHOICE_REQUIRED"&&res.browser_choice&&["google","duckduckgo","youtube"].includes(res.browser_choice.engine)&&typeof res.browser_choice.query==="string"){
+        setBrowserChoice({...res.browser_choice,chat:archive.id});
+        if(!selected)setView("chat");
+      }
       if(res?.browser_navigation){
         const nav=res.browser_navigation;
         const item=browserTabsRef.current.find(t=>t.id===nav.tab_id);
@@ -2203,7 +2221,20 @@ export default function MasterShell() {
         setIsProcessing(false);
       }
     }
-  }, [kernel.call, pushLog, pushMessage, archive.ready,openBrowserTab,titleBrowserTab]);
+  }, [kernel.call, pushLog, pushMessage, archive.ready,archive.id,openBrowserTab,titleBrowserTab]);
+
+  const resolveBrowserChoice=useCallback(async (scope,remember=false)=>{
+    const choice=browserChoice;
+    if(choiceLock.current||!choice||choice.chat!==archive.id||executionRef.current.processing||executionRef.current.stopping||!archive.ready.current)return;
+    choiceLock.current=true;setChoiceResolving(true);
+    const request=executionRef.current.id;
+    try{
+      if(remember&&!await changeBrowserPreference("internal"))return;
+      if(choice.chat!==voiceChatRef.current||!archive.ready.current||request!==executionRef.current.id)return;
+      setBrowserChoice(null);
+      await sendCommand("no navegador "+scope+" no "+choice.engine+" pesquise "+choice.query);
+    }finally{choiceLock.current=false;setChoiceResolving(false);}
+  },[browserChoice,archive.id,archive.ready,sendCommand,changeBrowserPreference]);
 
   // Local development harness uses the exact compositor callback, including
   // its archive, context, execution lock and rendering behavior.
@@ -2247,7 +2278,7 @@ export default function MasterShell() {
   }, [sendCommand]);
   useEffect(() => {
     const item=voiceQueue[0];
-    if(!item||item.chat!==archive.id||pending||!archive.ready.current)return;
+    if(!item||item.chat!==archive.id||pending||browserChoice||choiceResolving||!archive.ready.current)return;
     if(!workspaceViewRef.current.startsWith("web-"))setView("chat");
     else if(voiceMode==="review"||!voiceOn)setBrowserChatMode("split");
     if(!voiceOn||voiceMode==="review"||item.edited||voiceAutoCandidate.current===item.id)return;
@@ -2267,7 +2298,7 @@ export default function MasterShell() {
       setVoiceQueue(old=>old.filter(row=>row.id!==item.id));
     }).catch(()=>{});
     return ()=>{active=false;};
-  },[voiceQueue,voiceOn,pending,kernel.call,sendCommand,voiceMode,archive.id,archive.busy]);
+  },[voiceQueue,voiceOn,pending,browserChoice,choiceResolving,kernel.call,sendCommand,voiceMode,archive.id,archive.busy]);
 
   const stopExecution = useCallback(async () => {
     if (executionRef.current.stopping) return;
@@ -2427,6 +2458,24 @@ export default function MasterShell() {
             {voiceOverflow>0&&<p>Fila de voz cheia: {voiceOverflow} transcrição(ões) não adicionadas. Revise ou envie as pendentes. <button onClick={()=>setVoiceOverflow(0)}>Fechar aviso</button></p>}
             {voiceQueue.length>0&&voiceQueue[0].chat!==archive.id&&<p>Há {voiceQueue.length} transcrições pendentes. Volte à conversa de origem ou <button onClick={()=>setVoiceQueue(old=>old.slice(1))}>descarte a primeira</button>. {voiceQueue[0].chat===null&&<button onClick={()=>setVoiceQueue(old=>old.length?[{...old[0],chat:archive.id,edited:true},...old.slice(1)]:old)}>Revisar nesta conversa</button>}</p>}
           </div>}
+        <AnimatePresence>
+          {browserChoice&&browserChoice.chat===archive.id&&<motion.section role="dialog" aria-label="Escolher navegador"
+            initial={{opacity:0,y:-18,scale:.96}} animate={{opacity:1,y:0,scale:1}} exit={{opacity:0,y:-12}}
+            transition={{duration:.18}} className="absolute right-5 top-16 z-[100] w-[min(390px,90vw)] rounded-2xl border p-4 shadow-2xl"
+            style={{background:"var(--bg-b)",borderColor:"var(--edge)",color:"var(--text)"}}>
+            <strong>Onde deseja pesquisar?</strong>
+            <p className="my-2 text-sm break-words">{browserChoice.query} · {browserChoice.engine}</p>
+            {browserChoice.engine_correction&&<p className="mb-2 text-xs">Interpretei “{browserChoice.engine_correction}” como “{browserChoice.engine}”.</p>}
+            <div className="flex flex-wrap gap-2 text-sm">
+              <button className="rounded-lg border px-3 py-2" disabled={pending||choiceResolving} onClick={()=>resolveBrowserChoice("interno")}>Interno</button>
+              <button className="rounded-lg border px-3 py-2" disabled={pending||choiceResolving} onClick={()=>resolveBrowserChoice("externo")}>Externo</button>
+              <button className="rounded-lg border px-3 py-2" disabled={pending||choiceResolving} onClick={()=>resolveBrowserChoice("interno",true)}>Sempre interno</button>
+              <button className="rounded-lg border px-3 py-2" disabled={choiceResolving} onClick={()=>setBrowserChoice(null)}>Cancelar</button>
+            </div>
+            <p className="mt-2 text-xs opacity-75">Sempre interno: externo somente quando solicitado explicitamente. Altere em Início.</p>
+            {browserPreferenceError&&<p role="alert" className="mt-2 text-xs">{browserPreferenceError}</p>}
+          </motion.section>}
+        </AnimatePresence>
         {!lite && <Atmosphere />}
         <div className="flex h-full gap-4 p-4">
           <WorkspaceSidebar expanded={menuOpen} onToggle={() => setMenuOpen(o=>!o)} view={v} onNavigate={navigate} skills={skills} voice={voice} archive={archive} pending={pending} consoleOpen={consoleOpen} onToggleConsole={()=>setConsoleOpen(o=>!o)} />
@@ -2445,7 +2494,7 @@ export default function MasterShell() {
                 {v === "notes" || activeBrowser ? null : v === "home" ? (
                   <motion.div key="home" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}>
                     <div className="flex h-full min-h-0 flex-col gap-3">
-                      <div className="bn-home-settings"><label>Tema <ThemePicker theme={theme} onToggle={toggleTheme}/></label><label><input type="checkbox" checked={lite} onChange={e=>setLite(e.target.checked)}/> Modo leve</label><label><input type="checkbox" checked={showPointers} onChange={e=>setShowPointers(e.target.checked)}/> Indicadores de ações</label><button onClick={toggleWidget} disabled={kernel.bridge!=="pywebview"}>Hotbar</button></div>
+                      <div className="bn-home-settings"><label>Tema <ThemePicker theme={theme} onToggle={toggleTheme}/></label><label>Navegador <select value={browserPreference} onChange={e=>changeBrowserPreference(e.target.value)} style={{background:"var(--chip)",color:"var(--text)"}}><option value="ask">Perguntar</option><option value="internal">Interno por padrão</option></select></label>{browserPreferenceError&&<span role="alert">{browserPreferenceError}</span>}<label><input type="checkbox" checked={lite} onChange={e=>setLite(e.target.checked)}/> Modo leve</label><label><input type="checkbox" checked={showPointers} onChange={e=>setShowPointers(e.target.checked)}/> Indicadores de ações</label><button onClick={toggleWidget} disabled={kernel.bridge!=="pywebview"}>Hotbar</button></div>
                       <div className="min-h-0 flex-1"><Home groups={groups} messages={messages} logs={logs} theme={theme} onToggleTheme={toggleTheme} voice={voice} onNavigate={navigate} consoleOpen={consoleOpen} onToggleConsole={()=>setConsoleOpen(o=>!o)} activity={activity} openFolder={openFolder} setOpenFolder={setOpenFolder} onSend={sendCommand} pending={pending} bridge={kernel.bridge}/></div>
                     </div>
                   </motion.div>

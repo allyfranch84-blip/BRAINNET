@@ -233,6 +233,60 @@ def contextual_search_intent(text):
     if re.search(r'\b(?:navegador (?:interno|externo)|nesta aba|na atual aba)\b',query,re.I):return None
     return engine,query
 
+REGISTERED_SEARCH_ENGINES=('google','duckduckgo','youtube')
+
+def scoped_search_goal(text):
+    """Bounded capability adapter, NOT a learned semantic interpreter.
+
+    Preserve query text. Correct only a unique single-edit engine name in
+    the engine slot; never fuzzy-match a URL, query or external scope.
+    """
+    if not isinstance(text,str) or len(text)>1800 or any(ord(c)<32 for c in text):
+        return None
+    raw=text.strip()
+    scope=None
+    prefix=re.match(r"^no navegador (interno|externo)\s*[, :]?\s+",raw,re.I)
+    suffix=re.search(r"\s+no navegador (interno|externo)[.!]?$",raw,re.I)
+    if prefix:
+        scope=prefix[1].casefold();raw=raw[prefix.end():]
+    elif suffix:
+        scope=suffix[1].casefold();raw=raw[:suffix.start()]
+    if re.search(r"\bnavegador (?:interno|externo)\b",raw,re.I):
+        return None
+    compound=compound_search_intent(raw)
+    simple=contextual_search_intent(raw) if compound is None else None
+    if compound is not None:
+        engine,query,_=compound
+    elif simple is not None:
+        engine,query=simple
+        if engine is None:
+            if scope is None:return None
+            engine='google'
+    else:
+        return None
+    candidates=[e for e in REGISTERED_SEARCH_ENGINES if _one_edit_word(engine,e)]
+    if engine in REGISTERED_SEARCH_ENGINES:
+        corrected=engine
+    elif len(candidates)==1:
+        corrected=candidates[0]
+    else:
+        return None
+    if query.casefold().startswith('por '):query=query[4:].strip()
+    if not query or len(query)>1600 or re.search(r"[;]|\b(?:depois|em seguida|e (?:clique|digite|envie|abra|acesse|pesquise|busque|mova|execute|apague|compre))\b|\b(?:senha|password|token)\b",query,re.I):
+        return None
+    return {'engine':corrected,'query':query,'scope':scope,
+            'engine_correction':engine if engine!=corrected else None,
+            'compound':compound is not None}
+
+
+def search_scope(goal, preference, selected_internal):
+    if goal.get('scope') in ('interno','externo'):
+        return goal['scope']
+    if selected_internal or preference=='internal':
+        return 'interno'
+    return 'ask'
+
+
 def search_engine_for_url(url):
     try:host=urlsplit(url).hostname or ''
     except (TypeError,ValueError):return None
