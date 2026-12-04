@@ -50,6 +50,41 @@ class CognitiveContext:
         self._events=deque()
         self._lock=threading.RLock()
         self._sequence=0
+        # One active objective/reference for this working-memory instance.
+        # Not another DB, not a persistent fact, not reusable authorization.
+        self._goal_focus=None
+
+    def remember_goal(self, frame, *, scope, status, resource=None):
+        from abstract_understanding import GoalFrame
+        if not isinstance(frame,GoalFrame) or not isinstance(scope,str) or not scope:
+            raise ValueError('GOAL_SCOPE')
+        if status not in ('PENDING','VERIFIED_REFERENCE'):
+            raise ValueError('GOAL_STATUS')
+        if status=='VERIFIED_REFERENCE':
+            if not isinstance(resource,dict) or not isinstance(resource.get('id'),str) or not resource['id'] or type(resource.get('revision')) is not int:
+                raise ValueError('GOAL_RESOURCE')
+        elif resource is not None:
+            raise ValueError('PENDING_RESOURCE')
+        with self._lock:
+            self._goal_focus={'frame':frame,'scope':scope,'status':status,
+                              'resource':deepcopy(resource),'at':time.monotonic()}
+
+    def goal_focus(self, scope, *, resource_kind=None):
+        with self._lock:
+            row=self._goal_focus
+            if row is None or row['scope']!=scope:
+                return None
+            if time.monotonic()-row['at']>300:
+                self._goal_focus=None
+                return None
+            if resource_kind is not None and row['frame'].resource_kind!=resource_kind:
+                return None
+            return deepcopy(row)
+
+    def clear_goal_focus(self, scope):
+        with self._lock:
+            if self._goal_focus is not None and self._goal_focus['scope']==scope:
+                self._goal_focus=None
 
     def _vector(self, fields):
         # Role binding keeps an action label distinct from a target label.

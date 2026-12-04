@@ -54,6 +54,46 @@ def _ref(value):
 
 
 @dataclass(frozen=True)
+class GoalFrame:
+    """Shared typed goal proposal; never grants authority by itself.
+
+    The capability owns argument validation and independent postconditions.
+    No program, prompt, or executable callback is stored in a frame.
+    """
+    resource_kind: str
+    operation: str
+    slots: tuple = ()
+    missing: tuple = ()
+    postconditions: tuple = ()
+    origin: str = "USER_LITERAL"
+
+    def __post_init__(self):
+        for value in (self.resource_kind,self.operation,self.origin):
+            if not isinstance(value,str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}",value):
+                raise ValueError("GOAL_IDENTITY")
+        if not isinstance(self.slots,tuple) or len(self.slots)>12:
+            raise ValueError("GOAL_SLOTS")
+        names=set()
+        for item in self.slots:
+            if not isinstance(item,tuple) or len(item)!=2:
+                raise ValueError("GOAL_SLOT")
+            key,value=item
+            if not isinstance(key,str) or not re.fullmatch(r"[a-z_]{1,40}",key) or key in names:
+                raise ValueError("GOAL_SLOT_NAME")
+            if not isinstance(value,str) or len(value)>12000:
+                raise ValueError("GOAL_SLOT_VALUE")
+            names.add(key)
+        for values in (self.missing,self.postconditions):
+            if not isinstance(values,tuple) or len(values)>8 or any(not isinstance(v,str) or not re.fullmatch(r"[a-z_]{1,60}",v) for v in values):
+                raise ValueError("GOAL_CONDITIONS")
+        if names&set(self.missing):
+            raise ValueError("GOAL_MISSING_CONFLICT")
+
+    def arguments(self):
+        return dict(self.slots)
+
+
+@dataclass(frozen=True)
 class Observation:
     """Reference only; no raw image, waveform, transcript or private payload."""
     modality: str
