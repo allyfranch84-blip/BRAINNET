@@ -231,7 +231,11 @@ def literal_coverage(plan,text):
     hay=norm(text)
     claims=[q for _,cs in plan.sections for q in cs]
     matches=sum(norm(q.subject) in hay and norm(q.object) in hay for q in claims)
-    return {"literal_pairs":matches,"total":len(claims),"semantic_verified":False}
+    # Independent object coverage is useful when the LLM rephrases the
+    # subject (e.g. "Uma sinapse" -> "A sinapse"). It does not prove the
+    # asserted relation, polarity, conditions or absence of hallucinations.
+    objects=sum(norm(q.object) in hay for q in claims)
+    return {"literal_pairs":matches,"literal_objects":objects,"total":len(claims),"semantic_verified":False}
 
 def memory_plan(topic,candidates):
     """Use only attributable existing public-source candidates, no new facts.
@@ -274,7 +278,11 @@ def memory_plan(topic,candidates):
                      "url":c.source_url,"span":c.source_span})
         urls.add(c.source_url)
         if len(refs)>=8:break
-    if not refs:raise PlanError("NO_REUSABLE_SOURCE_RELATIONS","memory")
+    if not refs:
+        if not candidates:raise PlanError("NO_CONCEPT_CANDIDATES","memory")
+        if not any(c.source=="PUBLIC_SOURCE_UNVERIFIED" for c in candidates):
+            raise PlanError("NO_PUBLIC_SOURCE_RELATIONS","memory")
+        raise PlanError("NO_REUSABLE_SOURCE_RELATIONS","memory")
     plan=parse_plan(json.dumps({"title":topic,"sections":[{"heading":h,"claims":cs} for h,cs in buckets.items()]},ensure_ascii=False))
     return plan,refs,sorted(urls)
 
@@ -319,7 +327,8 @@ def summary_metrics(record,after=None):
               f"{b['words_per_s']} palavras/s; tokens do modelo: {tokens if tokens is not None else 'não reportados'}; "
               f"tokens reportados/s (tempo da chamada inteira): {rate if rate is not None else 'não medidos'}.\n"
               f"Antes incluindo plano: {p['seconds']+b['seconds']:.3f} s.\n"
-              f"Correspondência literal de pares sujeito/complemento: {b.get('coverage',{}).get('literal_pairs',0)}/{b.get('coverage',{}).get('total',0)}; não é avaliação semântica.")
+              f"Correspondência literal de pares sujeito/complemento: {b.get('coverage',{}).get('literal_pairs',0)}/{b.get('coverage',{}).get('total',0)}; "
+              f"complementos literais presentes: {b.get('coverage',{}).get('literal_objects',0)}/{b.get('coverage',{}).get('total',0)}. Não é avaliação semântica.")
     if after is not None:
         msg+=(f"\nDepois (realizador): {after['seconds']:.6f} s; {after['words']} palavras; {after['chars']} caracteres; "
               f"{after['words_per_s']} palavras/s; {after['chars_per_s']} caracteres/s; "

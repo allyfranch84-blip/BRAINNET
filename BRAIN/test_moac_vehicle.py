@@ -150,3 +150,27 @@ def test_public_memory_plan_and_realization_without_inference():
     assert after["vehicle"]["origin"]=="PUBLIC_SOURCE_UNVERIFIED"
     assert not plan_candidates(after["vehicle"],"candidate:test")[0]
     b._budgeted_conversation.assert_not_called()
+
+
+def test_failed_recovery_cannot_realize_previous_topic():
+    from test_v97r22_production import make_bridge
+    from moac_semantic import source_candidates
+    b=make_bridge();b._active_workspace_chat="trial"
+    rows,_=source_candidates([{"title":"Sinapse","url":"https://pt.wikipedia.org/?oldid=71101754",
+        "extract":"Sinapses são zonas ativas de contato entre neurônios."}],"candidate:test")
+    f=b._get_moac_focus()
+    f.recall_candidates=Mock(side_effect=[rows,()])
+    b._budgeted_conversation=Mock(side_effect=AssertionError("No inference"))
+    assert b.send_command("/veiculo recuperar sinapse")["status"]=="VEHICLE_PLANNED"
+    failed=b.send_command("/veiculo recuperar macarrão")
+    assert "NO_CONCEPT_CANDIDATES" in failed["reply"]
+    assert "plano anterior não está mais ativo" in failed["reply"]
+    assert b.send_command("/veiculo depois")["status"]=="TARGET_REQUIRED"
+
+def test_literal_coverage_does_not_treat_rephrased_subject_as_missing_object():
+    from moac_vehicle import literal_coverage
+    p=parse_plan(json.dumps({"title":"Estrutura","sections":[{"heading":"Componentes","claims":[
+        {"subject":"Uma sinapse","number":"singular","predicate":"has_part","object":"fenda sináptica","connector":"none"}]}]}))
+    report=literal_coverage(p,"A sinapse possui fenda sináptica.")
+    assert report["literal_pairs"]==0 and report["literal_objects"]==1
+    assert report["semantic_verified"] is False

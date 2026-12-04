@@ -41,7 +41,28 @@ def research_term(question):
     """Remove only a small set of Portuguese question wrappers."""
     import re
     value=question.strip().rstrip('?.!').strip()
-    return re.sub(r'^(?:quem (?:foi|é|era)|o que (?:é|foi))\s+', '', value, flags=re.I).strip()
+    match=re.match(r'^(?:quem (?:foi|é|era)|o que (?:é|foi|significa)|qual a história de)\s+',value,re.I)
+    if match:
+        value=value[match.end():].strip()
+    # An article in a question is not part of the requested entity.
+    return re.sub(r'^(?:o|a|os|as|um|uma|uns|umas)\s+', '', value, flags=re.I).strip()
+
+def entity_key(value):
+    """Exact lexical identity, preserving accents and compound boundaries."""
+    import unicodedata
+    if not isinstance(value,str):return ""
+    return " ".join(unicodedata.normalize("NFC",value).casefold().split())
+
+def select_article(term,rows):
+    """Choose a unique exact title, never promote ranked partial matches.
+
+    This is intentionally conservative. Aliases, redirects, homonyms and
+    qualified titles require additional evidence or explicit selection.
+    """
+    key=entity_key(term)
+    if not key or not isinstance(rows,list):return None
+    matches=[r for r in rows if isinstance(r,dict) and entity_key(r.get("title"))==key]
+    return matches[0] if len(matches)==1 else None
 
 
 def wikipedia_extracts(term, *, timeout=8, opener=None):

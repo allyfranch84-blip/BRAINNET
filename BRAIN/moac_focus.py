@@ -16,7 +16,7 @@ import time
 KINDS = frozenset(("TEXT", "VISUAL", "DECLARATION", "FAILURE", "PERCEPTION", "AUDIO", "MOTOR"))
 FAILURES = frozenset(("ACTION_BLOCKED", "UNAVAILABLE", "TARGET_REQUIRED",
     "TARGET_CHANGED", "GOAL_UNVERIFIED", "BUDGET_EXHAUSTED", "FAILED_FACTUAL",
-    "VISUAL_INVALID", "VISUAL_INCOMPLETE", "INCOMPLETE", "ERROR"))
+    "VISUAL_INVALID", "VISUAL_INCOMPLETE", "INCOMPLETE", "ERROR", "SOURCE_IDENTITY_UNCONFIRMED"))
 VISUAL_TYPES = frozenset(("scene","assembly","diagram","bar_chart","line_chart",
                           "pie_chart","simulation","monitor_map","monitor_layout","layout"))
 MAX_CONTENT = 4096

@@ -1057,7 +1057,7 @@ class BrainnetBridge:
     def _readonly_research(self, question, *, automatic=False):
         """Use bounded source text, no browser, model invention or actuator."""
         from adaptive_resource_controller import current_task_budget
-        from research_sources import research_term, cached_wikipedia_extracts, format_research
+        from research_sources import research_term, cached_wikipedia_extracts, format_research, select_article
         term = research_term(question)
         if not 1 <= len(term) <= 300:
             return {'status':'TARGET_REQUIRED','reply':'Use /pesquise <assunto de até 300 caracteres>.','logs':[],'dispatched':False}
@@ -1076,7 +1076,18 @@ class BrainnetBridge:
             budget.finish_inference(operation,confirmed=confirmed)
         if not rows:
             return {'status':'EMPTY','reply':'Nenhum trecho encontrado. Reformule o assunto; não vou inventar uma resposta pesquisada.','logs':[],'dispatched':False}
-        selected=rows[:1]  # avoid unrelated secondary search hits masquerading as evidence
+        article=select_article(term,rows)
+        if article is None:
+            # Return possible titles as data only; never ingest them as the
+            # requested identity or present them as an answer.
+            titles=[row['title'] for row in rows[:3] if isinstance(row,dict) and isinstance(row.get('title'),str)]
+            return {'status':'SOURCE_IDENTITY_UNCONFIRMED',
+                    'reply':'Não confirmei uma fonte com a identidade exata de “'+term+'”. '
+                    +'Resultados possíveis: '+('; '.join(titles) if titles else 'nenhum título utilizável')
+                    +'. Nenhum destes resultados foi aprendido como o conceito solicitado. '
+                    +'Reformule o termo ou pesquise o título exato com /pesquise.',
+                    'logs':[],'dispatched':False,'goal_verified':False}
+        selected=[article]
         reply=format_research(selected)
         if from_cache:reply+='\n\n*Fonte recuperada da memória de sessão; não consultada novamente nesta tarefa.*'
         return {'status':'SOURCES_FOUND','reply':reply,'sources':selected,'source_cache_hit':from_cache,
@@ -3355,7 +3366,7 @@ class BrainnetBridge:
         from inference_backend import InferenceError
         def response(status,text,**extra):
             return {'status':status,'reply':text,'logs':[],'dispatched':False,'goal_verified':False,**extra}
-        help_text=("MOAC.V1.2 — veículo linguístico experimental.\n\n"
+        help_text=("MOAC.V1.3 — veículo linguístico experimental.\n\n"
                    "/veiculo plano <tema> — prepara apenas o plano compacto.\n"
                    "/veiculo recuperar <conceito> — reutiliza relações de fontes públicas já aprendidas neste chat.\n"
                    "/veiculo depois — realiza o plano localmente, sem LLM.\n"
@@ -3388,21 +3399,26 @@ class BrainnetBridge:
             session.store(scope,current)
             suffix=" Plano válido preservado; /veiculo depois continua disponível." if current.get('plan') is not None else " Nenhum plano válido; não executei o realizador."
             return response('INCOMPLETE' if isinstance(exc,BudgetExhausted) else 'UNAVAILABLE',
-                            "MOAC.V1.2 — "+details+"."+suffix)
+                            "MOAC.V1.3 — "+details+"."+suffix)
         if route=='recuperar':
             if not 1<=len(topic)<=100:
                 return response('TARGET_REQUIRED','Use /veiculo recuperar <conceito já pesquisado neste chat>.')
+            # A different requested concept supersedes the prior experiment.
+            # Do not accidentally realize sinapse after failing on macarrão.
+            session.clear(scope)
             started=time.perf_counter()
             try:
                 candidates=self._get_moac_focus().recall_candidates(topic,scope,include_origin=True)
                 plan,refs,urls=memory_plan(topic,candidates)
                 budget.check_active()
             except (PlanError,TypeError,ValueError,BudgetExhausted) as exc:
-                return failure('RECUPERAÇÃO',exc,started,record=record)
+                failed=failure('RECUPERAÇÃO',exc,started)
+                failed['reply']+="\nAssunto solicitado: "+topic+". O plano anterior não está mais ativo. Este veículo só recupera relações descritivas de fontes públicas; procedimentos exigem passos, condições e resultados próprios. Uma resposta do LLM não é uma habilidade verificada."
+                return failed
             record={'plan':plan,'topic':topic,'model':None,'origin':'PUBLIC_SOURCE_UNVERIFIED',
                     'evidence':refs,'urls':urls,'planning':{'seconds':time.perf_counter()-started,'tokens':0}}
             session.store(scope,record)
-            return response('VEHICLE_PLANNED','MOAC.V1.2 — plano recuperado da memória, sem inferência.\n\n'+summary_metrics(record),
+            return response('VEHICLE_PLANNED','MOAC.V1.3 — plano recuperado da memória, sem inferência.\n\n'+summary_metrics(record),
                             vehicle={'phase':'PLANNED','plan_id':plan.identity,'planning':record['planning']})
         if route in ('antes','plano'):
             if not 1<=len(topic)<=MAX_TOPIC:
@@ -3423,7 +3439,7 @@ class BrainnetBridge:
             session.store(scope,record)
             if route=='plano':
                 return response('VEHICLE_PLANNED',
-                    "MOAC.V1.2 — plano compacto validado. "+str(sum(len(cs) for _,cs in plan.sections))+
+                    "MOAC.V1.3 — plano compacto validado. "+str(sum(len(cs) for _,cs in plan.sections))+
                     " relações propostas, não verificadas.\n\n"+summary_metrics(record)+
                     "\n\nUse /veiculo depois para realizar; /veiculo comparar para obter a baseline.",
                     vehicle={'phase':'PLANNED','plan_id':plan.identity,'planning':record['planning']})
