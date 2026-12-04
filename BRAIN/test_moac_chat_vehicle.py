@@ -1,5 +1,6 @@
 from unittest.mock import Mock, patch
 import json
+import threading
 from moac_vehicle import chat_mode_command,chat_plan_eligible,definition_topic
 from inference_backend import InferenceResult
 from test_moac_vehicle import compact
@@ -9,6 +10,14 @@ def setup_bridge(monkeypatch):
     b=make_bridge()
     b._kernel.minimal_mode=True
     b._active_workspace_chat="v2-chat"
+    # make_bridge bypasses __init__; mirror the app-choice state required
+    # by the actual minimal-profile router, without bypassing that router.
+    b._p4_lock=threading.Lock()
+    b._pending_app_choice=None
+    b._semantic_sequence_lock=threading.Lock()
+    b._p4_pending={}
+    b._motor_plan_cache={}
+    b._workspace_context_ids=[]
     monkeypatch.setenv("BRAINNET_MOTOR_SEMANTIC","1")
     b._browser_capability_context=Mock(return_value={})
     return b

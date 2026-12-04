@@ -471,7 +471,7 @@ class BrainnetBridge:
         from cognitive_chat_lab import CognitiveChatLab
         self._cognitive_chat_lab = CognitiveChatLab()
         from moac_focus import CognitiveFocus
-        self._moac_focus = CognitiveFocus()
+        self._moac_focus = CognitiveFocus(durable_public=self._moac_durable_public)
         self._embedded_browser_lock = threading.Lock()
         from global_proprioception import GlobalProprioception
         self._global_proprioception = GlobalProprioception()

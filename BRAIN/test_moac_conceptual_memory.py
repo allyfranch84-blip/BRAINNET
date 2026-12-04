@@ -99,3 +99,22 @@ def test_forget_scope_removes_only_its_transient_candidates():
     f.forget_scope("a")
     assert not f.recall_candidates("sinapse","a")
     assert f.recall_candidates("sinapse","b")
+
+
+def test_real_bridge_constructor_wires_durable_public_adapter():
+    """Exercise constructor wiring without initializing Windows audio/UI."""
+    import BRAINNET as mod
+    from types import SimpleNamespace
+    from unittest.mock import patch,Mock
+    kernel=SimpleNamespace(vsa=object(),context_engine=object(),eye=object())
+    with patch.object(mod,"AudioEar",return_value=Mock()), \
+         patch.object(mod,"DigitalProprioceptionGate",return_value=Mock()), \
+         patch.object(mod,"TheoryOfMindEngine",return_value=Mock()), \
+         patch("global_proprioception.GlobalProprioception",return_value=Mock()), \
+         patch("cognitive_reflection.ReflectionJournal.local",return_value=Mock()), \
+         patch("project_conversation.ProjectConversation",return_value=Mock()), \
+         patch("cognitive_context.CognitiveContext",return_value=Mock()), \
+         patch("contextual_grounder.ContextualGrounder",return_value=Mock()):
+        bridge=mod.BrainnetBridge(kernel)
+    assert bridge._get_moac_focus().snapshot()["durable_public_adapter"] is True
+    assert bridge._get_moac_focus()._durable_public==bridge._moac_durable_public
