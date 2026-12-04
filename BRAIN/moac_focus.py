@@ -5,7 +5,7 @@ thread, sleep, persistence, authority, factual promotion or worker is started.
 The queue is a session-local catalog of candidates for subsequent learning.
 """
 from collections import OrderedDict, Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from threading import RLock
 import hashlib
 import hmac
@@ -73,6 +73,8 @@ class CognitiveFocus:
         self._candidates={}
         self._seen=OrderedDict()
         self._stats=Counter()
+        self._semantic_stats=Counter()
+        self._last_semantic="NOT_ATTEMPTED"
         self._lock=RLock()
 
     def _digest(self, kind, status, value, task_id):
@@ -84,6 +86,14 @@ class CognitiveFocus:
     def _event(self, task_id, kind, status, source, value, calls, visual="",goal=False):
         ident=self._digest(kind,"EVENT",task_id,task_id)[:32]
         return CognitiveEvent(ident,kind,status,source,self._digest(kind,status,value,task_id),calls,visual,goal)
+
+    def _semantic_note(self, reason, report=None):
+        with self._lock:
+            self._last_semantic=reason
+            self._semantic_stats[reason]+=1
+            if report:
+                for name in ("sentences","unsupported","unresolved","filtered"):
+                    self._semantic_stats[name]+=report.get(name,0)
 
     def observe_task(self, result, budget, *, resources=None, chat_scope=None):
         """Observe completed task receipts only. Never block the user's task."""
@@ -107,7 +117,10 @@ class CognitiveFocus:
             # Declaration acknowledgment text is generic; dedup by task only.
             events.append(self._event(task,"DECLARATION",status,"DECLARATION_RECEIPT",task,calls))
         elif isinstance(result.get("reply"),str) and result["reply"].strip() and status in ("CONVERSATION","VISUAL_READY","SOURCES_FOUND"):
-            events.append(self._event(task,"TEXT",status,"TASK_RECEIPT",result["reply"],calls))
+            event=self._event(task,"TEXT",status,"TASK_RECEIPT",result["reply"],calls)
+            if status=="CONVERSATION" and isinstance(chat_scope,str) and 0<len(chat_scope)<=128:
+                event=replace(event,digest=self._digest("TEXT","SCOPED",chat_scope+":"+event.digest,task))
+            events.append(event)
         visual=result.get("visual")
         if isinstance(visual,dict) and visual.get("type") in VISUAL_TYPES and status not in FAILURES:
             # Structural output receipt, not a rendered observation.
@@ -116,16 +129,25 @@ class CognitiveFocus:
         for event in events:
             decision=self.offer(event,resources=resources)
             decisions.append(decision)
-            if (decision=="CATALOGED" and event.kind=="TEXT" and status=="CONVERSATION"
-                    and calls is not None and calls>0 and budget.get("backend")=="ollama"
-                    and isinstance(chat_scope,str) and 0<len(chat_scope)<=128):
-                from moac_semantic import extract_candidates
-                scope="candidate:"+self._digest("TEXT","SCOPE",chat_scope,chat_scope)
-                candidates=extract_candidates(result["reply"],scope)
-                with self._lock:
-                    if event.event_id in self._queue and candidates:
-                        self._candidates[event.event_id]=candidates
-                        self._stats["relations_extracted"]+=len(candidates)
+            if event.kind!="TEXT" or status!="CONVERSATION":
+                continue
+            if decision!="CATALOGED":
+                self._semantic_note(decision)
+                continue
+            if calls is None or calls<=0 or budget.get("backend")!="ollama":
+                self._semantic_note("MODEL_ORIGIN_UNCONFIRMED")
+                continue
+            if not isinstance(chat_scope,str) or not 0<len(chat_scope)<=128:
+                self._semantic_note("CHAT_SCOPE_MISSING")
+                continue
+            from moac_semantic import extraction_report
+            scope="candidate:"+self._digest("TEXT","SCOPE",chat_scope,chat_scope)
+            candidates,report=extraction_report(result["reply"],scope)
+            self._semantic_note(report["reason"],report)
+            with self._lock:
+                if event.event_id in self._queue and candidates:
+                    self._candidates[event.event_id]=candidates
+                    self._stats["relations_extracted"]+=len(candidates)
         return decisions
 
     def recall_candidates(self, subject, chat_scope):
@@ -142,7 +164,7 @@ class CognitiveFocus:
                     r=candidate.relation
                     if r.scope==scope and r.subject==subject:
                         unique[r.fingerprint]=candidate
-            return tuple(c.render() for c in list(unique.values())[:8])
+            return tuple(c.source_span or c.render() for c in list(unique.values())[:8])
 
     def offer(self, event, *, resources=None):
         if not isinstance(event,CognitiveEvent):
@@ -164,9 +186,6 @@ class CognitiveFocus:
                 self._seen.move_to_end(key)
                 self._stats["duplicate"]+=1
                 return "DUPLICATE"
-            self._seen[key]=None
-            while len(self._seen)>MAX_SEEN:
-                self._seen.popitem(last=False)
             if pressure and event.kind not in ("FAILURE","DECLARATION"):
                 self._stats["resource_skipped"]+=1
                 return "RESOURCE_SKIPPED"
@@ -180,6 +199,9 @@ class CognitiveFocus:
                 del self._queue[victim]
                 self._candidates.pop(victim,None)
                 self._stats["evicted"]+=1
+            self._seen[key]=None
+            while len(self._seen)>MAX_SEEN:
+                self._seen.popitem(last=False)
             self._queue[event.event_id]=(priority,event)
             self._stats["cataloged"]+=1
             return "CATALOGED"
@@ -193,4 +215,5 @@ class CognitiveFocus:
                     "inference_calls_added":0,"worker_started":False,"facts_promoted":0,
                     "semantic_learning":"CANDIDATES_ONLY","visual_learning":"NOT_INTEGRATED",
                     "candidate_relations":sum(len(v) for v in self._candidates.values()),
-                    "relations_extracted":self._stats["relations_extracted"]}
+                    "relations_extracted":self._stats["relations_extracted"],
+                    "semantic_diagnostic":{"last":self._last_semantic,"counts":dict(self._semantic_stats)}}

@@ -860,6 +860,8 @@ class BrainnetBridge:
         snap = self._get_moac_focus().snapshot()
         counts = snap['counts']
         kinds = snap['by_kind']
+        semantic = snap['semantic_diagnostic']
+        sc = semantic['counts']
         return {'status':'MOAC_STATUS','moac_diagnostic':True,'dispatched':False,'logs':[],
                 'moac':snap,
                 'reply':('MOAC — foco cognitivo experimental (RAM).\n\n'
@@ -870,7 +872,10 @@ class BrainnetBridge:
                          f"adiados por pressão de recursos: {counts['resource_skipped']}; "
                          f"descartados por capacidade: {counts['capacity_skipped']}; substituídos: {counts['evicted']}.\n\n"
                          "Inferências adicionais do MOAC: 0. Nenhum trabalhador novo iniciado. "
-                         f"Relações candidatas não verificadas: {snap['candidate_relations']}; extraídas nesta sessão: {snap['relations_extracted']}. "
+                         f"Relações candidatas não verificadas: {snap['candidate_relations']}; extraídas nesta sessão: {snap['relations_extracted']}.\n"
+                         f"Último resultado de extração na sessão: {semantic['last']}. "
+                         f"Frases examinadas: {sc.get('sentences',0)}; estrutura não suportada: {sc.get('unsupported',0)}; referência ambígua: {sc.get('unresolved',0)}; filtradas: {sc.get('filtered',0)}. "
+                         f"Sem escopo de conversa: {sc.get('CHAT_SCOPE_MISSING',0)}; origem de modelo não confirmada: {sc.get('MODEL_ORIGIN_UNCONFIRMED',0)}.\n"
                          "Nenhum fato promovido. Aprendizagem semântica candidata, não conhecimento factual ou reconhecimento visual consolidado.")}
 
     def get_command_catalog(self):

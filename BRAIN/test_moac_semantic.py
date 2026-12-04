@@ -51,3 +51,39 @@ def test_reading_premise_not_new_acquisition():
     assert r["learning_acquired"]
     r=lab.handle("O que o Nexor possui?","a")
     assert not r.get("learning_acquired")
+
+
+def test_real_chat_log_long_definition_and_ambiguous_pronoun():
+    from moac_semantic import extraction_report
+    sample=("Um sinapse é um pequeno pedaço de tecido nervoso que conecta dois neurônios. "
+            "Ele permite que sinais elétricos sejam transmidos de um neurônio para o outro. "
+            "Portanto, sinapses são importantes para a comunicação entre células nervosas e para a realização de muitas funções do cérebro e do corpo.")
+    rows,report=extraction_report(sample,"candidate:test")
+    assert len(rows)==1 and rows[0].relation.subject=="sinapse"
+    assert rows[0].source_span==sample.split(".")[0]+"."
+    assert rows[0].source=="MODEL_OUTPUT_UNVERIFIED"
+    assert report["reason"]=="EXTRACTED" and report["unresolved"]==1 and report["unsupported"]==1
+    f=CognitiveFocus()
+    assert f.observe_task({"status":"CONVERSATION","reply":sample},task(),chat_scope="a")==["CATALOGED"]
+    assert f.recall_candidates("sinapse","a")== (rows[0].source_span,)
+    assert f.snapshot()["facts_promoted"]==0
+
+def test_scope_dedup_and_diagnostic_reasons():
+    f=CognitiveFocus()
+    r={"status":"CONVERSATION","reply":"A sinapse possui receptores."}
+    assert f.observe_task(r,task("a"),chat_scope="a")==["CATALOGED"]
+    assert f.observe_task(r,task("b"),chat_scope="b")==["CATALOGED"]
+    assert f.observe_task(r,task("c"),chat_scope="a")==["DUPLICATE"]
+    assert f.recall_candidates("sinapse","a")==f.recall_candidates("sinapse","b")
+    f.observe_task(r,task("d"))
+    assert f.snapshot()["semantic_diagnostic"]["last"]=="CHAT_SCOPE_MISSING"
+    f.observe_task({"status":"CONVERSATION","reply":"Uma frase sem relação."},task("e"),chat_scope="a")
+    assert f.snapshot()["semantic_diagnostic"]["last"]=="NO_SUPPORTED_CLAUSE"
+    assert f.snapshot()["candidate_relations"]==2
+
+def test_pressure_skip_not_permanent_dedup():
+    f=CognitiveFocus(clock=lambda:100)
+    r={"status":"CONVERSATION","reply":"A sinapse possui receptores."}
+    assert f.observe_task(r,task("a"),chat_scope="a",resources={"state":"HIGH_LOAD","timestamp":100})==["RESOURCE_SKIPPED"]
+    assert f.observe_task(r,task("b"),chat_scope="a")==["CATALOGED"]
+    assert f.snapshot()["candidate_relations"]==1
