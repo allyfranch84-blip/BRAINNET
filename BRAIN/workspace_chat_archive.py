@@ -34,6 +34,12 @@ def save(chat_id, messages):
         if len(m["text"]) > 500000:
             raise ValueError("Mensagem excede o limite do arquivo")
         row={k:m[k] for k in ("id","role","text","durationMs","timestamp","taskId","resultStatus") if k in m}
+        ref=m.get("noteRef")
+        if (m["role"]=="ai" and isinstance(ref,dict) and isinstance(ref.get("id"),str)
+                and re.fullmatch(r"[a-f0-9]{32}",ref["id"]) and isinstance(ref.get("title"),str)
+                and 0<len(ref["title"])<=160 and type(ref.get("revision")) is int and ref["revision"]>0
+                and isinstance(ref.get("preview"),str) and len(ref["preview"])<=480):
+            row["noteRef"]={k:ref[k] for k in ("id","title","revision","preview")}
         if m["role"]=="ai" and "visual" in m:
             from visual_representation import validate_visual
             try:

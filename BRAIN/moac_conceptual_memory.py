@@ -160,6 +160,37 @@ class ConceptualIndex:
                  "reference":r[8],"label":r[9],"digest":r[10],"status":"PROPOSED",
                  "facts_verified":False} for r in rows]
 
+    def graph(self,scope,limit=160):
+        """Read-only projection of stored abstractions, never proof of facts."""
+        scope=_scope(scope)
+        if type(limit) is not int or not 1<=limit<=250:raise ValueError("INVALID_LIMIT")
+        with closing(self._connect()) as con:
+            self._ensure(con)
+            rows=con.execute("SELECT u.unit_id,u.kind,u.roles,s.kind,s.label,s.reference "
+                "FROM hmem_concept_units u JOIN hmem_concept_sources s "
+                "ON u.scope=s.scope AND u.source_id=s.source_id WHERE u.scope=? "
+                "ORDER BY s.created DESC,u.ordinal LIMIT ?",(scope,limit+1)).fetchall()
+        nodes={};edges=[]
+        def node(value,kind):
+            key="concept:"+_sha(_json([kind,normalized(value)]))
+            nodes.setdefault(key,{'id':key,'label':value,'kind':kind})
+            return key
+        for uid,kind,raw,source_kind,label,reference in rows[:limit]:
+            roles=json.loads(raw)
+            # Show relations with source and role, not inferred similarity.
+            if kind=='relation':
+                s=node(roles['subject'],'concept');o=node(roles['object'],'concept')
+                edges.append({'source':s,'target':o,'label':roles['predicate'],'status':'PROPOSED',
+                              'evidence_id':uid,'origin':source_kind,'reference':reference,'source_label':label})
+            else:
+                hub=node(uid,kind);nodes[hub]['label']=kind+': '+label
+                for role,value in roles.items():
+                    if role.endswith('_surface'):continue
+                    edges.append({'source':hub,'target':node(value,'concept'),'label':role,'status':'PROPOSED',
+                                  'evidence_id':uid,'origin':source_kind,'reference':reference,'source_label':label})
+        return {'nodes':list(nodes.values()),'edges':edges,'truncated':len(rows)>limit,
+                'scope':'active_chat','facts_verified':False}
+
     def evidence(self,scope,unit_id):
         """Exact span recovery, bounded source decompression and integrity check."""
         scope=_scope(scope)

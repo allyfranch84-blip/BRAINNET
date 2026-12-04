@@ -5951,6 +5951,30 @@ class BrainnetBridge:
         except Exception as exc:
             return {"ok": False, "error": str(exc)[:300]}
 
+    def workspace_notes_graph(self):
+        from workspace_notes import Notes
+        try:return {'ok':True,**Notes().graph()}
+        except Exception as exc:return {'ok':False,'error':str(exc)[:300]}
+
+    def workspace_concept_graph(self):
+        import workspace_chat_archive as archive
+        scope=getattr(self,'_active_workspace_chat',None)
+        if not isinstance(scope,str) or not archive.concept_scope_available(scope):
+            return {'ok':False,'error':'Nenhuma conversa ativa disponível.'}
+        try:
+            memory=self._get_kiwix_hmem()
+            if memory is None:return {'ok':False,'error':'H-MEM indisponível.'}
+            return {'ok':True,**memory.conceptual_index.graph(scope)}
+        except Exception as exc:return {'ok':False,'error':str(exc)[:300]}
+
+    def workspace_note_delete(self,note_id,revision):
+        from workspace_notes import Notes
+        try:
+            Notes().delete(note_id,revision)
+            self._push_event('aios:notes_changed',{'id':note_id,'deleted':True})
+            return {'ok':True}
+        except Exception as exc:return {'ok':False,'error':str(exc)[:300]}
+
     def workspace_note_get(self, note_id):
         from workspace_notes import Notes
         try:
@@ -5961,7 +5985,9 @@ class BrainnetBridge:
     def workspace_note_save(self, note_id, title, body, revision):
         from workspace_notes import Notes
         try:
-            return {"ok": True, "note": Notes().save(note_id, title, body, revision)}
+            note=Notes().save(note_id,title,body,revision)
+            self._push_event('aios:notes_changed',{'id':note['id']})
+            return {"ok": True, "note": note}
         except Exception as exc:
             return {"ok": False, "error": str(exc)[:300]}
 

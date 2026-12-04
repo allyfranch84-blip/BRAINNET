@@ -45,7 +45,7 @@ def test_real_note_chat(tmp_path,monkeypatch):
     with authorization_scope(threading.Event()):
         assert chat.handle(bridge,'crie uma nota com titulo olá que esteja escrito diferente dentro dela')['status']=='CLARIFICATION_REQUIRED'
     assert db.by_title('olá')['body']=='olá 1'
-    assert chat.handle(bridge,'o que está escrito na nota [[olá]]')['reply']=='# olá\n\nolá 1'
+    assert chat.handle(bridge,'o que está escrito na nota [[olá]]')['note_ref']['preview']=='olá 1'
     assert 'não encontrada' in chat.handle(bridge,'o que está escrito na nota [[teste 1]]')['reply']
     assert not calls
     with authorization_scope(threading.Event()):

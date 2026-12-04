@@ -30,9 +30,9 @@ def test_create_verify_read(env,text,title,body,show):
     n=db.by_title(title)
     assert n['body']==body and n['revision']==1
     assert r['workspace_goal']['resource']['id']==n['id']
-    if show:assert '# '+title in r['reply']
+    if show:assert r['note_ref']['title']==title and r['note_ref']['preview']==body[:480]
     out=chat.handle(b,'mande ela aqui')
-    assert out['status']=='OBSERVED' and '# '+title in out['reply']
+    assert out['status']=='OBSERVED' and out['note_ref']['title']==title
     assert out['workspace_goal']['resource']['id']==n['id']
     b._budgeted_conversation.assert_not_called()
 
@@ -71,4 +71,4 @@ def test_duplicate_is_readback_not_overwrite(env):
         r=chat.handle(b,'crie uma nota chamada Rascunho e mande ela aqui')
     assert r['status']=='OBSERVED' and r['goal_verified']
     assert db.by_title('Rascunho')['revision']==1
-    assert '# Rascunho' in chat.handle(b,'mande ela aqui ~')['reply']
+    assert chat.handle(b,'mande ela aqui ~')['note_ref']['title']=='Rascunho'

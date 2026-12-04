@@ -221,6 +221,16 @@ def _goal_reply(status,text,frame,resource=None,verified=False):
         'origin':frame.origin,'missing':list(frame.missing),'postconditions':list(frame.postconditions),
         'resource':resource,'verified':bool(verified)}
     result['goal_verified']=bool(verified)
+    # Structured card is produced only from an actual read-back resource.
+    # The shell may explicitly request the full text by ID.
+    if resource is not None and status in ('NOTE_SAVED','OBSERVED'):
+        try:
+            n=Notes().get(resource['id'])
+            if n['revision']==resource['revision'] and n['title']==resource['title']:
+                result['note_ref']={**resource,'preview':n['body'][:480]}
+                if 'present_in_reply' in frame.postconditions:
+                    result['reply']=("Nota '"+n['title']+"' disponível (revisão "+str(n['revision'])+").")
+        except ValueError:pass
     return result
 
 def _reference(bridge,n):

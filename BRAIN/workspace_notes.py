@@ -84,3 +84,33 @@ class Notes:
         if a['id']==b['id']:raise ValueError('Escolha duas notas distintas')
         if any(x['id']==b['id'] for x in a['links']):return a
         return self.save(a['id'],a['title'],a['body'].rstrip()+'\n\n[['+b['title']+']]\n',a['revision'])
+
+
+    def delete(self,note_id,revision):
+        """Explicit UI deletion, guarded by the currently observed revision."""
+        if not isinstance(note_id,str) or not re.fullmatch(r"[a-f0-9]{32}",note_id) or type(revision) is not int or revision<1:
+            raise ValueError("Identidade ou revisão inválida")
+        with self.db() as c:
+            result=c.execute("DELETE FROM notes WHERE id=? AND revision=?",(note_id,revision))
+            if result.rowcount!=1:raise ValueError("Nota alterada ou inexistente. Reabra antes de excluir.")
+        return True
+
+    def graph(self,limit=250):
+        """Bounded real links, plus unresolved references. No generated edges."""
+        if type(limit) is not int or not 1<=limit<=500:raise ValueError("Limite inválido")
+        with self.db() as c:
+            rows=c.execute("SELECT id,title,title_key,body,revision FROM notes ORDER BY updated DESC LIMIT ?",(limit+1,)).fetchall()
+            index={r['title_key']:r['id'] for r in c.execute("SELECT id,title_key FROM notes")}
+        truncated=len(rows)>limit;rows=rows[:limit]
+        ids={r['id'] for r in rows}
+        nodes=[{'id':r['id'],'label':r['title'],'kind':'note','revision':r['revision']} for r in rows]
+        edges=[];unresolved=0
+        for r in rows:
+            for title in dict.fromkeys(re.findall(r'\[\[([^\[\]\n]{1,160})\]\]',r['body'])):
+                dest=index.get(title.strip().casefold())
+                if dest in ids and dest!=r['id']:
+                    if len(edges)>=1000:truncated=True;break
+                    edges.append({'source':r['id'],'target':dest,'label':'vínculo','status':'EXPLICIT_LINK'})
+                elif dest is None:unresolved+=1
+        return {'nodes':nodes,'edges':edges,'truncated':truncated,'unresolved':unresolved,
+                'scope':'workspace_notes'}
