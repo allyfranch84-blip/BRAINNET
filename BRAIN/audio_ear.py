@@ -55,16 +55,20 @@ class AudioEar:
         try:
             import speech_recognition as sr
             recognizer = sr.Recognizer()
-            recognizer.operation_timeout = 5
-            recognizer.pause_threshold = 1.4
-            recognizer.non_speaking_duration = .6
+            # Capture tuning; recognition accuracy still requires measurement.
+            recognizer.operation_timeout = 10
+            recognizer.dynamic_energy_threshold = True
+            recognizer.pause_threshold = 1.7
+            recognizer.non_speaking_duration = .7
             with sr.Microphone() as source:
+                if stop.is_set():return
+                recognizer.adjust_for_ambient_noise(source,duration=.65)
                 with self._lock:
                     if stop.is_set(): return
                     self._publish('LISTENING')
                 while not stop.is_set():
                     try:
-                        audio = recognizer.listen(source, timeout=2, phrase_time_limit=12)
+                        audio = recognizer.listen(source, timeout=2, phrase_time_limit=25)
                         if stop.is_set(): break
                         text = recognizer.recognize_google(audio, language='pt-BR')
                         if text and not stop.is_set() and self.on_speech_detected:

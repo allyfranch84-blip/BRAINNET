@@ -2030,27 +2030,39 @@ export default function MasterShell() {
   const [voiceOn, setVoiceOn] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState(null);
-  const [voiceDraft, setVoiceDraft] = useState(null);
-  const [voiceMode,setVoiceMode] = useState(()=>readLS("bn_voice_mode","review")==="direct"?"direct":"review");
+  const [voiceQueue,setVoiceQueue] = useState([]);
+  const voiceQueueRef=useRef(voiceQueue);voiceQueueRef.current=voiceQueue;
+  const [voiceOverflow,setVoiceOverflow]=useState(0);
+  const voiceDraft=voiceQueue[0]?.chat===archive.id?(voiceQueue[0]?.text??null):null;
+  const setVoiceDraft=useCallback(value=>setVoiceQueue(old=>value===null?old.slice(1):
+    old.length?[{...old[0],text:value,edited:true},...old.slice(1)]:old),[]);
+  const [voiceMode,setVoiceMode] = useState(()=>{const v=readLS("bn_voice_mode","review");return ["auto","direct","review"].includes(v)?v:"review";});
   useEffect(()=>{try{localStorage.setItem("bn_voice_mode",voiceMode);}catch{}},[voiceMode]);
-  const voiceAutoCandidate = useRef(null);
+  const voiceChatRef=useRef(archive.id);voiceChatRef.current=archive.id;
+  const voiceAutoCandidate=useRef(null);
   const voiceRevision = useRef(-1);
   const applyVoice = useCallback(value => {
     if (value?.ok !== true || !Number.isInteger(value.revision) || value.revision < voiceRevision.current) return;
     voiceRevision.current = value.revision;
     setVoiceStatus(value);
     setVoiceOn(value.active === true);
-    if (!value.active) setVoiceDraft(null);
+    // Retain received drafts for explicit review after switching off.
   }, []);
   useEffect(() => {
     let alive = true;
     const onState = e => applyVoice(e.detail);
-    const onDraft = e => { if (typeof e.detail?.text === "string") { voiceAutoCandidate.current = e.detail.text; setVoiceDraft(old => old ?? e.detail.text); } };
+    const onDraft = e => {
+      if(typeof e.detail?.text!=="string"||!e.detail.text.trim())return;
+      const item={id:crypto.randomUUID(),chat:archive.ready.current?voiceChatRef.current:null,text:e.detail.text.trim().slice(0,4000)};
+      if(voiceQueueRef.current.length>=30){setVoiceOverflow(n=>n+1);return;}
+      voiceQueueRef.current=[...voiceQueueRef.current,item];
+      setVoiceQueue(old=>[...old,item]);
+    };
     window.addEventListener("aios:voice_state", onState);
     window.addEventListener("aios:voice_draft", onDraft);
     kernel.call("get_voice_status").then(v => { if (alive) applyVoice(v); });
     return () => {alive=false;window.removeEventListener("aios:voice_state", onState);window.removeEventListener("aios:voice_draft", onDraft);};
-  }, [kernel.call, applyVoice]);
+  }, [kernel.call, applyVoice, archive.ready]);
   const [fullscreen, setFullscreen] = useState(true);
   const [widgetMode, setWidgetMode] = useState(false);
   const [intuition, setIntuition] = useState(null);
@@ -2234,18 +2246,28 @@ export default function MasterShell() {
     return ()=>window.removeEventListener("aios:note_context",selectNote);
   }, [sendCommand]);
   useEffect(() => {
-    if (voiceDraft === null || pending || !archive.ready.current) return;
-    setView("chat");
-    if (voiceMode !== "direct" || voiceAutoCandidate.current !== voiceDraft) return;
-    voiceAutoCandidate.current = null;
+    const item=voiceQueue[0];
+    if(!item||item.chat!==archive.id||pending||!archive.ready.current)return;
+    if(!workspaceViewRef.current.startsWith("web-"))setView("chat");
+    else if(voiceMode==="review"||!voiceOn)setBrowserChatMode("split");
+    if(!voiceOn||voiceMode==="review"||item.edited||voiceAutoCandidate.current===item.id)return;
+    if(voiceMode==="auto"){
+      if(executionRef.current.processing||executionRef.current.stopping)return;
+      voiceAutoCandidate.current=item.id;
+      sendCommand(item.text);
+      setVoiceQueue(old=>old.filter(row=>row.id!==item.id));
+      return;
+    }
     let active=true;
-    kernel.call("classify_voice_draft",voiceDraft).then(result=>{
-      if(!active || executionRef.current.processing || executionRef.current.stopping || !["CHAT","LOCAL_ACTION"].includes(result?.route))return;
-      setVoiceDraft(null);
-      sendCommand(result.route==='CHAT'?'/voz responder '+voiceDraft:voiceDraft);
-    });
+    kernel.call("classify_voice_draft",item.text).then(result=>{
+      if(!active||executionRef.current.processing||executionRef.current.stopping||
+         !["CHAT","LOCAL_ACTION"].includes(result?.route))return;
+      voiceAutoCandidate.current=item.id;
+      sendCommand(result.route==="CHAT"?"/voz responder "+item.text:item.text);
+      setVoiceQueue(old=>old.filter(row=>row.id!==item.id));
+    }).catch(()=>{});
     return ()=>{active=false;};
-  }, [voiceDraft,pending,kernel.call,sendCommand,voiceMode,archive.busy]);
+  },[voiceQueue,voiceOn,pending,kernel.call,sendCommand,voiceMode,archive.id,archive.busy]);
 
   const stopExecution = useCallback(async () => {
     if (executionRef.current.stopping) return;
@@ -2400,6 +2422,11 @@ export default function MasterShell() {
         {showPointers && Object.keys(pointers).length > 0 && <div className="absolute bottom-2 right-3 z-50 p-2 text-xs" style={{background:"var(--cell)",border:"1px solid var(--edge)"}}>
           {Object.values(pointers).slice(0,12).map(({id,action,target})=><div key={id}>{action} · {id.slice(-4)} {Array.isArray(target)&&target.every(Number.isInteger)?target.join(", "):""}</div>)}
         </div>}
+        {(voiceOverflow>0||(voiceQueue.length>0&&voiceQueue[0].chat!==archive.id))&&
+          <div role="status" className="absolute top-16 right-5 z-50 max-w-sm rounded-xl border p-3 text-xs" style={{background:"var(--bg-b)",borderColor:"var(--edge)"}}>
+            {voiceOverflow>0&&<p>Fila de voz cheia: {voiceOverflow} transcrição(ões) não adicionadas. Revise ou envie as pendentes. <button onClick={()=>setVoiceOverflow(0)}>Fechar aviso</button></p>}
+            {voiceQueue.length>0&&voiceQueue[0].chat!==archive.id&&<p>Há {voiceQueue.length} transcrições pendentes. Volte à conversa de origem ou <button onClick={()=>setVoiceQueue(old=>old.slice(1))}>descarte a primeira</button>. {voiceQueue[0].chat===null&&<button onClick={()=>setVoiceQueue(old=>old.length?[{...old[0],chat:archive.id,edited:true},...old.slice(1)]:old)}>Revisar nesta conversa</button>}</p>}
+          </div>}
         {!lite && <Atmosphere />}
         <div className="flex h-full gap-4 p-4">
           <WorkspaceSidebar expanded={menuOpen} onToggle={() => setMenuOpen(o=>!o)} view={v} onNavigate={navigate} skills={skills} voice={voice} archive={archive} pending={pending} consoleOpen={consoleOpen} onToggleConsole={()=>setConsoleOpen(o=>!o)} />

@@ -117,7 +117,7 @@ export function ChatArchiveMenu({archive,pending,onNavigate}){
 }
 export function MicControl({voiceOn,toggleVoice,voiceMode,setVoiceMode}){
  return <div className="bn-mic-control"><button type="button" aria-pressed={voiceOn} title={voiceOn?"Desligar microfone":"Ligar microfone"} onClick={toggleVoice} style={{color:voiceOn?"#50be94":"var(--muted)"}}>{voiceOn?<Mic size={17}/>:<MicOff size={17}/>} {voiceOn?"Mic ligado":"Mic desligado"}</button>
- <details><summary aria-label="Modo do microfone"><ChevronDown size={15}/></summary><div className="bn-chat-pop"><label><input type="radio" checked={voiceMode==="direct"} onChange={()=>setVoiceMode("direct")}/> Direto · interpretar automaticamente</label><label><input type="radio" checked={voiceMode==="review"} onChange={()=>setVoiceMode("review")}/> Revisar e editar antes de enviar</label><small>Comandos não reconhecidos com segurança serão revisados.</small></div></details></div>;
+ <details><summary aria-label="Modo do microfone"><ChevronDown size={15}/></summary><div className="bn-chat-pop"><label><input type="radio" checked={voiceMode==="auto"} onChange={()=>setVoiceMode("auto")}/> Enviar tudo automaticamente</label><label><input type="radio" checked={voiceMode==="direct"} onChange={()=>setVoiceMode("direct")}/> Direto seletivo · revisar quando incerto</label><label><input type="radio" checked={voiceMode==="review"} onChange={()=>setVoiceMode("review")}/> Perguntar antes de enviar</label><small>O envio automático encaminha sua fala ao chat normal, inclusive pedidos de ação; as verificações do kernel continuam ativas. Use somente quando desejar enviar sua fala.</small></div></details></div>;
 }
 export function LiveTask({pending,events,stream}){
  if(!pending)return null;
