@@ -40,6 +40,8 @@ import "./shell/workspace.css";
 import "./shell/p48.css";
 import "./shell/p51.css";
 import RichText from "./shell/RichText";
+import ProgressiveReply from "./shell/ProgressiveReply";
+import {acceptStream,visibleStreamText,finalSeed,PREVIEW_MARKER} from "./shell/moacStream.mjs";
 import BrowserDockLayout from "./shell/BrowserDockLayout";
 import StructuredVisual from "./shell/StructuredVisual";
 import BrowserPane from "./shell/BrowserPane";
@@ -1075,7 +1077,26 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
   const [showSources,setShowSources]=useState(false);
   const latestResearch=[...messages].reverse().find(x=>x.role==="ai"&&x.resultStatus==="SOURCES_FOUND");
   const endRef = useRef(null);
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "auto", block: "end" }); }, [messages, pending, streamByTask[currentTaskId]?.content]);
+  const lastLive=useRef(null);
+  const liveStream=streamByTask[currentTaskId];
+  const liveContent=visibleStreamText(liveStream?.content||"");
+  const rememberLive=(shown,firstMs)=>{
+    lastLive.current={taskId:currentTaskId,messageId:liveStream?.messageId,shown,firstMs};
+    endRef.current?.scrollIntoView({behavior:"auto",block:"end"});
+  };
+  const renderReply=m=>{
+    const stream=streamByTask[m.taskId];
+    const recent=m.role==="ai"&&m===messages[messages.length-1]&&m.taskId===currentTaskId&&m.liveProgressive;
+    const props={kernel,onOpenWeb:openBrowserTab,onNote:title=>onSend("/nota ler "+title)};
+    if(!recent)return <RichText text={m.text} {...props}/>;
+    const last=lastLive.current;
+    const same=last?.taskId===m.taskId&&last?.messageId===stream?.messageId;
+    const seed=finalSeed(m.text,same?last.shown:"");
+    return <ProgressiveReply key={m.id} text={m.text} initial={seed}
+      startedAt={stream?.startedAt} initialFirstMs={same?last.firstMs:null}
+      onFrame={()=>endRef.current?.scrollIntoView({behavior:"auto",block:"end"})} {...props}/>;
+  };
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "auto", block: "end" }); }, [messages, pending, liveStream?.content]);
   const submit = (e) => { e.preventDefault(); if (pending) return; const v = text.trim(); if (!v) return; onSend(isSearchMode && !v.startsWith("/") ? `/pesquise ${v}` : v); setText(""); };
   const handleDrop = async (e) => {
     e.preventDefault();
@@ -1122,7 +1143,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
             <motion.div key={m.id} initial={false}  transition={JELLY}
               className={`bn-message ${m.role === "user" ? "max-w-[86%] self-end items-end rounded-[1.9rem] rounded-br-lg" : "bn-answer self-start items-start rounded-xl"} px-5 py-3 text-sm leading-relaxed whitespace-pre-wrap flex flex-col`}
               style={{ background: m.role === "user" ? "var(--bubble-user)" : "var(--chip)", border: `1px solid ${m.role === "user" ? "var(--violet)" : "var(--edge)"}`, boxShadow: m.role === "user" ? "0 0 22px -8px var(--violet)" : "none" }}>
-              <RichText text={m.text} kernel={kernel} onOpenWeb={openBrowserTab} onNote={title=>onSend("/nota ler "+title)}/>
+              {renderReply(m)}
               {m.role==="ai"&&m.visual&&<StructuredVisual data={m.visual}/> }
               {m.role==="ai"&&m.documentEvidence&&<details className="bn-document-evidence" open={m.documentEvidence.presentation!=="interpretation"?true:undefined}>
                 <summary>{m.documentEvidence.presentation==="interpretation"?"Evidências da leitura · expandir":"Observação DOM · instantâneo temporário"}</summary>
@@ -1144,13 +1165,18 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
               {!peek&&<button type="button" className="bn-fork-button" disabled={pending||archive.busy||!archive.id} onClick={()=>archive.fork(messages.indexOf(m))}>Ramificar daqui</button>}
             </motion.div>
           ))}
-          {pending && (
+          {pending && !liveContent && (
             <motion.div key="typing" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex gap-1.5 self-start rounded-[1.9rem] px-5 py-3.5" style={{ background: "var(--chip)", border: "1px solid var(--edge)" }}>
               {[0, 1, 2].map((i) => <motion.span key={i} className="h-2 w-2 rounded-full" style={{ background: "var(--cyan)" }} animate={{ scale: [1, 1.6, 1], opacity: [0.5, 1, 0.5] }} transition={{ duration: 1, repeat: Infinity, delay: i * 0.15 }} />)}
             </motion.div>
           )}
         </AnimatePresence>
-        {pending && <div className="bn-live-message"><ReasoningPanel events={reasoningByTask[currentTaskId]} stream={streamByTask[currentTaskId]}/>{streamByTask[currentTaskId]?.content&&<RichText text={streamByTask[currentTaskId].content} kernel={kernel} onOpenWeb={openBrowserTab}/>}</div>}
+        {pending && <div className="bn-live-message">
+          <ReasoningPanel events={reasoningByTask[currentTaskId]} stream={liveStream}/>
+          {liveStream?.content?.startsWith(PREVIEW_MARKER)&&<small className="bn-expression-timing">Prévia procedural não verificada · sujeita a revisão</small>}
+          {liveContent&&<ProgressiveReply key={currentTaskId+":"+liveStream.messageId} text={liveContent}
+            startedAt={liveStream.startedAt} onFrame={rememberLive} live kernel={kernel} onOpenWeb={openBrowserTab}/>}
+        </div>}
         <div ref={endRef} />
       </div>
       {!compact && messages.length <= 1 && (
@@ -1877,6 +1903,7 @@ export default function MasterShell() {
   const [reasoningByTask, setReasoningByTask] = useState({});
   const [streamByTask, setStreamByTask] = useState({});
   const activeTask = useRef(null);
+  const requestStarted=useRef(null);
   useEffect(() => {
     let active = true;
     setTaskTelemetry(null); activeTask.current = null;
@@ -1924,13 +1951,8 @@ export default function MasterShell() {
           !Number.isInteger(detail.sequence) || !['THINKING','CONTENT','OPERATIONAL'].includes(detail.channel) || typeof detail.text !== 'string') return;
       setStreamByTask(previous => {
         const existing = previous[detail.task_id];
-        if (existing && existing.messageId !== detail.message_id) return previous;
-        const current = existing || { messageId: detail.message_id, sequence: -1, thinking:'', content:'', gap:false };
-        if (detail.sequence <= current.sequence) return previous;
-        const gap = current.gap || detail.sequence !== current.sequence + 1;
-        const updated = {...current, sequence: detail.sequence, gap, state:detail.state};
-        if (!gap && detail.channel === 'CONTENT') updated.content += detail.text;
-        if (!gap && detail.channel === 'THINKING') updated.thinking += detail.text;
+        const updated=acceptStream(existing,detail,activeTask.current===detail.task_id?requestStarted.current:null);
+        if (!updated || updated===existing) return previous;
         const keys = Object.keys(previous).filter(key => key !== detail.task_id).slice(-49);
         return {...Object.fromEntries(keys.map(key => [key,previous[key]])), [detail.task_id]:updated};
       });
@@ -2119,6 +2141,7 @@ export default function MasterShell() {
     setIsProcessing(true);
     try {
       const started = performance.now();
+      requestStarted.current=started;
       const selected=browserTabsRef.current.find(t=>t.id===workspaceViewRef.current);
       const context=selected?{tab_id:selected.id,local_start:!selected.url}:null;
       const res = await kernel.call("send_command", text, context);
@@ -2143,7 +2166,7 @@ export default function MasterShell() {
         setMessages(previous => previous.some(message => message.id === id)
           ? previous.map(message => message.id === id ? { ...message, text: res.reply, taskId:res?.task_budget?.task_id, longDone: true, longTaskId:res.long_task_id, longResumable:['PARTIAL_ERROR','CANCELLED'].includes(res.status) } : message)
           : [...previous, { id, role:'ai', text:res.reply, taskId:res?.task_budget?.task_id, longDone:true, longTaskId:res.long_task_id, longResumable:['PARTIAL_ERROR','CANCELLED'].includes(res.status) }]);
-      } else if (res?.reply) pushMessage({ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status, ...(res.visual?{visual:res.visual}:{}), ...(res.document_evidence?{documentEvidence:res.document_evidence}:{}) });
+      } else if (res?.reply) pushMessage({ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status, liveProgressive:!!res.chat_vehicle, ...(res.visual?{visual:res.visual}:{}), ...(res.document_evidence?{documentEvidence:res.document_evidence}:{}) });
       if(res?.browser_navigation){
         const nav=res.browser_navigation;
         const item=browserTabsRef.current.find(t=>t.id===nav.tab_id);

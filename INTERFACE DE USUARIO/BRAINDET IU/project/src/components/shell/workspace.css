@@ -10,3 +10,9 @@
 .bn-notes{height:100%;min-height:0;display:grid;grid-template-columns:minmax(145px,24%) minmax(0,1fr);gap:12px;padding:12px;user-select:text}.bn-notes aside,.bn-notes section{min-height:0;display:flex;flex-direction:column;gap:9px;overflow:auto;padding:8px}.bn-notes textarea{min-height:180px;flex:1;resize:vertical;font-family:ui-monospace,monospace}.bn-field{border:1px solid var(--edge);background:var(--cell);color:var(--text);border-radius:6px;padding:8px;min-width:0;width:100%;user-select:text}.bn-actions{display:flex;gap:8px;flex-wrap:wrap}.bn-voice{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px;border:1px solid var(--edge);border-radius:6px}.bn-voice input{flex:1;min-width:120px}
 
 .bn-preview{flex:1;min-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;border:1px solid var(--edge);border-radius:6px}.bn-preview h1,.bn-preview h2,.bn-preview h3{font-weight:600;margin:10px 0}.bn-preview h1{font-size:24px}.bn-preview h2{font-size:20px}.bn-preview pre{background:var(--chip);padding:8px;overflow:auto}.bn-preview p{min-height:1em;margin:3px 0}.bn-preview button{padding:1px 4px;color:var(--cyan)}
+
+/* MOAC expression feedback: presentation, not kernel pacing. */
+.bn-expression-caret{display:inline-block;color:var(--cyan);font-size:.8rem;animation:bn-expression-blink .9s steps(2,start) infinite;}
+.bn-expression-timing{display:block;font-size:10px;opacity:.65;margin:4px 0;}
+@keyframes bn-expression-blink{to{opacity:.15;}}
+@media(prefers-reduced-motion:reduce){.bn-expression-caret{animation:none;}}
