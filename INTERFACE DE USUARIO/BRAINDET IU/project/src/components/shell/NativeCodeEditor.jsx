@@ -1,4 +1,5 @@
 import React,{useEffect,useState,useRef} from "react";
+import EditorTerminal from "./EditorTerminal";
 const btn={border:"1px solid var(--edge)",borderRadius:7,padding:"6px 10px",background:"var(--chip)",color:"var(--text)"};
 const input={...btn,width:"100%"};
 export default function NativeCodeEditor({kernel,onClose}){
@@ -6,7 +7,8 @@ export default function NativeCodeEditor({kernel,onClose}){
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const [first,setFirst]=useState(1),[last,setLast]=useState(1),[replacement,setReplacement]=useState("");
  const [instruction,setInstruction]=useState(""),[audit,setAudit]=useState(null),[preview,setPreview]=useState(null),[saved,setSaved]=useState("");
- const locked=useRef(false);
+ const [tabs,setTabs]=useState([]),[terminalOpen,setTerminalOpen]=useState(true);
+ const drafts=useRef(new Map()),locked=useRef(false);
  async function call(op,args={},apply=()=>{}){
    if(locked.current)return;
    locked.current=true;setBusy(true);setError("");
@@ -20,12 +22,20 @@ export default function NativeCodeEditor({kernel,onClose}){
    setFirst(a);setLast(z);setReplacement(all.slice(a-1,z).map((x,i)=>x.replace(/\r$/,"")+((z<all.length||i<z-a||d.text.endsWith("\n"))?"\n":"")).join(""));
    setPreview(null);setAudit(null);setSaved("");
  }
- function open(path){call("open",{name:path},r=>{setDoc(r);setReady(r.native_ready);chooseRange(r,1,Math.min(40,r.lines));});}
+ function open(path){
+   if(doc?.path===path)return;
+   if(doc)drafts.current.set(doc.path,{sha:doc.sha,first,last,replacement,instruction,audit,preview,saved});
+   call("open",{name:path},r=>{setDoc(r);setReady(r.native_ready);setTabs(old=>old.includes(path)?old:[...old,path]);
+     const cached=drafts.current.get(path);
+     if(cached&&cached.sha===r.sha){setFirst(cached.first);setLast(cached.last);setReplacement(cached.replacement);setInstruction(cached.instruction);setAudit(cached.audit);setPreview(cached.preview);setSaved(cached.saved);}
+     else chooseRange(r,1,Math.min(40,r.lines));
+   });
+ }
  const args=()=>({name:doc.path,sha:doc.sha,first:Number(first),last:Number(last)});
  function model(mode){call("suggest",{...args(),instruction,mode},r=>{setAudit(r);if(mode==="propose"){setReplacement(r.replacement);setPreview(null);setSaved("");}});}
  function verify(){call("preview",{...args(),replacement},r=>{setPreview(r);setSaved("");});}
- return <div role="dialog" aria-label="Editor de código BRAINNET" style={{position:"fixed",inset:"4vh 3vw",zIndex:9999,display:"flex",flexDirection:"column",gap:10,padding:18,background:"var(--surface,#161b25)",color:"var(--text)",border:"1px solid var(--edge)",borderRadius:15,boxShadow:"0 12px 60px #0009"}}>
- <header style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}><strong>Editor BRAINNET · Rust</strong><button style={btn} onClick={onClose}>Fechar ×</button></header>
+ return <div role="dialog" aria-label="Editor de código BRAINNET" style={{height:"100%",minHeight:0,display:"flex",flexDirection:"column",gap:10,padding:18,background:"var(--surface,#161b25)",color:"var(--text)",border:"1px solid var(--edge)",borderRadius:15,boxShadow:"0 12px 60px #0009"}}>
+ <header style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}><strong>Editor BRAINNET · Rust</strong><div style={{display:"flex",gap:6}}><button style={btn} onClick={()=>setTerminalOpen(x=>!x)}>{terminalOpen?"Ocultar terminal":"Mostrar terminal"}</button><button style={btn} onClick={onClose}>Voltar ao chat</button></div></header>
  <small>{ready?"Motor nativo disponível":"Compile o motor Rust para habilitar prévia e rascunhos."} · Fontes versionadas · Nenhuma alteração aplicada ao Kernel.</small>
  {error&&<p role="alert">{error}</p>}
  <div style={{display:"grid",gridTemplateColumns:"minmax(150px,24%) minmax(0,1fr)",gap:12,flex:1,minHeight:0}}>
@@ -34,6 +44,7 @@ export default function NativeCodeEditor({kernel,onClose}){
  {files.filter(x=>x.toLowerCase().includes(filter.toLowerCase())).map(x=><button style={{...btn,display:"block",width:"100%",textAlign:"left",overflowWrap:"anywhere",marginTop:4}} disabled={busy} key={x} onClick={()=>open(x)}>{x}</button>)}
  </aside>
  <section style={{overflowY:"auto",minHeight:0}}>
+ <nav aria-label="Abas de código" style={{display:"flex",gap:4,overflowX:"auto",marginBottom:8}}>{tabs.map(path=><button key={path} style={{...btn,borderColor:doc?.path===path?"var(--cyan)":"var(--edge)",whiteSpace:"nowrap"}} disabled={busy} title={path} onClick={()=>open(path)}>{path.split("/").at(-1)}</button>)}</nav>
  {!doc?<p>Selecione um módulo para inspecionar e editar um trecho.</p>:<>
  <strong>{doc.path}</strong><small style={{display:"block"}}>{doc.lines} linhas · SHA-256 {doc.sha.slice(0,16)}</small>
  <select style={input} disabled={busy} aria-label="Símbolo Python" value="" onChange={e=>{const symbol=doc.symbols[Number(e.target.value)];if(symbol)chooseRange(doc,symbol.first,symbol.last);}}>
@@ -54,5 +65,5 @@ export default function NativeCodeEditor({kernel,onClose}){
  {preview&&<div><h4>Diferenças · {preview.syntax}</h4><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",fontSize:12}}>{preview.diff}</pre><small>Rust · {preview.elapsed_ms} ms · prévia, não teste funcional</small><div><button style={btn} disabled={busy||preview.syntax==="AST_INVALID"} onClick={()=>call("save_draft",{...args(),replacement,candidate_sha:preview.candidate_sha},r=>setSaved(r.draft_id))}>Salvar rascunho para revisão</button></div></div>}
  {saved&&<p role="status">Rascunho {saved} salvo. Fonte original intacta.</p>}
  </>}
- </section></div></div>;
+ </section></div>{terminalOpen&&<EditorTerminal kernel={kernel} disabled={busy} onBuilt={()=>call("list",{},r=>setReady(r.native_ready))}/>}</div>;
 }

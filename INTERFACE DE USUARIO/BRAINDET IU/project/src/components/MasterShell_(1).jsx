@@ -57,6 +57,7 @@ import SendStopButton from "./SendStopButton";
 import { useChatInputFocus, CopyButton, MessageActions, SearchButton } from "./ChatActions";
 import EditableChatInput from "./EditableChatInput";
 import NativeCodeEditor from "./shell/NativeCodeEditor";
+import NavigationLab from "./shell/NavigationLab";
 import MessageQueuePanel from "./shell/MessageQueuePanel";
 import {validateMessageQueue,queueMayContinue} from "./shell/messageQueue.mjs";
 import { visibleChatMessages, chatHistoryText } from "./chatHistory.mjs";
@@ -2084,7 +2085,6 @@ export default function MasterShell() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
   const [queueOpen,setQueueOpen]=useState(false);
-  const [editorOpen,setEditorOpen]=useState(false);
   const [queueRunning,setQueueRunning]=useState(false);
   const [queueState,setQueueState]=useState(null);
   const queueRun=useRef(null);
@@ -2223,7 +2223,7 @@ export default function MasterShell() {
   const sendCommand = useCallback(async (text, experimentTimings, queueToken=null) => {
     if(typeof text!=="string")return;
     if(text.trim().toLowerCase()==="/editor"&&!queueToken){
-      setEditorOpen(true);return {status:"EDITOR_PANEL"};
+      setView("editor");return {status:"EDITOR_PANEL"};
     }
     if(text.trim().toLowerCase()==="/fila"&&!queueToken){
       setQueueOpen(true);setView("chat");return {status:"QUEUE_PANEL"};
@@ -2647,6 +2647,10 @@ export default function MasterShell() {
                   <motion.div key="telemetry" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><Suspense fallback={<p role="status">Carregando telemetria…</p>}><TelemetryDashboard task={taskTelemetry} bridge={kernel.bridge} conversationStatus={conversationStatus} skills={skills} /></Suspense></motion.div>
                 ) : ["semantic","automations"].includes(v) ? (
                   <motion.div key={v} className="h-full min-h-0 min-w-0 flex-1" {...PAGE}>{v==="semantic"?<KnowledgeGraph kernel={kernel} kind="concept" scopeKey={archive.id}/>:<CognitiveStatus type={v} task={taskTelemetry} conversationStatus={conversationStatus} skills={skills} kernel={kernel}/>}</motion.div>
+                ) : v === "editor" ? (
+                  <motion.div key="editor" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><NativeCodeEditor kernel={kernel} onClose={()=>navigate("chat")}/></motion.div>
+                ) : v === "navigation_lab" ? (
+                  <motion.div key="navigation_lab" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><NavigationLab kernel={kernel} onSend={sendCommand} pending={pending}/></motion.div>
                 ) : v === "chat" ? (
                   <motion.div key="chat" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><ChatPanel messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} conversationStatus={conversationStatus} /></motion.div>
                 ) : (
@@ -2700,7 +2704,6 @@ export default function MasterShell() {
         )}
       </AnimatePresence>
 
-      {editorOpen&&<NativeCodeEditor kernel={kernel} onClose={()=>setEditorOpen(false)}/>}
       {widgetMode && (
         <Hotbar 
           isMicActive={voiceOn}

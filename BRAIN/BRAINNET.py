@@ -6163,6 +6163,9 @@ class BrainnetBridge:
         args=arguments if isinstance(arguments,dict) else {}
         operations={'list':editor.catalog,'open':editor.open_source,'preview':editor.preview,
                     'save_draft':editor.save_draft,'suggest':editor.suggest}
+        if operation=='terminal':
+            from editor_terminal import terminal
+            operations['terminal']=terminal
         try:
             if operation not in operations:return {'ok':False,'error':'INVALID_EDITOR_OPERATION'}
             if operation=='suggest':
@@ -6178,6 +6181,16 @@ class BrainnetBridge:
             return {'ok':False,'error':code if re.fullmatch('[A-Z_]{1,80}',code) else 'EDITOR_VALIDATION_FAILED'}
         except Exception as exc:
             return {'ok':False,'error':type(exc).__name__}
+
+    def navigation_lab_status(self):
+        """Read current navigation receipts, never dispatch browser operations."""
+        tracker=getattr(self,'_browser_goal_tracker',None)
+        sequence=getattr(self,'_browser_goal_sequence',None)
+        r=tracker.summary() if tracker is not None else None
+        s=sequence.summary() if sequence is not None else None
+        keys=('task_id','stage','observation_status','candidate_count','semantic_status','destination_observed',
+              'goal_verified','official_identity_verified','route_learned','scroll_steps','recoveries','motor_status')
+        return {'ok':True,'tracker':r,'sequence':{k:s[k] for k in keys if k in s} if s else None}
 
     def evaluation_history(self, dialogue_id=None, batch_id=None):
         """Read only the separate synthetic evaluation database."""
