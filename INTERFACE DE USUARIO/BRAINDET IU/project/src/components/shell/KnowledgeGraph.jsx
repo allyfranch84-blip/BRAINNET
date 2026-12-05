@@ -118,7 +118,7 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
  const edgeColor=e=>kind==='notes'?(NOTE_STYLES[e.status]?.color||'#63b8cc'):(LAYERS[e.layer]?.color||'#9ca3af');
  return <div className={'bn-knowledge '+(kind==='concept'?'bn-concept-map':'bn-document-map')}>
    <header><div><h2>{kind==='notes'?'Mapa de notas':'Mapa de conceitos e abstrações'}</h2><small>{layout.nodes.length} nós · {layout.edges.length} relações{data?.truncated||(data?.nodes?.length||0)>500||(data?.edges?.length||0)>1500?' · recorte limitado':''}</small></div>
-   <div className="bn-actions"><button aria-pressed={mode==='2D'} onClick={()=>setMode('2D')}>2D</button><button aria-pressed={mode==='3D'} onClick={()=>setMode('3D')}>3D</button><button onClick={()=>{setPan([0,0]);setZoom(1);setCamera(IDENTITY);}}>Centralizar</button><button onClick={load}>Atualizar</button></div></header>
+   <div className="bn-actions"><button aria-pressed={mode==='2D'&&timeMode==='space'} onClick={()=>{setMode('2D');setTimeMode('space');}}>2D</button><button aria-pressed={mode==='3D'&&timeMode==='space'} onClick={()=>{setMode('3D');setTimeMode('space');}}>3D</button>{kind==='concept'&&<button aria-pressed={timeMode==='projection'} onClick={()=>{setMode('3D');setTimeMode('projection');setTilt(.65);}}>4D</button>}<button onClick={()=>{setPan([0,0]);setZoom(1);setCamera(IDENTITY);}}>Centralizar</button><button onClick={load}>Atualizar</button></div></header>
    {kind==='concept'?<>
      <div className="bn-map-controls"><label>Escopo <select value={scopeMode} onChange={e=>{setData(null);setScopeMode(e.target.value);}}><option value="archive">Conversas salvas e sessão ativa</option><option value="active_chat">Somente conversa ativa</option></select></label><small>Conceitos globais FHRR aparecem nos dois escopos.</small></div>
      <div className="bn-map-legend">{Object.entries(LAYERS).map(([id,s])=><label key={id} style={{'--layer-color':s.color}}><input type="checkbox" checked={layers.includes(id)} onChange={e=>setLayers(old=>e.target.checked?[...old,id]:old.filter(v=>v!==id))}/><span className={'bn-layer-dot bn-layer-'+id}/><span>{s.name} <b>{totals[id]??0}</b></span></label>)}</div>
@@ -129,6 +129,9 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
      </div>
      <small>Relações armazenadas e composições registradas não equivalem a fatos validados. Identidades de conversas distintas permanecem separadas.</small>
      <details className="bn-map-diagnostics" open={data&&!data.nodes.length?true:undefined}><summary>Diagnóstico de aquisição e armazenamento</summary>
+       <div>Interface: mapa orbital 4D · Perfil: {diagnostic.runtime_profile||'experimental'}</div>
+       {diagnostic.hmem_path&&<div>H-MEM: {diagnostic.hmem_path}</div>}
+       {diagnostic.pdag_path&&<div>P-DAG: {diagnostic.pdag_path}</div>}
        <div>Conversas consultadas: {diagnostic.scopes_scanned??'—'} · H-MEM: {diagnostic.hmem_state?.join(', ')||'—'} · Arquivo P-DAG: {diagnostic.pdag_file_exists===undefined?'—':diagnostic.pdag_file_exists?'encontrado':'não encontrado'}</div>
        <div>Candidatos na RAM (toda a sessão): {diagnostic.session_candidates??'—'} · Unidades adicionadas nesta sessão: {diagnostic.durable_units_added_session??'—'} · Fatos promovidos: {diagnostic.facts_promoted??'—'}</div>
        <div>Última extração: {semantic.last||'—'}</div>

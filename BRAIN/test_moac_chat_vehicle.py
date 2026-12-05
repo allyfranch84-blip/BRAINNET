@@ -31,6 +31,31 @@ def test_general_intent_gate():
     assert not chat_plan_eligible("Explique isso")
     assert not chat_plan_eligible("Explique a fotossíntese em 500 palavras")
 
+
+def test_minimal_bridge_persists_and_recalls_public_evidence_without_vsa(monkeypatch,tmp_path):
+    import moac_conceptual_memory
+    import workspace_chat_archive
+    bridge=setup_bridge(monkeypatch)
+    bridge._kernel.vsa=None
+    bridge._kernel._kiwix_hmem=None
+    db=tmp_path/'hmem_memory.db'
+    index_class=moac_conceptual_memory.ConceptualIndex
+    monkeypatch.setattr(moac_conceptual_memory,'ConceptualIndex',lambda path:index_class(db))
+    monkeypatch.setattr(workspace_chat_archive,'concept_scope_available',lambda scope:scope=='v2-chat')
+    source={'title':'Sinapse','url':'https://pt.wikipedia.org/?oldid=71101754',
+            'extract':'Uma sinapse é uma junção entre neurônios.'}
+    focus=bridge._get_moac_focus()
+    focus.observe_task({'status':'SOURCES_FOUND','reply':source['extract'],
+        'sources':[source],'research_origin':'wikipedia_extracts'},
+        {'task_id':'audit-test','inflight':0,'inference_calls_used':0},chat_scope='v2-chat')
+    assert focus.snapshot()['counts']['durable_units_added'] == 1
+    fresh=setup_bridge(monkeypatch)
+    fresh._kernel.vsa=None
+    fresh._kernel._kiwix_hmem=None
+    assert fresh._get_moac_focus().recall_candidates('sinapse','v2-chat')
+    assert not fresh._get_moac_focus().recall_candidates('sinapse','other-chat')
+    assert fresh._kernel.vsa is None
+
 def test_cold_vehicle_first_and_llm_direct_independent(monkeypatch):
     b=setup_bridge(monkeypatch)
     focus=b._get_moac_focus()

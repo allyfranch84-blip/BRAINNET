@@ -910,19 +910,19 @@ class BrainnetBridge:
         No private chat/model output is written through this adapter.
         Chat deletion prevents recall even if physical index cleanup fails.
         """
-        if getattr(self._kernel,'vsa',None) is None:
-            return None
         import workspace_chat_archive as archive
         from contextlib import nullcontext
+        from pathlib import Path
+        from moac_conceptual_memory import ConceptualIndex
         # Use the same lifecycle lock as workspace_chat_manage. A chat may
         # have been switched/deleted after the task registry released it.
         lock=getattr(self._kernel,'_runtime_task_lock',None)
         with lock if lock is not None else nullcontext():
             if not archive.concept_scope_available(scope):
                 return None
-            memory=self._get_kiwix_hmem()
-            if memory is None:return None
-            index=memory.conceptual_index
+            memory=getattr(self._kernel,'_kiwix_hmem',None)
+            index=(memory.conceptual_index if memory is not None else
+                   ConceptualIndex(Path(__file__).resolve().with_name('hmem_memory.db')))
             if action=="store":
                 return index.ingest_public(scope,first,second).get("added",0)
             if action=="recall":
@@ -6046,6 +6046,12 @@ class BrainnetBridge:
                 path=getattr(pdag,'db_path',None) or root/'core1_pdag.db'
                 data=build_graph(index,getattr(self,'_moac_focus',None),scopes,pdag_path=path,
                     active=active,all_chats=scope_mode=='archive')
+                data['diagnostics'].update(
+                    hmem_path=str(Path(index.db_path).resolve()),
+                    pdag_path=str(Path(path).resolve()),
+                    runtime_profile='minimal' if self._kernel.minimal_mode else 'full',
+                    source_learning='public_evidence_only',
+                )
             return {'ok':True,**data}
         except Exception as exc:return {'ok':False,'error':str(exc)[:300]}
 
