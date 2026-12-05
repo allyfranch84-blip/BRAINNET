@@ -66,6 +66,8 @@ def test_minimal_bridge_persists_and_recalls_public_evidence_without_vsa(monkeyp
     from workspace_concept_projection import build_graph
     graph=build_graph(index,None,[],pdag_path=tmp_path/'unused.db',public_only=True)
     assert any(node['label']=='sinapse' for node in graph['nodes'])
+    default_graph=build_graph(index,None,[],pdag_path=tmp_path/'unused.db')
+    assert any(node['label']=='sinapse' and 'chat_scope' not in node for node in default_graph['nodes'])
     assert fresh._kernel.vsa is None
 
 def test_app_opening_uses_existing_grounded_route_before_situated_model(monkeypatch):
