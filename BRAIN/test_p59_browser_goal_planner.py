@@ -102,3 +102,21 @@ def test_receipt_expires():
     t=BrowserGoalTracker(clock=lambda:now[0]);t.request(WebGoal('https://example.org/'),'CREATE_TAB_AND_NAVIGATE')
     now[0]=46
     assert t.summary()['status']=='VERIFICATION_EXPIRED'
+
+
+def test_internal_delegation_routes_to_service_discovery_without_sending():
+    bridge=make_bridge()
+    bridge._browser_scope_hint='EXTERNAL_REQUESTED'
+    bridge._contextual_site_navigation=Mock(return_value={'status':'BROWSER_REQUESTED'})
+    result=bridge._send_command_impl('No navegador interno, peça ao ChatGPT para explicar um compilador.')
+    goal=bridge._contextual_site_navigation.call_args.kwargs['goal']
+    assert goal.target_label=='ChatGPT' and goal.kind=='discover'
+    assert bridge._contextual_site_navigation.call_args.kwargs['complete_discovery']
+    assert bridge._browser_scope_hint is None
+    assert result['delegation']['request_sent'] is False
+
+
+def test_service_request_never_uses_external_scope_or_private_service_name():
+    from browser_goal_planner import identify_service_request
+    assert identify_service_request('No navegador externo, peça ao ChatGPT para fazer uma calculadora.') is None
+    assert identify_service_request('No navegador interno, peça ao meu serviço para fazer uma calculadora.') is None

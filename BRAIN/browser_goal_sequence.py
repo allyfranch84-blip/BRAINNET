@@ -111,9 +111,11 @@ def launch_selection(function):
 
 class BrowserGoalSequence:
     def __init__(self,goal,*,tab_id=None,previous_generation=None,clock=time.monotonic,
-                 infer=None,launch=launch_selection,prepare_composer=False,composer_memory=None):
+                 infer=None,launch=launch_selection,prepare_composer=False,composer_memory=None,
+                 task_id=None):
         if goal.kind not in ('discover','candidate') or not goal.target_label:raise ValueError('named service goal required')
         self.goal=goal;self.tab_id=tab_id;self.previous_generation=previous_generation
+        self.task_id=task_id
         self.clock=clock;self.deadline=clock()+45;self.hard_deadline=self.deadline+90;self.lock=RLock();self.cancelled=Event()
         self.stage='WAIT_SEARCH';self.destination=None;self.generation=None
         self.attempts=0;self.detail='Aguardando observação da pesquisa.'
@@ -140,7 +142,8 @@ class BrowserGoalSequence:
         if self.motor_cancel is not None:self.motor_cancel.set()
         if self.composer is not None:self.composer.cancelled.set()
     def summary(self):
-        return {'stage': 'CANCELLED' if self.cancelled.is_set() else self.stage,
+        return {'task_id':self.task_id,'scope':'INTERNAL_BROWSER',
+                'stage': 'CANCELLED' if self.cancelled.is_set() else self.stage,
                 'detail':('Sequência cancelada: '+str(self.cancel_reason or 'UNKNOWN')+'.') if self.cancelled.is_set() else self.detail,
                 'cancel_reason':self.cancel_reason,'selected_label':self.selected_label,'selected_host':self.selected_host,
                 'goal_verified':False,'official_identity_verified':False,

@@ -1540,7 +1540,14 @@ class BrainnetBridge:
         if re.match(r'^/(?:navegador|navegar)(?:\s|$)',p_norm):
             self._browser_scope_hint=None
             return self._internal_browser_command(prompt_raw)
-        from browser_goal_planner import identify_goal
+        from browser_goal_planner import identify_goal, identify_service_request
+        service_goal=identify_service_request(prompt_raw) if not physical_lab else None
+        if service_goal is not None:
+            self._browser_scope_hint=None
+            result=self._contextual_site_navigation(service_goal.url,goal=service_goal,complete_discovery=True)
+            result['delegation']={'scope':'INTERNAL_BROWSER','stage':'LOCATE_COMPOSER',
+                                  'request_sent':False,'goal_verified':False}
+            return result
         try:web_goal=identify_goal(prompt_raw)
         except ValueError as exc:
             return {'reply':str(exc),'status':'TARGET_REQUIRED','logs':[],'dispatched':False}
@@ -1904,6 +1911,10 @@ class BrainnetBridge:
                 if situated.get('route')=='CONVERSATION':semantic_route='CONVERSATION'
                 else:return situated
             if semantic_route is None:
+                if re.search(r'\bno navegador interno\b',focus_query):
+                    return {'status':'TARGET_REQUIRED','code':'INTERNAL_BROWSER_TARGET_UNCONFIRMED',
+                            'reply':'Não consegui confirmar uma aba e uma ação no navegador interno.',
+                            'logs':[],'dispatched':False}
                 translated=self._translate_desktop_goal(prompt_raw)
                 if translated is not None:
                     if translated.get('route')=='CONVERSATION':semantic_route='CONVERSATION'
@@ -2314,9 +2325,11 @@ class BrainnetBridge:
             except Exception:pass
         matching=ctx.get('scope')=='INTERNAL_BROWSER' and (not shell or shell['tab_id']==ctx.get('tab_id'))
         tracker=getattr(self,'_browser_goal_tracker',None)
+        sequence=getattr(self,'_browser_goal_sequence',None)
         return {'internal_browser_implemented':True,'native_shell_available':getattr(self,'_window',None) is not None,
                 'can_request_new_tab':getattr(self,'_window',None) is not None,
                 'last_browser_goal':tracker.summary() if tracker is not None else None,
+                'browser_sequence':sequence.summary() if sequence is not None else None,
                 'selected_local_start':bool(shell and shell['local_start']),
                 'active_native_status':ctx.get('status','UNKNOWN') if matching else 'NOT_CONFIRMED',
                 'external_scope_requested':getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED',
@@ -3075,7 +3088,8 @@ class BrainnetBridge:
             if complete_discovery and goal.kind in ('discover','candidate') and budget is not None:
                 from browser_goal_sequence import BrowserGoalSequence
                 self._browser_goal_sequence=BrowserGoalSequence(goal,tab_id=tab_id,previous_generation=generation,
-                    infer=self._browser_candidate_inference,prepare_composer=True,composer_memory=self._browser_composer_memory())
+                    infer=self._browser_candidate_inference,prepare_composer=True,
+                    composer_memory=self._browser_composer_memory(),task_id=budget.task_id)
                 plan['sequence']='DISCOVER_OBSERVE_OPEN_VERIFY' if goal.kind=='discover' else 'OBSERVE_DESTINATION_AND_COMPOSER'
         def requested_message(prefix):
             if goal.kind=='discover':
@@ -6421,9 +6435,18 @@ if __name__ == "__main__":
     proprioception=bridge._get_global_proprioception()
     if os.name=='nt' and os.getenv('BRAINNET_GLOBAL_PROPRIOCEPTION','1')=='1':
         proprioception.start()
+    from local_supervisor import start as start_local_supervisor
+    supervisor = None
     try:
+        try:
+            supervisor = start_local_supervisor(bridge)
+        except (OSError, ValueError):
+            logger.warning('[SUPERVISOR] canal local indisponível')
         webview.start(debug=False, private_mode=False)
     finally:
+        if supervisor is not None:
+            supervisor.shutdown()
+            supervisor.server_close()
         if not proprioception.stop():
             logger.warning('[PROPRIOCEPTION] encerramento do sensor ainda pendente')
         if kernel.minimal_mode:

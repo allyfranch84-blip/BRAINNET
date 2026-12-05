@@ -1,0 +1,128 @@
+"""Opt-in loopback bridge. The client never imports or starts the Kernel."""
+import hmac
+import json
+import os
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.request import ProxyHandler, Request, build_opener
+
+
+TOOL_FIELDS = {'status': {}, 'capabilities': {}, 'get_task': {},
+               'submit_goal': {'text': {'type': 'string', 'maxLength': 300}},
+               'metrics': {}}
+LIMIT = 4096
+
+
+def start(bridge):
+    token = os.environ.get('BRAINNET_SUPERVISOR_TOKEN', '')
+    if len(token) < 32:
+        return None
+    approved_goal = os.environ.get('BRAINNET_SUPERVISOR_GOAL')
+    lock = threading.Lock()
+    task = {}
+
+    def run(text):
+        started = time.monotonic()
+        try:
+            result = bridge.send_command(text)
+            budget = result.get('task_budget') or {}
+            outcome = {'status': result.get('status'), 'task_id': budget.get('task_id'),
+                       'goal_verified': result.get('goal_verified') is True,
+                       'dispatch_reported': result.get('dispatched') is True}
+        except Exception:
+            outcome = {'status': 'FAILED'}
+        with lock:
+            task.update(outcome, elapsed_ms=(time.monotonic()-started)*1000)
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            self.connection.settimeout(3)
+            port = self.server.server_port
+            authorized = hmac.compare_digest(
+                self.headers.get('Authorization', '').encode(), ('Bearer '+token).encode())
+            if (self.path != '/supervisor' or self.headers.get('Origin') is not None
+                    or self.headers.get('Host') != f'127.0.0.1:{port}' or not authorized):
+                self.send_error(403)
+                return
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= LIMIT:
+                    raise ValueError()
+                request = json.loads(self.rfile.read(length))
+                name = request['name']
+                arguments = request.get('arguments', {})
+                if not isinstance(arguments,dict) or set(arguments) != set(TOOL_FIELDS[name]):
+                    raise ValueError()
+            except (KeyError, TypeError, ValueError):
+                self.send_error(400)
+                return
+            with lock:
+                if name == 'submit_goal':
+                    text = arguments['text']
+                    if not approved_goal or type(text) is not str or len(text)>300 or text != approved_goal:
+                        response = {'status': 'BLOCKED', 'reason': 'GOAL_NOT_AUTHORIZED'}
+                    else:
+                        if not task:
+                            task['status'] = 'RUNNING'
+                            threading.Thread(target=run,args=(text,),daemon=True).start()
+                        response = dict(task)
+                elif name in ('get_task','metrics'):
+                    response = dict(task) or {'status': 'NO_TASK'}
+                else:
+                    response = {'status': 'ONLINE', 'pid': os.getpid(),
+                                'permissions': ['observe']+(['submit_once'] if approved_goal else [])}
+            payload = json.dumps(response).encode()
+            self.send_response(200)
+            self.send_header('Content-Type','application/json')
+            self.send_header('Content-Length',str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    server = ThreadingHTTPServer(('127.0.0.1', int(os.getenv('BRAINNET_SUPERVISOR_PORT','5199'))),Handler)
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    return server
+
+
+def mcp_request(method, params):
+    if method == 'initialize':
+        return {'protocolVersion':'2024-11-05','capabilities':{'tools':{}},
+                'serverInfo':{'name':'brainnet-local','version':'0.1.0'}}
+    if method == 'ping':
+        return {}
+    if method == 'tools/list':
+        return {'tools':[{'name':name,'inputSchema':{'type':'object','properties':fields,
+                         'required':list(fields),'additionalProperties':False}}
+                         for name,fields in TOOL_FIELDS.items()]}
+    if method != 'tools/call':
+        raise KeyError(method)
+    port = int(os.getenv('BRAINNET_SUPERVISOR_PORT','5199'))
+    token = os.environ.get('BRAINNET_SUPERVISOR_TOKEN','')
+    request = Request(f'http://127.0.0.1:{port}/supervisor', json.dumps(params).encode(),
+                      {'Authorization':'Bearer '+token,'Content-Type':'application/json'})
+    try:
+        with build_opener(ProxyHandler({})).open(request,timeout=4) as reply:
+            payload = reply.read(LIMIT).decode()
+        return {'content':[{'type':'text','text':payload}]}
+    except OSError:
+        return {'isError':True,'content':[{'type':'text','text':'Canal local indisponível ou acesso recusado.'}]}
+
+
+if __name__ == '__main__':
+    for line in sys.stdin:
+        try:
+            message = json.loads(line)
+            if 'id' not in message:
+                continue
+            response = {'jsonrpc':'2.0','id':message['id']}
+            try:
+                response['result'] = mcp_request(message['method'],message.get('params',{}))
+            except (KeyError,ValueError,TypeError):
+                response['error'] = {'code':-32602,'message':'Método ou parâmetros inválidos'}
+            print(json.dumps(response),flush=True)
+        except (ValueError,TypeError):
+            print(json.dumps({'jsonrpc':'2.0','id':None,'error':{'code':-32700,'message':'JSON inválido'}}),flush=True)

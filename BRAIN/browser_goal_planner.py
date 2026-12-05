@@ -19,6 +19,23 @@ class WebGoal:
     target_label: str = ''
 
 
+def identify_service_request(text):
+    """Identify the navigation prerequisite of a scoped delegation."""
+    if not isinstance(text,str) or len(text)>300 or any(ord(c)<32 for c in text):
+        return None
+    match=re.fullmatch(
+        r'no navegador interno\s*[, :]\s*(?:peça (?:para|ao?|à)|solicite (?:ao?|à))\s+'
+        r'(?:[oa]\s+)?([\w.-]+(?: [\w.-]+){0,3}?)\s+(?:para |que )?'
+        r'(?:fazer|faça|criar|crie|produzir|produza|explicar|explique)\s+[^;?]+[.!]?',
+        text.strip(),re.I)
+    if match is None:
+        return None
+    service=match[1]
+    if re.search(r'\b(?:meu|minha|nosso|nossa|senha|token|arquivo)\b',service,re.I):
+        return None
+    return WebGoal(search_url('google',service),'discover',service)
+
+
 def identify_goal(text):
     site=contextual_site_intent(text)
     if site is not None:
