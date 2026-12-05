@@ -1833,3 +1833,8 @@ remote_evaluation cria uma sessão em RAM independente do histórico do usuário
 ### Fila local de mensagens (/fila)
 
 Painel da GUI principal acima do compositor, disponível pelo comando /fila e menu de ferramentas. Quantidade de 1 a 50, edição, inclusão, remoção, reordenação e envio explícito sequencial no chat ativo; usa sendCommand normal, não o laboratório remoto. Bloqueia troca de conversa e interleaving enquanto ativa; interrupção em confirmação, efeitos incertos ou falhas (padrão); cancelar não reenvia; restantes podem ser carregados manualmente. Limite 12.000 caracteres por mensagem. Estado de fila em RAM da GUI; não retoma automaticamente após reload. Testes de contrato JS adicionados; execução no Windows pendente.
+
+
+### Rodadas remotas em lote
+
+O laboratório sintético suporta eval_batch_submit / eval_batch_result, até 8 mensagens por lote (também sujeitas ao limite de 4096 bytes de transporte), 48 por Kernel, FIFO com um worker; contexto compartilhado opcional ou perguntas independentes. Aceitação atômica, IDs sem replay, resultados e tempos individuais de fila/execução; lote terminado pode conter falhas. Atualizações aguardam fila remota ativa. Resultados em RAM, recuperar antes de reiniciar; não mistura conversas do usuário nem executa ações. Limite de resposta local 65536 bytes para lotes/resultados; testes de contrato adicionados, não executados nesta revisão. A fila GUI /fila permanece distinta e usa a rota normal do chat.

@@ -6,8 +6,11 @@ RUNTIME_EFFECT=frozenset(('move_owned_cursor',))
 
 def dispatch_runtime(request,lifecycle,call=mcp_request):
     tool=request.get('tool')
-    if tool in ('eval_submit','eval_result'):
-        fields=('trial_id','dialogue_id','mode','text') if tool=='eval_submit' else ('trial_id',)
+    schemas={'eval_submit':('trial_id','dialogue_id','mode','text'),'eval_result':('trial_id',),
+             'eval_batch_submit':('batch_id','dialogue_id','shared_context','items'),
+             'eval_batch_result':('batch_id',)}
+    if tool in schemas:
+        fields=schemas[tool]
         result=call('tools/call',{'name':tool,'arguments':{key:request[key] for key in fields}})
     elif tool in RUNTIME_READ:
         result=call('tools/call',{'name':tool,'arguments':{}})

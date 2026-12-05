@@ -15,6 +15,9 @@ TOOL_FIELDS = {'status': {}, 'capabilities': {}, 'get_task': {},
                'eval_submit': {'trial_id':{'type':'string'},'dialogue_id':{'type':'string'},
                                'mode':{'type':'string'},'text':{'type':'string'}},
                'eval_result': {'trial_id':{'type':'string'}},
+               'eval_batch_submit': {'batch_id':{'type':'string'},'dialogue_id':{'type':'string'},
+                                     'shared_context':{'type':'boolean'},'items':{'type':'array'}},
+               'eval_batch_result': {'batch_id':{'type':'string'}},
                'observe_monitors': {},
                'chat_chat_poll': {},
                'chat_chat_published': {'message_id': {'type':'string','maxLength':32}},
@@ -83,7 +86,7 @@ def start(bridge):
                 self.send_error(400)
                 return
             with lock:
-                if name=='eval_submit':
+                if name in ('eval_submit','eval_batch_submit'):
                     kernel=getattr(bridge,'_kernel',None)
                     task_lock=getattr(kernel,'_runtime_task_lock',None)
                     if task_lock is None or not getattr(kernel,'minimal_mode',False):
@@ -92,10 +95,13 @@ def start(bridge):
                         with task_lock:
                             if kernel._runtime_tasks or task.get('status')=='RUNNING':
                                 response={'status':'KERNEL_BUSY'}
-                            else:response=evaluation.submit(arguments)
-                elif name=='eval_result':
+                            else:response=(evaluation.submit_batch(arguments) if name=='eval_batch_submit'
+                                           else evaluation.submit(arguments))
+                elif name in ('eval_result','eval_batch_result'):
                     from remote_evaluation import valid_id
-                    response=evaluation.result(arguments['trial_id']) if valid_id(arguments['trial_id']) else {'status':'INVALID_REQUEST'}
+                    key='batch_id' if name=='eval_batch_result' else 'trial_id'
+                    lookup=evaluation.batch_result if name=='eval_batch_result' else evaluation.result
+                    response=lookup(arguments[key]) if valid_id(arguments[key]) else {'status':'INVALID_REQUEST'}
                 elif name in ('chat_chat_poll', 'chat_chat_published', 'chat_chat_reply'):
                     box = getattr(bridge, '_chat_chat_outbox', None)
                     if box is None:
@@ -116,11 +122,14 @@ def start(bridge):
                     if not approved_goal or type(text) is not str or len(text)>300 or (text != approved_goal and not cursor_allowed):
                         response = {'status': 'BLOCKED', 'reason': 'GOAL_NOT_AUTHORIZED'}
                     else:
-                        if not task:
-                            submitted_at = time.monotonic()
-                            task['status'] = 'RUNNING'
-                            threading.Thread(target=run,args=(text,),daemon=True).start()
-                        response = dict(task)
+                        if evaluation.active():
+                            response={'status':'KERNEL_BUSY'}
+                        else:
+                            if not task:
+                                submitted_at = time.monotonic()
+                                task['status'] = 'RUNNING'
+                                threading.Thread(target=run,args=(text,),daemon=True).start()
+                            response = dict(task)
                 elif name == 'observe_monitors':
                     from supervisor_monitor_observation import observe_monitors
                     response = observe_monitors()
@@ -151,7 +160,9 @@ def start(bridge):
                 from chat_chat_outbox import attach_to_observe
                 response = attach_to_observe(
                     response, getattr(bridge, '_chat_chat_outbox', None), LIMIT)
-            payload = json.dumps(response).encode()
+            payload = json.dumps(response,ensure_ascii=False).encode()
+            if len(payload)>65536:
+                payload=b'{"status":"RESPONSE_LIMIT"}'
             self.send_response(200)
             self.send_header('Content-Type','application/json')
             self.send_header('Content-Length',str(len(payload)))
@@ -181,7 +192,10 @@ def mcp_request(method, params):
                       {'Authorization':'Bearer '+token,'Content-Type':'application/json'})
     try:
         with build_opener(ProxyHandler({})).open(request,timeout=4) as reply:
-            payload = reply.read(LIMIT).decode()
+            limit=65536 if params.get('name') in ('eval_result','eval_batch_result') else LIMIT
+            raw=reply.read(limit+1)
+            if len(raw)>limit:return {'isError':True,'content':[{'type':'text','text':'RESPONSE_LIMIT'}]}
+            payload=raw.decode()
         return {'content':[{'type':'text','text':payload}]}
     except OSError:
         return {'isError':True,'content':[{'type':'text','text':'Canal local indisponível ou acesso recusado.'}]}

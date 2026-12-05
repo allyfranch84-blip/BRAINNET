@@ -10,7 +10,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from local_supervisor import mcp_request
 from control_dispatch import RUNTIME_READ,dispatch_runtime
-from remote_evaluation import valid_submission,valid_id
+from remote_evaluation import valid_submission,valid_id,valid_batch
 from chat_chat_outbox import valid_text
 from chat_chat_transport import publish_pending, list_bounded_comments
 
@@ -31,7 +31,7 @@ def validate_request(comment, *, author_id, session, now, lifecycle=False):
     """Accept only attributed, fresh requests for this experimental session."""
     body = comment.get('body')
     if (comment.get('user', {}).get('id') != author_id
-            or not isinstance(body, str) or len(body) > 1024
+            or not isinstance(body, str) or len(body) > 4096
             or comment.get('created_at') != comment.get('updated_at')):
         return None
     try:
@@ -45,6 +45,7 @@ def validate_request(comment, *, author_id, session, now, lifecycle=False):
     if not isinstance(request, dict) or not isinstance(request.get('tool'),str):
         return None
     tool = request['tool']
+    if tool!='eval_batch_submit' and len(body)>1024:return None
     fields = {'session','tool','expires'}
     if lifecycle and tool=='move_owned_cursor' and 'monitor' in request:
         fields.add('monitor')
@@ -55,9 +56,11 @@ def validate_request(comment, *, author_id, session, now, lifecycle=False):
     if lifecycle and tool=='eval_submit':
         fields.update(('trial_id','dialogue_id','mode','text'))
     if lifecycle and tool=='eval_result':fields.add('trial_id')
+    if lifecycle and tool=='eval_batch_submit':fields.update(('batch_id','dialogue_id','shared_context','items'))
+    if lifecycle and tool=='eval_batch_result':fields.add('batch_id')
     if set(request)!=fields:
         return None
-    allowed = READ_ONLY | (LIFECYCLE_READ | LIFECYCLE_EFFECTS | {'chat_chat_reply','eval_submit','eval_result'} if lifecycle else frozenset())
+    allowed = READ_ONLY | (LIFECYCLE_READ | LIFECYCLE_EFFECTS | {'chat_chat_reply','eval_submit','eval_result','eval_batch_submit','eval_batch_result'} if lifecycle else frozenset())
     if (request['session'] != session or not isinstance(request['tool'], str)
             or tool not in allowed or type(request['expires']) is not int
             or not created_at <= now < request['expires'] <= created_at + 300):
@@ -72,6 +75,11 @@ def validate_request(comment, *, author_id, session, now, lifecycle=False):
         return None
     if tool=='eval_submit' and not valid_submission(request):return None
     if tool=='eval_result' and not valid_id(request.get('trial_id')):return None
+    if tool=='eval_batch_submit' and not valid_batch(request):return None
+    if tool=='eval_batch_result' and not valid_id(request.get('batch_id')):return None
+    if tool=='eval_batch_submit':
+        args={key:request[key] for key in ('batch_id','dialogue_id','shared_context','items')}
+        if len(json.dumps({'name':tool,'arguments':args}).encode())>4096:return None
     return request
 
 
@@ -122,7 +130,7 @@ def synchronize(owner, issue, token, author_id, session, lifecycle=None):
 def dispatch_comment(api,path,comment,request,lifecycle):
         started = time.monotonic()
         tool = request['tool']
-        if tool in LIFECYCLE_EFFECTS or tool=='eval_submit':
+        if tool in LIFECYCLE_EFFECTS or tool in ('eval_submit','eval_batch_submit'):
             # Claim before dispatch. An interrupted write must not replay an effect.
             api(path, {'body':f'<!-- brainnet-claim:{comment["id"]} -->'})
         if tool in LIFECYCLE_READ or tool in LIFECYCLE_EFFECTS:
@@ -132,7 +140,7 @@ def dispatch_comment(api,path,comment,request,lifecycle):
         elif tool == 'chat_chat_reply':
             receipt = kernel_independent_receipt('tools/call', {'name':tool,
                 'arguments':{'message_id':request['message_id'],'text':request['text']}})
-        elif tool in RUNTIME_READ or tool in ('eval_submit','eval_result'):
+        elif tool in RUNTIME_READ or tool in ('eval_submit','eval_result','eval_batch_submit','eval_batch_result'):
             receipt = dispatch_runtime(request,lifecycle)
             if receipt.get('isError'):
                 receipt = {'content':[{'type':'text','text':json.dumps({'status':'KERNEL_UNREACHABLE'})}]}

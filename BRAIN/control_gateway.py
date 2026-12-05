@@ -11,7 +11,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from control_dispatch import RUNTIME_READ,RUNTIME_EFFECT,dispatch_runtime
-from remote_evaluation import valid_submission,valid_id
+from remote_evaluation import valid_submission,valid_id,valid_batch
 
 LIMIT=4096
 PORT=5200
@@ -19,7 +19,7 @@ PORT=5200
 def validate_runtime_request(value,now):
     if not isinstance(value,dict):return False
     tool=value.get('tool')
-    if not isinstance(tool,str) or tool not in RUNTIME_READ|RUNTIME_EFFECT|{'eval_submit','eval_result'}:return False
+    if not isinstance(tool,str) or tool not in RUNTIME_READ|RUNTIME_EFFECT|{'eval_submit','eval_result','eval_batch_submit','eval_batch_result'}:return False
     fields={'id','tool','expires'}
     if tool=='move_owned_cursor':fields.add('monitor')
     if tool=='eval_submit':
@@ -28,6 +28,14 @@ def validate_runtime_request(value,now):
     if tool=='eval_result':
         fields.add('trial_id')
         if not valid_id(value.get('trial_id')):return False
+    if tool=='eval_batch_submit':
+        fields.update(('batch_id','dialogue_id','shared_context','items'))
+        if not valid_batch(value):return False
+        args={key:value[key] for key in ('batch_id','dialogue_id','shared_context','items')}
+        if len(json.dumps({'name':tool,'arguments':args}).encode())>LIMIT:return False
+    if tool=='eval_batch_result':
+        fields.add('batch_id')
+        if not valid_id(value.get('batch_id')):return False
     return (set(value)==fields and isinstance(value['id'],str)
             and re.fullmatch('[a-f0-9]{32}',value['id']) is not None
             and type(value['expires']) is int and now<value['expires']<=now+60
@@ -47,7 +55,7 @@ class RuntimeDispatcher:
             return {'status':'INVALID_REQUEST'}
         # Never replay an already claimed effect; retain all IDs for the
         # controller lifetime (bounded; fail closed when full).
-        effect=value['tool'] in RUNTIME_EFFECT or value['tool']=='eval_submit'
+        effect=value['tool'] in RUNTIME_EFFECT or value['tool'] in ('eval_submit','eval_batch_submit')
         if effect:
             with self.lock:
                 if value['id'] in self.receipts:
