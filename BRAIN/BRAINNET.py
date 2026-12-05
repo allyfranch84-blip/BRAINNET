@@ -3767,8 +3767,8 @@ class BrainnetBridge:
             meta['study_units_added']=stored.get('added',0)
             return render_study({**source,'claims':claims})
         if discourse_request and not notes:
-            from moac_discourse import (evidence_pack,neighbor_topics,prompt as discourse_prompt,
-                fallback_prompt as discourse_fallback,parse as parse_discourse,realize as realize_discourse)
+            from moac_discourse import evidence_pack,neighbor_topics,fallback_prompt as discourse_fallback,FALLBACK_BEFORE_SECONDS
+            from moac_discourse_compact import prompt as discourse_prompt,parse as parse_discourse,realize as realize_discourse
             started=time.perf_counter()
             name=discourse_request['topic']
             detailed=discourse_request['detailed']
@@ -3807,30 +3807,45 @@ class BrainnetBridge:
             meta['discourse_sources']=len(pack)
             meta['discourse_source_errors']=source_errors
             meta['source_recovery_s']=time.perf_counter()-started
+            teacher_started=time.perf_counter()
             try:
                 proposal=self._budgeted_conversation(discourse_prompt(question,pack,detailed),
                     return_result=True,vehicle_stage='chat_discourse')
                 meta['model']=proposal.model
-                if proposal.finish_reason in ('length','max_tokens','timeout_partial'):
-                    raise ValueError('DISCOURSE_TRUNCATED')
-                plan,coverage=parse_discourse(proposal.text,pack,detailed)
-                meta['planning_s']=time.perf_counter()-started
+                meta['discourse_teacher_s']=time.perf_counter()-teacher_started
                 start=time.perf_counter()
-                answer=realize_discourse(plan,pack,budget.check_active)
+                plan,coverage=parse_discourse(proposal.text,pack,detailed)
+                if proposal.finish_reason in ('length','max_tokens','timeout_partial'):
+                    coverage['complete']=False
+                    coverage['issues'].append({'path':'plan','code':'DISCOURSE_TRUNCATED'})
+                meta['verification_s']=time.perf_counter()-start
+                meta['planning_s']=max(0,time.perf_counter()-started-meta['verification_s'])
+                start=time.perf_counter()
+                answer,body_words=realize_discourse(plan,pack,coverage,budget.check_active)
                 meta['realization_s']=time.perf_counter()-start
-                meta['vehicle_words']=coverage['body_words']
+                meta['vehicle_words']=body_words
                 meta['discourse_coverage']=coverage
-                meta['path']='VEHICLE_DISCOURSE_TEACHER'
-                return result('INCOMPLETE' if plan['gaps'] else 'VEHICLE_READY',answer,
+                meta['path']='VEHICLE_DISCOURSE_COMPACT' if coverage['complete'] else 'VEHICLE_DISCOURSE_PARTIAL'
+                return result('VEHICLE_READY' if coverage['complete'] else 'INCOMPLETE',answer,
                               discourse_plan=plan,semantic_learning_blocked=True)
             except (ValueError,TypeError,InferenceError) as exc:
                 meta['fallback']='DISCOURSE_'+(str(exc) if isinstance(exc,ValueError) and re.fullmatch(r'[A-Z_]+',str(exc)) else type(exc).__name__)
-                meta['path']='LLM_DISCOURSE_QUALITY_FALLBACK'
+                meta['discourse_teacher_s']=time.perf_counter()-teacher_started
                 budget.check_active()
+                if time.perf_counter()-started>=FALLBACK_BEFORE_SECONDS:
+                    meta['path']='DISCOURSE_INCOMPLETE_LATENCY_GUARD'
+                    meta['fallback_suppressed']=True
+                    return result('INCOMPLETE','Não consegui compor um plano utilizável dentro desta tentativa. '
+                        'Evitei uma segunda geração longa. As fontes já recuperadas foram preservadas quando o armazenamento estava disponível. '
+                        'Você pode selecionar LLM direto no menu do veículo para uma resposta sem a etapa procedural.',
+                        semantic_learning_blocked=True)
+                meta['path']='LLM_DISCOURSE_QUALITY_FALLBACK'
+                fallback_started=time.perf_counter()
                 try:
                     direct=self._budgeted_conversation(discourse_fallback(question,pack,detailed),
                         return_result=True,vehicle_stage='chat_quality')
                     meta['model']=direct.model
+                    meta['discourse_fallback_s']=time.perf_counter()-fallback_started
                     body=direct.text
                     if pack:
                         body+='\n\n**Fontes recuperadas para contexto (não verificadas):**\n'+'\n'.join(
@@ -4337,10 +4352,8 @@ class BrainnetBridge:
                 schema=study_schema()
                 timeout=limits['timeout']
             if vehicle_stage=='chat_discourse':
-                from moac_discourse import schema as discourse_schema
-                # Parser applies the requested depth-specific floor; wire
-                # schema supports both short and detailed mechanisms.
-                schema=discourse_schema(False)
+                from moac_discourse_compact import schema as discourse_schema
+                schema=discourse_schema()
                 timeout=limits['timeout']
             if vehicle_stage=='chat_benchmark_plan':
                 from moac_benchmark import schema as compact_schema

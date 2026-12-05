@@ -626,7 +626,24 @@ def chat_footer(meta,budget,total_s):
     if meta.get("planning_s") is not None:
         result+=f" Plano/recuperação {meta['planning_s']*1000:.2f} ms."
     if meta.get("realization_s") is not None:
-        result+=f" Realização {meta['realization_s']*1000:.3f} ms; verificação estrutural {meta['verification_s']*1000:.3f} ms."
+        result+=f" Realização {meta['realization_s']*1000:.3f} ms."
+        if meta.get("verification_s") is not None:
+            result+=f" Verificação estrutural {meta['verification_s']*1000:.3f} ms."
+    if meta.get("discourse_teacher_s") is not None:
+        result+=f" Professor {meta['discourse_teacher_s']*1000:.1f} ms."
+    if meta.get("source_recovery_s") is not None:
+        result+=f" Fontes {meta.get('discourse_sources',0)} em {meta['source_recovery_s']*1000:.1f} ms."
+    if meta.get("discourse_fallback_s") is not None:
+        result+=f" Geração direta adicional {meta['discourse_fallback_s']*1000:.1f} ms."
+    if meta.get("fallback_suppressed"):
+        result+=" Segunda geração evitada pelo limite de latência."
+    if meta.get("discourse_coverage") is not None:
+        c=meta["discourse_coverage"]
+        result+=f" Discurso: {c['clauses']} cláusulas do professor, {c['teacher_clause_words']} palavras de cláusulas, {c['mechanism_groups']} grupos mecanísticos, {c['evidence_anchored']} referências localizadas, {c['teacher_complement']} complementos sem fonte."
+        result+=" Operadores: "+", ".join(f"{name}={n}" for name,n in sorted(c["operator_counts"].items()))+"."
+        result+=f" Cobertura estrutural={c['structural_floor_met']}; factualidade não verificada."
+        if c["issues"]:
+            result+=" Reparos: "+", ".join(f"{i['path']}:{i['code']}"+(f"(id={i.get('requested')}, disponíveis={i.get('available')})" if 'requested' in i else "") for i in c["issues"][:8])+"."
     if meta.get("preview_sections"):
         unit="relações" if meta.get("benchmark_limit") else "seções"
         result+=f" Prévia procedural: {meta['preview_sections']} {unit}; primeira expressão em {meta['first_expression_s']*1000:.1f} ms após início do pedido ao professor."

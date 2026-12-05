@@ -8,9 +8,11 @@ import json
 import re
 from moac_semantic import canonical, valid_public_record
 
-PLAN_TOKENS=3072
+PLAN_TOKENS=1536
 PLAN_CONTEXT=8192
-PLAN_TIMEOUT=240
+PLAN_TIMEOUT=100
+# A whole second generation is only an early-failure escape hatch.
+FALLBACK_BEFORE_SECONDS=20
 PURPOSES=("identity","components","principles","mechanism","variation","example","limits","synthesis")
 
 class DiscourseError(ValueError):
