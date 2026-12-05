@@ -37,11 +37,22 @@ def retrieve_explanation(index, question):
                 'status':'CATEGORY_RECALLED','logs':[],'dispatched':False,'facts_verified':False,
                 'concept_evidence':{'unit_id':row['unit_id'],'reference':row['reference'],
                     'status':'INDUCED_HYPOTHESIS','text':index.evidence(SCOPE,row['unit_id'])}}
-    return {'reply': f"**{roles['subject'].capitalize()}** ({roles['english_surface']}) é {roles['object']}.",
+    result = {'reply': f"**{roles['subject'].capitalize()}** ({roles['english_surface']}) é {roles['object']}.",
             'status':'CONCEPT_RECALLED', 'logs':[], 'dispatched':False,
             'goal_verified':False, 'facts_verified':False,
             'concept_evidence':{'reference':row['reference'], 'unit_id':row['unit_id'],
                 'status':'TAUGHT_PROPOSAL', 'text':index.evidence(SCOPE,row['unit_id'])}}
+    if roles['subject']=='entidade':
+        import json
+        observed=index.query(SCOPE,'viewport_css',role='referential',limit=1)
+        if observed:
+            unit=observed[0]
+            evidence=index.evidence(SCOPE,unit['unit_id'])
+            if evidence and all(s['status']=='OBSERVED' for s in json.loads(evidence)['states']):
+                result['grounding_evidence']={'unit_id':unit['unit_id'],'reference':unit['reference'],
+                    'text':evidence}
+                result['reply']+=' No ensaio da MasterShell, o mesmo elemento DOM foi referenciado em duas amostras e sua posição foi registrada em pixels CSS.'
+    return result
 
 
 def classify(observed, invariants):
@@ -82,3 +93,29 @@ def induce_category(index, instances):
             kind='relation',roles={'subject':name,'predicate':'has_invariants','object':signature},
             gloss='',start=0,end=len(text))])
     return {'name':name,'invariants':invariants,'facts_verified':False}
+
+
+def record_grounded_entity(index, identity, samples):
+    """Record geometry only when the host observed the same native node."""
+    import json
+    import math
+    if len(samples)!=2 or samples[0].get('node_token')!=samples[1].get('node_token'):
+        raise ValueError('Identity not supported by observation')
+    if not samples[0].get('node_token'):
+        raise ValueError('Missing host identity')
+    states=[]
+    for sample in samples:
+        bounds=sample.get('bounds')
+        if bounds is None:
+            states.append({'status':'UNKNOWN','visibility':'NOT_OBSERVED'})
+            continue
+        if len(bounds)!=4 or any(type(v) not in (int,float) or not math.isfinite(v) for v in bounds):
+            raise ValueError('Invalid observed bounds')
+        states.append({'status':'OBSERVED','visibility':'DOM_LAYOUT_ONLY','bounds':bounds})
+    evidence=json.dumps({'coordinate_space':'viewport CSS pixels','samples':samples,'states':states},
+        ensure_ascii=False)
+    index.ingest(SCOPE,kind='document',reference='experiment:dom:'+identity,
+        label='Observação DOM controlada',text=evidence,proposals=[dict(kind='state',
+            roles={'entity':identity,'state':states[-1]['status'],'referential':'viewport_css'},
+            gloss='',start=0,end=len(evidence))])
+    return {'identity':identity,'states':states,'facts_verified':False}

@@ -14,11 +14,11 @@ def main():
     parser.add_argument('--output', required=True)
     parser.add_argument('--port', type=int, default=5198)
     parser.add_argument('--timeout', type=float, default=120)
-    parser.add_argument('--scenario', choices=['baseline','memory','acquisition','inverse','operators','writing','foundations','categories'], default='baseline')
+    parser.add_argument('--scenario', choices=['baseline','memory','acquisition','inverse','operators','writing','foundations','categories','grounding'], default='baseline')
     parser.add_argument('--memory', help='Existing H-MEM experiment database; never an operational database')
     parser.add_argument('--teach-constructions', action='store_true')
     args = parser.parse_args()
-    if args.scenario in ('foundations','categories'):
+    if args.scenario in ('foundations','categories','grounding'):
         memory=Path(args.memory).resolve() if args.memory else None
         if not memory or not memory.is_file() or memory.name!='hmem_test.db':
             parser.error('Foundations requires an existing experimental hmem_test.db')
@@ -84,6 +84,24 @@ def main():
         messages = ['/veiculo teste limite 800', '/modelo usar qwen2.5:1.5b']
         if args.scenario=='foundations':
             messages=['O que é identidade?', 'Explique propriedade']
+        if args.scenario=='grounding':
+            from fundamental_concepts import record_grounded_entity
+            identity='dom-root-'+uuid.uuid4().hex
+            sample = """(() => {
+                const node = document.querySelector('#root');
+                const rect = node?.getBoundingClientRect();
+                return {node_token:node && node === window.__groundedRoot ? 'same-root' : null,
+                    bounds:rect ? [rect.x,rect.y,rect.width,rect.height] : null,
+                    observed_ms:performance.now()};
+            })()"""
+            window.evaluate_js("window.__groundedRoot = document.querySelector('#root'); true")
+            first=window.evaluate_js(sample)
+            time.sleep(.15)
+            second=window.evaluate_js(sample)
+            records.append({'grounding':record_grounded_entity(
+                ConceptualIndex(memory),identity,[first,second])})
+            save()
+            messages=['O que é entidade?']
         if args.scenario=='categories':
             # Resolve the persisted category through the map.
             graph=ConceptualIndex(memory).graph('fundamentos_v8')
@@ -139,7 +157,7 @@ def main():
             except Exception as exc:
                 records.append({'input':text,'status':'CONTROLLER_ERROR','error':str(exc)})
                 save(); return
-        if args.scenario in ('foundations','categories'):
+        if args.scenario in ('foundations','categories','grounding'):
             window.evaluate_js('window.pywebview.api.workspace_concept_graph().then(value => { window.__foundationGraph = value; })')
             graph=None
             for _ in range(20):
@@ -149,7 +167,7 @@ def main():
                 time.sleep(.25)
             records.append({'graph_api':graph})
         records.append({'status':'EXPERIMENT_COMPLETE'}); save()
-        if args.scenario in ('foundations','categories'):
+        if args.scenario in ('foundations','categories','grounding'):
             window.destroy()
 
     def start(*a, **kw):

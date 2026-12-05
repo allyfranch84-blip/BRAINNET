@@ -1291,6 +1291,13 @@ Sem execução de GUI Windows nem testes locais nesta rodada. Testes focais test
 
 ## 2026-12-04 — mapa conceitual vazio: correção de integração
 
+Aterramento inicial: o controlador experimental observa o mesmo nó DOM
+por referência no WebView, registra duas amostras em pixels CSS e usa o
+índice H-MEM de teste existente. Layout DOM não comprova visibilidade
+física. Perda de amostra preserva identidade histórica e estado desconhecido.
+Sem inferência causal, transferência multimodal ou controle físico nesta fase.
+Evidência inicial em docs/reports/moac_grounding_real.json.
+
 Abstrações primordiais, primeiro lote: três instâncias com forma e cor
 anotadas produziram uma hipótese de categoria por interseção de propriedades
 com contraste. Forma redonda permaneceu, cor variou. A avaliação focalizada
