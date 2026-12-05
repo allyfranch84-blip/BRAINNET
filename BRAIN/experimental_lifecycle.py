@@ -13,7 +13,8 @@ import threading
 
 import psutil
 
-from git_startup_sync import ROOT, inspect_update
+from git_startup_sync import ROOT, BRANCH, inspect_update
+from update_policy import automatic_updates_enabled, update_authorized
 from remote_supervisor import start_worker, mcp_request, worker_settings
 import logging
 
@@ -57,7 +58,8 @@ class ExperimentalLifecycle:
         return {'status':'RUNNING' if active else 'STOPPED',
                 'launcher_pid':self.process.pid if active else None,
                 'launch_sha':self.version if active else None,
-                'controller_sha':self.controller_version}
+                'controller_sha':self.controller_version,
+                'automatic_updates':automatic_updates_enabled()}
 
     def start(self):
         if self.status()['status']=='RUNNING':
@@ -69,8 +71,20 @@ class ExperimentalLifecycle:
                 return {'status':'OTHER_KERNEL_ACTIVE'}
         if len(os.getenv('BRAINNET_SUPERVISOR_TOKEN',''))<32:
             return {'status':'LOCAL_PAIRING_REQUIRED'}
-        # Apply only an explicitly approved fast-forward before spawning.
-        update = inspect_update(reviewed_sha=approved_update_sha())
+        # Pin the observed branch HEAD; the Git helper revalidates fast-forward.
+        if automatic_updates_enabled():
+            update = inspect_update()
+            if (update.get('status')=='UPDATE_AVAILABLE' and update.get('branch')==BRANCH
+                    and update.get('dirty') is False and update.get('ahead')==0
+                    and update_authorized(update.get('remote'),approved_update_sha())):
+                update = inspect_update(reviewed_sha=update['remote'])
+            if update.get('status') not in ('UPDATED','CURRENT_OR_AHEAD') or update.get('ahead')!=0 or update.get('branch')!=BRANCH:
+                return {'status':'GIT_START_PRECONDITION_FAILED','git':update}
+        else:
+            update = inspect_update(reviewed_sha=approved_update_sha())
+        if (update.get('status')=='UPDATED' and os.getenv('BRAINNET_CONTROL_RELOAD_PROTOCOL')=='1'
+                and self.controller_version!=update.get('local')):
+            return {'status':'UPDATED_RELOAD_PENDING','git':update}
         if update.get('dirty') or update.get('status') in ('DIVERGED','UNEXPECTED_ORIGIN'):
             return {'status':'GIT_START_PRECONDITION_FAILED','git':update}
         if self.services is not None:
@@ -161,13 +175,15 @@ class ExperimentalLifecycle:
                 plan = inspect_update()
                 if plan.get('dirty') or plan.get('branch')!='review/moac-integracao-cotidiana' or plan.get('ahead')!=0:
                     return {'status':'RESTART_PRECONDITION_FAILED','git':plan}
-                if plan.get('status')=='UPDATE_AVAILABLE' and plan.get('remote')!=approved_update_sha():
+                if plan.get('status')=='UPDATE_AVAILABLE' and not update_authorized(plan.get('remote'),approved_update_sha()):
                     return {'status':'UPDATE_NOT_AUTHORIZED','git':plan}
                 if plan.get('status') not in ('UPDATE_AVAILABLE','CURRENT_OR_AHEAD'):
                     return {'status':'RESTART_PRECONDITION_FAILED','git':plan}
+                if plan.get('status')=='UPDATE_AVAILABLE' and automatic_updates_enabled():
+                    return self.remote({'tool':'apply_reviewed','sha':plan['remote']})
             if tool=='apply_reviewed':
                 sha = request['sha']
-                if sha!=approved_update_sha():
+                if not update_authorized(sha,approved_update_sha()):
                     return {'status':'UPDATE_NOT_AUTHORIZED'}
                 plan = inspect_update()
                 if (plan.get('status')!='UPDATE_AVAILABLE' or plan.get('dirty')
@@ -189,6 +205,19 @@ class ExperimentalLifecycle:
                 return update
             return self._execute({'action':tool,'sha':request.get('sha')})
 
+    def auto_update_tick(self):
+        """Only the local opt-in can schedule a periodic branch update."""
+        if not automatic_updates_enabled():
+            return None
+        with self.lock:
+            if self.status()['status']!='RUNNING':
+                return None
+            plan=inspect_update()
+            if (plan.get('status')!='UPDATE_AVAILABLE' or plan.get('branch')!=BRANCH
+                    or plan.get('dirty') is not False or plan.get('ahead')!=0):
+                return None
+            return self.remote({'tool':'apply_reviewed','sha':plan['remote']})
+
     def _execute(self, request):
         action = request.get('action')
         if action=='status':
@@ -205,7 +234,7 @@ class ExperimentalLifecycle:
         if action=='apply_reviewed':
             sha = request.get('sha')
             if (self.status()['status']!='STOPPED' or not isinstance(sha,str)
-                    or not sha or sha!=approved_update_sha()):
+                    or not update_authorized(sha,approved_update_sha())):
                 return {'status':'UPDATE_NOT_AUTHORIZED'}
             return inspect_update(reviewed_sha=sha)
         return {'status':'UNSUPPORTED_ACTION'}
@@ -246,6 +275,8 @@ def main():
         if serve:
             initial = lifecycle.execute({'action':'start'})
             print(json.dumps(initial), flush=True)
+            if initial.get('status')=='UPDATED_RELOAD_PENDING':
+                raise SystemExit(75)
             if initial.get('status') not in ('RUNNING','SERVICES_NOT_READY'):
                 # Other-kernel / invalid-pairing failures must never start
                 # a competing worker. A service-only failure may remain

@@ -117,7 +117,7 @@ def synchronize(owner, issue, token, author_id, session, lifecycle=None):
                    'receipt': receipt}
         body = f'<!-- brainnet-receipt:{comment["id"]} -->\n\n'+json.dumps(payload, ensure_ascii=False)
         api(path, {'body': body})
-        if (tool=='apply_reviewed' and lifecycle is not None
+        if (tool in ('apply_reviewed','restart') and lifecycle is not None
                 and response.get('status')=='UPDATED_RELOAD_PENDING'
                 and response.get('reload_controller') is True):
             lifecycle.reload_requested.set()
@@ -154,11 +154,20 @@ def start_worker(logger, lifecycle=None):
 
     def run():
         delay = interval
+        last_auto_check=0.0
         while not stop.is_set():
             try:
                 processed = synchronize('allyfranch84-blip',issue,token,author,session,lifecycle)
                 if lifecycle is not None and getattr(lifecycle,'reload_requested',None) is not None and lifecycle.reload_requested.is_set():
                     return
+                if lifecycle is not None and hasattr(lifecycle,'auto_update_tick') and time.monotonic()-last_auto_check>=60:
+                    last_auto_check=time.monotonic()
+                    result=lifecycle.auto_update_tick()
+                    if result is not None:
+                        logger.info('[AUTO_UPDATE] %s',result)
+                    if result and result.get('status')=='UPDATED_RELOAD_PENDING':
+                        lifecycle.reload_requested.set()
+                        return
                 delay = interval if processed else min(max(interval,60),delay+interval)
             except (OSError, RuntimeError, ValueError, KeyError) as exc:
                 logger.warning('[REMOTE_SUPERVISOR] %s',type(exc).__name__)

@@ -7,6 +7,8 @@ param(
     [switch]$PermitirCursor,
     [string]$AprovarVersao,
     [switch]$RevogarVersao,
+    [switch]$AtualizacaoAutomatica,
+    [switch]$DesativarAtualizacaoAutomatica,
     [switch]$GerenciarServicos,
     [string]$Python
 )
@@ -15,6 +17,25 @@ $Root = Split-Path -Parent $PSScriptRoot
 $Dir = Join-Path $env:LOCALAPPDATA 'BRAINNET\Supervisao'
 $ConfigPath = Join-Path $Dir 'channel.clixml'
 $ApprovalPath = Join-Path $Dir 'approved-sha.txt'
+$AutoUpdatePath = Join-Path $Dir 'automatic-update.txt'
+
+if ($AtualizacaoAutomatica -or $DesativarAtualizacaoAutomatica) {
+    if ($Configurar -or $Desativar -or $AprovarVersao -or $RevogarVersao -or
+        ($AtualizacaoAutomatica -and $DesativarAtualizacaoAutomatica)) {
+        throw 'Escolha somente uma operacao.'
+    }
+    if ($DesativarAtualizacaoAutomatica) {
+        Remove-Item -LiteralPath $AutoUpdatePath -ErrorAction SilentlyContinue
+        Write-Host 'Atualizacao automatica desativada.'
+        return
+    }
+    if (-not (Test-Path -LiteralPath $ConfigPath)) { throw 'Configure primeiro o perfil local.' }
+    $Profile = Import-Clixml -LiteralPath $ConfigPath
+    if ($Profile.AllowRestart -ne $true) { throw 'O perfil precisa permitir reinicio.' }
+    [IO.File]::WriteAllText($AutoUpdatePath, 'allyfranch84-blip/BRAINNET:review/moac-integracao-cotidiana:v1', [Text.Encoding]::ASCII)
+    Write-Host 'Atualizacao automatica da branch de desenvolvimento habilitada. Novos commits podem executar codigo local.'
+    return
+}
 
 if ($AprovarVersao -or $RevogarVersao) {
     if ($Configurar -or $Desativar -or ($AprovarVersao -and $RevogarVersao)) {
@@ -81,6 +102,7 @@ if ($Desativar) {
         Remove-Item -LiteralPath $ConfigPath
     }
     Remove-Item -LiteralPath $ApprovalPath -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $AutoUpdatePath -ErrorAction SilentlyContinue
     Write-Host 'Perfil desativado para futuras inicializacoes. Encerre o supervisor atual no seu terminal.'
     return
 }
