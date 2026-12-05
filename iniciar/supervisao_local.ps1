@@ -5,12 +5,44 @@ param(
     [switch]$Desativar,
     [switch]$PermitirReinicio,
     [switch]$PermitirCursor,
+    [string]$AprovarVersao,
+    [switch]$RevogarVersao,
     [string]$Python
 )
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 $Dir = Join-Path $env:LOCALAPPDATA 'BRAINNET\Supervisao'
 $ConfigPath = Join-Path $Dir 'channel.clixml'
+$ApprovalPath = Join-Path $Dir 'approved-sha.txt'
+
+if ($AprovarVersao -or $RevogarVersao) {
+    if ($Configurar -or $Desativar -or ($AprovarVersao -and $RevogarVersao)) {
+        throw 'Escolha somente uma operacao.'
+    }
+    if ($RevogarVersao) {
+        Remove-Item -LiteralPath $ApprovalPath -ErrorAction SilentlyContinue
+        Write-Host 'Aprovacao local revogada.'
+        return
+    }
+    if (-not (Test-Path -LiteralPath $ConfigPath)) {
+        throw 'Configure primeiro o perfil local.'
+    }
+    if ($AprovarVersao -cnotmatch '^[a-f0-9]{40}$') {
+        throw 'Informe o SHA integral revisado.'
+    }
+    $Branch = 'refs/heads/review/moac-integracao-cotidiana'
+    $Origin = git -C $Root remote get-url origin
+    if ($LASTEXITCODE -ne 0 -or $Origin -notin @('https://github.com/allyfranch84-blip/BRAINNET','https://github.com/allyfranch84-blip/BRAINNET.git')) {
+        throw 'Origem inesperada.'
+    }
+    $Remote = git -C $Root ls-remote --exit-code origin $Branch
+    if ($LASTEXITCODE -ne 0 -or (($Remote -split '\s+')[0] -cne $AprovarVersao)) {
+        throw 'A versao aprovada deve ser o HEAD remoto atual.'
+    }
+    [IO.File]::WriteAllText($ApprovalPath, $AprovarVersao, [Text.Encoding]::ASCII)
+    Write-Host 'SHA aprovado localmente. O supervisor atualizado podera aplica-lo antes de iniciar o Kernel.'
+    return
+}
 
 if ($Configurar -and $Desativar) {
     throw 'Escolha Configurar ou Desativar.'
@@ -47,6 +79,7 @@ if ($Desativar) {
     if (Test-Path -LiteralPath $ConfigPath) {
         Remove-Item -LiteralPath $ConfigPath
     }
+    Remove-Item -LiteralPath $ApprovalPath -ErrorAction SilentlyContinue
     Write-Host 'Perfil desativado para futuras inicializacoes. Encerre o supervisor atual no seu terminal.'
     return
 }

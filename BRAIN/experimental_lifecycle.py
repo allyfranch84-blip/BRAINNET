@@ -3,6 +3,7 @@ import ctypes
 from ctypes import wintypes
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -20,10 +21,29 @@ import logging
 SCRIPT = ROOT / 'BRAIN' / 'BRAINNET.py'
 
 
+def approved_update_sha():
+    """Local approval for exactly one immutable commit."""
+    value = os.getenv('BRAINNET_REVIEWED_GIT_SHA', '')
+    if value:
+        return value if re.fullmatch('[a-f0-9]{40}', value) else None
+    local = os.getenv('LOCALAPPDATA')
+    if not local:
+        return None
+    path = Path(local) / 'BRAINNET' / 'Supervisao' / 'approved-sha.txt'
+    try:
+        with path.open('r', encoding='ascii') as source:
+            value = source.read(64).strip()
+    except (OSError, UnicodeError):
+        return None
+    return value if re.fullmatch('[a-f0-9]{40}', value) else None
+
+
 class ExperimentalLifecycle:
     def __init__(self):
         self.process = None
         self.version = None
+        self.controller_version = subprocess.check_output(
+            ['git','-C',str(ROOT),'rev-parse','HEAD'],text=True,timeout=5).strip()
         self.lock = threading.RLock()
         self.scratch = Path(tempfile.mkdtemp(prefix='brainnet-lifecycle-'))
 
@@ -31,7 +51,8 @@ class ExperimentalLifecycle:
         active = self.process is not None and self.process.poll() is None
         return {'status':'RUNNING' if active else 'STOPPED',
                 'launcher_pid':self.process.pid if active else None,
-                'launch_sha':self.version if active else None}
+                'launch_sha':self.version if active else None,
+                'controller_sha':self.controller_version}
 
     def start(self):
         if self.status()['status']=='RUNNING':
@@ -43,6 +64,10 @@ class ExperimentalLifecycle:
                 return {'status':'OTHER_KERNEL_ACTIVE'}
         if len(os.getenv('BRAINNET_SUPERVISOR_TOKEN',''))<32:
             return {'status':'LOCAL_PAIRING_REQUIRED'}
+        # Apply only an explicitly approved fast-forward before spawning.
+        update = inspect_update(reviewed_sha=approved_update_sha())
+        if update.get('dirty') or update.get('status') in ('DIVERGED','UNEXPECTED_ORIGIN'):
+            return {'status':'GIT_START_PRECONDITION_FAILED','git':update}
         env = {**os.environ,'BRAINNET_MINIMAL':'1','BRAINNET_MANAGE_INFERENCE':'0',
                'BRAINNET_GLOBAL_PROPRIOCEPTION':'0','BRAINNET_ADAPTIVE_OBSERVE':'0',
                'BRAINNET_CONTROL_ENABLED':'0','BRAINNET_MINIMAL_GUI_PORT':'5198',
@@ -56,7 +81,7 @@ class ExperimentalLifecycle:
         with (self.scratch/'kernel.log').open('ab') as log:
             self.process = subprocess.Popen([sys.executable,str(SCRIPT)],cwd=self.scratch,
                                             env=env,stdout=log,stderr=log)
-        return {**self.status(),'ready_verified':False}
+        return {**self.status(),'ready_verified':False,'git':update}
 
     def stop(self):
         if self.status()['status']=='STOPPED':
@@ -118,9 +143,17 @@ class ExperimentalLifecycle:
                 current = json.loads(reply['content'][0]['text'])
                 if current.get('active_tasks')!=0 or current.get('browser_stage') is not None:
                     return {'status':'KERNEL_NOT_IDLE'}
+            if tool=='restart':
+                plan = inspect_update()
+                if plan.get('dirty') or plan.get('branch')!='review/moac-integracao-cotidiana' or plan.get('ahead')!=0:
+                    return {'status':'RESTART_PRECONDITION_FAILED','git':plan}
+                if plan.get('status')=='UPDATE_AVAILABLE' and plan.get('remote')!=approved_update_sha():
+                    return {'status':'UPDATE_NOT_AUTHORIZED','git':plan}
+                if plan.get('status') not in ('UPDATE_AVAILABLE','CURRENT_OR_AHEAD'):
+                    return {'status':'RESTART_PRECONDITION_FAILED','git':plan}
             if tool=='apply_reviewed':
                 sha = request['sha']
-                if sha!=os.getenv('BRAINNET_REVIEWED_GIT_SHA'):
+                if sha!=approved_update_sha():
                     return {'status':'UPDATE_NOT_AUTHORIZED'}
                 plan = inspect_update()
                 if (plan.get('status')!='UPDATE_AVAILABLE' or plan.get('dirty')
@@ -152,7 +185,7 @@ class ExperimentalLifecycle:
         if action=='apply_reviewed':
             sha = request.get('sha')
             if (self.status()['status']!='STOPPED' or not isinstance(sha,str)
-                    or not sha or sha!=os.getenv('BRAINNET_REVIEWED_GIT_SHA')):
+                    or not sha or sha!=approved_update_sha()):
                 return {'status':'UPDATE_NOT_AUTHORIZED'}
             return inspect_update(reviewed_sha=sha)
         return {'status':'UNSUPPORTED_ACTION'}
