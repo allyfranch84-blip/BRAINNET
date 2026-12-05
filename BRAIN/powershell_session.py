@@ -58,7 +58,7 @@ class PowerShellSession:
                 cwd=self.root,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                 bufsize=0,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
             # Commands remain in this same runspace; emit Unicode on the pipe.
-            self.process.stdin.write(b"[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding\n")
+            self.process.stdin.write(b"[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false); [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding\n")
             self.process.stdin.flush()
         self.thread=threading.Thread(target=self._read,daemon=True,name='brainnet-powershell-output')
         self.thread.start()

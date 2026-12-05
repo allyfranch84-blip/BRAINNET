@@ -56,6 +56,7 @@ def checked_path(name,root=ROOT):
         if path.is_symlink() or getattr(info,'st_file_attributes',0)&getattr(stat,'FILE_ATTRIBUTE_REPARSE_POINT',1024):
             raise ValueError('SOURCE_NOT_ALLOWED')
         if not path.resolve().is_relative_to(root):raise ValueError('SOURCE_NOT_ALLOWED')
+        if path.is_dir() and (path.name.casefold()=='brainnet' or (path/'.git').exists()):raise ValueError('SOURCE_NOT_ALLOWED')
     return path
 
 def list_directory(name='',root=ROOT):
