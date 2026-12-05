@@ -79,18 +79,11 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
      const values=[...placed.values()],extentX=Math.max(100,...values.map(p=>Math.abs(p[0]))),extentY=Math.max(100,...values.map(p=>Math.abs(p[1])));
      return {nodes,edges,positions:placed,fit:Math.min(1,350/extentX,215/extentY)};
    }
-   const adj=new Map(nodes.map(n=>[n.id,new Set()]));
-   edges.forEach(e=>{if(adj.has(e.source)&&adj.has(e.target)){adj.get(e.source).add(e.target);adj.get(e.target).add(e.source);}});
-   const seen=new Set(),groups=[];
-   for(const n of nodes){if(seen.has(n.id))continue;const q=[n.id];seen.add(n.id);for(let i=0;i<q.length;i++){for(const id of adj.get(q[i])||[]){if(!seen.has(id)){seen.add(id);q.push(id);}}}groups.push(q);}
-   groups.sort((a,b)=>b.length-a.length);
-   const positions=new Map(),count=groups.length;
-   const cols=Math.max(1,Math.ceil(Math.sqrt(count*1.6))),spacing=Math.max(150,Math.sqrt(nodes.length)*34);
-   groups.forEach((g,i)=>{
-     const cx=(i%cols-(cols-1)/2)*spacing,cy=(Math.floor(i/cols)-(Math.ceil(count/cols)-1)/2)*spacing;
-     g.forEach((id,j)=>{const a=j*2.3999632297,r=g.length===1?0:18*Math.sqrt(j+1);positions.set(id,[cx+Math.cos(a)*r,cy+Math.sin(a)*r,((j%7)-3)*15]);});
-   });
-   return {nodes,edges,positions,fit:Math.min(1,660/Math.max(spacing*cols,200),420/Math.max(spacing*Math.ceil(count/cols),200))};
+   // Notes reuse the global spatial layout with their own links only.
+   const notePositions=organicLayout(nodes,edges.map(e=>e.status==='CANDIDATE'?{...e,status:'MENTION_CANDIDATE'}:e));
+   const noteValues=[...notePositions.values()];
+   const nx=Math.max(100,...noteValues.map(p=>Math.abs(p[0]))),ny=Math.max(100,...noteValues.map(p=>Math.abs(p[1])));
+   return {nodes,edges,positions:notePositions,fit:Math.min(1,350/nx,215/ny)};
  },[data,kind,layers,noteCandidates,relationMode,relationFilters,showValues,domainFilter,scopeMode]);
  useEffect(()=>{
    if(kind!=='concept'||!data)return;

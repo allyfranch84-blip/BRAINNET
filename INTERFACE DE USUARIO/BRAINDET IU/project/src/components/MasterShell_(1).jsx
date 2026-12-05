@@ -1078,6 +1078,30 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
   const inputRef = useChatInputFocus(messages, pending, !compact);
   const [isSearchMode, setIsSearchMode] = useState(false);
   const [showSources,setShowSources]=useState(false);
+  const [modelCatalog,setModelCatalog]=useState(null),[modelMenuStatus,setModelMenuStatus]=useState("");
+  const [modelMenuBusy,setModelMenuBusy]=useState(false);
+  async function refreshModelCatalog(){
+    if(pending||modelMenuBusy)return;
+    setModelMenuBusy(true);setModelMenuStatus("");
+    try{
+      const res=await onSend("/modelo listar");
+      if(res?.status==="AVAILABLE"&&Array.isArray(res.models)){
+        setModelCatalog(res.models.filter(m=>typeof m==="string"&&m.length>0&&m.length<=200));
+        setModelMenuStatus(res.models.length?"":"Nenhum modelo disponível.");
+      }else{setModelCatalog(null);setModelMenuStatus("Catálogo não confirmado pelo Kernel.");}
+    }catch{setModelCatalog(null);setModelMenuStatus("Catálogo indisponível.");}
+    finally{setModelMenuBusy(false);}
+  }
+  async function chooseConversationModel(value){
+    if(pending||modelMenuBusy||!value)return;
+    if(value!=="auto"&&!modelCatalog?.includes(value))return;
+    setModelMenuBusy(true);setModelMenuStatus("");
+    try{
+      const res=await onSend(value==="auto"?"/modelo auto":"/modelo usar "+value);
+      setModelMenuStatus(res?.status==="CONFIGURED"?"Seleção confirmada para próximas tarefas.":res?.reply||"Seleção não confirmada.");
+    }catch{setModelMenuStatus("Seleção não confirmada.");}
+    finally{setModelMenuBusy(false);}
+  }
   const latestResearch=[...messages].reverse().find(x=>x.role==="ai"&&x.resultStatus==="SOURCES_FOUND");
   const endRef = useRef(null);
   const lastLive=useRef(null);
@@ -1204,7 +1228,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
       <form onSubmit={submit} className="bn-main-form" style={{ background: "var(--chip)", border: "1px solid var(--edge)" }}>
         <EditableChatInput inputRef={inputRef} value={text} onValueChange={setText} placeholder={isSearchMode ? "🔍 O que você quer pesquisar?" : "Digite uma mensagem ou /comando…"} className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
         <div className="bn-chat-tools">
-          <details className="bn-composer-menu"><summary aria-label="Menu de ferramentas da conversa" title="Ferramentas da conversa">+</summary><div className="bn-chat-pop"><CopyButton text={historyText} label="Copiar chat inteiro"/><small>{conversationStatus?.automatic?"Modelo automático":conversationStatus?.model||"Modelo não confirmado"} · {effortMode||"Modo não confirmado"}</small>{latestResearch&&<button type="button" aria-expanded={showSources} onClick={()=>setShowSources(v=>!v)}>Fontes da pesquisa</button>}<button type="button" disabled={pending} onClick={()=>onSend("/visual monitores")}>Mapa dos monitores</button><button type="button" disabled={pending} onClick={()=>onSend("/visual memoria")}>Gráfico de memória</button><button type="button" disabled={pending} onClick={()=>onSend("/simular workflow")}>Simulação de tokens</button><button type="button" disabled={pending} onClick={()=>onSend("/navegador")}>Navegador</button><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><button type="button" disabled={pending} onClick={()=>onSend("/modelo listar")}>Modelos disponíveis</button></div></details>
+          <details className="bn-composer-menu"><summary aria-label="Menu de ferramentas da conversa" title="Ferramentas da conversa">+</summary><div className="bn-chat-pop"><CopyButton text={historyText} label="Copiar chat inteiro"/><small>{conversationStatus?.automatic?"Modelo automático":conversationStatus?.model||"Modelo não confirmado"} · {effortMode||"Modo não confirmado"}</small>{latestResearch&&<button type="button" aria-expanded={showSources} onClick={()=>setShowSources(v=>!v)}>Fontes da pesquisa</button>}<button type="button" disabled={pending} onClick={()=>onSend("/visual monitores")}>Mapa dos monitores</button><button type="button" disabled={pending} onClick={()=>onSend("/visual memoria")}>Gráfico de memória</button><button type="button" disabled={pending} onClick={()=>onSend("/simular workflow")}>Simulação de tokens</button><button type="button" disabled={pending} onClick={()=>onSend("/navegador")}>Navegador</button><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><details className="bn-composer-models"><summary>Modelo LLM</summary><div className="flex flex-col gap-2"><button type="button" disabled={pending||modelMenuBusy} onClick={refreshModelCatalog}>{modelCatalog?"Atualizar catálogo":"Carregar modelos do Ollama"}</button><select aria-label="Modelo de conversação" disabled={pending||modelMenuBusy} value={conversationStatus?.automatic?"auto":modelCatalog?.includes(conversationStatus?.model)?conversationStatus.model:""} onChange={e=>chooseConversationModel(e.target.value)}><option value="" disabled>{conversationStatus?.model||"Modelo não confirmado"}</option><option value="auto">Automático</option>{(modelCatalog||[]).filter(m=>m!=="auto").map(m=><option key={m} value={m}>{m}</option>)}</select>{modelMenuStatus&&<small role="status">{modelMenuStatus}</small>}</div></details><details className="bn-composer-models"><summary>Veículo de linguagem</summary><div className="flex flex-col gap-1">{[["auto","Automático · memória e fallback"],["llm","LLM direto · ensaio"],["hibrido","Híbrido · ensaio"],["memoria","Somente memória · experimental"],["complementar","Memória + complemento · experimental"],["status","Consultar modo"]].map(([id,label])=><button key={id} type="button" disabled={pending} onClick={()=>onSend("/veiculo modo "+id)}>{label}</button>)}</div></details></div></details>
           <select aria-label="Profundidade" title={effortError || "Profundidade de raciocínio"} value={effortMode || ""} disabled={pending} onChange={e=>changeEffort(e.target.value)}><option value="" disabled>Indisponível</option>{['FAST','BALANCED','DEEP','AUTO'].map(mode=><option key={mode} value={mode}>{mode==="DEEP"?"DeepThink":mode}</option>)}</select>
           <MicControl voiceOn={voiceOn} toggleVoice={toggleVoice} voiceMode={voiceMode} setVoiceMode={setVoiceMode}/>
         </div>
@@ -2016,6 +2040,8 @@ export default function MasterShell() {
   },[]);
   const titleBrowserTab=useCallback((id,title,url)=>{const next=browserTabsRef.current.map(t=>t.id===id?{...t,title,url}:t);browserTabsRef.current=next;setBrowserTabs(next);},[]);
   const [notesVisited, setNotesVisited] = useState(false);
+  const [noteChatOpen,setNoteChatOpen]=useState(true);
+  const [noteChatWidth,setNoteChatWidth]=useState(39);
   const [noteTabs,setNoteTabs]=useState([]);
   const [autoMemory,setAutoMemory]=useState(false);
   useEffect(()=>{let live=true;kernel.call('workspace_memory_settings').then(r=>{if(live&&r?.ok)setAutoMemory(r.enabled);}).catch(()=>{});return()=>{live=false;};},[kernel.call]);
@@ -2302,7 +2328,9 @@ export default function MasterShell() {
   useEffect(() => {
     const selectNote = e => {
       if (typeof e.detail?.title !== "string" || executionRef.current.processing || executionRef.current.stopping) return;
-      setView("chat");
+      const current=workspaceViewRef.current;
+      if(current==="notes"||current.startsWith("note-"))setNoteChatOpen(true);
+      else setView("chat");
       sendCommand('/nota contexto '+e.detail.title);
     };
     window.addEventListener("aios:note_context",selectNote);
@@ -2524,8 +2552,16 @@ export default function MasterShell() {
               main={<BrowserPane key={activeBrowser.id} tab={activeBrowser} kernel={kernel} onTitle={titleBrowserTab} onClose={()=>closeBrowserTab(activeBrowser.id)} onBackChat={()=>navigate("chat")} recentSites={recentWebSites} onVisit={recordWebVisit} onClearRecent={clearWebVisits} chatOpen={browserChatMode!=='hidden'} nativePeek={browserChatMode==='compact'&&!!activeBrowser.url} overlayMessages={messages} onSendChat={sendCommand} pendingChat={pending} onToggleChat={()=>setBrowserChatMode(v=>v==='hidden'||v==='compact'?'split':'hidden')}/>}
               chat={<ChatPanel compact peek={browserChatMode==='compact'} messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} conversationStatus={conversationStatus}/>}
             />}
-            {notesVisited && <div className="min-h-0 flex-1" style={{display:v === "notes" ? undefined : "none"}}><WorkspaceNotes kernel={kernel} onOpenTab={openNoteTab} onDeleted={noteDeleted}/></div>}
-            {noteTabs.map(t=><div key={t.id} className="min-h-0 flex-1" style={{display:v==='note-'+t.id?undefined:'none'}}><WorkspaceNotes kernel={kernel} initialNoteId={t.id} onOpenTab={openNoteTab} onDeleted={noteDeleted} onDirtyChange={dirty=>{if(dirty)dirtyNotes.current.add(t.id);else dirtyNotes.current.delete(t.id);}}/></div>)}
+            <div className="min-h-0 min-w-0 flex-1 flex flex-col gap-2" style={{display:v==="notes"||v.startsWith("note-")?undefined:"none"}}>
+              <div className="bn-actions"><button type="button" aria-expanded={noteChatOpen} onClick={()=>setNoteChatOpen(x=>!x)}>{noteChatOpen?"Ocultar conversa":"Conversar com a IA"}</button>{noteChatOpen&&<><label>Espaço do chat <input aria-label="Largura do chat de notas" type="range" min="28" max="60" value={noteChatWidth} onChange={e=>setNoteChatWidth(Number(e.target.value))}/></label><button type="button" disabled={pending} onClick={()=>sendCommand("/nota limpar contexto")}>Limpar contexto de notas</button></>}</div>
+              <div className="flex min-h-0 min-w-0 flex-1 gap-3">
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                  {notesVisited && <div className="min-h-0 flex-1" style={{display:v === "notes" ? undefined : "none"}}><WorkspaceNotes kernel={kernel} onOpenTab={openNoteTab} onDeleted={noteDeleted}/></div>}
+                  {noteTabs.map(t=><div key={t.id} className="min-h-0 flex-1" style={{display:v==='note-'+t.id?undefined:'none'}}><WorkspaceNotes kernel={kernel} initialNoteId={t.id} onOpenTab={openNoteTab} onDeleted={noteDeleted} onDirtyChange={dirty=>{if(dirty)dirtyNotes.current.add(t.id);else dirtyNotes.current.delete(t.id);}}/></div>)}
+                </div>
+                {noteChatOpen&&(v==="notes"||v.startsWith("note-"))&&<aside className="min-h-0 min-w-0 shrink-0" style={{flexBasis:noteChatWidth+"%"}}><ChatPanel compact messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} conversationStatus={conversationStatus}/></aside>}
+              </div>
+            </div>
 
             <div ref={wrapRef} className="flex min-h-0 flex-1 items-stretch" style={{display:v === "notes" || v.startsWith("note-") || activeBrowser ? "none" : undefined}}>
               <AnimatePresence mode="wait" initial={false}>
