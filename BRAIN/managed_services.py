@@ -6,6 +6,7 @@ import shutil
 import socket
 import subprocess
 import time
+import psutil
 from urllib.request import build_opener, ProxyHandler, HTTPRedirectHandler
 
 
@@ -55,6 +56,53 @@ def service_env():
     return env
 
 
+def verified_vite_listener(gui, command, port=5198):
+    """Recognize only the exact local managed launch; never acquire kill rights.
+
+    HTTP alone is not identity: the MasterShell exposes a privileged local
+    bridge to its page. Fail closed on ambiguous ownership, wildcard binds,
+    unexpected CLI/cwd/executable, inaccessible process or changed PID.
+    """
+    if command is None:
+        return None
+    args, cwd = command
+
+    def norm(path):
+        return os.path.normcase(str(Path(path).resolve()))
+
+    def listener_pid():
+        connections = psutil.net_connections(kind="tcp")
+        matches = [c for c in connections if c.status == psutil.CONN_LISTEN
+                   and c.laddr and c.laddr.port == port]
+        if len(matches) != 1 or matches[0].laddr.ip != "127.0.0.1":
+            return None
+        return matches[0].pid
+
+    try:
+        pid = listener_pid()
+        if not pid:
+            return None
+        process = psutil.Process(pid)
+        created = process.create_time()
+        actual = process.cmdline()
+        if (len(actual) != len(args) or len(actual) < 2
+                or norm(process.exe()) != norm(args[0])
+                or norm(actual[0]) != norm(args[0])
+                or norm(actual[1]) != norm(args[1])
+                or actual[2:] != args[2:]
+                or norm(process.cwd()) != norm(cwd)
+                or norm(cwd) != norm(gui)
+                or process.username().casefold() != psutil.Process().username().casefold()):
+            return None
+        if not probe(port, "/", "vite"):
+            return None
+        if listener_pid() != pid or psutil.Process(pid).create_time() != created:
+            return None
+        return {"pid": pid, "create_time": created}
+    except (OSError, ValueError, psutil.Error, AttributeError):
+        return None
+
+
 class ManagedServices:
     def __init__(self, root, scratch):
         self.root = Path(root)
@@ -62,6 +110,7 @@ class ManagedServices:
         self.gui = self.root / "INTERFACE DE USUARIO" / "BRAINDET IU" / "project"
         self.processes = {}
         self.bind_checks = {}
+        self.reused_vite = None
         self.specs = {"vite": (5198, "/"), "ollama": (11435, "/api/version")}
 
     def _owned_active(self, name):
@@ -73,12 +122,17 @@ class ManagedServices:
         for name, (port, path) in self.specs.items():
             ready = probe(port, path, name)
             owned = self._owned_active(name)
+            reused = (verified_vite_listener(self.gui, self._command("vite"))
+                      if name == "vite" and ready and not owned and self.reused_vite else None)
+            if name == "vite" and self.reused_vite and reused != self.reused_vite:
+                self.reused_vite = None
+                reused = None
             out[name] = {"ready": ready, "owned_process_running": owned,
-                         "pid": self.processes[name].pid if owned else None,
+                         "pid": self.processes[name].pid if owned else reused["pid"] if reused else None,
                          "port": port,
                          "last_bind_check": self.bind_checks.get(name),
-                         "status": ("OWNED_READY" if owned else "EXTERNAL_READY") if ready
-                                   else "UNAVAILABLE"}
+                         "status": ("OWNED_READY" if owned else "REUSED_VERIFIED" if reused
+                                    else "EXTERNAL_READY") if ready else "UNAVAILABLE"}
         return out
 
     def _command(self, name):
@@ -95,11 +149,15 @@ class ManagedServices:
     def _ensure_one(self, name):
         port, path = self.specs[name]
         if probe(port, path, name):
-            # Vite must be our own service in the independent profile.
-            # Ollama may already be a legitimate standalone Windows service.
+            # A surviving managed Vite may be reused after exact identity
+            # verification, without claiming ownership or terminating it.
             if name == "vite" and not self._owned_active(name):
-                return "EXTERNAL_VITE_ACTIVE"
+                self.reused_vite = verified_vite_listener(self.gui, self._command("vite"))
+                if self.reused_vite is None:
+                    return "EXTERNAL_VITE_UNVERIFIED"
             return "READY"
+        if name == "vite":
+            self.reused_vite = None
         if self._owned_active(name):
             return "OWNED_SERVICE_NOT_READY"
         bind = port_bind_state(port)

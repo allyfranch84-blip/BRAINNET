@@ -144,7 +144,7 @@ class ExperimentalLifecycle:
                     return {'status':'CURSOR_TEST_NOT_AUTHORIZED'}
                 return mcp_request('tools/call',{'name':'submit_goal',
                                                 'arguments':{'text':'/supervisor-cursor-test'}})
-            if tool=='restart' and os.getenv('BRAINNET_CONTROL_ALLOW_RESTART')!='1':
+            if tool in ('restart','apply_reviewed') and os.getenv('BRAINNET_CONTROL_ALLOW_RESTART')!='1':
                 return {'status':'RESTART_NOT_AUTHORIZED'}
             if tool in ('restart','apply_reviewed') and self.status()['status']=='RUNNING':
                 reply = mcp_request('tools/call',{'name':'status','arguments':{}})

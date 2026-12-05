@@ -4,17 +4,50 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch, Mock
-from managed_services import ManagedServices, service_env, port_bind_state
+from types import SimpleNamespace
+from managed_services import ManagedServices, service_env, port_bind_state, verified_vite_listener
 
 
 class ManagedServicesTests(unittest.TestCase):
     def test_external_vite_is_not_adopted(self):
         with tempfile.TemporaryDirectory() as tmp:
             s = ManagedServices(Path(tmp), Path(tmp))
-            with patch('managed_services.probe', return_value=True), patch('managed_services.subprocess.Popen') as spawn:
-                self.assertEqual(s._ensure_one('vite'), 'EXTERNAL_VITE_ACTIVE')
+            with patch('managed_services.probe', return_value=True), patch('managed_services.verified_vite_listener', return_value=None), patch('managed_services.subprocess.Popen') as spawn:
+                self.assertEqual(s._ensure_one('vite'), 'EXTERNAL_VITE_UNVERIFIED')
                 self.assertEqual(s._ensure_one('ollama'), 'READY')
                 spawn.assert_not_called()
+
+    def test_reused_vite_is_not_terminated_or_duplicated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s = ManagedServices(Path(tmp), Path(tmp))
+            identity = {"pid": 123, "create_time": 42.0}
+            with patch('managed_services.probe', return_value=True), patch('managed_services.verified_vite_listener', return_value=identity), patch('managed_services.subprocess.Popen') as spawn:
+                self.assertEqual(s._ensure_one('vite'), 'READY')
+                self.assertEqual(s.status()['vite']['status'], 'REUSED_VERIFIED')
+                self.assertEqual(s.status()['vite']['pid'], 123)
+                self.assertFalse(s.status()['vite']['owned_process_running'])
+                s.close()
+                spawn.assert_not_called()
+                self.assertEqual(s.processes, {})
+
+    def test_exact_listener_identity_and_rejection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gui = Path(tmp)
+            args = [str(gui/'node.exe'), str(gui/'vite.js'), '--host', '127.0.0.1', '--port', '5198', '--strictPort']
+            listener = SimpleNamespace(status='LISTEN', pid=123, laddr=SimpleNamespace(ip='127.0.0.1', port=5198))
+            process = Mock()
+            process.create_time.return_value = 42.0
+            process.exe.return_value = args[0]
+            process.cmdline.return_value = args[:]
+            process.cwd.return_value = str(gui)
+            process.username.return_value = 'user'
+            with patch('managed_services.psutil.net_connections', return_value=[listener]), patch('managed_services.psutil.Process', return_value=process), patch('managed_services.probe', return_value=True):
+                self.assertEqual(verified_vite_listener(gui, (args, gui)), {"pid":123,"create_time":42.0})
+                process.cmdline.return_value = args + ['--open']
+                self.assertIsNone(verified_vite_listener(gui, (args, gui)))
+                process.cmdline.return_value = args[:]
+                listener.laddr.ip = '0.0.0.0'
+                self.assertIsNone(verified_vite_listener(gui, (args, gui)))
 
     def test_occupied_port_never_spawns(self):
         with tempfile.TemporaryDirectory() as tmp:
