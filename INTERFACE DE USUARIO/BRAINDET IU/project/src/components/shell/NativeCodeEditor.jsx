@@ -3,6 +3,7 @@ import EditorTerminal from "./EditorTerminal.jsx";
 import ProjectExplorer from "./ProjectExplorer.jsx";
 import {CodeSurface,ReferencePane} from "./EditorCodeSurface.jsx";
 import {boundedLine} from "./editorWorkspace.mjs";
+import "./nativeEditor.css";
 const btn={border:"1px solid var(--edge)",borderRadius:7,padding:"6px 10px",background:"var(--chip)",color:"var(--text)"};
 const input={...btn,width:"100%"};
 export default function NativeCodeEditor({kernel,onClose}){
@@ -12,6 +13,7 @@ export default function NativeCodeEditor({kernel,onClose}){
  const [instruction,setInstruction]=useState(""),[audit,setAudit]=useState(null),[preview,setPreview]=useState(null),[saved,setSaved]=useState("");
  const [tabs,setTabs]=useState([]),[terminalOpen,setTerminalOpen]=useState(true);
  const drafts=useRef(new Map()),locked=useRef(false);
+ const [auditOpen,setAuditOpen]=useState(false),[controlsOpen,setControlsOpen]=useState(false);
  const [reference,setReference]=useState(null),[jump,setJump]=useState(""),[focusLine,setFocusLine]=useState(null),[loadedFirst,setLoadedFirst]=useState(1),[loadedLast,setLoadedLast]=useState(1),[original,setOriginal]=useState("");
  const changedRange=+first!==loadedFirst||+last!==loadedLast;
  const snapshot=()=>({sha:doc.sha,first,last,loadedFirst,loadedLast,original,replacement,instruction,audit,preview,saved});
@@ -49,28 +51,28 @@ export default function NativeCodeEditor({kernel,onClose}){
  const args=()=>({name:doc.path,sha:doc.sha,first:loadedFirst,last:loadedLast});
  function model(mode){call("suggest",{...args(),instruction,mode},r=>{setAudit(r);if(mode==="propose"){setReplacement(r.replacement);setPreview(null);setSaved("");}});}
  function verify(){call("preview",{...args(),replacement},r=>{setPreview(r);setSaved("");});}
- return <div role="dialog" aria-label="Editor de código BRAINNET" style={{height:"100%",minHeight:0,display:"flex",flexDirection:"column",gap:10,padding:18,background:"var(--surface,#161b25)",color:"var(--text)",border:"1px solid var(--edge)",borderRadius:15,boxShadow:"0 12px 60px #0009"}}>
+ return <div className="bn-native-editor" role="dialog" aria-label="Editor de código BRAINNET" style={{height:"100%",minHeight:0,display:"flex",flexDirection:"column",gap:6,padding:8,background:"var(--surface,#161b25)",color:"var(--text)",border:"1px solid var(--edge)",borderRadius:15,boxShadow:"0 12px 60px #0009"}}>
  <header style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}><strong>Editor BRAINNET · Rust</strong><div style={{display:"flex",gap:6}}><button style={btn} onClick={()=>setTerminalOpen(x=>!x)}>{terminalOpen?"Ocultar terminal":"Mostrar terminal"}</button><button style={btn} onClick={onClose}>Voltar ao chat</button></div></header>
  <small>{ready?"Motor nativo disponível":"Compile o motor Rust para habilitar prévia e rascunhos."} · Fontes da instalação local · Propostas salvas como rascunhos.</small>
  {error&&<p role="alert">{error} <button style={btn} disabled={busy} onClick={refresh}>Tentar novamente</button></p>}
- <div style={{display:"grid",gridTemplateColumns:"minmax(150px,24%) minmax(0,1fr)",gap:12,flex:1,minHeight:0}}>
- <aside style={{overflowY:"auto",borderRight:"1px solid var(--edge)",paddingRight:8}}>
+ <div style={{display:"grid",gridTemplateColumns:"minmax(145px,19%) minmax(0,1fr)",gap:8,flex:1,minHeight:0}}>
+ <aside style={{display:"flex",flexDirection:"column",minHeight:0,minWidth:0,overflow:"hidden",borderRight:"1px solid var(--edge)",paddingRight:6}}>
  <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}><strong>EXPLORADOR</strong><button type="button" style={btn} disabled={busy} onClick={refresh}>↻</button></div>
  <input style={input} placeholder="Filtrar arquivos abertos na árvore..." aria-label="Filtrar arquivos" value={filter} onChange={e=>setFilter(e.target.value)}/>
- <ProjectExplorer key={revision} kernel={kernel} root={root} entries={entries} filter={filter} onOpen={open} disabled={busy}/>
+ <div style={{flex:1,minHeight:0,overflow:"auto"}}><ProjectExplorer key={revision} kernel={kernel} root={root} entries={entries} filter={filter} onOpen={open} disabled={busy}/></div>
  </aside>
- <div style={{display:"grid",gridTemplateColumns:reference?"minmax(0,1fr) minmax(0,1fr)":"minmax(0,1fr)",gap:8,minHeight:0,minWidth:0}}><section style={{overflowY:"auto",minHeight:0,minWidth:0}}>
- <nav aria-label="Abas de código" style={{display:"flex",gap:4,overflowX:"auto",marginBottom:8}}>{tabs.map(path=><span key={path} style={{display:"inline-flex",flexShrink:0}}><button style={{...btn,borderColor:doc?.path===path?"var(--cyan)":"var(--edge)",whiteSpace:"nowrap"}} disabled={busy} title={path} onClick={()=>open(path)}>{path.split("/").at(-1)}</button><button style={btn} disabled={busy} aria-label={"Fechar "+path} onClick={()=>closeTab(path)}>×</button></span>)}</nav>
+ <div style={{display:"grid",gridTemplateColumns:reference?"minmax(0,1fr) minmax(0,1fr)":"minmax(0,1fr)",gap:8,minHeight:0,minWidth:0}}><section className="bn-code-main" style={{display:"flex",flexDirection:"column",overflow:"hidden",minHeight:0,minWidth:0,gap:5}}>
+ <nav aria-label="Abas de código" style={{display:"flex",gap:4,overflowX:"auto",flexShrink:0,marginBottom:0}}>{tabs.map(path=><span key={path} style={{display:"inline-flex",flexShrink:0}}><button style={{...btn,borderColor:doc?.path===path?"var(--cyan)":"var(--edge)",whiteSpace:"nowrap"}} disabled={busy} title={path} onClick={()=>open(path)}>{path.split("/").at(-1)}</button><button style={btn} disabled={busy} aria-label={"Fechar "+path} onClick={()=>closeTab(path)}>×</button></span>)}</nav>
  {!doc?<p>Selecione um módulo para inspecionar e editar um trecho.</p>:<>
- <div style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap"}}><strong style={{overflowWrap:"anywhere"}}>{doc.path}</strong><button style={btn} onClick={()=>setReference(doc)}>{reference?"Atualizar referência":"Dividir editor"}</button></div><form style={{display:"flex",gap:6,margin:"6px 0"}} onSubmit={e=>{e.preventDefault();jumpTo(doc,jump);}}><input style={{...btn,width:115}} aria-label="Ir à linha" type="number" min="1" max={doc.lines} value={jump} onChange={e=>setJump(e.target.value)} placeholder="Linha"/><button style={btn} disabled={busy}>Ir à linha</button></form><small style={{display:"block"}}>{doc.lines} linhas · SHA-256 {doc.sha.slice(0,16)}</small>
+ <div style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap"}}><strong className="bn-code-path" title={doc.path}>{doc.path}</strong><button style={btn} onClick={()=>setReference(doc)}>{reference?"Atualizar referência":"Dividir editor"}</button><button style={btn} aria-expanded={controlsOpen} onClick={()=>setControlsOpen(x=>!x)}>Trecho / símbolos</button><button style={btn} aria-expanded={auditOpen} onClick={()=>setAuditOpen(x=>!x)}>{auditOpen?"Ocultar auditoria":"Auditoria local"}</button></div><form style={{display:"flex",gap:6,alignItems:"center",margin:0,flexShrink:0}} onSubmit={e=>{e.preventDefault();jumpTo(doc,jump);}}><input style={{...btn,width:115}} aria-label="Ir à linha" type="number" min="1" max={doc.lines} value={jump} onChange={e=>setJump(e.target.value)} placeholder="Linha"/><button style={btn} disabled={busy}>Ir à linha</button><small>{doc.lines} linhas · trecho {loadedFirst}–{loadedLast}</small></form><div className="bn-editor-controls" hidden={!controlsOpen}><small>SHA-256 {doc.sha.slice(0,16)}</small>
  <select style={input} disabled={busy} aria-label="Símbolo Python" value="" onChange={e=>{const symbol=e.target.value===""?null:doc.symbols[Number(e.target.value)];if(symbol&&allowReplace())chooseRange(doc,symbol.first,symbol.last);}}>
  <option value="">Selecionar função ou classe</option>{doc.symbols.map((s,i)=><option value={i} key={i}>{s.name} · {s.first}–{s.last}</option>)}</select>
  <div style={{display:"flex",gap:6,alignItems:"center",margin:"8px 0"}}>
  <label>De <input style={{...btn,width:85}} disabled={busy} type="number" min="1" max={doc.lines} value={first} onChange={e=>{setFirst(e.target.value);setPreview(null);setSaved("");}}/></label>
  <label>até <input style={{...btn,width:85}} disabled={busy} type="number" min="1" max={doc.lines} value={last} onChange={e=>{setLast(e.target.value);setPreview(null);setSaved("");}}/></label>
- <button style={btn} disabled={busy||!Number.isInteger(+first)||!Number.isInteger(+last)||+first<1||+last<+first||+last>doc.lines} onClick={()=>{if(allowReplace())chooseRange(doc,+first,+last);}}>Carregar trecho</button></div>
- <div>Trecho editável · {loadedFirst}–{loadedLast}{changedRange&&<small> · Carregue o novo intervalo antes de validar.</small>}</div><CodeSurface path={doc.path} value={replacement} first={loadedFirst} disabled={busy} focusLine={focusLine} onChange={v=>{setReplacement(v);setPreview(null);setSaved("");}}/>
- <label>Instrução ao modelo local<textarea style={input} rows={3} maxLength={700} disabled={busy} value={instruction} onChange={e=>setInstruction(e.target.value)} placeholder="Identifique um erro de lógica e proponha uma correção mínima."/></label>
+ <button style={btn} disabled={busy||!Number.isInteger(+first)||!Number.isInteger(+last)||+first<1||+last<+first||+last>doc.lines} onClick={()=>{if(allowReplace())chooseRange(doc,+first,+last);}}>Carregar trecho</button></div></div>
+ {changedRange&&<small>Carregue o novo intervalo antes de validar.</small>}<CodeSurface path={doc.path} value={replacement} first={loadedFirst} disabled={busy} focusLine={focusLine} onChange={v=>{setReplacement(v);setPreview(null);setSaved("");}}/>
+ <div className="bn-editor-audit" hidden={!auditOpen}><label>Instrução ao modelo local<textarea style={input} rows={3} maxLength={700} disabled={busy} value={instruction} onChange={e=>setInstruction(e.target.value)} placeholder="Identifique um erro de lógica e proponha uma correção mínima."/></label>
  <div style={{display:"flex",flexWrap:"wrap",gap:7}}>
  <button style={btn} disabled={busy||changedRange||!instruction.trim()} onClick={()=>model("audit")}>Auditar com modelo local</button>
  <button style={btn} disabled={busy||changedRange||!instruction.trim()} onClick={()=>model("propose")}>Propor alteração</button>
@@ -79,7 +81,7 @@ export default function NativeCodeEditor({kernel,onClose}){
  {busy&&<p role="status">Processando operação local...</p>}
  {audit&&<div><h4>Análise não verificada</h4><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{audit.analysis}</p><small>{audit.model} · {Math.round(audit.elapsed_ms)} ms · {audit.output_tokens??"—"} tokens</small></div>}
  {preview&&<div><h4>Diferenças · {preview.syntax}</h4>{preview.diagnostic&&<p role="alert">{preview.diagnostic.message} · linha {preview.diagnostic.line}<button style={btn} disabled={!preview.diagnostic.line||preview.diagnostic.line<loadedFirst||preview.diagnostic.line>=loadedFirst+replacement.split("\n").length} onClick={()=>setFocusLine({line:preview.diagnostic.line})}>Ir à linha da prévia</button><small> A posição pertence ao candidato; pode divergir da fonte original.</small></p>}<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",fontSize:12}}>{preview.diff}</pre><small>Rust · {preview.elapsed_ms} ms · prévia, não teste funcional</small><div><button style={btn} disabled={busy||changedRange||preview.syntax==="AST_INVALID"} onClick={()=>call("save_draft",{...args(),replacement,candidate_sha:preview.candidate_sha},r=>setSaved(r.draft_id))}>Salvar rascunho para revisão</button></div></div>}
- {saved&&<p role="status">Rascunho {saved} salvo. Fonte original intacta.</p>}
+ {saved&&<p role="status">Rascunho {saved} salvo. Fonte original intacta.</p>}</div>
  </>}
- </section>{reference&&<ReferencePane key={reference.path+reference.sha} doc={reference} onClose={()=>setReference(null)}/>}</div></div><div style={{display:terminalOpen?"flex":"none",flex:"0 0 25%",minHeight:135,maxHeight:280}}><EditorTerminal kernel={kernel} onRefresh={refresh} root={root} onJump={open}/></div></div>;
+ </section>{reference&&<ReferencePane key={reference.path+reference.sha} doc={reference} onClose={()=>setReference(null)}/>}</div></div><div style={{display:terminalOpen?"flex":"none",flex:"0 0 20%",minHeight:105,maxHeight:230}}><EditorTerminal kernel={kernel} onRefresh={refresh} root={root} onJump={open}/></div></div>;
 }

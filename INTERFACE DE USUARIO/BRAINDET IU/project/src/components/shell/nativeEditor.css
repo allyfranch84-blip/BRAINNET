@@ -1,0 +1,13 @@
+/* Scoped to the native editor; the rest of MasterShell is unchanged. */
+.bn-native-editor, .bn-native-editor * {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.bn-native-editor::-webkit-scrollbar,
+.bn-native-editor *::-webkit-scrollbar { display: none; width: 0; height: 0; }
+.bn-native-editor .bn-code-path { min-width: 0; flex: 1 1 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bn-native-editor .bn-code-main > div:not(.bn-editor-audit):not(.bn-editor-controls) { min-width: 0; }
+.bn-native-editor .bn-editor-controls { flex: 0 0 auto; max-height: 28%; overflow: auto; border: 1px solid var(--edge); padding: 5px; }
+.bn-native-editor .bn-editor-audit { flex: 0 1 auto; max-height: 38%; overflow: auto; border-top: 1px solid var(--edge); padding: 6px 0; }
+.bn-native-editor select { background: var(--surface, #161b25); color: var(--text, #dbe6ef); }
+.bn-native-editor select option { background: var(--surface, #161b25); color: var(--text, #dbe6ef); }
