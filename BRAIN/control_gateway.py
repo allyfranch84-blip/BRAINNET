@@ -11,6 +11,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from control_dispatch import RUNTIME_READ,RUNTIME_EFFECT,dispatch_runtime
+from remote_evaluation import valid_submission,valid_id
 
 LIMIT=4096
 PORT=5200
@@ -18,9 +19,15 @@ PORT=5200
 def validate_runtime_request(value,now):
     if not isinstance(value,dict):return False
     tool=value.get('tool')
-    if not isinstance(tool,str) or tool not in RUNTIME_READ|RUNTIME_EFFECT:return False
+    if not isinstance(tool,str) or tool not in RUNTIME_READ|RUNTIME_EFFECT|{'eval_submit','eval_result'}:return False
     fields={'id','tool','expires'}
     if tool=='move_owned_cursor':fields.add('monitor')
+    if tool=='eval_submit':
+        fields.update(('trial_id','dialogue_id','mode','text'))
+        if not valid_submission(value):return False
+    if tool=='eval_result':
+        fields.add('trial_id')
+        if not valid_id(value.get('trial_id')):return False
     return (set(value)==fields and isinstance(value['id'],str)
             and re.fullmatch('[a-f0-9]{32}',value['id']) is not None
             and type(value['expires']) is int and now<value['expires']<=now+60
@@ -40,7 +47,7 @@ class RuntimeDispatcher:
             return {'status':'INVALID_REQUEST'}
         # Never replay an already claimed effect; retain all IDs for the
         # controller lifetime (bounded; fail closed when full).
-        effect=value['tool'] in RUNTIME_EFFECT
+        effect=value['tool'] in RUNTIME_EFFECT or value['tool']=='eval_submit'
         if effect:
             with self.lock:
                 if value['id'] in self.receipts:

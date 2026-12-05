@@ -12,6 +12,9 @@ from urllib.request import ProxyHandler, Request, build_opener
 TOOL_FIELDS = {'status': {}, 'capabilities': {}, 'get_task': {},
                'submit_goal': {'text': {'type': 'string', 'maxLength': 300}},
                'metrics': {}, 'observe': {}, 'get_plan': {}, 'get_failure': {},
+               'eval_submit': {'trial_id':{'type':'string'},'dialogue_id':{'type':'string'},
+                               'mode':{'type':'string'},'text':{'type':'string'}},
+               'eval_result': {'trial_id':{'type':'string'}},
                'observe_monitors': {},
                'chat_chat_poll': {},
                'chat_chat_published': {'message_id': {'type':'string','maxLength':32}},
@@ -28,6 +31,8 @@ def start(bridge):
     lock = threading.Lock()
     task = {}
     submitted_at = None
+    from remote_evaluation import RemoteEvaluation
+    evaluation=RemoteEvaluation(lambda:bridge.get_conversation_status()['model'])
 
     def run(text):
         started = time.monotonic()
@@ -78,7 +83,20 @@ def start(bridge):
                 self.send_error(400)
                 return
             with lock:
-                if name in ('chat_chat_poll', 'chat_chat_published', 'chat_chat_reply'):
+                if name=='eval_submit':
+                    kernel=getattr(bridge,'_kernel',None)
+                    task_lock=getattr(kernel,'_runtime_task_lock',None)
+                    if task_lock is None or not getattr(kernel,'minimal_mode',False):
+                        response={'status':'EVALUATION_UNAVAILABLE'}
+                    else:
+                        with task_lock:
+                            if kernel._runtime_tasks or task.get('status')=='RUNNING':
+                                response={'status':'KERNEL_BUSY'}
+                            else:response=evaluation.submit(arguments)
+                elif name=='eval_result':
+                    from remote_evaluation import valid_id
+                    response=evaluation.result(arguments['trial_id']) if valid_id(arguments['trial_id']) else {'status':'INVALID_REQUEST'}
+                elif name in ('chat_chat_poll', 'chat_chat_published', 'chat_chat_reply'):
                     box = getattr(bridge, '_chat_chat_outbox', None)
                     if box is None:
                         response = {'ok': False, 'status': 'DISABLED'}
@@ -126,8 +144,8 @@ def start(bridge):
                             active_tasks = len(kernel._runtime_tasks)
                     sequence = getattr(bridge,'_browser_goal_sequence',None)
                     response = {'status': 'ONLINE', 'pid': os.getpid(),
-                                'permissions': ['observe']+(['submit_once'] if approved_goal else []),
-                                'active_tasks':active_tasks,
+                                'permissions': ['observe','synthetic_evaluation']+(['submit_once'] if approved_goal else []),
+                                'active_tasks':active_tasks+int(evaluation.active()) if active_tasks is not None else None,
                                 'browser_stage':sequence.summary()['stage'] if sequence else None}
             if name == 'observe':
                 from chat_chat_outbox import attach_to_observe

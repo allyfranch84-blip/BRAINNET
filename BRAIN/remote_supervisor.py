@@ -10,6 +10,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from local_supervisor import mcp_request
 from control_dispatch import RUNTIME_READ,dispatch_runtime
+from remote_evaluation import valid_submission,valid_id
 from chat_chat_outbox import valid_text
 from chat_chat_transport import publish_pending, list_bounded_comments
 
@@ -51,9 +52,12 @@ def validate_request(comment, *, author_id, session, now, lifecycle=False):
         fields.add('sha')
     if lifecycle and tool=='chat_chat_reply':
         fields.update(('message_id','text'))
+    if lifecycle and tool=='eval_submit':
+        fields.update(('trial_id','dialogue_id','mode','text'))
+    if lifecycle and tool=='eval_result':fields.add('trial_id')
     if set(request)!=fields:
         return None
-    allowed = READ_ONLY | (LIFECYCLE_READ | LIFECYCLE_EFFECTS | {'chat_chat_reply'} if lifecycle else frozenset())
+    allowed = READ_ONLY | (LIFECYCLE_READ | LIFECYCLE_EFFECTS | {'chat_chat_reply','eval_submit','eval_result'} if lifecycle else frozenset())
     if (request['session'] != session or not isinstance(request['tool'], str)
             or tool not in allowed or type(request['expires']) is not int
             or not created_at <= now < request['expires'] <= created_at + 300):
@@ -66,6 +70,8 @@ def validate_request(comment, *, author_id, session, now, lifecycle=False):
             or not re.fullmatch('[a-f0-9]{32}',request['message_id'])
             or not valid_text(request['text'])):
         return None
+    if tool=='eval_submit' and not valid_submission(request):return None
+    if tool=='eval_result' and not valid_id(request.get('trial_id')):return None
     return request
 
 
@@ -116,7 +122,7 @@ def synchronize(owner, issue, token, author_id, session, lifecycle=None):
 def dispatch_comment(api,path,comment,request,lifecycle):
         started = time.monotonic()
         tool = request['tool']
-        if tool in LIFECYCLE_EFFECTS:
+        if tool in LIFECYCLE_EFFECTS or tool=='eval_submit':
             # Claim before dispatch. An interrupted write must not replay an effect.
             api(path, {'body':f'<!-- brainnet-claim:{comment["id"]} -->'})
         if tool in LIFECYCLE_READ or tool in LIFECYCLE_EFFECTS:
@@ -126,7 +132,7 @@ def dispatch_comment(api,path,comment,request,lifecycle):
         elif tool == 'chat_chat_reply':
             receipt = kernel_independent_receipt('tools/call', {'name':tool,
                 'arguments':{'message_id':request['message_id'],'text':request['text']}})
-        elif tool in RUNTIME_READ:
+        elif tool in RUNTIME_READ or tool in ('eval_submit','eval_result'):
             receipt = dispatch_runtime(request,lifecycle)
             if receipt.get('isError'):
                 receipt = {'content':[{'type':'text','text':json.dumps({'status':'KERNEL_UNREACHABLE'})}]}
