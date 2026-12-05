@@ -17,6 +17,8 @@ def main():
     parser.add_argument('--scenario', choices=['baseline','memory','acquisition','inverse','operators','writing','foundations','categories','grounding'], default='baseline')
     parser.add_argument('--memory', help='Existing H-MEM experiment database; never an operational database')
     parser.add_argument('--teach-constructions', action='store_true')
+    parser.add_argument('--authorize-test-toggle', action='store_true',
+        help='Enable activation of the isolated fixture control with explicit authorization')
     args = parser.parse_args()
     if args.scenario in ('foundations','categories','grounding'):
         memory=Path(args.memory).resolve() if args.memory else None
@@ -147,6 +149,37 @@ def main():
                 'single':assess_continuity(measures[:2],[measures[4]],radius=22),
                 'missing':assess_continuity(measures[:2],[],radius=22),
                 'ambiguous':assess_continuity(measures[:2],[measures[4],measures[4]],radius=22)}})
+            if args.authorize_test_toggle:
+                from ui_scene_graph import build_scene_graph
+                from fundamental_concepts import record_affordance_trial
+                control_id='local-toggle-'+uuid.uuid4().hex
+                dom=window.evaluate_js("""(() => {
+                    const b=document.createElement('button');
+                    b.id=%s; b.textContent='Controle de ensaio';
+                    b.setAttribute('aria-pressed','false');
+                    b.style.cssText='position:fixed;right:24px;top:90px;z-index:99999';
+                    b.addEventListener('click',()=>b.setAttribute('aria-pressed',
+                        String(b.getAttribute('aria-pressed')!=='true')));
+                    document.body.append(b);
+                    const r=b.getBoundingClientRect();
+                    return {role:b.tagName.toLowerCase(), name:b.textContent,
+                        bbox:[r.left,r.top,r.right,r.bottom],state:{enabled:!b.disabled},
+                        coordinate_space:'viewport_css',registration_id:b.id,reference:b.id};
+                })()""" % json.dumps(control_id))
+                if dom['role']!='button' or not dom['state']['enabled']:
+                    raise RuntimeError('Unexpected test control')
+                scene=build_scene_graph(app={'process_name':'MasterShell experiment'},
+                    frame={'registration_id':control_id},dom=[dom])
+                target='document.getElementById('+json.dumps(control_id)+')'
+                read=target+".getAttribute('aria-pressed')==='true'"
+                before=window.evaluate_js(read)
+                time.sleep(.15)
+                unchanged=window.evaluate_js(read)
+                window.evaluate_js(target+'.click(); true')
+                after=window.evaluate_js(read)
+                window.evaluate_js(target+'.remove(); true')
+                records.append({'affordance_trial':record_affordance_trial(
+                    ConceptualIndex(memory),control_id,scene,before,unchanged,after)})
             save()
             messages=['O que é entidade?']
             if category:

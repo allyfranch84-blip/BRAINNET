@@ -133,6 +133,28 @@ def assess_continuity(history, candidates, *, radius):
             'compatible_candidates':compatible,'identity_verified':False}
 
 
+def record_affordance_trial(index, trial_id, observation, before, control, after):
+    """Consolidate only a scoped effect from the controlled WebView fixture."""
+    import json
+    from ui_scene_graph import Experience
+    expected = not before
+    verified = (type(before) is bool and type(after) is bool and
+                control is before and after is expected and
+                len(observation.elements)==1)
+    experience = Experience(observation.observation_id, 'toggle_local_test_state',
+        authorized_action={'authorized':True,'executed':True,'scope':'isolated_test_control'},
+        effect={'observed':True,'before':before,'without_activation':control,'after':after},
+        goal_check={'verified':verified,'expected':expected})
+    receipt=experience.candidate()
+    if verified:
+        evidence=json.dumps({'scene':observation.to_dict(),'receipt':receipt},ensure_ascii=False)
+        index.ingest(SCOPE,kind='document',reference='experiment:affordance:'+trial_id,
+            label='Efeito observado em controle experimental',text=evidence,proposals=[dict(
+                kind='event',roles={'actor':'controle experimental','action':'alternar estado local',
+                'context':'fixture WebView'},gloss='',start=0,end=len(evidence))])
+    return receipt
+
+
 def induce_category(index, instances):
     """Contrast exact symbolic properties without using surface identity as a feature."""
     import hashlib

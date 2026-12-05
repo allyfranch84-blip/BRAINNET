@@ -1291,6 +1291,14 @@ Sem execução de GUI Windows nem testes locais nesta rodada. Testes focais test
 
 ## 2026-12-04 — mapa conceitual vazio: correção de integração
 
+Percepção funcional: o ensaio WebView tem uma etapa opt-in para um botão
+criado exclusivamente no laboratório. O grafo existente recebe o DOM registrado
+em pixels CSS e Experience compara estado inicial, amostra sem intervenção
+e efeito após ativação. Apenas o efeito esperado confirmado gera um evento
+no H-MEM de teste. A ativação real ficou bloqueada pela revisão automática
+por falta de autorização contextual para clicar. Linha do tempo 4D,
+transferência entre aplicativos e comparação com VLM continuam pendentes.
+
 Identidade e permanência, ensaio vertical: moac_identity_vertical.json
 registra chat comum CONCEPT_RECALLED com unidade de evidência DOM no H-MEM
 experimental, CATEGORY_RECALLED e projeção pela API do mapa como proposta
