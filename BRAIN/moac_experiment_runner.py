@@ -14,6 +14,8 @@ def main():
     parser.add_argument('--output', required=True)
     parser.add_argument('--port', type=int, default=5198)
     parser.add_argument('--timeout', type=float, default=120)
+    parser.add_argument('--foundation-repeats', type=int, choices=range(1, 51), default=1,
+                        metavar='1..50')
     parser.add_argument('--scenario', choices=['baseline','memory','acquisition','inverse','operators','writing','foundations','categories','grounding'], default='baseline')
     parser.add_argument('--memory', help='Existing H-MEM experiment database; never an operational database')
     parser.add_argument('--teach-constructions', action='store_true')
@@ -85,7 +87,7 @@ def main():
         ]
         messages = ['/veiculo teste limite 800', '/modelo usar qwen2.5:1.5b']
         if args.scenario=='foundations':
-            messages=['O que é identidade?', 'Explique propriedade']
+            messages=['O que é identidade?', 'Explique propriedade'] * args.foundation_repeats
         if args.scenario=='grounding':
             from fundamental_concepts import record_grounded_entity
             identity='dom-root-'+uuid.uuid4().hex

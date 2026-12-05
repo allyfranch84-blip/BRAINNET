@@ -2184,7 +2184,7 @@ export default function MasterShell() {
     };
   }, [kernel.call, pushLog, pushMessage]);
 
-  const sendCommand = useCallback(async (text) => {
+  const sendCommand = useCallback(async (text, experimentTimings) => {
     if (!archive.ready.current || executionRef.current.processing || executionRef.current.stopping) return;
     setBrowserChoice(null);
     const request = ++executionRef.current.id;
@@ -2201,6 +2201,7 @@ export default function MasterShell() {
       const context=selected?{tab_id:selected.id,local_start:!selected.url}:null;
       const res = await kernel.call("send_command", text, context);
       const roundtripMs = performance.now() - started;
+      if (experimentTimings) experimentTimings.bridgeRoundtripMs = roundtripMs;
       if (res?.task_budget?.task_id && res?.status) {
         pushLog({ level: "INFO", core: "Kernel", msg: `${res.task_budget.task_id} · ${res.status} · ${roundtripMs.toFixed(1)} ms (GUI)` });
       }
@@ -2281,10 +2282,11 @@ export default function MasterShell() {
         const observe = event => { if (events.length < 10000) events.push(event.detail); };
         window.addEventListener('aios:stream', observe);
         try {
-          const response = await sendCommand(text);
+          const timings = {};
+          const response = await sendCommand(text, timings);
           if (!response) throw new Error('MESSAGE_NOT_ACCEPTED');
           const taskId = response.task_budget?.task_id;
-          return {response, taskId, elapsedMs: performance.now()-started,
+          return {response, taskId, timings, elapsedMs: performance.now()-started,
             events: events.filter(event => taskId && event?.task_id === taskId)};
         } finally {
           window.removeEventListener('aios:stream', observe);

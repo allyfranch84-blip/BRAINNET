@@ -698,6 +698,7 @@ class BrainnetBridge:
         effective = _effective_effort(configured, text)
         limits = _EFFORT_LIMITS[effective]
         command_started = time.perf_counter()
+        profile = {} if os.getenv('BRAINNET_MOAC_EXPERIMENT') == '1' else None
         command_chat_scope=getattr(self,'_active_workspace_chat',None)
         p4_requested = getattr(getattr(self, '_kernel', None), 'minimal_mode', False) and os.getenv('BRAINNET_P4_PHYSICAL_PROPOSALS') == '1' and text.strip().casefold() == '/mouse fisico mova o mouse em qualquer direção'
         semantic_motor = getattr(self._kernel, 'minimal_mode', False) and os.getenv('BRAINNET_MOTOR_SEMANTIC') == '1' and not text.strip().startswith('/')
@@ -749,8 +750,13 @@ class BrainnetBridge:
         registry = getattr(kernel, '_runtime_tasks', None)
         registry_lock = getattr(kernel, '_runtime_task_lock', None)
         if registry is not None and registry_lock is not None:
+            lock_started = time.perf_counter()
             with registry_lock:
+                if profile is not None:
+                    profile['registry_wait_ms'] = (time.perf_counter()-lock_started)*1000
                 registry[task_budget.task_id] = task_budget
+        if profile is not None:
+            profile['preparation_ms'] = (time.perf_counter()-command_started)*1000
         self._push_event('aios:task', {'phase': 'PROCESSING', 'configured': configured, 'effective': effective,
                                       'budget': task_budget.snapshot()})
         self._push_event('aios:reasoning', {'task_id': task_budget.task_id, 'source': 'BrainnetBridge.send_command',
@@ -765,7 +771,12 @@ class BrainnetBridge:
         awaiting_approval = False
         try:
             try:
+                handler_started = time.perf_counter()
+                if profile is not None:
+                    profile['setup_and_events_ms'] = (handler_started-command_started)*1000-profile['preparation_ms']
                 result = self._send_command_impl(text)
+                if profile is not None:
+                    profile['handler_ms'] = (time.perf_counter()-handler_started)*1000
                 if _conversation_finish_reason.get() in ('length', 'max_tokens', 'timeout_partial') and not result.get('status'):
                     result['status'] = 'INCOMPLETE'
                 if result.get('status')=='CONVERSATION' and not result.get('visual'):
@@ -881,6 +892,9 @@ class BrainnetBridge:
                     history.append({'role': role, 'text': content, 'id': uuid.uuid4().hex,
                                     'timestamp': time.time(), **({'resultStatus':result.get('status')} if role=='ai' else {})})
                 del history[:-120]
+        if profile is not None:
+            profile['kernel_total_ms'] = (time.perf_counter()-command_started)*1000
+            result['experiment_profile'] = profile
         return result
 
     def _get_moac_focus(self):
@@ -3639,8 +3653,10 @@ class BrainnetBridge:
             if foundation_path:
                 from fundamental_concepts import retrieve_explanation
                 from moac_conceptual_memory import ConceptualIndex
-                recalled=retrieve_explanation(ConceptualIndex(foundation_path),question)
+                timings={}
+                recalled=retrieve_explanation(ConceptualIndex(foundation_path),question,timings=timings)
                 if recalled:
+                    recalled['experiment_recall_ms']=timings
                     return recalled
         cold=mode in ('llm','hibrido')
         if mode=='auto':

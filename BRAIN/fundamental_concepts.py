@@ -1,4 +1,6 @@
 """First teacher-authored lesson stored in the existing conceptual index."""
+from time import perf_counter
+
 from moac_semantic import canonical
 from moac_vehicle import definition_topic, explanation_topic
 
@@ -23,20 +25,30 @@ def teach(index):
                 'english_surface':english}, gloss='', start=0, end=len(text))])
 
 
-def retrieve_explanation(index, question):
+def retrieve_explanation(index, question, *, timings=None):
+    started=perf_counter()
+    def finish(result):
+        if timings is not None:
+            timings['total']=(perf_counter()-started)*1000
+        return result
+
     topic = definition_topic(question) or explanation_topic(question)
     if not topic:
-        return None
+        return finish(None)
+    topic_at=perf_counter()
     rows = index.query(SCOPE, canonical(topic), role='subject')
+    if timings is not None:
+        timings['topic']=(topic_at-started)*1000
+        timings['normalize_and_lookup']=(perf_counter()-topic_at)*1000
     if not rows:
-        return None
+        return finish(None)
     row = rows[0]
     roles = row['roles']
     if roles.get('predicate')=='has_invariants':
-        return {'reply': f"**{roles['subject']}** é uma hipótese de categoria com invariantes {roles['object']}.",
+        return finish({'reply': f"**{roles['subject']}** é uma hipótese de categoria com invariantes {roles['object']}.",
                 'status':'CATEGORY_RECALLED','logs':[],'dispatched':False,'facts_verified':False,
                 'concept_evidence':{'unit_id':row['unit_id'],'reference':row['reference'],
-                    'status':'INDUCED_HYPOTHESIS','text':index.evidence(SCOPE,row['unit_id'])}}
+                    'status':'INDUCED_HYPOTHESIS','text':index.evidence(SCOPE,row['unit_id'])}})
     result = {'reply': f"**{roles['subject'].capitalize()}** ({roles['english_surface']}) é {roles['object']}.",
             'status':'CONCEPT_RECALLED', 'logs':[], 'dispatched':False,
             'goal_verified':False, 'facts_verified':False,
@@ -52,7 +64,7 @@ def retrieve_explanation(index, question):
                 result['grounding_evidence']={'unit_id':unit['unit_id'],'reference':unit['reference'],
                     'text':evidence}
                 result['reply']+=' No ensaio da MasterShell, o mesmo elemento DOM foi referenciado em duas amostras e sua posição foi registrada em pixels CSS.'
-    return result
+    return finish(result)
 
 
 def classify(observed, invariants):
