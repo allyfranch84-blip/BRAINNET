@@ -139,6 +139,14 @@ def main():
                 for i,p in enumerate(features[:4])]) if active else None
             records.append({'pixel_experiment':{'descriptors':measures,'before':before,'after':after,
                 'category':category,'heldout':classify(features[4],active) if active else 'ABSTAIN'}})
+            from fundamental_concepts import assess_continuity
+            # Controlled alternatives reuse real WebView pixel measurements.
+            # Duplicate descriptors model ambiguous candidates, not two tracked nodes.
+            records.append({'association_probe':{
+                'kind':'controlled alternatives over observed pixel geometry',
+                'single':assess_continuity(measures[:2],[measures[4]],radius=22),
+                'missing':assess_continuity(measures[:2],[],radius=22),
+                'ambiguous':assess_continuity(measures[:2],[measures[4],measures[4]],radius=22)}})
             save()
             messages=['O que é entidade?']
             if category:

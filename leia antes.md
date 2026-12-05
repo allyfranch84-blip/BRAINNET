@@ -1291,6 +1291,17 @@ Sem execução de GUI Windows nem testes locais nesta rodada. Testes focais test
 
 ## 2026-12-04 — mapa conceitual vazio: correção de integração
 
+Identidade e permanência, ensaio vertical: moac_identity_vertical.json
+registra chat comum CONCEPT_RECALLED com unidade de evidência DOM no H-MEM
+experimental, CATEGORY_RECALLED e projeção pela API do mapa como proposta
+armazenada. A renderização visual não foi inspecionada. Em alternativas
+controladas sobre geometria medida dos pixels, a previsão por deslocamento
+constante retornou hipótese com um candidato (resíduo 19 px CSS), ambiguidade
+com dois e estado desconhecido sem observação. Candidatos duplicados são uma
+simulação de ambiguidade. Não certifica identidade após troca de nó ou oclusão
+real. Nove testes focados passaram. Comparações A–D, renderização, rastreamento
+contínuo e transferência multimodal permanecem pendentes.
+
 Indução perceptiva controlada: PNGs gerados pelo WebView foram analisados
 sem passar parâmetros de desenho ao aprendiz. Dois círculos apoiaram duas
 hipóteses individuais e sua conjunção. Um quadrado rejeitou proporção como

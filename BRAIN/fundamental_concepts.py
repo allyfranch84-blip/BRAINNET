@@ -95,6 +95,44 @@ def revise_invariants(positive, negative):
     return result
 
 
+def assess_continuity(history, candidates, *, radius):
+    """Propose continuity from successive positions within one coordinate space.
+
+    Candidates carry observed bounds, with no requirement for environment IDs.
+    An empty observation leaves existence unresolved. Even a unique match can
+    be a replacement, so this function never certifies identity.
+    """
+    from math import hypot, isfinite
+    if not isfinite(radius) or radius <= 0:
+        raise ValueError('Invalid association radius')
+
+    def center(bounds):
+        x,y,r,b=bounds
+        if not all(isfinite(v) for v in bounds) or r<=x or b<=y:
+            raise ValueError('Invalid observation bounds')
+        return ((x+r)/2,(y+b)/2)
+
+    points=[center(row['bounds']) for row in history[-2:] if row.get('bounds')]
+    prediction=None
+    if len(points)==2:
+        prediction=tuple(2*b-a for a,b in zip(*points))
+    elif points:
+        prediction=points[-1]
+    errors=[hypot(*(a-b for a,b in zip(center(row['bounds']),prediction)))
+            for row in candidates] if prediction is not None else []
+    compatible=[i for i,error in enumerate(errors) if error<=radius]
+    if not candidates:
+        status='UNKNOWN'
+    elif len(compatible)==1:
+        status='CONTINUITY_HYPOTHESIS'
+    elif len(compatible)>1:
+        status='AMBIGUOUS'
+    else:
+        status='ABSTAIN'
+    return {'status':status,'predicted_center':prediction,'residuals_css_px':errors,
+            'compatible_candidates':compatible,'identity_verified':False}
+
+
 def induce_category(index, instances):
     """Contrast exact symbolic properties without using surface identity as a feature."""
     import hashlib
