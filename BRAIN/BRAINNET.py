@@ -908,12 +908,12 @@ class BrainnetBridge:
         """Lazy public-only abstraction adapter to the existing H-MEM.
 
         No private chat/model output is written through this adapter.
-        Chat deletion prevents recall even if physical index cleanup fails.
+        Chat deletion gates legacy local recall; public knowledge is independent.
         """
         import workspace_chat_archive as archive
         from contextlib import nullcontext
         from pathlib import Path
-        from moac_conceptual_memory import ConceptualIndex
+        from moac_conceptual_memory import ConceptualIndex, PUBLIC_SCOPE
         # Use the same lifecycle lock as workspace_chat_manage. A chat may
         # have been switched/deleted after the task registry released it.
         lock=getattr(self._kernel,'_runtime_task_lock',None)
@@ -924,9 +924,10 @@ class BrainnetBridge:
             index=(memory.conceptual_index if memory is not None else
                    ConceptualIndex(Path(__file__).resolve().with_name('hmem_memory.db')))
             if action=="store":
-                return index.ingest_public(scope,first,second).get("added",0)
+                return index.ingest_public(PUBLIC_SCOPE,first,second,origin_scope=scope).get("added",0)
             if action=="recall":
-                return index.recall_public(scope,first,second)
+                return (index.recall_public(PUBLIC_SCOPE,first,second) or
+                        index.recall_public(scope,first,second))
             raise ValueError("INVALID_CONCEPTUAL_OPERATION")
 
     def _moac_status(self):
@@ -1860,15 +1861,27 @@ class BrainnetBridge:
                     'logs': [], 'pid': os.getpid(), 'minimal': minimal,
                     'active_workers': active_workers, 'direct_move_enabled': direct}
         semantic_route=None
-        from conversation_router import clearly_conversational,needs_situated_context
+        from conversation_router import classify_message,clearly_conversational,needs_situated_context
         from conversation_policy import independent_question
         # A read-only intent does not require a motor interpreter. Do not
         # let disabling the motor disable this conversational path.
         plain_conversation=(not physical_lab and not prompt_raw.startswith('/') and
             (independent_question(prompt_raw) or clearly_conversational(prompt_raw) or not needs_situated_context(prompt_raw)))
-        if plain_conversation:
+        if not physical_lab and classify_message(prompt_raw)=='NEGATION':
+            semantic_route='NEGATION'
+        elif plain_conversation:
             semantic_route='CONVERSATION'
-        if not physical_lab and not plain_conversation and not prompt_raw.startswith('/'):
+        if (semantic_route is None and not physical_lab and not plain_conversation and not prompt_raw.startswith('/')
+                and getattr(self._kernel,'minimal_mode',False)
+                and os.getenv('BRAINNET_MOTOR_SEMANTIC')=='1'):
+            from intent_grounding import direct_app_request
+            try:
+                if direct_app_request(prompt_raw) is not None:
+                    semantic_route='MOTOR'
+            except ValueError as exc:
+                if str(exc)!='APPLICATION_AMBIGUOUS':
+                    raise
+        if not physical_lab and semantic_route is None and not plain_conversation and not prompt_raw.startswith('/'):
             # The selected browser is the situated environment. An incomplete
             # web plan must never fall through to an unrelated desktop window.
             situated=self._situated_web_request(prompt_raw)
@@ -6028,7 +6041,7 @@ class BrainnetBridge:
         from contextlib import nullcontext
         from moac_conceptual_memory import ConceptualIndex
         from workspace_concept_projection import build_graph
-        if scope_mode not in ('archive','active_chat'):return {'ok':False,'error':'Escopo inválido.'}
+        if scope_mode not in ('archive','active_chat','semantic_public'):return {'ok':False,'error':'Escopo inválido.'}
         foundation_path=os.getenv('BRAINNET_EXPERIMENT_FOUNDATIONS')
         if foundation_path and os.getenv('BRAINNET_MOAC_EXPERIMENT')=='1':
             from fundamental_concepts import SCOPE
@@ -6037,15 +6050,17 @@ class BrainnetBridge:
             lock=getattr(self._kernel,'_runtime_task_lock',None)
             with lock if lock is not None else nullcontext():
                 active=getattr(self,'_active_workspace_chat',None)
-                scopes=[row['id'] for row in archive.listing()]
-                if isinstance(active,str) and archive.concept_scope_available(active) and active not in scopes:scopes.insert(0,active)
+                scopes=[]
+                if scope_mode!='semantic_public':
+                    scopes=[row['id'] for row in archive.listing()]
+                    if isinstance(active,str) and archive.concept_scope_available(active) and active not in scopes:scopes.insert(0,active)
                 root=Path(__file__).resolve().parent
                 memory=getattr(self._kernel,'_kiwix_hmem',None)
                 index=memory.conceptual_index if memory is not None else ConceptualIndex(root/'hmem_memory.db')
                 pdag=getattr(self._kernel,'pdag',None)
                 path=getattr(pdag,'db_path',None) or root/'core1_pdag.db'
                 data=build_graph(index,getattr(self,'_moac_focus',None),scopes,pdag_path=path,
-                    active=active,all_chats=scope_mode=='archive')
+                    active=active,all_chats=scope_mode=='archive',public_only=scope_mode=='semantic_public')
                 data['diagnostics'].update(
                     hmem_path=str(Path(index.db_path).resolve()),
                     pdag_path=str(Path(path).resolve()),

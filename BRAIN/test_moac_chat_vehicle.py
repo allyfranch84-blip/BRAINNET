@@ -41,7 +41,8 @@ def test_minimal_bridge_persists_and_recalls_public_evidence_without_vsa(monkeyp
     db=tmp_path/'hmem_memory.db'
     index_class=moac_conceptual_memory.ConceptualIndex
     monkeypatch.setattr(moac_conceptual_memory,'ConceptualIndex',lambda path:index_class(db))
-    monkeypatch.setattr(workspace_chat_archive,'concept_scope_available',lambda scope:scope=='v2-chat')
+    available={'v2-chat','other-chat'}
+    monkeypatch.setattr(workspace_chat_archive,'concept_scope_available',lambda scope:scope in available)
     source={'title':'Sinapse','url':'https://pt.wikipedia.org/?oldid=71101754',
             'extract':'Uma sinapse é uma junção entre neurônios.'}
     focus=bridge._get_moac_focus()
@@ -52,9 +53,32 @@ def test_minimal_bridge_persists_and_recalls_public_evidence_without_vsa(monkeyp
     fresh=setup_bridge(monkeypatch)
     fresh._kernel.vsa=None
     fresh._kernel._kiwix_hmem=None
-    assert fresh._get_moac_focus().recall_candidates('sinapse','v2-chat')
-    assert not fresh._get_moac_focus().recall_candidates('sinapse','other-chat')
+    assert fresh._get_moac_focus().recall_candidates('sinapse','other-chat')
+    index=index_class(db)
+    index.ingest('v2-chat',kind='document',reference='fixture:personal',label='Fixture',
+        text='Dado fictício.',proposals=[dict(kind='relation',roles={'subject':'fixture',
+        'predicate':'is_a','object':'dado fictício'},gloss='',start=0,end=14)])
+    available.remove('v2-chat')
+    index.delete_scope('v2-chat')
+    assert not index.query('v2-chat','fixture',role='subject')
+    assert not fresh._get_moac_focus().recall_candidates('sinapse','v2-chat')
+    assert fresh._get_moac_focus().recall_candidates('sinapse','other-chat')
+    from workspace_concept_projection import build_graph
+    graph=build_graph(index,None,[],pdag_path=tmp_path/'unused.db',public_only=True)
+    assert any(node['label']=='sinapse' for node in graph['nodes'])
     assert fresh._kernel.vsa is None
+
+def test_app_opening_uses_existing_grounded_route_before_situated_model(monkeypatch):
+    bridge=setup_bridge(monkeypatch)
+    bridge._execute_semantic_motor=Mock(return_value={'status':'TEST_NO_DISPATCH','dispatched':False})
+    bridge._translate_desktop_goal=Mock(side_effect=AssertionError('unexpected situated model'))
+    for text in ('Abra o Paint','Inicie o Bloco de Notas','Execute a Calculadora'):
+        assert bridge._send_command_impl(text)['status']=='TEST_NO_DISPATCH'
+    assert bridge._execute_semantic_motor.call_count==3
+    assert not bridge._send_command_impl('Não abra o Paint')['dispatched']
+    from intent_grounding import direct_app_request
+    assert direct_app_request('Como abrir o Paint?') is None
+    assert bridge._execute_semantic_motor.call_count==3
 
 def test_cold_vehicle_first_and_llm_direct_independent(monkeypatch):
     b=setup_bridge(monkeypatch)

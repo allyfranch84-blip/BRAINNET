@@ -27,3 +27,7 @@ Para eventual promoção, preservar o excerto original incl. contraexemplo e ide
 ## Estado do ensaio
 
 Acessibilidade identificou a janela normal, o compositor e o botão de envio. A tentativa de abrir uma nova conversa pela interface recebeu “coordinate input geometry is unavailable”, inclusive após ativar a janela. O ensaio depende de uma conversa vazia com foco no compositor. Aquisição nova, recuperação após reinício, inspeção visual da projeção e Paint continuam pendentes. O replay e as consultas da auditoria não gravaram registros.
+
+## Aquisição pública pelo Chat normal
+
+Com o compositor preparado pelo usuário, foi enviada “O que é sublimação?” via teclado na janela do launcher original. A GUI exibiu pesquisa pública e a revisão https://pt.wikipedia.org/?oldid=73342607. H-MEM operacional passou de 0 para 1 unidade. Unidade 27b5c90380ecefa59b57b61d61764f49eb8758dad6c3fdcd81e118c7404a6426, relação is_a, trecho de evidência [320,448), fonte pública não verificada. Reprocessamento offline do excerto efetivamente armazenado: 6 sentenças, 4 sem construção suportada, 1 filtrada, 1 relação candidata e admitida, 2 entidades, zero referências não resolvidas. Latência, tokens e contagem de inferências não foram capturados no recibo desta execução. Aguardando reinício supervisionado para reuso na mesma conversa.

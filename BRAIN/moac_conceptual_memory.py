@@ -36,7 +36,13 @@ CREATE TABLE IF NOT EXISTS hmem_concept_roles (
  FOREIGN KEY(scope,unit_id) REFERENCES hmem_concept_units(scope,unit_id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_hmem_concept_value ON hmem_concept_roles(scope,value,role);
+CREATE TABLE IF NOT EXISTS hmem_concept_provenance (
+ scope TEXT NOT NULL, source_id TEXT NOT NULL, origin_scope TEXT NOT NULL,
+ PRIMARY KEY(scope,source_id,origin_scope),
+ FOREIGN KEY(scope,source_id) REFERENCES hmem_concept_sources(scope,source_id) ON DELETE CASCADE
+);
 """
+PUBLIC_SCOPE="semantic-public"
 MAX_SOURCE=16000
 MAX_UNITS=32
 KINDS={"relation","event","purpose","state"}
@@ -111,13 +117,19 @@ class ConceptualIndex:
         self._ensure(con)
         return con.execute(sql, args)
 
-    def ingest(self,scope,*,kind,reference,label,text,proposals):
+    def ingest(self,scope,*,kind,reference,label,text,proposals,origin_scope=None):
         """Host-supplied proposals; ranges validate location, not meaning.
 
         A source version and all its units/index entries commit together.
         Repeated identical acquisition is idempotent.
         """
         scope=_scope(scope)
+        if scope==PUBLIC_SCOPE and (kind!="public" or origin_scope is None):
+            raise ValueError("INVALID_PUBLIC_PROVENANCE")
+        if origin_scope is not None:
+            origin_scope=_scope(origin_scope)
+            if scope!=PUBLIC_SCOPE or kind!="public":
+                raise ValueError("INVALID_PUBLIC_PROVENANCE")
         if kind not in SOURCE_KINDS:raise ValueError("INVALID_SOURCE_KIND")
         reference=_string(reference,512);label=_string(label,160)
         if not isinstance(text,str) or not 1<=len(text)<=MAX_SOURCE:
@@ -136,6 +148,9 @@ class ConceptualIndex:
                 con.execute("BEGIN IMMEDIATE")
                 con.execute("INSERT OR IGNORE INTO hmem_concept_sources VALUES(?,?,?,?,?,?,?,?,?,?)",
                             (scope,sid,kind,reference,label,digest,compressed,len(text),len(raw),time.time()))
+                if origin_scope is not None:
+                    con.execute("INSERT OR IGNORE INTO hmem_concept_provenance VALUES(?,?,?)",
+                                (scope,sid,origin_scope))
                 for index,u in enumerate(units):
                     uid=_sha(_json([sid,u]))
                     cur=con.execute("INSERT OR IGNORE INTO hmem_concept_units VALUES(?,?,?,?,?,?,?,?,?)",
@@ -238,12 +253,14 @@ class ConceptualIndex:
         return text[start:end]
 
     def delete_scope(self,scope):
+        if scope==PUBLIC_SCOPE:
+            raise ValueError("PUBLIC_SCOPE_REQUIRES_EXPLICIT_POLICY")
         with closing(self._connect()) as con:
             self._ensure(con)
             with con:
                 con.execute("DELETE FROM hmem_concept_sources WHERE scope=?",(_scope(scope),))
 
-    def ingest_public(self,scope,source,candidates):
+    def ingest_public(self,scope,source,candidates,*,origin_scope=None):
         from moac_semantic import PUBLIC_URL,SOURCE_ORIGIN
         if not isinstance(source,dict):raise ValueError("INVALID_SOURCE")
         url=source.get("url");body=source.get("extract");title=source.get("title")
@@ -264,7 +281,8 @@ class ConceptualIndex:
             proposals.append({"kind":"relation","roles":roles,
                 "gloss":"","start":start,"end":start+len(span)})
         if not proposals:return {"added":0,"status":"NO_SUPPORTED_UNITS"}
-        return self.ingest(scope,kind="public",reference=url,label=title,text=body,proposals=proposals)
+        return self.ingest(scope,kind="public",reference=url,label=title,text=body,
+                           proposals=proposals,origin_scope=origin_scope)
 
     def recall_public(self,scope,subject,relation_scope):
         from abstract_understanding import Relation

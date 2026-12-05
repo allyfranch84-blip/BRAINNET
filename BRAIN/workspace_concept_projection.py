@@ -6,8 +6,12 @@ import hashlib
 import json
 from pathlib import Path
 
-def build_graph(index,focus,scopes,*,pdag_path,active=None,all_chats=True,limit=160):
-    from moac_conceptual_memory import normalized
+def build_graph(index,focus,scopes,*,pdag_path,active=None,all_chats=True,limit=160,public_only=False):
+    from moac_conceptual_memory import normalized, PUBLIC_SCOPE
+    if public_only:
+        graph=index.graph(PUBLIC_SCOPE,limit=max(1,min(limit,160)))
+        return {**graph,'scope':'semantic_public','layers':{'durable':len(graph['nodes'])},
+                'diagnostics':{'scopes_scanned':0,'hmem_state':[graph['store_state']]}}
     from semantic_concepts import registered_graph
     nodes={};edges=[];warnings=[];counts={'durable':0,'session':0,'registered':0,'abstraction':0}
     truncated=False;states=set();scanned=0
