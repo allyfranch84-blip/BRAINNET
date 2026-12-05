@@ -173,7 +173,7 @@ class ConceptualIndex:
             tables={r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if not {'hmem_concept_units','hmem_concept_sources'}<=tables:
                 return {'nodes':[],'edges':[],'truncated':False,'scope':'active_chat','facts_verified':False,'store_state':'NO_INDEX'}
-            rows=con.execute("SELECT u.unit_id,u.kind,u.roles,s.kind,s.label,s.reference "
+            rows=con.execute("SELECT u.unit_id,u.kind,u.roles,s.kind,s.label,s.reference,s.created "
                 "FROM hmem_concept_units u JOIN hmem_concept_sources s "
                 "ON u.scope=s.scope AND u.source_id=s.source_id WHERE u.scope=? "
                 "ORDER BY s.created DESC,u.ordinal LIMIT ?",(scope,limit+1)).fetchall()
@@ -182,19 +182,19 @@ class ConceptualIndex:
             key="concept:"+_sha(_json([scope,kind,normalized(value)]))
             nodes.setdefault(key,{'id':key,'label':value,'kind':kind,'layer':'durable','status':'STORED_PROPOSAL'})
             return key
-        for uid,kind,raw,source_kind,label,reference in rows[:limit]:
+        for uid,kind,raw,source_kind,label,reference,created in rows[:limit]:
             roles=json.loads(raw)
             # Show relations with source and role, not inferred similarity.
             if kind=='relation':
                 s=node(roles['subject'],'concept');o=node(roles['object'],'concept')
                 edges.append({'source':s,'target':o,'label':roles['predicate'],'status':'PROPOSED',
-                              'evidence_id':uid,'origin':source_kind,'reference':reference,'source_label':label})
+                              'evidence_id':uid,'origin':source_kind,'reference':reference,'source_label':label,'recorded_at':created})
             else:
                 hub=node(uid,kind);nodes[hub]['label']=kind+': '+label
                 for role,value in roles.items():
                     if role.endswith('_surface'):continue
                     edges.append({'source':hub,'target':node(value,'concept'),'label':role,'status':'PROPOSED',
-                                  'evidence_id':uid,'origin':source_kind,'reference':reference,'source_label':label})
+                                  'evidence_id':uid,'origin':source_kind,'reference':reference,'source_label':label,'recorded_at':created})
         return {'nodes':list(nodes.values()),'edges':edges,'truncated':len(rows)>limit,
                 'scope':'active_chat','facts_verified':False,'store_state':'READY'}
 
