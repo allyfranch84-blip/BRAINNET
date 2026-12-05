@@ -6181,6 +6181,19 @@ class BrainnetBridge:
             return {"ok":True,"messages":rows}
         except Exception as exc:return {"ok":False,"error":str(exc)[:300]}
 
+    def open_chatgpt(self, mode="isolated"):
+        """Explicit GUI action; never return website contents or credentials."""
+        if mode == "browser":
+            return self.open_external_url("https://chatgpt.com/")
+        if mode != "isolated":
+            return {"ok":False,"error":"Modo de abertura desconhecido."}
+        try:
+            from internal_browser import open_browser
+            pid = open_browser("https://chatgpt.com/")
+            return {"ok":True,"status":"WINDOW_REQUESTED","pid":pid}
+        except (OSError, ValueError) as exc:
+            return {"ok":False,"error":str(exc)[:200]}
+
     def open_external_url(self, url):
         import webbrowser
         from urllib.parse import urlsplit

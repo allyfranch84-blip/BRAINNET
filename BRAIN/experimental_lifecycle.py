@@ -46,6 +46,10 @@ class ExperimentalLifecycle:
             ['git','-C',str(ROOT),'rev-parse','HEAD'],text=True,timeout=5).strip()
         self.lock = threading.RLock()
         self.scratch = Path(tempfile.mkdtemp(prefix='brainnet-lifecycle-'))
+        self.services = None
+        if os.getenv('BRAINNET_CONTROL_MANAGE_SERVICES')=='1':
+            from managed_services import ManagedServices
+            self.services = ManagedServices(ROOT, self.scratch)
 
     def status(self):
         active = self.process is not None and self.process.poll() is None
@@ -68,6 +72,10 @@ class ExperimentalLifecycle:
         update = inspect_update(reviewed_sha=approved_update_sha())
         if update.get('dirty') or update.get('status') in ('DIVERGED','UNEXPECTED_ORIGIN'):
             return {'status':'GIT_START_PRECONDITION_FAILED','git':update}
+        if self.services is not None:
+            service_state = self.services.ensure()
+            if not service_state['ok']:
+                return {'status':'SERVICES_NOT_READY','services':service_state,'git':update}
         env = {**os.environ,'BRAINNET_MINIMAL':'1','BRAINNET_MANAGE_INFERENCE':'0',
                'BRAINNET_GLOBAL_PROPRIOCEPTION':'0','BRAINNET_ADAPTIVE_OBSERVE':'0',
                'BRAINNET_CONTROL_ENABLED':'0','BRAINNET_MINIMAL_GUI_PORT':'5198',
@@ -126,6 +134,8 @@ class ExperimentalLifecycle:
                 status = self.status()
                 if status['status']=='RUNNING':
                     status['kernel']=mcp_request('tools/call',{'name':'status','arguments':{}})
+                if self.services is not None:
+                    status['services'] = self.services.status()
                 return status
             if tool=='check_update':
                 return self._execute({'action':tool})
@@ -250,6 +260,8 @@ def main():
                 worker[1].join(timeout=2)
             if lifecycle is not None:
                 lifecycle.stop()
+                if lifecycle.services is not None:
+                    lifecycle.services.close()
         finally:
             lease[0].CloseHandle(lease[1])
 

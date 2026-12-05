@@ -7,6 +7,7 @@ param(
     [switch]$PermitirCursor,
     [string]$AprovarVersao,
     [switch]$RevogarVersao,
+    [switch]$GerenciarServicos,
     [string]$Python
 )
 $ErrorActionPreference = 'Stop'
@@ -99,6 +100,11 @@ if ($Cfg.Version -ne 1 -or
 if (-not $Python) { $Python = Join-Path $Root 'VENV\Scripts\python.exe' }
 if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) {
     throw 'Ambiente Python da BRAINNET nao encontrado.'
+}
+$env:BRAINNET_CONTROL_MANAGE_SERVICES = if ($GerenciarServicos) { '1' } else { '0' }
+if ($GerenciarServicos) {
+    $env:OLLAMA_HOST = '127.0.0.1:11435'
+    $env:BRAINNET_INFERENCE_BACKEND = 'ollama'
 }
 $env:BRAINNET_CONTROL_ENABLED = '1'
 $env:BRAINNET_CONTROL_SESSION = $Cfg.Session

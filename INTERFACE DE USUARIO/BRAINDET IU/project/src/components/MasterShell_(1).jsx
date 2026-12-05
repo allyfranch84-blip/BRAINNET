@@ -33,6 +33,7 @@ import Hotbar from "./Hotbar";
 import {THEMES, THEME_NAMES, isLightTheme} from "./shell/themes";
 import {useShellSettings} from "./shell/useShellSettings";
 import ThemePicker from "./shell/ThemePicker";
+import RemoteChatLauncher from "./shell/RemoteChatLauncher";
 import "./shell/performance.css";
 import WorkspaceNotes from "./shell/WorkspaceNotes";
 import KnowledgeGraph from "./shell/KnowledgeGraph";
@@ -2577,6 +2578,7 @@ export default function MasterShell() {
                   <motion.div key="home" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}>
                     <div className="flex h-full min-h-0 flex-col gap-3">
                       <div className="bn-home-settings"><label>Tema <ThemePicker theme={theme} onToggle={toggleTheme}/></label><label>Navegador <select value={browserPreference} onChange={e=>changeBrowserPreference(e.target.value)} style={{background:"var(--chip)",color:"var(--text)"}}><option value="ask">Perguntar</option><option value="internal">Interno por padrão</option></select></label>{browserPreferenceError&&<span role="alert">{browserPreferenceError}</span>}<label title="Registra declarações explícitas de preferência e objetivo como notas locais; não infere traços pessoais"><input type="checkbox" checked={autoMemory} onChange={e=>toggleAutoMemory(e.target.checked)}/> Memória seletiva automática</label><label><input type="checkbox" checked={lite} onChange={e=>setLite(e.target.checked)}/> Modo leve</label><label><input type="checkbox" checked={showPointers} onChange={e=>setShowPointers(e.target.checked)}/> Indicadores de ações</label><button onClick={toggleWidget} disabled={kernel.bridge!=="pywebview"}>Hotbar</button></div>
+                      <RemoteChatLauncher kernel={kernel}/>
                       <div className="min-h-0 flex-1"><Home groups={groups} messages={messages} logs={logs} theme={theme} onToggleTheme={toggleTheme} voice={voice} onNavigate={navigate} consoleOpen={consoleOpen} onToggleConsole={()=>setConsoleOpen(o=>!o)} activity={activity} openFolder={openFolder} setOpenFolder={setOpenFolder} onSend={sendCommand} pending={pending} bridge={kernel.bridge}/></div>
                     </div>
                   </motion.div>

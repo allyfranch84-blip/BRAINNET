@@ -1,0 +1,136 @@
+"""Explicit local opt-in, fixed loopback services, owned process handles only."""
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import time
+from urllib.request import build_opener, ProxyHandler, HTTPRedirectHandler
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def probe(port, path, kind):
+    try:
+        opener = build_opener(ProxyHandler({}), NoRedirect())
+        with opener.open(f"http://127.0.0.1:{port}{path}", timeout=2) as response:
+            if response.status != 200:
+                return False
+            body = response.read(16384)
+        if kind == "ollama":
+            return isinstance(json.loads(body).get("version"), str)
+        return b"/@vite/client" in body and b'id="root"' in body
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def port_listening(port):
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+            return True
+    except ConnectionRefusedError:
+        return False
+    except OSError:
+        # Unknown is not permission to start a competing service.
+        return True
+
+
+def service_env():
+    # Do not transmit mailbox or MCP credentials to Node or Ollama.
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith(("BRAINNET_CONTROL_", "BRAINNET_SUPERVISOR_", "BRAINNET_REVIEWED_"))
+           and k.upper() not in ("NODE_OPTIONS", "PYTHONPATH")}
+    env["OLLAMA_HOST"] = "127.0.0.1:11435"
+    return env
+
+
+class ManagedServices:
+    def __init__(self, root, scratch):
+        self.root = Path(root)
+        self.scratch = Path(scratch)
+        self.gui = self.root / "INTERFACE DE USUARIO" / "BRAINDET IU" / "project"
+        self.processes = {}
+        self.specs = {"vite": (5198, "/"), "ollama": (11435, "/api/version")}
+
+    def _owned_active(self, name):
+        process = self.processes.get(name)
+        return process is not None and process.poll() is None
+
+    def status(self):
+        out = {}
+        for name, (port, path) in self.specs.items():
+            ready = probe(port, path, name)
+            owned = self._owned_active(name)
+            out[name] = {"ready": ready, "owned_process_running": owned,
+                         "pid": self.processes[name].pid if owned else None,
+                         "port": port,
+                         "status": ("OWNED_READY" if owned else "EXTERNAL_READY") if ready
+                                   else "UNAVAILABLE"}
+        return out
+
+    def _command(self, name):
+        if name == "vite":
+            node = shutil.which("node.exe") or shutil.which("node")
+            entry = self.gui / "node_modules" / "vite" / "bin" / "vite.js"
+            if not node or not entry.is_file():
+                return None
+            return ([node, str(entry), "--host", "127.0.0.1", "--port", "5198",
+                     "--strictPort"], self.gui)
+        ollama = shutil.which("ollama.exe") or shutil.which("ollama")
+        return ([ollama, "serve"], self.scratch) if ollama else None
+
+    def _ensure_one(self, name):
+        port, path = self.specs[name]
+        if probe(port, path, name):
+            # Vite must be our own service in the independent profile.
+            # Ollama may already be a legitimate standalone Windows service.
+            if name == "vite" and not self._owned_active(name):
+                return "EXTERNAL_VITE_ACTIVE"
+            return "READY"
+        if self._owned_active(name):
+            return "OWNED_SERVICE_NOT_READY"
+        if port_listening(port):
+            return "PORT_OCCUPIED_OR_UNKNOWN"
+        command = self._command(name)
+        if command is None:
+            return "EXECUTABLE_OR_DEPENDENCIES_MISSING"
+        args, cwd = command
+        try:
+            with (self.scratch / (name + ".log")).open("ab") as log:
+                process = subprocess.Popen(args, cwd=cwd, env=service_env(),
+                    stdin=subprocess.DEVNULL, stdout=log, stderr=log, shell=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            self.processes[name] = process
+        except OSError:
+            return "START_FAILED"
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                return "PROCESS_EXITED"
+            if probe(port, path, name) and process.poll() is None:
+                return "READY"
+            time.sleep(0.5)
+        return "READY_UNCONFIRMED"
+
+    def ensure(self):
+        results = {}
+        for name in ("vite", "ollama"):
+            results[name] = self._ensure_one(name)
+            if results[name] != "READY":
+                break
+        return {"ok": len(results) == 2 and all(v == "READY" for v in results.values()),
+                "results": results, "services": self.status()}
+
+    def close(self):
+        # Only Popen handles created here. Never stop a pre-existing listener.
+        for process in reversed(list(self.processes.values())):
+            if process.poll() is None:
+                try:
+                    process.terminate()
+                    process.wait(timeout=8)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
