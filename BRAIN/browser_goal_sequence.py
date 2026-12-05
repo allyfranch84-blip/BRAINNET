@@ -73,29 +73,49 @@ def selection_prompt(goal,candidates,*,review=False):
             +json.dumps({'objective':goal.target_label,'observations':evidence},ensure_ascii=False))
 
 
-def parse_selection(raw,candidates):
-    if not isinstance(raw,str) or len(raw)>1500:return None
+def selection_result(raw,candidates):
+    if not isinstance(raw,str) or len(raw)>1500:return None,'OUTPUT_LIMIT'
     try:value=json.loads(raw)
-    except (ValueError,TypeError):return None
-    if not isinstance(value,dict) or set(value)!={'id','role','evidence'} or type(value['id']) is not int:return None
-    if value['role']!='service_entry' or not isinstance(value['evidence'],str):return None
+    except (ValueError,TypeError):return None,'INVALID_JSON'
+    if not isinstance(value,dict) or set(value)!={'id','role','evidence'} or type(value['id']) is not int:return None,'INVALID_SCHEMA'
+    if value=={'id':0,'role':'uncertain','evidence':''}:return None,'MODEL_ABSTAINED'
+    if value['role']!='service_entry' or not isinstance(value['evidence'],str):return None,'INVALID_ROLE_OR_EVIDENCE'
     evidence=value['evidence'].strip()
-    if not 4<=len(evidence)<=480:return None
+    if not 4<=len(evidence)<=480:return None,'INVALID_EVIDENCE_LENGTH'
     candidate=next((c for c in candidates if c['id']==value['id']),None)
-    if candidate is None:return None
-    if not any(evidence in v for v in (candidate['label'],link_identity_address(candidate['url']),candidate['context'])):return None
-    return candidate
+    if candidate is None:return None,'UNKNOWN_CANDIDATE'
+    if not any(evidence in v for v in (candidate['label'],link_identity_address(candidate['url']),candidate['context'])):return None,'EVIDENCE_NOT_OBSERVED'
+    return candidate,'EVIDENCE_MATCHED'
 
 
-def evaluate_candidates(infer,goal,candidates,deadline,cancelled,clock):
+def parse_selection(raw,candidates):
+    return selection_result(raw,candidates)[0]
+
+
+def evaluate_candidates(infer,goal,candidates,deadline,cancelled,clock,receipt=None):
     """Model proposals are hypotheses. Independently review competing links."""
-    first=infer(selection_prompt(goal,candidates),deadline,cancelled)
-    target=parse_selection(first,candidates)
+    def evaluate(review=False):
+        started=clock()
+        outcome='INFERENCE_FAILED'
+        candidate=None
+        try:
+            raw=infer(selection_prompt(goal,candidates,review=review),deadline,cancelled)
+            candidate,outcome=selection_result(raw,candidates)
+            return candidate
+        finally:
+            if receipt is not None:
+                receipt.append({'review':review,'outcome':outcome,
+                    'candidate_id':candidate['id'] if candidate else None,
+                    'elapsed_ms':(clock()-started)*1000})
+    target=evaluate()
     if target is None:return None
     if len(candidates)>1:
         if cancelled.is_set() or clock()>=deadline:return None
-        review=infer(selection_prompt(goal,candidates,review=True),deadline,cancelled)
-        if parse_selection(review,candidates)!=target:return None
+        reviewed=evaluate(review=True)
+        if reviewed!=target:
+            if receipt is not None and reviewed is not None:
+                receipt[-1]['outcome']='REVIEW_DISAGREED'
+            return None
     return target['id']
 
 
@@ -116,6 +136,7 @@ class BrowserGoalSequence:
         if goal.kind not in ('discover','candidate') or not goal.target_label:raise ValueError('named service goal required')
         self.goal=goal;self.tab_id=tab_id;self.previous_generation=previous_generation
         self.task_id=task_id
+        self.selection_receipts=[]
         self.clock=clock;self.deadline=clock()+45;self.hard_deadline=self.deadline+90;self.lock=RLock();self.cancelled=Event()
         self.stage='WAIT_SEARCH';self.destination=None;self.generation=None
         self.attempts=0;self.detail='Aguardando observação da pesquisa.'
@@ -151,6 +172,7 @@ class BrowserGoalSequence:
                 'attempts':self.attempts,'motor_status':self.motor_status,
                 'scroll_steps':self.scroll_steps,'raw_candidate_count':self.raw_candidate_count,
                 'rejections':dict(self.rejections),'semantic_status':self.semantic_status,
+                'selection_receipts':[dict(row) for row in self.selection_receipts[-12:]],
                 'recoveries':self.recoveries,'last_recovery':self.last_recovery,
                 'click_requested':self.click_requested,'click_acknowledged':self.click_acknowledged,
                 'physical_input_dispatched':False,'destination_observed':self.destination_observed,
@@ -425,7 +447,8 @@ class BrowserGoalSequence:
                     self.selection_generation=generation
                     self.stage='EVALUATING';self.detail='Avaliando '+str(self.candidate_count)+' candidatos pelo objetivo, não pelo nome.'
                     snapshot=tuple(self.candidates)
-                    self.future=self.launch(lambda:evaluate_candidates(self.infer,self.goal,snapshot,self.deadline,self.cancelled,self.clock))
+                    self.future=self.launch(lambda:evaluate_candidates(
+                        self.infer,self.goal,snapshot,self.deadline,self.cancelled,self.clock,self.selection_receipts))
                     return self.summary()
             if self.cancelled.is_set() or self.clock()>=self.deadline:return self.summary()
             second=operation(host,ctx,'link_probe',data={'results_only':self.results_only,**({'region':self.route_region} if self.route_region is not None else {})})

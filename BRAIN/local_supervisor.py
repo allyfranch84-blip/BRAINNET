@@ -11,7 +11,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 TOOL_FIELDS = {'status': {}, 'capabilities': {}, 'get_task': {},
                'submit_goal': {'text': {'type': 'string', 'maxLength': 300}},
-               'metrics': {}}
+               'metrics': {}, 'observe': {}, 'get_plan': {}, 'get_failure': {}}
 LIMIT = 4096
 
 
@@ -22,13 +22,19 @@ def start(bridge):
     approved_goal = os.environ.get('BRAINNET_SUPERVISOR_GOAL')
     lock = threading.Lock()
     task = {}
+    submitted_at = None
 
     def run(text):
         started = time.monotonic()
         try:
             result = bridge.send_command(text)
             budget = result.get('task_budget') or {}
+            tab = result.get('browser_tab')
+            if isinstance(tab,dict) and isinstance(tab.get('url'),str):
+                bridge._push_event('aios:supervisor-tab', {'url':tab['url']})
             outcome = {'status': result.get('status'), 'task_id': budget.get('task_id'),
+                       'plan': {key:value for key,value in (result.get('browser_goal') or {}).items()
+                                if key in ('goal','method','steps','verification')},
                        'goal_verified': result.get('goal_verified') is True,
                        'dispatch_reported': result.get('dispatched') is True}
         except Exception:
@@ -41,6 +47,7 @@ def start(bridge):
             pass
 
         def do_POST(self):
+            nonlocal submitted_at
             self.connection.settimeout(3)
             port = self.server.server_port
             authorized = hmac.compare_digest(
@@ -68,11 +75,21 @@ def start(bridge):
                         response = {'status': 'BLOCKED', 'reason': 'GOAL_NOT_AUTHORIZED'}
                     else:
                         if not task:
+                            submitted_at = time.monotonic()
                             task['status'] = 'RUNNING'
                             threading.Thread(target=run,args=(text,),daemon=True).start()
                         response = dict(task)
-                elif name in ('get_task','metrics'):
+                elif name in ('get_task','metrics','observe','get_plan','get_failure'):
                     response = dict(task) or {'status': 'NO_TASK'}
+                    sequence = getattr(bridge,'_browser_goal_sequence',None)
+                    if submitted_at is not None:
+                        response['time_since_submission_ms'] = (time.monotonic()-submitted_at)*1000
+                    if response.get('task_id') and sequence is not None and sequence.task_id == response['task_id']:
+                        summary = sequence.summary()
+                        response['browser'] = {key:summary[key] for key in
+                            ('stage','observation_status','attempts','destination_observed','goal_verified',
+                             'semantic_status','candidate_count','scroll_steps','rejections','recoveries',
+                             'selection_receipts')}
                 else:
                     response = {'status': 'ONLINE', 'pid': os.getpid(),
                                 'permissions': ['observe']+(['submit_once'] if approved_goal else [])}

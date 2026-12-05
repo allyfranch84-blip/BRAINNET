@@ -31,6 +31,9 @@ rem Never reuse an unverified server or terminate another process.
 powershell.exe -NoProfile -Command "if (Get-NetTCPConnection -LocalPort %BRAINNET_MINIMAL_GUI_PORT% -State Listen -ErrorAction SilentlyContinue) { exit 1 }; exit 0"
 if errorlevel 1 goto :port_busy
 
+set "BRAINNET_GIT_OBSERVE=1"
+"%PYTHON%" "%ROOT%\BRAIN\git_startup_sync.py"
+
 start "BRAINNET Vite P4.4" /D "%GUI%" cmd.exe /k "npm.cmd run dev -- --host 127.0.0.1 --port %BRAINNET_MINIMAL_GUI_PORT% --strictPort"
 echo Aguardando a interface responder...
 powershell.exe -NoProfile -Command "$end=(Get-Date).AddSeconds(30); do { try { $r=Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:%BRAINNET_MINIMAL_GUI_PORT%/' -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } } catch {}; Start-Sleep -Milliseconds 500 } while ((Get-Date) -lt $end); exit 1"

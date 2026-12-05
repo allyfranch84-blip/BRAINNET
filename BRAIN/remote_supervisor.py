@@ -1,0 +1,152 @@
+"""Opt-in GitHub issue mailbox for restricted, read-only BRAINNET supervision."""
+import argparse
+from datetime import datetime
+import json
+import os
+import re
+import threading
+import time
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from local_supervisor import mcp_request
+
+
+READ_ONLY = frozenset({'status', 'capabilities', 'observe', 'get_plan',
+                       'get_task', 'get_failure', 'metrics'})
+API = 'https://api.github.com'
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def validate_request(comment, *, author_id, session, now):
+    """Accept only attributed, fresh requests for this experimental session."""
+    body = comment.get('body')
+    if (comment.get('user', {}).get('id') != author_id
+            or not isinstance(body, str) or len(body) > 1024
+            or comment.get('created_at') != comment.get('updated_at')):
+        return None
+    try:
+        request = json.loads(body)
+        created = datetime.fromisoformat(comment['created_at'].replace('Z', '+00:00'))
+        if created.utcoffset() is None:
+            return None
+        created_at = created.timestamp()
+    except (ValueError, KeyError, AttributeError):
+        return None
+    if not isinstance(request, dict) or set(request) != {'session', 'tool', 'expires'}:
+        return None
+    if (request['session'] != session or not isinstance(request['tool'], str)
+            or request['tool'] not in READ_ONLY or type(request['expires']) is not int
+            or not created_at <= now < request['expires'] <= created_at + 300):
+        return None
+    return request
+
+
+def synchronize(owner, issue, token, author_id, session):
+    """Run one polling cycle. The Kernel client exposes only bounded receipts."""
+    repo = f'/repos/{owner}/BRAINNET-CONTROL'
+
+    def api(path, payload=None):
+        req = Request(API + path, data=json.dumps(payload).encode() if payload else None,
+                      headers={'Authorization': 'Bearer '+token, 'Accept': 'application/vnd.github+json',
+                               'Content-Type': 'application/json'})
+        with build_opener(NoRedirect()).open(req, timeout=8) as response:
+            return json.load(response)
+
+    account_id = api('/user')['id']
+    metadata = api(repo)
+    if metadata.get('visibility') != 'private' or metadata['full_name'].casefold() != (
+            owner+'/BRAINNET-CONTROL').casefold():
+        raise RuntimeError('Canal privado não confirmado')
+    path = f'{repo}/issues/{issue}/comments'
+    comments = api(path+'?per_page=100')
+    # The bounded mailbox must be rotated manually before it fills.
+    if len(comments) >= 100:
+        raise RuntimeError('Canal cheio')
+    processed = set()
+    for comment in comments:
+        if comment.get('user', {}).get('id') == account_id:
+            match = re.match(r'^<!-- brainnet-receipt:(\d+) -->', comment.get('body') or '')
+            if match:
+                processed.add(int(match[1]))
+    for comment in comments:
+        if comment['id'] in processed:
+            continue
+        request = validate_request(comment, author_id=author_id, session=session, now=time.time())
+        if request is None:
+            continue
+        started = time.monotonic()
+        receipt = mcp_request('tools/call', {'name': request['tool'], 'arguments': {}})
+        payload = {'request_id': comment['id'], 'tool': request['tool'],
+                   'mcp_roundtrip_ms': round((time.monotonic()-started)*1000, 2),
+                   'receipt': receipt}
+        body = f'<!-- brainnet-receipt:{comment["id"]} -->\n\n'+json.dumps(payload, ensure_ascii=False)
+        api(path, {'body': body})
+        return True
+    return False
+
+
+def start_worker(logger):
+    """Poll only when the local operator explicitly configured this session."""
+    if os.getenv('BRAINNET_CONTROL_ENABLED') != '1':
+        return None
+    token = os.getenv('BRAINNET_CONTROL_TOKEN')
+    session = os.getenv('BRAINNET_CONTROL_SESSION', '')
+    try:
+        issue = int(os.getenv('BRAINNET_CONTROL_ISSUE', '1'))
+        author = int(os.getenv('BRAINNET_CONTROL_AUTHOR_ID', '0'))
+        interval = int(os.getenv('BRAINNET_CONTROL_INTERVAL', '15'))
+    except ValueError:
+        return None
+    if not token or not re.fullmatch(r'[a-zA-Z0-9_-]{16,64}', session) or min(issue,author)<1 or not 5<=interval<=3600:
+        return None
+    stop = threading.Event()
+
+    def run():
+        delay = interval
+        while not stop.is_set():
+            try:
+                processed = synchronize('allyfranch84-blip',issue,token,author,session)
+                delay = interval if processed else min(max(interval,60),delay+interval)
+            except (OSError, RuntimeError, ValueError, KeyError) as exc:
+                logger.warning('[REMOTE_SUPERVISOR] %s',type(exc).__name__)
+                delay = max(60,interval)
+            stop.wait(delay)
+
+    worker = threading.Thread(target=run,name='brainnet-remote-supervisor',daemon=True)
+    worker.start()
+    return stop,worker
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--owner', required=True)
+    parser.add_argument('--issue', type=int, required=True)
+    parser.add_argument('--author-id', type=int, required=True)
+    parser.add_argument('--interval', type=int, default=0,
+                        help='Polling interval in seconds (minimum 30); zero runs once.')
+    args = parser.parse_args()
+    token = os.environ.get('BRAINNET_CONTROL_TOKEN')
+    session = os.environ.get('BRAINNET_CONTROL_SESSION', '')
+    if (os.environ.get('BRAINNET_CONTROL_ENABLED') != '1' or not token
+            or not re.fullmatch(r'[a-zA-Z0-9-]{1,39}', args.owner)
+            or args.issue < 1 or args.author_id < 1
+            or (args.interval != 0 and not 30 <= args.interval <= 3600)
+            or not re.fullmatch(r'[a-zA-Z0-9_-]{16,64}', session)):
+        parser.error('Canal desativado ou configuração incompleta')
+    try:
+        while True:
+            if synchronize(args.owner, args.issue, token, args.author_id, session):
+                print('Recibo publicado', flush=True)
+            if args.interval == 0:
+                break
+            time.sleep(args.interval)
+    except KeyboardInterrupt:
+        print('Sincronização encerrada', flush=True)
+
+
+if __name__ == '__main__':
+    main()

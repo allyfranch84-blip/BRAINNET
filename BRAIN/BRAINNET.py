@@ -6426,10 +6426,6 @@ if __name__ == "__main__":
             kernel.is_running = False
             if kernel.loop and kernel.loop.is_running():
                 kernel.loop.call_soon_threadsafe(lambda: None)
-            t.join(timeout=3.0)
-            remaining = sum(1 for worker in kernel.bridge._workers if not worker.done())
-            logger.info('[P4_SHUTDOWN] completed=%s kernel_thread_alive=%s remaining_workers=%s',
-                        not t.is_alive() and remaining == 0, t.is_alive(), remaining)
     if kernel.minimal_mode:
         window.events.closing += shutdown_minimal
     proprioception=bridge._get_global_proprioception()
@@ -6437,13 +6433,29 @@ if __name__ == "__main__":
         proprioception.start()
     from local_supervisor import start as start_local_supervisor
     supervisor = None
+    remote_worker = None
+    git_observer = None
     try:
+        if os.getenv('BRAINNET_GIT_OBSERVE') == '1':
+            from git_startup_sync import start_worker as start_git_worker
+            git_observer = start_git_worker()
         try:
             supervisor = start_local_supervisor(bridge)
+            if supervisor is not None:
+                from remote_supervisor import start_worker
+                remote_worker = start_worker(logger)
         except (OSError, ValueError):
             logger.warning('[SUPERVISOR] canal local indisponível')
         webview.start(debug=False, private_mode=False)
     finally:
+        if git_observer is not None:
+            git_observer.set()
+        if remote_worker is not None:
+            stop,worker = remote_worker
+            stop.set()
+            worker.join(timeout=2)
+            if worker.is_alive():
+                logger.warning('[REMOTE_SUPERVISOR] requisição em encerramento')
         if supervisor is not None:
             supervisor.shutdown()
             supervisor.server_close()
@@ -6451,6 +6463,12 @@ if __name__ == "__main__":
             logger.warning('[PROPRIOCEPTION] encerramento do sensor ainda pendente')
         if kernel.minimal_mode:
             shutdown_minimal()
+            # Wait after the WebView loop returns. Shutdown workers may still
+            # need the UI loop while the closing callback is running.
+            t.join(timeout=3.0)
+            remaining = sum(1 for worker in kernel.bridge._workers if not worker.done())
+            logger.info('[P4_SHUTDOWN] completed=%s kernel_thread_alive=%s remaining_workers=%s',
+                        not t.is_alive() and remaining == 0, t.is_alive(), remaining)
         elif os.getenv('BRAINNET_ADAPTIVE_OBSERVE') == '1':
             kernel.is_running = False
             t.join(timeout=4.0)

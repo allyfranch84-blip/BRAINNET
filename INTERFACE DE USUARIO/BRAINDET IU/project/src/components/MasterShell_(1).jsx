@@ -2295,6 +2295,14 @@ export default function MasterShell() {
   // Local development harness uses the exact compositor callback, including
   // its archive, context, execution lock and rendering behavior.
   useEffect(() => {
+    const openRequestedTab = event => {
+      if (typeof event.detail?.url === 'string') openBrowserTab(event.detail.url);
+    };
+    window.addEventListener('aios:supervisor-tab', openRequestedTab);
+    return () => window.removeEventListener('aios:supervisor-tab', openRequestedTab);
+  }, [openBrowserTab]);
+
+  useEffect(() => {
     if (!import.meta.env.DEV || !new URLSearchParams(location.search).has('moac_experiment')) return;
     const harness = {
       running: false,
