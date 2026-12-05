@@ -22,7 +22,7 @@ def test_projection_readonly_and_archived_scope(tmp_path):
     f.graph_candidates.side_effect=lambda scope,limit: (Candidate(Relation('x','is_a','y','candidate:fixture'),'x','y'),) if scope=='a' else ()
     f.snapshot.return_value={}
     g=build_graph(i,f,['a','b'],pdag_path=pdag,active='a')
-    assert g['layers']=={'durable':2,'session':2,'registered':1,'abstraction':1}
+    assert g['layers']=={'durable':2,'session':2,'registered':1,'abstraction':1,'derived':0}
     assert not g['facts_verified']
     assert {e['layer'] for e in g['edges']}=={'durable','session','abstraction'}
     active=build_graph(i,f,['a','b'],pdag_path=pdag,active='a',all_chats=False)

@@ -268,7 +268,7 @@ class ConceptualIndex:
             tables={r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if not {'hmem_concept_units','hmem_concept_sources'}<=tables:
                 return {'nodes':[],'edges':[],'truncated':False,'scope':'active_chat','facts_verified':False,'store_state':'NO_INDEX'}
-            rows=con.execute("SELECT u.unit_id,u.kind,u.roles,s.kind,s.label,s.reference,s.created,s.source_id "
+            rows=con.execute("SELECT u.unit_id,u.kind,u.roles,s.kind,s.label,s.reference,s.created,s.source_id,u.start,u.end,u.gloss "
                 "FROM hmem_concept_units u JOIN hmem_concept_sources s "
                 "ON u.scope=s.scope AND u.source_id=s.source_id WHERE u.scope=? "
                 "ORDER BY s.created DESC,u.ordinal LIMIT ?",(scope,limit+1)).fetchall()
@@ -284,14 +284,14 @@ class ConceptualIndex:
                     if row is None:continue
                     try:bodies[sid]=_source_text(*row)
                     except (ValueError,TypeError,zlib.error):body_errors+=1
-        nodes={};edges=[];subjects={};profiles={}
+        nodes={};edges=[];subjects={};profiles={};explicit=[]
         def node(value,kind,namespace=None):
             identity=[scope,kind,normalized(value)]
             if namespace is not None:identity.append(namespace)
             key="concept:"+_sha(_json(identity))
             nodes.setdefault(key,{'id':key,'label':value,'kind':kind,'layer':'durable','status':'STORED_PROPOSAL'})
             return key
-        for uid,kind,raw,source_kind,label,reference,created,sid in rows[:limit]:
+        for uid,kind,raw,source_kind,label,reference,created,sid,start,end,gloss in rows[:limit]:
             roles=json.loads(raw)
             # Public labels are provisional source-scoped identities, not
             # established senses. Descriptive objects are literal values.
@@ -304,6 +304,8 @@ class ConceptualIndex:
                     if sid in bodies:
                         subjects[s]={'subject':roles['subject'],'alias':roles.get('alias',''),
                                      'source_id':sid,'reference':reference,'label':label}
+                        if 0<=start<end<=len(bodies[sid]):
+                            explicit.append((s,roles['object'],roles['predicate'],uid,bodies[sid][start:end]))
                 else:
                     s=node(roles['subject'],'concept');o=node(roles['object'],'concept')
                 edges.append({'source':s,'target':o,'label':roles['predicate'],'status':'PROPOSED',
@@ -313,11 +315,17 @@ class ConceptualIndex:
                 s=node(roles['entity'],'sense_candidate',sid)
                 nodes[s].update({'status':'SOURCE_SENSE_CANDIDATE','source_id':sid})
                 if sid in bodies:
-                    subjects[s]={'subject':roles['entity'],'alias':'','source_id':sid,'reference':reference,'label':label}
+                    subjects.setdefault(s,{'subject':roles['entity'],'alias':'','source_id':sid,'reference':reference,'label':label})
                     profile=profiles.setdefault(s,{'source_id':sid,'title':label,'url':reference,'claims':[]})
-                    # Recover evidence only from the same source and exact unit.
-                    # The graph row includes only references; fetch bounded spans below.
-                    profile['claims'].append({'facet':roles['facet'],'value':roles['value'],'unit_id':uid})
+                    if 0<=start<end<=len(bodies[sid]):
+                        profile['claims'].append({'facet':roles['facet'],'value':roles['value'],'unit_id':uid,
+                                                   'evidence':bodies[sid][start:end],'claim':gloss})
+                        if roles['facet']=='domain':
+                            domains=nodes[s].setdefault('domains',[])
+                            value=normalized(roles['value'])
+                            if value not in domains:domains.append(value)
+                        if roles['facet']=='definition' and gloss:
+                            nodes[s].setdefault('definition',gloss)
                 o=node(roles['value'],'relation_value',s)
                 edges.append({'source':s,'target':o,'label':roles['facet'],'status':'STUDY_PROPOSAL',
                               'evidence_id':uid,'origin':'PUBLIC_STUDY_UNVERIFIED','reference':reference,
@@ -331,24 +339,40 @@ class ConceptualIndex:
                                   'source_label':label,'timestamp':created,'event_kind':'SOURCE_STORED'})
         mentions,mention_limited=_public_mentions(subjects,bodies) if scope==PUBLIC_SCOPE else ([],False)
         edges.extend(mentions)
-        # Source bodies were integrity-checked before projection. Retrieve
-        # bounded exact spans for candidate associations without model calls.
-        associations=[]
+        # Exact lexical object resolution proposes a target, not identity.
+        # Preserve literal object nodes for detailed inspection; never merge senses.
+        if subjects:
+            from moac_semantic import source_forms,canonical
+            aliases={}
+            for ident,info in subjects.items():
+                for term in source_forms(info['subject'],info['alias']):
+                    aliases.setdefault(term,set()).add(ident)
+            targets=set()
+            for source,obj,predicate,uid,span in explicit:
+                matches=aliases.get(canonical(obj),set())
+                if len(matches)!=1:continue
+                target=next(iter(matches))
+                if target==source:continue
+                key=(source,target,predicate)
+                if key in targets:continue
+                targets.add(key)
+                edges.append({'source':source,'target':target,'label':predicate,
+                    'status':'RELATION_TARGET_CANDIDATE','origin':'PUBLIC_RELATION_LEXICAL_TARGET',
+                    'evidence_id':uid,'reference':subjects[source]['reference'],
+                    'target_reference':subjects[target]['reference'],'evidence':span,'facts_verified':False})
+                if len(targets)>=48:break
+        associations=[];hubs=[]
         if profiles:
-            from moac_public_study import map_associations
-            for p in profiles.values():
-                claims=[]
-                for c in p['claims']:
-                    try:span=self.evidence(scope,c['unit_id'])
-                    except (ValueError,zlib.error,sqlite3.Error):continue
-                    if span:claims.append({**c,'evidence':span})
-                p['claims']=claims
+            from moac_public_study import map_associations,shared_facet_hubs
             associations=map_associations(profiles)
             edges.extend(associations)
+            hubs,hub_edges=shared_facet_hubs(profiles)
+            for n in hubs:nodes[n['id']]=n
+            edges.extend(hub_edges)
         return {'nodes':list(nodes.values()),'edges':edges,
                 'truncated':len(rows)>limit or association_truncated or mention_limited,
                 'scope':'active_chat','facts_verified':False,'store_state':'READY',
-                'association_count':len(mentions),'semantic_association_count':len(associations),'association_source_errors':body_errors}
+                'association_count':len(mentions),'semantic_association_count':len(associations),'shared_facet_count':len(hubs),'association_source_errors':body_errors}
 
     def evidence(self,scope,unit_id):
         """Exact span recovery, bounded source decompression and integrity check."""

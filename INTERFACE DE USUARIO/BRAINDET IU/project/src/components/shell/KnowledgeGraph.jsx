@@ -1,9 +1,11 @@
 import React,{useEffect,useMemo,useState,useRef} from 'react';
+import {RELATION_TYPES,relationType,allowedRelation,graphDomain,domainColor,organicLayout} from './conceptGraphLayout.js';
 
 const LAYERS={durable:{name:'H-MEM · nós armazenados',color:'#38bda7'},
  session:{name:'MOAC · nós candidatos da sessão',color:'#e7ae55'},
  registered:{name:'FHRR · conceitos registrados',color:'#819df8'},
- abstraction:{name:'FHRR · composições registradas',color:'#c48ceb'}};
+ abstraction:{name:'FHRR · composições registradas',color:'#c48ceb'},
+ derived:{name:'Abstrações candidatas (projeção)',color:'#bd8af4'}};
 const NOTE_STYLES={EXPLICIT_LINK:{name:'Vínculo explícito',color:'#63b8cc'},CANDIDATE:{name:'Associação lexical candidata',color:'#a1a1b5'}};
 const IDENTITY=[1,0,0,0];
 function multiply([a,x,y,z],[b,u,v,w]){
@@ -27,39 +29,14 @@ function localPoint(e){
  const point=new DOMPoint(e.clientX,e.clientY).matrixTransform(e.currentTarget.getScreenCTM().inverse());
  return [point.x,point.y];
 }
-// Only kernel-provided relations influence attraction. Geometry is a
-// projection of graph constraints, not a calibrated semantic distance.
-function organicPositions(nodes,edges,positions){
- const ids=nodes.map(n=>n.id),index=new Map(ids.map((id,i)=>[id,i]));
- const pts=ids.map(id=>[...positions.get(id)]);
- const links=edges.map(e=>[index.get(e.source),index.get(e.target),e]).filter(([a,b])=>a!==undefined&&b!==undefined&&a!==b);
- // Bounded deterministic relaxation; no ongoing animation or background worker.
- const steps=nodes.length>250?16:32;
- for(let step=0;step<steps;step++){
-   const force=pts.map(()=>[0,0]);
-   for(let i=0;i<pts.length;i++)for(let j=i+1;j<pts.length;j++){
-     const dx=pts[j][0]-pts[i][0],dy=pts[j][1]-pts[i][1],d=Math.max(4,Math.hypot(dx,dy));
-     if(d>220)continue;
-     const k=900/(d*d*d);
-     force[i][0]-=dx*k;force[i][1]-=dy*k;force[j][0]+=dx*k;force[j][1]+=dy*k;
-   }
-   for(const [a,b,e] of links){
-     const dx=pts[b][0]-pts[a][0],dy=pts[b][1]-pts[a][1],d=Math.max(1,Math.hypot(dx,dy));
-     const semantic=['ANALOGY_CANDIDATE','SEMANTIC_NEIGHBOR_CANDIDATE'].includes(e.status);
-     const k=semantic?0.02+0.07*Math.max(0,Math.min(1,e.weight||0)):e.status==='MENTION_CANDIDATE'?0.012:0.045;
-     const target=semantic?75:e.status==='MENTION_CANDIDATE'?105:52;
-     const strength=(d-target)*k/d;
-     force[a][0]+=dx*strength;force[a][1]+=dy*strength;force[b][0]-=dx*strength;force[b][1]-=dy*strength;
-   }
-   pts.forEach((p,i)=>{p[0]+=Math.max(-12,Math.min(12,force[i][0]));p[1]+=Math.max(-12,Math.min(12,force[i][1]));});
- }
- return new Map(ids.map((id,i)=>[id,pts[i]]));
-}
 export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
  const [data,setData]=useState(null),[error,setError]=useState(''),[selected,setSelected]=useState(null);
  const [mode,setMode]=useState('2D'),[zoom,setZoom]=useState(1),[camera,setCamera]=useState(IDENTITY),[pan,setPan]=useState([0,0]);
  const [scopeMode,setScopeMode]=useState('archive'),[layers,setLayers]=useState(Object.keys(LAYERS));
- const [noteCandidates,setNoteCandidates]=useState(true),[mentionCandidates,setMentionCandidates]=useState(true);
+ const [noteCandidates,setNoteCandidates]=useState(true);
+ const [relationMode,setRelationMode]=useState('integrated'),[relationFilters,setRelationFilters]=useState(Object.keys(RELATION_TYPES));
+ const [colorMode,setColorMode]=useState('domain'),[showValues,setShowValues]=useState(false),[domainFilter,setDomainFilter]=useState('');
+ const previousLayout=useRef({scope:null,positions:new Map()});
  const generation=useRef(0),drag=useRef(null),stage=useRef(null),lastPick=useRef(null);
  useEffect(()=>{
    const el=stage.current;
@@ -82,8 +59,26 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
  useEffect(()=>{setData(null);setSelected(null);load();return()=>{++generation.current;};},[kind,scopeKey,scopeMode,kernel.call]);
  useEffect(()=>{if(kind!=='notes')return;const f=()=>load();window.addEventListener('aios:notes_changed',f);return()=>window.removeEventListener('aios:notes_changed',f);},[kind,kernel.call]);
  const layout=useMemo(()=>{
-   const nodes=(data?.nodes||[]).filter(n=>kind==='notes'||layers.includes(n.layer)).slice(0,500),ids=new Set(nodes.map(n=>n.id));
-   const edges=(data?.edges||[]).filter(e=>ids.has(e.source)&&ids.has(e.target)&&(kind!=='notes'||noteCandidates||e.status!=='CANDIDATE')&&(kind!=='concept'||mentionCandidates||e.status!=='MENTION_CANDIDATE')).slice(0,1500);
+   let nodes=(data?.nodes||[]).filter(n=>kind==='notes'||(layers.includes(n.layer)&&(showValues||n.kind!=='relation_value'))).slice(0,500);
+   let ids=new Set(nodes.map(n=>n.id));
+   let edges=(data?.edges||[]).filter(e=>ids.has(e.source)&&ids.has(e.target)&&(kind!=='notes'||noteCandidates||e.status!=='CANDIDATE')&&(kind!=='concept'||allowedRelation(e,relationMode,relationFilters))).slice(0,1500);
+   if(kind==='concept'){
+     if(relationMode==='abstract'){
+       const linked=new Set(edges.flatMap(e=>[e.source,e.target]));
+       nodes=nodes.filter(n=>linked.has(n.id));
+     }else if(relationMode==='direct')nodes=nodes.filter(n=>n.kind!=='shared_facet_candidate'&&n.layer!=='abstraction');
+     if(domainFilter){
+       const base=new Set(nodes.filter(n=>graphDomain(n)===domainFilter).map(n=>n.id));
+       const near=new Set(base);
+       for(const e of edges)if(base.has(e.source)||base.has(e.target)){near.add(e.source);near.add(e.target);}
+       nodes=nodes.filter(n=>near.has(n.id));
+     }
+     ids=new Set(nodes.map(n=>n.id));edges=edges.filter(e=>ids.has(e.source)&&ids.has(e.target));
+     const previous=previousLayout.current.scope===scopeMode?previousLayout.current.positions:new Map();
+     const placed=organicLayout(nodes,edges,previous);
+     const values=[...placed.values()],extentX=Math.max(100,...values.map(p=>Math.abs(p[0]))),extentY=Math.max(100,...values.map(p=>Math.abs(p[1])));
+     return {nodes,edges,positions:placed,fit:Math.min(1,350/extentX,215/extentY)};
+   }
    const adj=new Map(nodes.map(n=>[n.id,new Set()]));
    edges.forEach(e=>{if(adj.has(e.source)&&adj.has(e.target)){adj.get(e.source).add(e.target);adj.get(e.target).add(e.source);}});
    const seen=new Set(),groups=[];
@@ -95,10 +90,16 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
      const cx=(i%cols-(cols-1)/2)*spacing,cy=(Math.floor(i/cols)-(Math.ceil(count/cols)-1)/2)*spacing;
      g.forEach((id,j)=>{const a=j*2.3999632297,r=g.length===1?0:18*Math.sqrt(j+1);positions.set(id,[cx+Math.cos(a)*r,cy+Math.sin(a)*r,((j%7)-3)*15]);});
    });
-   const placed=kind==='concept'?organicPositions(nodes,edges,positions):positions;
-   const values=[...placed.values()],extentX=Math.max(100,...values.map(p=>Math.abs(p[0]))),extentY=Math.max(100,...values.map(p=>Math.abs(p[1])));
-   return {nodes,edges,positions:placed,fit:Math.min(1,330/extentX,210/extentY)};
- },[data,kind,layers,noteCandidates,mentionCandidates]);
+   return {nodes,edges,positions,fit:Math.min(1,660/Math.max(spacing*cols,200),420/Math.max(spacing*Math.ceil(count/cols),200))};
+ },[data,kind,layers,noteCandidates,relationMode,relationFilters,showValues,domainFilter,scopeMode]);
+ useEffect(()=>{
+   if(kind!=='concept'||!data)return;
+   const old=previousLayout.current.scope===scopeMode?previousLayout.current.positions:new Map();
+   const present=new Set((data.nodes||[]).map(n=>n.id));
+   const merged=new Map([...old].filter(([id])=>present.has(id)));
+   for(const [id,pos] of layout.positions)merged.set(id,pos);
+   previousLayout.current={scope:scopeMode,positions:merged};
+ },[layout,kind,scopeMode,data]);
  const scale=layout.fit*zoom;
  const spatial=mode==='3D';
  const timed=kind==='concept'&&timeMode!=='space'&&eventTimes.length>0;
@@ -143,19 +144,32 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
  const related=layout.edges.filter(e=>e.source===selected||e.target===selected);
  const labels=new Map(layout.nodes.map(n=>[n.id,n.label]));
  const diagnostic=data?.diagnostics||{},semantic=diagnostic.semantic||{},totals=data?.layers||{};
- const edgeColor=e=>kind==='notes'?(NOTE_STYLES[e.status]?.color||'#63b8cc'):e.status==='MENTION_CANDIDATE'?'#c48ceb':e.status==='ANALOGY_CANDIDATE'?'#e7ae55':e.status==='SEMANTIC_NEIGHBOR_CANDIDATE'?'#819df8':(LAYERS[e.layer]?.color||'#9ca3af');
+ const edgeColor=e=>kind==='notes'?(NOTE_STYLES[e.status]?.color||'#63b8cc'):RELATION_TYPES[relationType(e)].color;
+ const nodeColor=n=>colorMode==='domain'&&kind==='concept'?domainColor(graphDomain(n)):LAYERS[n.layer]?.color||'#9ca3af';
+ const domainCounts=Object.assign(Object.create(null),{'Biologia':0,'Abstrações':0,'Computação':0,'Mundo físico':0});
+ for(const n of data?.nodes||[])if(n.kind!=='relation_value')domainCounts[graphDomain(n)]=(domainCounts[graphDomain(n)]||0)+1;
+ const edgeCounts={};
+ for(const e of data?.edges||[])edgeCounts[relationType(e)]=(edgeCounts[relationType(e)]||0)+1;
  return <div className={'bn-knowledge '+(kind==='concept'?'bn-concept-map':'bn-document-map')}>
    <header><div><h2>{kind==='notes'?'Mapa de notas':'Mapa de conceitos e abstrações'}</h2><small>{layout.nodes.length} nós · {layout.edges.length} relações{data?.truncated||(data?.nodes?.length||0)>500||(data?.edges?.length||0)>1500?' · recorte limitado':''}</small></div>
    <div className="bn-actions"><button aria-pressed={mode==='2D'&&timeMode==='space'} onClick={()=>{setMode('2D');setTimeMode('space');}}>2D</button><button aria-pressed={mode==='3D'&&timeMode==='space'} onClick={()=>{setMode('3D');setTimeMode('space');}}>3D</button>{kind==='concept'&&<button aria-pressed={timeMode==='projection'} onClick={()=>{setMode('3D');setTimeMode('projection');setTilt(.65);}}>4D</button>}<button onClick={()=>{setPan([0,0]);setZoom(1);setCamera(IDENTITY);}}>Centralizar</button><button onClick={load}>Atualizar</button></div></header>
    {kind==='concept'?<>
-     <div className="bn-map-controls"><label>Escopo <select value={scopeMode} onChange={e=>{setData(null);setScopeMode(e.target.value);}}><option value="archive">Conversas salvas e sessão ativa</option><option value="semantic_public">Memória semântica pública</option><option value="active_chat">Somente conversa ativa</option></select></label><small>Conceitos globais FHRR aparecem nos dois escopos.</small></div>
+     <div className="bn-map-controls"><label>Escopo <select value={scopeMode} onChange={e=>{setData(null);setDomainFilter('');setScopeMode(e.target.value);}}><option value="archive">Conversas salvas e sessão ativa</option><option value="semantic_public">Memória semântica pública</option><option value="active_chat">Somente conversa ativa</option></select></label><small>Camadas de memória e domínios são dimensões distintas.</small></div>
      <div className="bn-map-legend">{Object.entries(LAYERS).map(([id,s])=><label key={id} style={{'--layer-color':s.color}}><input type="checkbox" checked={layers.includes(id)} onChange={e=>setLayers(old=>e.target.checked?[...old,id]:old.filter(v=>v!==id))}/><span className={'bn-layer-dot bn-layer-'+id}/><span>{s.name} <b>{totals[id]??0}</b></span></label>)}</div>
      <div className="bn-map-controls">
        <label>Tempo <select value={timeMode} onChange={e=>{setTimeMode(e.target.value);if(e.target.value==='projection'){setMode('3D');setTilt(.65);}}}><option value="space">Espacial</option><option value="history">Reconstrução</option><option value="projection">Projeção 4D</option></select></label>
        {timeMode!=='space'&&(eventTimes.length?<><input aria-label="Evento de referência" type="range" min="0" max={eventTimes.length-1} value={Math.max(0,eventTimes.indexOf(at))} onChange={e=>setTimeIndex(+e.target.value)}/><time>{new Date(at*1000).toLocaleString()}</time></>:<small>Sem eventos datados no recorte.</small>)}
        {timeMode==='projection'&&<><label>Plano <select value={plane} onChange={e=>setPlane(+e.target.value)}><option value={0}>XT</option><option value={1}>YT</option><option value={2}>ZT</option></select></label><input aria-label="Rotação do plano temporal" type="range" min={-Math.PI} max={Math.PI} step=".01" value={tilt} onChange={e=>setTilt(+e.target.value)}/></>}
      </div>
-     <div className="bn-map-controls"><label><input type="checkbox" checked={mentionCandidates} onChange={e=>setMentionCandidates(e.target.checked)}/> Indícios textuais · {(data?.edges||[]).filter(e=>e.status==='MENTION_CANDIDATE').length}</label><small>Roxo: menção textual; âmbar: analogia candidata; azul: proximidade por papéis propostos. Distâncias são aproximações do grafo, não prova de significado.</small></div>
+     <div className="bn-map-controls" role="group" aria-label="Modo de relações">
+       {[['direct','Relações diretas'],['abstract','Abstrações'],['integrated','Integrado']].map(([id,label])=><button key={id} aria-pressed={relationMode===id} onClick={()=>{setRelationMode(id);setSelected(null);}}>{label}</button>)}
+       <label><input type="checkbox" checked={showValues} onChange={e=>setShowValues(e.target.checked)}/> Valores e atributos</label>
+       <label>Cores <select value={colorMode} onChange={e=>setColorMode(e.target.value)}><option value="domain">Domínios</option><option value="layer">Origem da memória</option></select></label>
+       <label>Domínio <select value={domainFilter} onChange={e=>{setDomainFilter(e.target.value);setSelected(null);}}><option value="">Todos</option>{Object.keys(domainCounts).sort().map(d=><option key={d} disabled={!domainCounts[d]}>{d}</option>)}</select></label>
+     </div>
+     <div className="bn-map-legend" aria-label="Tipos de relação">{Object.entries(RELATION_TYPES).map(([id,s])=><label key={id} title={s.description}><input type="checkbox" checked={relationFilters.includes(id)} onChange={e=>setRelationFilters(old=>e.target.checked?[...old,id]:old.filter(v=>v!==id))}/><span style={{color:s.color}}>{id==='stored'?'━':'┄'}</span><span>{s.label} <b>{edgeCounts[id]||0}</b></span></label>)}</div>
+     <div className="bn-map-legend" aria-label="Domínios aprendidos">{Object.entries(domainCounts).sort(([a],[b])=>a.localeCompare(b)).map(([d,n])=><button key={d} aria-pressed={domainFilter===d} disabled={!n} onClick={()=>{setDomainFilter(old=>old===d?'':d);setSelected(null);}} title="Focar domínio e seus vizinhos"><span style={{color:domainColor(d)}}>●</span> {d} · {n}</button>)}</div>
+     <small>Domínios são propostas presentes nas fontes estudadas; sem evidência ficam sem atribuição. Valores ocultos por padrão. As cores dos nós não equivalem aos tipos de aresta.</small>
      <small>Relações armazenadas e composições registradas não equivalem a fatos validados. Sentidos públicos por fonte são provisórios; identidades de conversas distintas permanecem separadas.</small>
      <details className="bn-map-diagnostics" open={data&&!data.nodes.length?true:undefined}><summary>Diagnóstico de aquisição e armazenamento</summary>
        <div>Interface: mapa orbital 4D · Perfil: {diagnostic.runtime_profile||'experimental'}</div>
@@ -199,13 +213,13 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
      {[...trajectories].filter(([,times])=>times.size>1).map(([id,times])=>
        <polyline key={id} points={[...times].sort((a,b)=>a-b).map(t=>project(id,t).slice(0,2).join(',')).join(' ')}
          fill="none" stroke="var(--muted)" strokeOpacity=".6" pointerEvents="none"/>)}
-     {shownEdges.map((e,i)=>{const t=timeMode==='projection'?e.timestamp:undefined;const a=project(e.source,t),b=project(e.target,t);return a&&b?<line key={i} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={edgeColor(e)} strokeWidth={e.layer==='abstraction'?2:1.2} strokeOpacity={selected?(e.source===selected||e.target===selected ? .95 : .08):.55} strokeDasharray={e.status==='EXPLICIT_LINK'||e.layer==='abstraction'?undefined:e.layer==='session'?'2 5':'5 3'}/>:null;})}
+     {shownEdges.map((e,i)=>{const t=timeMode==='projection'?e.timestamp:undefined;const a=project(e.source,t),b=project(e.target,t);return a&&b?<line key={i} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={edgeColor(e)} strokeWidth={e.layer==='abstraction'?2:1.2} strokeOpacity={selected?(e.source===selected||e.target===selected ? .95 : .08):.55} strokeDasharray={kind==='notes'?(e.status==='EXPLICIT_LINK'?undefined:'5 3'):relationType(e)==='stored'?undefined:relationType(e)==='mention'?'2 5':'5 3'}/>:null;})}
      {[...projected].sort((a,b)=>b[1][3]-a[1][3]).map(([n,p])=><g key={n.id} data-map-node={n.id} tabIndex={0} role="button" aria-label={n.label} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setSelected(n.id);}}} style={{cursor:'pointer'}}>
-       {kind==='notes'?<rect x={p[0]-7} y={p[1]-9} width="14" height="18" rx="2" fill="#63b8cc" stroke={selected===n.id?'var(--text)':'#63b8cc'} strokeWidth={selected===n.id?2:1}/>:n.layer==='abstraction'?<path d={'M'+p[0]+' '+(p[1]-9)+' L'+(p[0]+9)+' '+p[1]+' L'+p[0]+' '+(p[1]+9)+' L'+(p[0]-9)+' '+p[1]+' Z'} fill={LAYERS.abstraction.color} stroke={selected===n.id?'var(--text)':'none'}/>:<circle cx={p[0]} cy={p[1]} r={(selected===n.id?9:5)*p[2]} fill={n.layer==='session'?'none':LAYERS[n.layer]?.color||'#9ca3af'} stroke={selected===n.id?'var(--text)':LAYERS[n.layer]?.color||'#9ca3af'} strokeWidth={n.layer==='session'?2:1.3}/>} 
+       {kind==='notes'?<rect x={p[0]-7} y={p[1]-9} width="14" height="18" rx="2" fill="#63b8cc" stroke={selected===n.id?'var(--text)':'#63b8cc'} strokeWidth={selected===n.id?2:1}/>:(n.layer==='abstraction'||n.kind==='shared_facet_candidate')?<path d={'M'+p[0]+' '+(p[1]-9)+' L'+(p[0]+9)+' '+p[1]+' L'+p[0]+' '+(p[1]+9)+' L'+(p[0]-9)+' '+p[1]+' Z'} fill={nodeColor(n)} stroke={selected===n.id?'var(--text)':'none'}/>:<circle cx={p[0]} cy={p[1]} r={(selected===n.id?10:n.kind==='relation_value'?4:7)*p[2]} fill={n.layer==='session'?'none':nodeColor(n)} stroke={selected===n.id?'var(--text)':nodeColor(n)} strokeWidth={n.layer==='session'?2:1.3}/>} 
        {(visibleLabels.has(n.id)||selected===n.id)&&<text x={p[0]+9} y={p[1]+3} fontSize={Math.max(8,Math.min(16,11*p[2]*Math.sqrt(zoom)))} opacity={selected===n.id?1:Math.max(.38,Math.min(1,p[2]*zoom))} fill="var(--text)">{n.label.slice(0,32)}</text>}<title>{n.label}</title></g>)}
-     {!layout.nodes.length&&<text x="400" y="260" textAnchor="middle" fill="var(--muted)">{error?'Leitura indisponível':data?.nodes?.length?'Nenhum nó nas camadas selecionadas':data?'Nenhum registro recuperado':'Carregando…'}</text>}
+     {!layout.nodes.length&&<text x="400" y="260" textAnchor="middle" fill="var(--muted)">{error?'Leitura indisponível':data?.nodes?.length?(relationMode==='abstract'?'Nenhuma abstração ou associação no recorte selecionado':'Nenhum nó nas camadas selecionadas'):data?'Nenhum registro recuperado':'Carregando…'}</text>}
    </svg>
-   {current&&<aside className="bn-graph-detail"><strong>{current.label}</strong>{kind==='concept'&&<><small>{LAYERS[current.layer]?.name||current.kind} · {current.status}</small>{current.definition&&<p>{current.definition}</p>}{current.chat_scope&&<small>Escopo: {current.chat_scope===scopeKey?'conversa ativa':'outra conversa'}</small>}</>}{kind==='notes'&&<button onClick={()=>onOpen?.(current.id)}>Abrir nota</button>}<small>{related.length} relações</small>{related.slice(0,30).map((e,i)=><div key={i}><b>{labels.get(e.source)} → {labels.get(e.target)}</b><small>{e.label} · {e.status}{e.source_label?' · '+e.source_label:''}</small>{e.reference&&<small>{e.reference}</small>}{e.evidence&&<blockquote>{e.evidence}</blockquote>}{e.target_reference&&<small>{e.target_reference}</small>}{e.target_evidence&&<blockquote>{e.target_evidence}</blockquote>}{Number.isFinite(e.fhrr)&&<small>FHRR {e.fhrr.toFixed(3)} · GHRR {e.ghrr.toFixed(3)} (scores brutos)</small>}{e.origin&&<small>Origem: {e.origin}</small>}{e.status==='CANDIDATE'&&<><small>Termos: {e.terms?.join(', ')}</small><button onClick={async()=>{try{const src=layout.nodes.find(n=>n.id===e.source);const r=await kernel.call('workspace_notes_link',e.source,e.target,src?.revision);if(!r?.ok)throw Error(r?.error||'Vínculo indisponível');await load();}catch(err){setError(String(err.message||err));}}}>Confirmar vínculo</button></>}</div>)}</aside>}
-   </div><small>Esquerdo: {spatial?'girar':'mover'} · direito: deslocar · roda: zoom · duplo clique: centralizar. Posição gráfica não significa similaridade semântica.</small>
+   {current&&<aside className="bn-graph-detail"><strong>{current.label}</strong>{kind==='concept'&&<><small>{LAYERS[current.layer]?.name||current.kind} · {current.status}</small><small>Domínio: {graphDomain(current)}</small>{current.definition&&<p>{current.definition}</p>}{current.chat_scope&&<small>Escopo: {current.chat_scope===scopeKey?'conversa ativa':'outra conversa'}</small>}</>}{kind==='notes'&&<button onClick={()=>onOpen?.(current.id)}>Abrir nota</button>}<small>{related.length} relações</small>{related.slice(0,30).map((e,i)=><div key={i}><b>{labels.get(e.source)} → {labels.get(e.target)}</b><small>{e.label} · {e.status}{e.source_label?' · '+e.source_label:''}</small>{e.reference&&<small>{e.reference}</small>}{e.evidence&&<blockquote>{e.evidence}</blockquote>}{e.target_reference&&<small>{e.target_reference}</small>}{e.target_evidence&&<blockquote>{e.target_evidence}</blockquote>}{Number.isFinite(e.fhrr)&&<small>FHRR {e.fhrr.toFixed(3)} · GHRR {e.ghrr.toFixed(3)} (scores brutos)</small>}{e.origin&&<small>Origem: {e.origin}</small>}{e.status==='CANDIDATE'&&<><small>Termos: {e.terms?.join(', ')}</small><button onClick={async()=>{try{const src=layout.nodes.find(n=>n.id===e.source);const r=await kernel.call('workspace_notes_link',e.source,e.target,src?.revision);if(!r?.ok)throw Error(r?.error||'Vínculo indisponível');await load();}catch(err){setError(String(err.message||err));}}}>Confirmar vínculo</button></>}</div>)}</aside>}
+   </div><small>Esquerdo: {spatial?'girar':'mover'} · direito: deslocar · roda: zoom · duplo clique: centralizar. Posições aproximam restrições do grafo; não são uma métrica semântica calibrada.</small>
  </div>;
 }

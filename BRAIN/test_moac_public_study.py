@@ -61,3 +61,31 @@ def test_relational_question_and_no_shared_roles():
     a={"source_id":"a","title":"A","url":"a","claims":[{"facet":"function","value":"x"}]}
     b={"source_id":"b","title":"B","url":"b","claims":[{"facet":"function","value":"y"}]}
     assert compare_sources(a,b) is None and map_associations({"a":a,"b":b})==[]
+
+
+def test_shared_facet_hub_is_derived_and_domain_is_attributed(tmp_path):
+    index=ConceptualIndex(tmp_path/"hmem.db")
+    for title,rev,domain in [("Alfa",1,"campo a"),("Beta",2,"campo b")]:
+        source=article(title,rev)
+        claims=study(source)+[{"facet":"domain","value":domain,"claim":f"{title} pertence a um campo experimental.",
+                               "evidence":source["extract"]}]
+        index.ingest_public_study(source,claims,origin_scope="chat-a")
+    graph=index.graph(PUBLIC_SCOPE)
+    hubs=[n for n in graph["nodes"] if n["kind"]=="shared_facet_candidate"]
+    assert len(hubs)==1 and hubs[0]["layer"]=="derived" and not hubs[0]["facts_verified"]
+    assert {tuple(n["domains"]) for n in graph["nodes"] if "domains" in n}=={("campo a",),("campo b",)}
+    links=[e for e in graph["edges"] if e["status"]=="SHARED_FACET_CANDIDATE"]
+    assert len(links)==2 and all(e["target"]==hubs[0]["id"] and e["evidence"] for e in links)
+    from workspace_concept_projection import build_graph
+    projected=build_graph(index,None,[],pdag_path=tmp_path/"pdag.db")
+    assert projected["layers"]["derived"]==1
+
+def test_same_title_revisions_do_not_form_abstraction():
+    from moac_public_study import shared_facet_hubs
+    a=article("Alfa",1);b=article("Alfa",2)
+    assert shared_facet_hubs({"a":{**a,"source_id":"a","claims":study(a)},
+                              "b":{**b,"source_id":"b","claims":study(b)}})==([],[])
+
+def test_render_removes_identical_claims_without_removing_evidence():
+    s=article("Alfa",1);cs=study(s)
+    assert render_study({**s,"claims":cs+cs}).count(cs[0]["claim"])==1

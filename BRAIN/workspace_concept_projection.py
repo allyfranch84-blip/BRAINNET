@@ -11,11 +11,12 @@ def build_graph(index,focus,scopes,*,pdag_path,active=None,all_chats=True,limit=
     from fundamental_concepts import SCOPE as TAUGHT_SCOPE
     if public_only:
         graph=index.graph(PUBLIC_SCOPE,limit=max(1,min(limit,160)))
-        return {**graph,'scope':'semantic_public','layers':{'durable':len(graph['nodes'])},
+        return {**graph,'scope':'semantic_public','layers':{'durable':sum(n['layer']=='durable' for n in graph['nodes']),
+                'derived':sum(n['layer']=='derived' for n in graph['nodes'])},
                 'diagnostics':{'scopes_scanned':0,'hmem_state':[graph['store_state']],
                                'association_source_errors':graph.get('association_source_errors',0)}}
     from semantic_concepts import registered_graph
-    nodes={};edges=[];warnings=[];counts={'durable':0,'session':0,'registered':0,'abstraction':0}
+    nodes={};edges=[];warnings=[];counts={'durable':0,'session':0,'registered':0,'abstraction':0,'derived':0}
     truncated=False;states=set();scanned=0;association_errors=0
     # Scope IDs come only from the host's live archive, never GUI input.
     chosen=list(dict.fromkeys(s for s in scopes if isinstance(s,str) and s))
@@ -39,7 +40,7 @@ def build_graph(index,focus,scopes,*,pdag_path,active=None,all_chats=True,limit=
             for n in g['nodes']:
                 nodes[n['id']]={**n,**provenance}
             for e in g['edges']:
-                edges.append({**e,'layer':'durable',**provenance})
+                edges.append({**e,'layer':e.get('layer','durable'),**provenance})
         except Exception as exc:
             warnings.append('H-MEM: '+type(exc).__name__)
         try:
