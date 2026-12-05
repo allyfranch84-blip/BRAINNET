@@ -48,6 +48,8 @@ class ExperimentalLifecycle:
         self.lock = threading.RLock()
         self.reload_requested = threading.Event()
         self.scratch = Path(tempfile.mkdtemp(prefix='brainnet-lifecycle-'))
+        from evaluation_archive import path_for_controller
+        self.evaluation_archive_path=path_for_controller()
         self.services = None
         if os.getenv('BRAINNET_CONTROL_MANAGE_SERVICES')=='1':
             from managed_services import ManagedServices
@@ -95,6 +97,8 @@ class ExperimentalLifecycle:
                'BRAINNET_GLOBAL_PROPRIOCEPTION':'0','BRAINNET_ADAPTIVE_OBSERVE':'0',
                'BRAINNET_CONTROL_ENABLED':'0','BRAINNET_MINIMAL_GUI_PORT':'5198',
                'LOCALAPPDATA':str(self.scratch),'APPDATA':str(self.scratch)}
+        if self.evaluation_archive_path is not None:
+            env['BRAINNET_EVALUATION_ARCHIVE']=str(self.evaluation_archive_path)
         env.pop('BRAINNET_CONTROL_TOKEN',None)
         env.pop('BRAINNET_SUPERVISOR_GOAL',None)
         if env.get('BRAINNET_CONTROL_ALLOW_CURSOR_TEST')=='1':

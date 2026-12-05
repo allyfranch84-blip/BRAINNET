@@ -6157,6 +6157,17 @@ class BrainnetBridge:
             pass
         return {"route":voice_route(text)}
 
+    def evaluation_history(self, dialogue_id=None, batch_id=None):
+        """Read only the separate synthetic evaluation database."""
+        from evaluation_archive import EvaluationArchive
+        path=os.environ.get('BRAINNET_EVALUATION_ARCHIVE')
+        if not path:return {'ok':False,'error':'Histórico experimental indisponível.'}
+        try:
+            archive=EvaluationArchive(path)
+            return {'ok':True,'rounds':archive.listing()} if dialogue_id is None else {'ok':True,'turns':archive.load(dialogue_id,batch_id)}
+        except Exception:
+            return {'ok':False,'error':'Histórico de avaliações não disponível.'}
+
     def workspace_chat_list(self):
         import workspace_chat_archive as archive
         try:return {"ok":True,"chats":archive.listing(),"folders":archive.folders()}

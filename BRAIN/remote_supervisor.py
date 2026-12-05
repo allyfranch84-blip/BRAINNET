@@ -101,6 +101,10 @@ def synchronize(owner, issue, token, author_id, session, lifecycle=None):
         raise RuntimeError('Canal privado não confirmado')
     path = f'{repo}/issues/{issue}/comments'
     comments = list_bounded_comments(api, path)
+    if lifecycle is not None and getattr(lifecycle,'evaluation_archive_path',None) is not None and not getattr(lifecycle,'evaluation_history_recovered',False):
+        from evaluation_archive import EvaluationArchive,recover_mailbox
+        recover_mailbox(EvaluationArchive(lifecycle.evaluation_archive_path),comments,account_id,validate_request,author_id,session)
+        lifecycle.evaluation_history_recovered=True
     processed = set()
     for comment in comments:
         if comment.get('user', {}).get('id') == account_id:

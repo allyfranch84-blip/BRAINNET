@@ -35,7 +35,13 @@ def start(bridge):
     task = {}
     submitted_at = None
     from remote_evaluation import RemoteEvaluation
-    evaluation=RemoteEvaluation(lambda:bridge.get_conversation_status()['model'])
+    archive=None
+    archive_path=os.getenv('BRAINNET_EVALUATION_ARCHIVE')
+    if archive_path:
+        from evaluation_archive import EvaluationArchive
+        archive=EvaluationArchive(archive_path)
+        archive.interrupt_pending()
+    evaluation=RemoteEvaluation(lambda:bridge.get_conversation_status()['model'],archive=archive)
 
     def run(text):
         started = time.monotonic()

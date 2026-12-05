@@ -51,15 +51,16 @@ def local_inference(model,prompt,*,schema=None):
     # Fixed loopback endpoint already used by the experimental profile.
     backend=HTTPInferenceBackend('http://127.0.0.1:11435',model,'ollama')
     return backend.generate(InferenceRequest(prompt=prompt,model=model,timeout=45,
-                            max_tokens=384,context_tokens=4096,json_schema=schema))
+                            max_tokens=640,context_tokens=4096,json_schema=schema))
 
-def bounded_text(text,limit=1050):
+def bounded_text(text,limit=3000):
     text=''.join(c if (ord(c)>=32 or c in '\n\t') and not 0xD800<=ord(c)<=0xDFFF else ' ' for c in str(text))
     return text[:limit],len(text)>limit
 
 class RemoteEvaluation:
-    def __init__(self,model,infer=local_inference,clock=time.monotonic):
+    def __init__(self,model,infer=local_inference,clock=time.monotonic,archive=None):
         self.model=model
+        self.archive=archive
         self.infer=infer
         self.clock=clock
         self.lock=threading.RLock()
@@ -73,9 +74,12 @@ class RemoteEvaluation:
 
     def _enqueue(self,items,dialogue_id,shared_context,batch_id=None):
         ids=[i['trial_id'] for i in items]
-        if any(tid in self.receipts for tid in ids):return {'status':'DUPLICATE_TRIAL'}
+        if any(tid in self.receipts or (self.archive is not None and self.archive.existing(tid)) for tid in ids):return {'status':'DUPLICATE_TRIAL'}
         if len(self.receipts)+len(ids)>MAX_TURNS:return {'status':'EVALUATION_LIMIT'}
         if self.dialogue is not None and self.dialogue!=dialogue_id:return {'status':'DIALOGUE_MISMATCH'}
+        if self.archive is not None:
+            try:self.archive.add(items,dialogue_id,batch_id,shared_context)
+            except Exception:return {'status':'ARCHIVE_UNAVAILABLE'}
         self.dialogue=dialogue_id
         if batch_id is not None:self.batches[batch_id]=tuple(ids)
         for item in items:
@@ -115,6 +119,9 @@ class RemoteEvaluation:
                 args=self.queue.popleft()
                 self.running=args['trial_id']
                 self.receipts[self.running]['status']='RUNNING'
+                if self.archive is not None:
+                    try:self.archive.update(self.receipts[self.running])
+                    except Exception:pass
             self._run(args)
 
     def active(self):
@@ -172,9 +179,16 @@ class RemoteEvaluation:
                     with self.lock:self.history.append({'question':text,'answer':out['reply']})
         except Exception as exc:
             out.update(status='FAILED',error=type(exc).__name__)
+            path=getattr(exc,'path',None)
+            if isinstance(path,str) and len(path)<=120:out['error_path']=path
             code=getattr(exc,'code',None)
             if isinstance(code,str) and re.fullmatch('[A-Z_]{1,60}',code):out['code']=code
         finally:
             out['elapsed_ms']=round((self.clock()-started)*1000,2)
             with self.lock:
+                if self.archive is not None:
+                    try:
+                        if not self.archive.update(out):out['archive_saved']=False
+                        else:out['archive_saved']=True
+                    except Exception:out['archive_saved']=False
                 self.receipts[tid]=out

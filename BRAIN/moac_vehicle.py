@@ -170,7 +170,7 @@ def plan_prompt(topic):
             "n=s para singular ou p para plural, p=predicado da lista, o=complemento curto. "
             "Exemplo de UMA relação: {\"s\":\"Os neurônios\",\"n\":\"p\",\"p\":\"has_function\",\"o\":\"transmitir sinais\"}. "
             "Predicados: "+", ".join(VERBS)+". "
-            "Dê cabeçalhos informativos reais, não Cabeçalho 1. Use sujeitos distintos quando o tema exigir. has_part exige um componente nominal; has_function exige verbo no infinitivo, como transmitir sinais. Use sintagmas curtos, sem frases completas, sem Markdown. "
+            "Dê cabeçalhos informativos reais, não Cabeçalho 1. Use sujeitos distintos quando o tema exigir. has_part exige um componente nominal; has_function exige verbo no infinitivo, como transmitir sinais. Use sintagmas curtos, sem frases completas, sem Markdown. Nos campos t, h, s e o, use somente letras, números, espaços, vírgulas, hífens, barras e parênteses; não use dois-pontos, ponto e vírgula, símbolos de carga, aspas ou marcadores. "
             "Não repita relações, não invente fatos, não dê ordens. Tema: "+json.dumps(topic,ensure_ascii=False))
 
 def baseline_prompt(plan):
