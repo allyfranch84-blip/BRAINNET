@@ -717,8 +717,10 @@ class BrainnetBridge:
             extended_generation=extended_chat_limit(override)
             task_deadline=extended_generation['timeout']
         from moac_vehicle import topic_command, PLAN_LIMIT, BASE_LIMIT, PLAN_TIMEOUT, BASE_TIMEOUT, TIMEOUT, chat_plan_eligible
+        from moac_discourse import mechanism_request, PLAN_TOKENS as DISCOURSE_TOKENS, PLAN_TIMEOUT as DISCOURSE_TIMEOUT
         trial=topic_command(text)
         chat_mode=getattr(self,'_vehicle_chat_mode','auto')
+        discourse_request=mechanism_request(text) if chat_mode=='auto' else None
         # Reserve planning + direct fallback only for eligible ordinary prose.
         chat_extra=0
         if (getattr(self._kernel,'minimal_mode',False)
@@ -726,6 +728,15 @@ class BrainnetBridge:
                 and chat_mode in ('auto','hibrido') and chat_plan_eligible(text)):
             chat_extra=PLAN_LIMIT
             task_deadline+=PLAN_TIMEOUT
+        if discourse_request:
+            # Reserve one discourse proposal plus a quality fallback, not an
+            # unlimited loop. Preserve the user's explicit output override.
+            from conversation_policy import conversation_generation
+            if override is None and (extended_generation is None or
+                    (discourse_request['detailed'] and extended_generation['num_predict']<4096)):
+                extended_generation=conversation_generation('BALANCED')
+            chat_extra=DISCOURSE_TOKENS
+            task_deadline=max(task_deadline,(extended_generation or {}).get('timeout',120)+DISCOURSE_TIMEOUT+30)
         if trial and trial[0] in ('antes','plano','comparar'):
             # Separate planning and baseline budgets; no motor limit changes.
             task_deadline={'antes':TIMEOUT,'plano':PLAN_TIMEOUT,'comparar':BASE_TIMEOUT}[trial[0]]
@@ -3679,7 +3690,9 @@ class BrainnetBridge:
         budget=current_task_budget.get()
         scope=getattr(self,'_active_workspace_chat',None)
         mode=getattr(self,'_vehicle_chat_mode','auto')
-        if mode=='auto' and not notes:
+        from moac_discourse import mechanism_request,explicit_depth
+        discourse_request=mechanism_request(question) if mode=='auto' else None
+        if mode=='auto' and not notes and not discourse_request and not explicit_depth(question):
             from fundamental_concepts import retrieve_explanation
             from moac_conceptual_memory import ConceptualIndex
             experiment=os.getenv('BRAINNET_MOAC_EXPERIMENT')=='1'
@@ -3753,6 +3766,80 @@ class BrainnetBridge:
             meta['study_proposals']=len(claims)
             meta['study_units_added']=stored.get('added',0)
             return render_study({**source,'claims':claims})
+        if discourse_request and not notes:
+            from moac_discourse import (evidence_pack,neighbor_topics,prompt as discourse_prompt,
+                fallback_prompt as discourse_fallback,parse as parse_discourse,realize as realize_discourse)
+            started=time.perf_counter()
+            name=discourse_request['topic']
+            detailed=discourse_request['detailed']
+            from moac_semantic import valid_public_record
+            import sqlite3
+            rows=[];source_errors=[]
+            def acquire(subject):
+                budget.check_active()
+                try:cached=archived_sources(subject) if scope else ()
+                except sqlite3.Error:
+                    source_errors.append('ARCHIVE_READ_ERROR');cached=()
+                if len(cached)==1 and valid_public_record(cached[0]):
+                    rows.append(cached[0]);return cached[0]
+                if len(cached)>1:
+                    source_errors.append('AMBIGUOUS_ARCHIVE');return None
+                query='O que é '+subject+'?'
+                if not _load_app_config().get('research_auto',True) or not public_question(query):return None
+                research=self._readonly_research(query,automatic=True)
+                sources=research.get('sources') or []
+                if research.get('status')!='SOURCES_FOUND' or len(sources)!=1 or not valid_public_record(sources[0]):
+                    source_errors.append(research.get('status','SOURCE_UNAVAILABLE'));return None
+                row=sources[0]
+                if scope:
+                    try:self._moac_durable_public('store',scope,row,())
+                    except (ValueError,OSError,RuntimeError,sqlite3.Error) as exc:
+                        source_errors.append('ARCHIVE_'+type(exc).__name__)
+                rows.append(row);return row
+            root=acquire(name)
+            if root:
+                try:neighbors=neighbor_topics(name,[root])
+                except (ValueError,TypeError):neighbors=[]
+                for neighbor in neighbors:
+                    acquire(neighbor)
+            pack=evidence_pack(rows)
+            meta['discourse_topic']=name
+            meta['discourse_sources']=len(pack)
+            meta['discourse_source_errors']=source_errors
+            meta['source_recovery_s']=time.perf_counter()-started
+            try:
+                proposal=self._budgeted_conversation(discourse_prompt(question,pack,detailed),
+                    return_result=True,vehicle_stage='chat_discourse')
+                meta['model']=proposal.model
+                if proposal.finish_reason in ('length','max_tokens','timeout_partial'):
+                    raise ValueError('DISCOURSE_TRUNCATED')
+                plan,coverage=parse_discourse(proposal.text,pack,detailed)
+                meta['planning_s']=time.perf_counter()-started
+                start=time.perf_counter()
+                answer=realize_discourse(plan,pack,budget.check_active)
+                meta['realization_s']=time.perf_counter()-start
+                meta['vehicle_words']=coverage['body_words']
+                meta['discourse_coverage']=coverage
+                meta['path']='VEHICLE_DISCOURSE_TEACHER'
+                return result('INCOMPLETE' if plan['gaps'] else 'VEHICLE_READY',answer,
+                              discourse_plan=plan,semantic_learning_blocked=True)
+            except (ValueError,TypeError,InferenceError) as exc:
+                meta['fallback']='DISCOURSE_'+(str(exc) if isinstance(exc,ValueError) and re.fullmatch(r'[A-Z_]+',str(exc)) else type(exc).__name__)
+                meta['path']='LLM_DISCOURSE_QUALITY_FALLBACK'
+                budget.check_active()
+                try:
+                    direct=self._budgeted_conversation(discourse_fallback(question,pack,detailed),
+                        return_result=True,vehicle_stage='chat_quality')
+                    meta['model']=direct.model
+                    body=direct.text
+                    if pack:
+                        body+='\n\n**Fontes recuperadas para contexto (não verificadas):**\n'+'\n'.join(
+                            '- ['+s['title']+']('+s['url']+')' for s in pack)
+                    body+='\n\n*Resposta direta do professor após insuficiência do plano discursivo; não é escrita procedural nem verificação factual.*'
+                    return result('INCOMPLETE' if direct.finish_reason in ('length','max_tokens','timeout_partial') else 'CONVERSATION',
+                                  body,semantic_learning_blocked=True)
+                except InferenceError:
+                    return result('INCOMPLETE','Não foi possível concluir uma explicação suficiente. As fontes recuperadas não foram convertidas em uma resposta verificada.',semantic_learning_blocked=True)
         if mode=='auto' and not notes and scope:
             terms=relation_topics(question)
             if terms:
@@ -3763,7 +3850,7 @@ class BrainnetBridge:
                     if comparison:
                         meta['path']='VEHICLE_STUDY_ASSOCIATION'
                         return result('VEHICLE_READY',comparison['reply'],association=comparison['association'])
-            if memory_topic:
+            if memory_topic and not explicit_depth(question):
                 archived=archived_sources(memory_topic)
                 if len(archived)==1 and archived[0]['claims']:
                     meta['path']='VEHICLE_STUDY_MEMORY'
@@ -3887,7 +3974,7 @@ class BrainnetBridge:
             meta['coherence_verified']=False
             return result('INCOMPLETE' if gaps or len(evidence)<2 else 'VEHICLE_READY','\n\n'.join(bodies),vehicle={'blocks':receipts})
 
-        if mode=='auto' and memory_topic and not notes:
+        if mode=='auto' and memory_topic and not notes and not explicit_depth(question):
             start=time.perf_counter()
             try:
                 rows=recall_concept(memory_topic)
@@ -3983,7 +4070,7 @@ class BrainnetBridge:
                 meta['fallback']=type(exc).__name__
                 meta['benchmark']=benchmark.receipt(benchmark_limit,'',valid=False)
                 return result('UNAVAILABLE','Ensaio direto indisponível.')
-        if mode!='llm' and eligible and not notes:
+        if mode!='llm' and eligible and not notes and not (mode=='auto' and explicit_depth(question)):
             start=time.perf_counter()
             planned=None
             try:
@@ -4201,6 +4288,9 @@ class BrainnetBridge:
             model=vehicle_model
         if vehicle_stage=='public_study':
             limits={**limits,'num_predict':1024,'num_ctx':4096,'timeout':120}
+        if vehicle_stage=='chat_discourse':
+            from moac_discourse import PLAN_TOKENS,PLAN_CONTEXT,PLAN_TIMEOUT
+            limits={**limits,'num_predict':PLAN_TOKENS,'num_ctx':PLAN_CONTEXT,'timeout':PLAN_TIMEOUT}
         if vehicle_stage in ('chat_benchmark_plan','chat_benchmark_direct'):
             from moac_benchmark import token_cap
             limits={**limits,'num_predict':token_cap(benchmark_limit),'num_ctx':4096,'timeout':90}
@@ -4217,7 +4307,7 @@ class BrainnetBridge:
                         timeout=min(2,max(.001,budget.deadline_monotonic-time.monotonic()))) as response:
                     catalog=json.loads(response.read(1024*1024))
                 models=[row['name'] for row in catalog.get('models',[]) if isinstance(row,dict) and isinstance(row.get('name'),str)]
-                model=choose_model(models,'BALANCED' if (visual_generation or structured_intent or vehicle_stage in ('plan','chat_quality','public_study')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
+                model=choose_model(models,'BALANCED' if (visual_generation or structured_intent or vehicle_stage in ('plan','chat_quality','public_study','chat_discourse')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
             except Exception:
                 logger.warning('[CONVERSATION] Catálogo indisponível; modelo configurado mantido.')
         if settings['profile'] == 'LIVRE':
@@ -4246,6 +4336,12 @@ class BrainnetBridge:
                 from moac_public_study import study_schema
                 schema=study_schema()
                 timeout=limits['timeout']
+            if vehicle_stage=='chat_discourse':
+                from moac_discourse import schema as discourse_schema
+                # Parser applies the requested depth-specific floor; wire
+                # schema supports both short and detailed mechanisms.
+                schema=discourse_schema(False)
+                timeout=limits['timeout']
             if vehicle_stage=='chat_benchmark_plan':
                 from moac_benchmark import schema as compact_schema
                 schema=compact_schema()
@@ -4262,7 +4358,7 @@ class BrainnetBridge:
             remaining=budget.deadline_monotonic-time.monotonic()
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
-                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study'),json_schema=schema,
+                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse'),json_schema=schema,
                 cancellation_event=budget.cancellation_event if visual_generation or vehicle_stage else None)
             if visual_generation:
                 # Structured content remains private until the whole proposal
