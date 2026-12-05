@@ -90,6 +90,64 @@ def _unit(proposal,text):
     gloss=_string(proposal["gloss"],384) if proposal["gloss"] else ""
     return {"kind":kind,"roles":dict(roles),"gloss":gloss,"start":start,"end":end}
 
+def _source_text(data,digest,chars,nbytes):
+    """Recover exact stored text, with the same integrity guard as evidence."""
+    if not 1<=chars<=MAX_SOURCE or not 1<=nbytes<=4*MAX_SOURCE:
+        raise ValueError("SOURCE_CORRUPT")
+    decoder=zlib.decompressobj()
+    raw=decoder.decompress(data,nbytes+1)
+    if len(raw)!=nbytes or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
+        raise ValueError("SOURCE_CORRUPT")
+    text=raw.decode("utf-8")
+    if len(text)!=chars or _sha(text)!=digest:
+        raise ValueError("SOURCE_CORRUPT")
+    return text
+
+
+def _public_mentions(subjects, bodies):
+    """Discover textual cross-references, not identity, entailment or analogy.
+
+    Only known, unambiguous lexical forms in the bounded visible source set.
+    References stay separate from stored relations and never authorize action.
+    """
+    from moac_semantic import source_forms
+    aliases={}
+    for key,info in subjects.items():
+        for term in source_forms(info["subject"],info["alias"]):
+            if len(term)>=3:
+                aliases.setdefault(term,set()).add(key)
+    if not aliases:return [],False
+    # Include ambiguous and longer forms in matching, but abstain on them
+    # rather than matching a shorter substring as a different entity.
+    terms=sorted(aliases,key=lambda x:(-len(x),x))
+    pattern=re.compile(r"(?<!\w)(?:"+"|".join(re.escape(x) for x in terms)+r")(?!\w)",re.I)
+    edges=[];seen=set()
+    for source,info in subjects.items():
+        body=bodies.get(info["source_id"])
+        if body is None:continue
+        for match in pattern.finditer(body):
+            targets=aliases.get(normalized(match.group()),set())
+            if len(targets)!=1:continue
+            target=next(iter(targets))
+            if target==source or subjects[target]["source_id"]==info["source_id"]:continue
+            key=(source,target)
+            if key in seen:continue
+            if len(edges)>=48:return edges,True
+            seen.add(key)
+            # Exact local excerpt, without paraphrase or inferred predicate.
+            left=max(body.rfind(mark,0,match.start()) for mark in (".","!","?","\n"))+1
+            ends=[body.find(mark,match.end()) for mark in (".","!","?","\n")]
+            right=min([p+1 for p in ends if p>=0] or [len(body)])
+            left=max(left,match.start()-180)
+            right=min(right,match.end()+180)
+            edges.append({"source":source,"target":target,"label":"mentions",
+                          "status":"MENTION_CANDIDATE","origin":"PUBLIC_TEXT_MATCH",
+                          "source_id":info["source_id"],"target_source_id":subjects[target]["source_id"],
+                          "reference":info["reference"],"source_label":info["label"],
+                          "evidence":body[left:right],"facts_verified":False})
+    return edges,False
+
+
 class ConceptualIndex:
     """An additive H-MEM index; source bodies are never read by role search."""
     def __init__(self,db_path):
@@ -201,20 +259,44 @@ class ConceptualIndex:
             tables={r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if not {'hmem_concept_units','hmem_concept_sources'}<=tables:
                 return {'nodes':[],'edges':[],'truncated':False,'scope':'active_chat','facts_verified':False,'store_state':'NO_INDEX'}
-            rows=con.execute("SELECT u.unit_id,u.kind,u.roles,s.kind,s.label,s.reference,s.created "
+            rows=con.execute("SELECT u.unit_id,u.kind,u.roles,s.kind,s.label,s.reference,s.created,s.source_id "
                 "FROM hmem_concept_units u JOIN hmem_concept_sources s "
                 "ON u.scope=s.scope AND u.source_id=s.source_id WHERE u.scope=? "
                 "ORDER BY s.created DESC,u.ordinal LIMIT ?",(scope,limit+1)).fetchall()
-        nodes={};edges=[]
-        def node(value,kind):
-            key="concept:"+_sha(_json([scope,kind,normalized(value)]))
+            bodies={};body_errors=0;association_truncated=False
+            if scope==PUBLIC_SCOPE:
+                from moac_semantic import PUBLIC_URL
+                source_ids=list(dict.fromkeys(r[7] for r in rows[:limit]
+                    if r[1]=='relation' and r[3]=='public' and PUBLIC_URL.fullmatch(r[5])))
+                association_truncated=len(source_ids)>24
+                for sid in source_ids[:24]:
+                    row=con.execute("SELECT compressed,digest,chars,raw_bytes FROM hmem_concept_sources "
+                                    "WHERE scope=? AND source_id=?",(scope,sid)).fetchone()
+                    if row is None:continue
+                    try:bodies[sid]=_source_text(*row)
+                    except (ValueError,TypeError,zlib.error):body_errors+=1
+        nodes={};edges=[];subjects={}
+        def node(value,kind,namespace=None):
+            identity=[scope,kind,normalized(value)]
+            if namespace is not None:identity.append(namespace)
+            key="concept:"+_sha(_json(identity))
             nodes.setdefault(key,{'id':key,'label':value,'kind':kind,'layer':'durable','status':'STORED_PROPOSAL'})
             return key
-        for uid,kind,raw,source_kind,label,reference,created in rows[:limit]:
+        for uid,kind,raw,source_kind,label,reference,created,sid in rows[:limit]:
             roles=json.loads(raw)
-            # Show relations with source and role, not inferred similarity.
+            # Public labels are provisional source-scoped identities, not
+            # established senses. Descriptive objects are literal values.
             if kind=='relation':
-                s=node(roles['subject'],'concept');o=node(roles['object'],'concept')
+                if scope==PUBLIC_SCOPE and source_kind=='public':
+                    s=node(roles['subject'],'sense_candidate',sid)
+                    o=node(roles['object'],'relation_value',s)
+                    nodes[s].update({'status':'SOURCE_SENSE_CANDIDATE','source_id':sid})
+                    if roles['predicate']=='is_a':nodes[s].setdefault('definition',roles['object'])
+                    if sid in bodies:
+                        subjects[s]={'subject':roles['subject'],'alias':roles.get('alias',''),
+                                     'source_id':sid,'reference':reference,'label':label}
+                else:
+                    s=node(roles['subject'],'concept');o=node(roles['object'],'concept')
                 edges.append({'source':s,'target':o,'label':roles['predicate'],'status':'PROPOSED',
                               'evidence_id':uid,'origin':source_kind,'reference':reference,
                               'source_label':label,'timestamp':created,'event_kind':'SOURCE_STORED'})
@@ -225,8 +307,12 @@ class ConceptualIndex:
                     edges.append({'source':hub,'target':node(value,'concept'),'label':role,'status':'PROPOSED',
                                   'evidence_id':uid,'origin':source_kind,'reference':reference,
                                   'source_label':label,'timestamp':created,'event_kind':'SOURCE_STORED'})
-        return {'nodes':list(nodes.values()),'edges':edges,'truncated':len(rows)>limit,
-                'scope':'active_chat','facts_verified':False,'store_state':'READY'}
+        mentions,mention_limited=_public_mentions(subjects,bodies) if scope==PUBLIC_SCOPE else ([],False)
+        edges.extend(mentions)
+        return {'nodes':list(nodes.values()),'edges':edges,
+                'truncated':len(rows)>limit or association_truncated or mention_limited,
+                'scope':'active_chat','facts_verified':False,'store_state':'READY',
+                'association_count':len(mentions),'association_source_errors':body_errors}
 
     def evidence(self,scope,unit_id):
         """Exact span recovery, bounded source decompression and integrity check."""
@@ -241,15 +327,8 @@ class ConceptualIndex:
                 (scope,unit_id)).fetchone()
         if row is None:return None
         data,digest,chars,nbytes,start,end=row
-        if not 1<=chars<=MAX_SOURCE or not 1<=nbytes<=4*MAX_SOURCE:
-            raise ValueError("SOURCE_CORRUPT")
-        decoder=zlib.decompressobj()
-        raw=decoder.decompress(data,nbytes+1)
-        if len(raw)!=nbytes or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
-            raise ValueError("SOURCE_CORRUPT")
-        text=raw.decode("utf-8")
-        if len(text)!=chars or _sha(text)!=digest or not 0<=start<end<=chars:
-            raise ValueError("SOURCE_CORRUPT")
+        text=_source_text(data,digest,chars,nbytes)
+        if not 0<=start<end<=chars:raise ValueError("SOURCE_CORRUPT")
         return text[start:end]
 
     def delete_scope(self,scope):

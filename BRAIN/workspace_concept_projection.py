@@ -12,10 +12,11 @@ def build_graph(index,focus,scopes,*,pdag_path,active=None,all_chats=True,limit=
     if public_only:
         graph=index.graph(PUBLIC_SCOPE,limit=max(1,min(limit,160)))
         return {**graph,'scope':'semantic_public','layers':{'durable':len(graph['nodes'])},
-                'diagnostics':{'scopes_scanned':0,'hmem_state':[graph['store_state']]}}
+                'diagnostics':{'scopes_scanned':0,'hmem_state':[graph['store_state']],
+                               'association_source_errors':graph.get('association_source_errors',0)}}
     from semantic_concepts import registered_graph
     nodes={};edges=[];warnings=[];counts={'durable':0,'session':0,'registered':0,'abstraction':0}
-    truncated=False;states=set();scanned=0
+    truncated=False;states=set();scanned=0;association_errors=0
     # Scope IDs come only from the host's live archive, never GUI input.
     chosen=list(dict.fromkeys(s for s in scopes if isinstance(s,str) and s))
     if not all_chats:chosen=[s for s in chosen if s==active]
@@ -31,6 +32,7 @@ def build_graph(index,focus,scopes,*,pdag_path,active=None,all_chats=True,limit=
         try:
             g=index.graph(scope,limit=max(1,min(limit,160)))
             states.add(g.get('store_state','READY'))
+            association_errors+=g.get('association_source_errors',0)
             truncated=truncated or g['truncated']
             provenance=({'knowledge_origin':'TAUGHT_PROPOSAL'} if scope==TAUGHT_SCOPE else
                         {} if scope==PUBLIC_SCOPE else {'chat_scope':scope})
@@ -78,5 +80,6 @@ def build_graph(index,focus,scopes,*,pdag_path,active=None,all_chats=True,limit=
         'layers':counts,'diagnostics':{'scopes_scanned':scanned,'hmem_state':sorted(states),
             'pdag_file_exists':Path(pdag_path).is_file(),'warnings':list(dict.fromkeys(warnings)),
             'semantic':snapshot.get('semantic_diagnostic',{}),'session_candidates':snapshot.get('candidate_relations',0),
+            'association_source_errors':association_errors,
             'durable_units_added_session':snapshot.get('counts',{}).get('durable_units_added',0),
             'facts_promoted':snapshot.get('facts_promoted',0)}}
