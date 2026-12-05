@@ -158,6 +158,23 @@ def main():
                 'single':assess_continuity(measures[:2],[measures[4]],radius=22),
                 'missing':assess_continuity(measures[:2],[],radius=22),
                 'ambiguous':assess_continuity(measures[:2],[measures[4],measures[4]],radius=22)}})
+            from fundamental_concepts import propose_toggle_transfer
+            from ui_scene_graph import build_scene_graph
+            registration='passive-'+uuid.uuid4().hex
+            observed=window.evaluate_js("""(() => Array.from(
+                document.querySelectorAll('button[aria-pressed]')).flatMap(button => {
+                    const r=button.getBoundingClientRect();
+                    const pressed=button.getAttribute('aria-pressed');
+                    if(!r.width || !r.height || !['true','false'].includes(pressed)) return [];
+                    return [{role:'button', bbox:[r.left,r.top,r.right,r.bottom],
+                        state:{enabled:!button.disabled && button.getAttribute('aria-disabled')!=='true',
+                            pressed:pressed==='true'},coordinate_space:'viewport_css'}];
+                }).slice(0,32))()""")
+            scene=build_scene_graph(app={'process_name':'MasterShell'},
+                frame={'registration_id':registration},
+                dom=[dict(row,registration_id=registration) for row in observed])
+            records.append({'passive_transfer':propose_toggle_transfer(ConceptualIndex(memory),scene),
+                'structural_candidates':len(observed)})
             if args.authorize_test_toggle:
                 from ui_scene_graph import build_scene_graph
                 from fundamental_concepts import record_affordance_trial

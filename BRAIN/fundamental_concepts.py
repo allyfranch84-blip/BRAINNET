@@ -155,6 +155,24 @@ def record_affordance_trial(index, trial_id, observation, before, control, after
     return receipt
 
 
+def propose_toggle_transfer(index, scene):
+    """Retrieve a verified fixture episode and screen structural candidates."""
+    episodes=index.query(SCOPE,'alternar estado local',role='action',limit=8)
+    if not episodes:
+        return {'status':'NO_EXPERIENCE','candidates':[]}
+    candidates=[]
+    for node in scene.elements:
+        for evidence in node.evidence:
+            if (evidence.source=='DOM' and evidence.role=='button' and
+                    evidence.state.get('enabled') is True and
+                    type(evidence.state.get('pressed')) is bool):
+                candidates.append(node.element_id)
+                break
+    return {'status':'TRANSFER_HYPOTHESIS' if len(candidates)==1 else
+        'AMBIGUOUS' if candidates else 'ABSTAIN','candidates':candidates,
+        'evidence_unit':episodes[0]['unit_id'],'effect_verified':False}
+
+
 def induce_category(index, instances):
     """Contrast exact symbolic properties without using surface identity as a feature."""
     import hashlib
