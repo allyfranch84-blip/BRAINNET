@@ -466,6 +466,10 @@ class BrainnetBridge:
 
     def __init__(self, kernel: BrainnetKernel) -> None:
         self._kernel = kernel
+        from chat_chat_outbox import ChatChatOutbox
+        self._chat_chat_outbox = ChatChatOutbox(
+            len(os.getenv("BRAINNET_SUPERVISOR_TOKEN", "")) >= 32
+            and bool(os.getenv("BRAINNET_CONTROL_SESSION")))
         self._window: Optional[webview.Window] = None
         self._embedded_browser = None
         from cognitive_chat_lab import CognitiveChatLab
@@ -6180,6 +6184,15 @@ class BrainnetBridge:
                 self._ui_motor_window=None
             return {"ok":True,"messages":rows}
         except Exception as exc:return {"ok":False,"error":str(exc)[:300]}
+
+    def chat_chat_status(self):
+        return self._chat_chat_outbox.status()
+
+    def chat_chat_send(self, text):
+        return self._chat_chat_outbox.send(text)
+
+    def chat_chat_clear(self):
+        return self._chat_chat_outbox.clear()
 
     def open_chatgpt(self, mode="isolated"):
         """Explicit GUI action; never return website contents or credentials."""

@@ -106,6 +106,10 @@ def start(bridge):
                                 'permissions': ['observe']+(['submit_once'] if approved_goal else []),
                                 'active_tasks':active_tasks,
                                 'browser_stage':sequence.summary()['stage'] if sequence else None}
+            if name == 'observe':
+                from chat_chat_outbox import attach_to_observe
+                response = attach_to_observe(
+                    response, getattr(bridge, '_chat_chat_outbox', None), LIMIT)
             payload = json.dumps(response).encode()
             self.send_response(200)
             self.send_header('Content-Type','application/json')

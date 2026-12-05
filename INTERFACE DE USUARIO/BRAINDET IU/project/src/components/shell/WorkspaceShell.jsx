@@ -1,5 +1,6 @@
 import React from 'react';
 import ThemePicker from './ThemePicker';
+import ChatChatPanel from './ChatChatPanel';
 import {ChatArchiveMenu} from './ChatWorkspace';
 import {Home,MessageSquare,NotebookPen,Network,Activity,Workflow,Terminal,Mic,MicOff,Menu} from 'lucide-react';
 const navIcons={home:Home,chat:MessageSquare,notes:NotebookPen,semantic:Network,telemetry:Activity,automations:Workflow};
@@ -33,8 +34,8 @@ export function WorkspaceHome({theme,onToggleTheme,lite,setLite,onNavigate,showP
  return <div className="bn-home"><h1>BRAINNET</h1><p>Workspace cognitivo local</p><section><h2>Trabalho</h2><div className="bn-actions"><button onClick={()=>onNavigate('chat')}>Conversa</button><button onClick={()=>onNavigate('notes')}>Notas</button><button onClick={()=>onNavigate('telemetry')}>Telemetria</button></div></section>
  <section><h2>Aparência</h2><label>Tema <ThemePicker theme={theme} onToggle={onToggleTheme}/></label><label><input type="checkbox" checked={lite} onChange={e=>setLite(e.target.checked)}/> Modo leve</label><label><input type="checkbox" checked={showPointers} onChange={e=>setShowPointers(e.target.checked)}/> Mostrar ações de ponteiro pendentes</label><button onClick={onToggleWidget} disabled={kernel.bridge!=='pywebview'}>Abrir Hotbar</button></section></div>;
 }
-export function CognitiveStatus({type,task,conversationStatus,skills}){
- if(type==='automations')return <div className="bn-home"><h2>Automações</h2><p>{skills.length?'Habilidades listadas pelo kernel não comprovam uma rotina agendada.':'Nenhuma habilidade anunciada pelo kernel.'}</p><p>Nenhuma rotina com contrato de automação verificável está disponível neste painel. Não são simuladas execuções.</p></div>;
+export function CognitiveStatus({type,task,conversationStatus,skills,kernel}){
+ if(type==='automations')return <div className="bn-home"><h2>Automações</h2><ChatChatPanel kernel={kernel}/><small>Conexão por consulta autorizada, não uma rotina de inferência agendada.</small></div>;
  if(type==='semantic')return <div className="bn-home"><h2>Rede semântica</h2><p>Conceitos, relações e habilidades generalizáveis. A ponte de treinamento não está disponível nesta versão. Notas são independentes da rede semântica.</p></div>;
  return <div className="bn-home"><h2>Estado cognitivo</h2><p>Dados da última tarefa recebida da ponte. Não representa atividade neural.</p><dl><dt>Modelo configurado</dt><dd>{conversationStatus?.model||'Indisponível'} (disponibilidade não verificada)</dd><dt>Última tarefa</dt><dd>{task?.budget?.task_id||'Nenhuma recebida'}</dd><dt>Fase</dt><dd>{task?.phase||'Indisponível'}</dd><dt>Resultado</dt><dd>{task?.result_status||'Não confirmado'}</dd><dt>Habilidades anunciadas</dt><dd>{skills.length}</dd></dl></div>;
 }
