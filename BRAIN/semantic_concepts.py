@@ -267,10 +267,12 @@ def registered_graph(db_path,limit=200):
     with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=.5)) as con:
         tables={r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if 'concepts' not in tables:return {'nodes':[],'edges':[],'truncated':False}
-        rows=con.execute("SELECT id,is_primario FROM concepts ORDER BY id LIMIT ?",(limit+1,)).fetchall()
+        rows=con.execute("SELECT id,is_primario,definicao FROM concepts ORDER BY id LIMIT ?",(limit+1,)).fetchall()
         ids={r[0] for r in rows[:limit]}
         key=lambda value:'registered:'+hashlib.sha256(value.encode()).hexdigest()
-        nodes=[{'id':key(name),'label':name,'kind':'registered' if primary else 'composition'} for name,primary in rows[:limit]]
+        nodes=[{'id':key(name),'label':name,'kind':'registered' if primary else 'composition',
+                'layer':'registered' if primary else 'abstraction','status':'REGISTERED_UNVERIFIED',
+                'definition':(definition or '')[:1000]} for name,primary,definition in rows[:limit]]
         edges=[]
         if 'concept_sources' in tables:
             for name in ids:

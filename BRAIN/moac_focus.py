@@ -197,6 +197,22 @@ class CognitiveFocus:
         if include_origin:return tuple(rows)
         return tuple(c.source_span or c.render() for c in rows)
 
+    def graph_candidates(self,chat_scope,limit=80):
+        """Snapshot existing RAM candidates for one authorized conversation.
+        No new extraction, promotion or retrieval side effects.
+        """
+        if not isinstance(chat_scope,str) or not 0<len(chat_scope)<=80:return ()
+        if type(limit) is not int or not 1<=limit<=160:raise ValueError("INVALID_GRAPH_LIMIT")
+        scope="candidate:"+self._digest("TEXT","SCOPE",chat_scope,chat_scope)
+        out={}
+        with self._lock:
+            for rows in reversed(tuple(self._candidates.values())):
+                for c in rows:
+                    if c.relation.scope!=scope:continue
+                    out.setdefault((c.relation.fingerprint,c.source,c.source_url),c)
+                    if len(out)>=limit:return tuple(out.values())
+        return tuple(out.values())
+
     def public_construction_candidates(self, chat_scope, *, limit=32):
         """Recent public evidence in the same chat, not a new corpus or bank."""
         if not isinstance(chat_scope,str) or not 0<len(chat_scope)<=128:

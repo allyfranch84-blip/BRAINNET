@@ -5984,24 +5984,26 @@ class BrainnetBridge:
         try:return {'ok':True,**Notes().graph()}
         except Exception as exc:return {'ok':False,'error':str(exc)[:300]}
 
-    def workspace_concept_graph(self):
+    def workspace_concept_graph(self,scope_mode='archive'):
         import workspace_chat_archive as archive
-        scope=getattr(self,'_active_workspace_chat',None)
-        if not isinstance(scope,str) or not archive.concept_scope_available(scope):
-            return {'ok':False,'error':'Nenhuma conversa ativa disponível.'}
+        from pathlib import Path
+        from contextlib import nullcontext
+        from moac_conceptual_memory import ConceptualIndex
+        from workspace_concept_projection import build_graph
+        if scope_mode not in ('archive','active_chat'):return {'ok':False,'error':'Escopo inválido.'}
         try:
-            memory=self._get_kiwix_hmem()
-            if memory is None:return {'ok':False,'error':'H-MEM indisponível.'}
-            data=memory.conceptual_index.graph(scope)
-            # Also project existing globally registered concepts and explicit
-            # composition parents without merging their identities into H-MEM.
-            from semantic_concepts import registered_graph
-            pdag=getattr(self._kernel,'pdag',None)
-            if pdag is not None and getattr(pdag,'db_path',None):
-                registered=registered_graph(pdag.db_path)
-                data['nodes']+=registered['nodes']
-                data['edges']+=registered['edges']
-                data['truncated']=data['truncated'] or registered['truncated']
+            lock=getattr(self._kernel,'_runtime_task_lock',None)
+            with lock if lock is not None else nullcontext():
+                active=getattr(self,'_active_workspace_chat',None)
+                scopes=[row['id'] for row in archive.listing()]
+                if isinstance(active,str) and archive.concept_scope_available(active) and active not in scopes:scopes.insert(0,active)
+                root=Path(__file__).resolve().parent
+                memory=getattr(self._kernel,'_kiwix_hmem',None)
+                index=memory.conceptual_index if memory is not None else ConceptualIndex(root/'hmem_memory.db')
+                pdag=getattr(self._kernel,'pdag',None)
+                path=getattr(pdag,'db_path',None) or root/'core1_pdag.db'
+                data=build_graph(index,getattr(self,'_moac_focus',None),scopes,pdag_path=path,
+                    active=active,all_chats=scope_mode=='archive')
             return {'ok':True,**data}
         except Exception as exc:return {'ok':False,'error':str(exc)[:300]}
 

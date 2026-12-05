@@ -164,16 +164,23 @@ class ConceptualIndex:
         """Read-only projection of stored abstractions, never proof of facts."""
         scope=_scope(scope)
         if type(limit) is not int or not 1<=limit<=250:raise ValueError("INVALID_LIMIT")
-        with closing(self._connect()) as con:
-            self._ensure(con)
+        # Inspection must not create or migrate an empty database.
+        from pathlib import Path
+        path=Path(self.db_path).resolve()
+        if not path.is_file():
+            return {'nodes':[],'edges':[],'truncated':False,'scope':'active_chat','facts_verified':False,'store_state':'MISSING'}
+        with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=.5)) as con:
+            tables={r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if not {'hmem_concept_units','hmem_concept_sources'}<=tables:
+                return {'nodes':[],'edges':[],'truncated':False,'scope':'active_chat','facts_verified':False,'store_state':'NO_INDEX'}
             rows=con.execute("SELECT u.unit_id,u.kind,u.roles,s.kind,s.label,s.reference "
                 "FROM hmem_concept_units u JOIN hmem_concept_sources s "
                 "ON u.scope=s.scope AND u.source_id=s.source_id WHERE u.scope=? "
                 "ORDER BY s.created DESC,u.ordinal LIMIT ?",(scope,limit+1)).fetchall()
         nodes={};edges=[]
         def node(value,kind):
-            key="concept:"+_sha(_json([kind,normalized(value)]))
-            nodes.setdefault(key,{'id':key,'label':value,'kind':kind})
+            key="concept:"+_sha(_json([scope,kind,normalized(value)]))
+            nodes.setdefault(key,{'id':key,'label':value,'kind':kind,'layer':'durable','status':'STORED_PROPOSAL'})
             return key
         for uid,kind,raw,source_kind,label,reference in rows[:limit]:
             roles=json.loads(raw)
@@ -189,7 +196,7 @@ class ConceptualIndex:
                     edges.append({'source':hub,'target':node(value,'concept'),'label':role,'status':'PROPOSED',
                                   'evidence_id':uid,'origin':source_kind,'reference':reference,'source_label':label})
         return {'nodes':list(nodes.values()),'edges':edges,'truncated':len(rows)>limit,
-                'scope':'active_chat','facts_verified':False}
+                'scope':'active_chat','facts_verified':False,'store_state':'READY'}
 
     def evidence(self,scope,unit_id):
         """Exact span recovery, bounded source decompression and integrity check."""
