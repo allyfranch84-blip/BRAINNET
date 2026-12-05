@@ -1291,6 +1291,15 @@ Sem execução de GUI Windows nem testes locais nesta rodada. Testes focais test
 
 ## 2026-12-04 — mapa conceitual vazio: correção de integração
 
+Primeiro ciclo V8 de fundamentos: entidade, propriedade e identidade foram
+anotadas como propostas de professor com termos PT/EN, exemplos e
+contraexemplos, em um escopo H-MEM experimental. Pela MasterShell real,
+duas perguntas comuns retornaram CONCEPT_RECALLED em dois processos distintos
+(12080 e 21252), sendo o segundo iniciado sem ensino. O recibo traz a unidade
+e a evidência. Isso comprova recuperação persistente em escopo experimental.
+Composição, transferência, uso motor, avaliação factual e implantação
+operacional permanecem pendentes. Resultados em docs/reports/moac_foundations_*.
+
 Validação visual do usuário: mapa de conceitos exibia 0 nós e 0 relações; representação não distinguia o que foi aprendido conceitualmente dos vínculos de notas. Causas confirmadas por inspeção do código, não por leitura do banco Windows: workspace_concept_graph consultava somente escopo ativo, ignorava candidatos do MOAC em RAM e só consultava ConceptGraph se P-DAG estivesse inicializado. O .bat usa perfil mínimo com pdag=None. A aquisição real já demonstrou cobertura insuficiente; o mapa não é prova de aprendizagem.
 
 3130622: projeção de H-MEM existente em modo somente leitura, até 50 escopos de conversas não excluídas e sessão ativa, com opção de restringir ao escopo atual; consulta de core1_pdag.db existente mesmo no perfil mínimo, sem iniciar matriz ou worker P-DAG; projeção de candidatos reais em RAM, mantendo identidades separadas por escopo e camada. Não importar bancos experimentais como operacionais. Não criar bancos ausentes pela inspeção. Mostrar limites e erros parciais. O mapa é leitura, não ampliação da autoridade de recuperação no chat nem consolidação.

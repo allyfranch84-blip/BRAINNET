@@ -14,10 +14,19 @@ def main():
     parser.add_argument('--output', required=True)
     parser.add_argument('--port', type=int, default=5198)
     parser.add_argument('--timeout', type=float, default=120)
-    parser.add_argument('--scenario', choices=['baseline','memory','acquisition','inverse','operators','writing'], default='baseline')
+    parser.add_argument('--scenario', choices=['baseline','memory','acquisition','inverse','operators','writing','foundations'], default='baseline')
     parser.add_argument('--memory', help='Existing H-MEM experiment database; never an operational database')
     parser.add_argument('--teach-constructions', action='store_true')
     args = parser.parse_args()
+    if args.scenario=='foundations':
+        memory=Path(args.memory).resolve() if args.memory else None
+        if not memory or not memory.is_file() or memory.name!='hmem_test.db':
+            parser.error('Foundations requires an existing experimental hmem_test.db')
+        from moac_conceptual_memory import ConceptualIndex
+        from fundamental_concepts import teach
+        if args.teach_constructions:
+            teach(ConceptualIndex(memory))
+        os.environ['BRAINNET_EXPERIMENT_FOUNDATIONS']=str(memory)
     if args.scenario=='operators':
         from moac_conceptual_memory import ConceptualIndex
         if not args.memory or not Path(args.memory).is_file():
@@ -66,7 +75,9 @@ def main():
             'Explique a diferença entre uma fonte histórica e sua interpretação.'
         ]
         messages = ['/veiculo teste limite 800', '/modelo usar qwen2.5:1.5b']
-        for index, question in enumerate(questions):
+        if args.scenario=='foundations':
+            messages=['O que é identidade?', 'Explique propriedade']
+        for index, question in enumerate(questions if args.scenario=='baseline' else []):
             for mode in (['hibrido','llm'] if index%2==0 else ['llm','hibrido']):
                 messages.extend(['/veiculo modo '+mode, question])
         if args.scenario=='memory':
@@ -116,7 +127,18 @@ def main():
             except Exception as exc:
                 records.append({'input':text,'status':'CONTROLLER_ERROR','error':str(exc)})
                 save(); return
+        if args.scenario=='foundations':
+            window.evaluate_js('window.pywebview.api.workspace_concept_graph().then(value => { window.__foundationGraph = value; })')
+            graph=None
+            for _ in range(20):
+                graph=window.evaluate_js('window.__foundationGraph')
+                if graph is not None:
+                    break
+                time.sleep(.25)
+            records.append({'graph_api':graph})
         records.append({'status':'EXPERIMENT_COMPLETE'}); save()
+        if args.scenario=='foundations':
+            window.destroy()
 
     def start(*a, **kw):
         return original_start(controller, *a, **kw)

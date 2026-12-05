@@ -3634,6 +3634,14 @@ class BrainnetBridge:
         budget=current_task_budget.get()
         scope=getattr(self,'_active_workspace_chat',None)
         mode=getattr(self,'_vehicle_chat_mode','auto')
+        if mode=='auto' and not notes and os.getenv('BRAINNET_MOAC_EXPERIMENT')=='1':
+            foundation_path=os.getenv('BRAINNET_EXPERIMENT_FOUNDATIONS')
+            if foundation_path:
+                from fundamental_concepts import retrieve_explanation
+                from moac_conceptual_memory import ConceptualIndex
+                recalled=retrieve_explanation(ConceptualIndex(foundation_path),question)
+                if recalled:
+                    return recalled
         cold=mode in ('llm','hibrido')
         if mode=='auto':
             from workspace_note_chat import relevant_note_memories
@@ -5991,6 +5999,10 @@ class BrainnetBridge:
         from moac_conceptual_memory import ConceptualIndex
         from workspace_concept_projection import build_graph
         if scope_mode not in ('archive','active_chat'):return {'ok':False,'error':'Escopo inválido.'}
+        foundation_path=os.getenv('BRAINNET_EXPERIMENT_FOUNDATIONS')
+        if foundation_path and os.getenv('BRAINNET_MOAC_EXPERIMENT')=='1':
+            from fundamental_concepts import SCOPE
+            return {'ok':True,**ConceptualIndex(foundation_path).graph(SCOPE)}
         try:
             lock=getattr(self._kernel,'_runtime_task_lock',None)
             with lock if lock is not None else nullcontext():
