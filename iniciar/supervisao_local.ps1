@@ -132,7 +132,7 @@ $env:BRAINNET_CONTROL_ENABLED = '1'
 $env:BRAINNET_CONTROL_SESSION = $Cfg.Session
 $env:BRAINNET_CONTROL_AUTHOR_ID = $Cfg.Author
 $env:BRAINNET_CONTROL_ISSUE = $Cfg.Issue
-$env:BRAINNET_CONTROL_INTERVAL = '15'
+$env:BRAINNET_CONTROL_INTERVAL = '10'
 $env:BRAINNET_CONTROL_ALLOW_RESTART = if ($Cfg.AllowRestart) { '1' } else { '0' }
 $env:BRAINNET_CONTROL_ALLOW_CURSOR_TEST = if ($Cfg.AllowCursor) { '1' } else { '0' }
 # Experimental profile must not inherit the regular launcher's physical-input switches.

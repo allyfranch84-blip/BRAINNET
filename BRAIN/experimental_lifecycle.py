@@ -270,6 +270,7 @@ def main():
         return
     lifecycle = None
     worker = None
+    gateway = None
     try:
         lifecycle = ExperimentalLifecycle()
         if serve:
@@ -284,11 +285,29 @@ def main():
                 raise SystemExit(1)
             if initial.get('status') == 'SERVICES_NOT_READY':
                 print('Supervisor em modo degradado: diagnostico remoto disponivel; sem Kernel.', flush=True)
+            from control_gateway import start_gateway
+            try:
+                gateway=start_gateway(lifecycle)
+            except OSError:
+                logging.getLogger('experimental-lifecycle').warning('Gateway local indisponivel; usando mailbox.')
             worker = start_worker(logging.getLogger('experimental-lifecycle'), lifecycle)
             if worker is None:
                 raise SystemExit('Canal privado indisponivel')
-            while worker[1].is_alive():
+            next_update=time.monotonic()+60
+            while worker[1].is_alive() and not lifecycle.reload_requested.is_set():
                 worker[1].join(timeout=1)
+                if time.monotonic()>=next_update:
+                    next_update=time.monotonic()+60
+                    with lifecycle.lock:
+                        if lifecycle.reload_requested.is_set():break
+                        try:
+                            result=lifecycle.auto_update_tick()
+                            if result is not None:
+                                logging.getLogger('experimental-lifecycle').info('[AUTO_UPDATE] %s',result)
+                            if result and result.get('status')=='UPDATED_RELOAD_PENDING':
+                                lifecycle.reload_requested.set()
+                        except Exception as exc:
+                            logging.getLogger('experimental-lifecycle').warning('[AUTO_UPDATE] %s',type(exc).__name__)
             if lifecycle.reload_requested.is_set():
                 raise SystemExit(75)
             return
@@ -306,6 +325,9 @@ def main():
             if worker:
                 worker[0].set()
                 worker[1].join(timeout=2)
+            if gateway is not None:
+                gateway.shutdown()
+                gateway.server_close()
             if lifecycle is not None:
                 lifecycle.stop()
                 if lifecycle.services is not None:

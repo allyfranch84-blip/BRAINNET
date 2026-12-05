@@ -9,6 +9,7 @@ import time
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from local_supervisor import mcp_request
+from control_dispatch import RUNTIME_READ,dispatch_runtime
 from chat_chat_outbox import valid_text
 from chat_chat_transport import publish_pending, list_bounded_comments
 
@@ -99,17 +100,36 @@ def synchronize(owner, issue, token, author_id, session, lifecycle=None):
                                    lifecycle=lifecycle is not None)
         if request is None:
             continue
+        # A controller update may not interrupt claim/dispatch/receipt.
+        # Lock only the validated command, not the polling HTTP reads.
+        from contextlib import nullcontext
+        guard=lifecycle.lock if lifecycle is not None else nullcontext()
+        with guard:
+            if lifecycle is not None and lifecycle.reload_requested.is_set():return False
+            if time.time()>=request['expires']:continue
+            return dispatch_comment(api,path,comment,request,lifecycle)
+    if lifecycle is not None and lifecycle.status()['status']=='RUNNING':
+        return publish_pending(api, path, comments, account_id, session, mcp_request)
+    return False
+
+
+def dispatch_comment(api,path,comment,request,lifecycle):
         started = time.monotonic()
         tool = request['tool']
         if tool in LIFECYCLE_EFFECTS:
             # Claim before dispatch. An interrupted write must not replay an effect.
             api(path, {'body':f'<!-- brainnet-claim:{comment["id"]} -->'})
         if tool in LIFECYCLE_READ or tool in LIFECYCLE_EFFECTS:
-            response = lifecycle.remote(request)
+            response = (dispatch_runtime(request,lifecycle) if tool=='move_owned_cursor'
+                        else lifecycle.remote(request))
             receipt = {'content':[{'type':'text','text':json.dumps(response)}]}
         elif tool == 'chat_chat_reply':
             receipt = kernel_independent_receipt('tools/call', {'name':tool,
                 'arguments':{'message_id':request['message_id'],'text':request['text']}})
+        elif tool in RUNTIME_READ:
+            receipt = dispatch_runtime(request,lifecycle)
+            if receipt.get('isError'):
+                receipt = {'content':[{'type':'text','text':json.dumps({'status':'KERNEL_UNREACHABLE'})}]}
         else:
             receipt = kernel_independent_receipt('tools/call', {'name':tool,'arguments':{}})
         payload = {'request_id': comment['id'], 'tool': request['tool'],
@@ -122,9 +142,6 @@ def synchronize(owner, issue, token, author_id, session, lifecycle=None):
                 and response.get('reload_controller') is True):
             lifecycle.reload_requested.set()
         return True
-    if lifecycle is not None and lifecycle.status()['status']=='RUNNING':
-        return publish_pending(api, path, comments, account_id, session, mcp_request)
-    return False
 
 
 def worker_settings():
@@ -154,21 +171,12 @@ def start_worker(logger, lifecycle=None):
 
     def run():
         delay = interval
-        last_auto_check=0.0
         while not stop.is_set():
             try:
                 processed = synchronize('allyfranch84-blip',issue,token,author,session,lifecycle)
                 if lifecycle is not None and getattr(lifecycle,'reload_requested',None) is not None and lifecycle.reload_requested.is_set():
                     return
-                if lifecycle is not None and hasattr(lifecycle,'auto_update_tick') and time.monotonic()-last_auto_check>=60:
-                    last_auto_check=time.monotonic()
-                    result=lifecycle.auto_update_tick()
-                    if result is not None:
-                        logger.info('[AUTO_UPDATE] %s',result)
-                    if result and result.get('status')=='UPDATED_RELOAD_PENDING':
-                        lifecycle.reload_requested.set()
-                        return
-                delay = interval if processed else min(max(interval,60),delay+interval)
+                delay = interval
             except (OSError, RuntimeError, ValueError, KeyError) as exc:
                 logger.warning('[REMOTE_SUPERVISOR] %s',type(exc).__name__)
                 delay = max(60,interval)
