@@ -122,8 +122,13 @@ try {
     $env:BRAINNET_CONTROL_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($Ptr)
     [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($Ptr)
     $Ptr = [IntPtr]::Zero
-    & $Python (Join-Path $Root 'BRAIN\experimental_lifecycle.py') --serve
-    $Result = $LASTEXITCODE
+    # Exit 75: receipt-confirmed reload after applying the exact approved SHA.
+    $env:BRAINNET_CONTROL_RELOAD_PROTOCOL = '1'
+    do {
+        & $Python (Join-Path $Root 'BRAIN\experimental_lifecycle.py') --serve
+        $Result = $LASTEXITCODE
+        if ($Result -eq 75) { Write-Host 'Recarregando supervisor na versao aprovada.' }
+    } while ($Result -eq 75)
 } finally {
     if ($Ptr -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($Ptr) }
     Remove-Item Env:BRAINNET_CONTROL_TOKEN, Env:BRAINNET_SUPERVISOR_TOKEN -ErrorAction SilentlyContinue

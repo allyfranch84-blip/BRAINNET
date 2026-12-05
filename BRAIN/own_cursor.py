@@ -17,7 +17,31 @@ def fold(text):
     return ' '.join(''.join(c for c in unicodedata.normalize('NFKD',text.casefold())
                        if not unicodedata.combining(c)).split()).rstrip('.!')
 
+def _one_edit(a,b):
+    if a==b or abs(len(a)-len(b))>1:return False
+    if len(a)==len(b):return sum(x!=y for x,y in zip(a,b))==1
+    short,long=sorted((a,b),key=len)
+    return any(long[:i]+long[i+1:]==short for i in range(len(long)))
+
 def own_cursor_intent(text):
+    result=_strict_own_cursor_intent(text)
+    if result is not None:return result
+    if not isinstance(text,str) or len(text)>300:return None
+    words=fold(text).split()
+    if not words or words[0] not in ('mova','mover','movimente','desloque'):return None
+    vocabulary=('qualquer','direcao','direita','esquerda','cima','baixo')
+    candidates=[]
+    for index,word in enumerate(words):
+        if len(word)<4 or word in vocabulary:continue
+        for target in vocabulary:
+            if _one_edit(word,target):
+                corrected=words[:];corrected[index]=target
+                intent=_strict_own_cursor_intent(' '.join(corrected))
+                if intent and intent['gesture'] in ('any','direita','esquerda','cima','baixo'):
+                    candidates.append(intent)
+    return candidates[0] if len(candidates)==1 else None
+
+def _strict_own_cursor_intent(text):
     if not isinstance(text,str) or len(text)>300:return None
     s=fold(text)
     if '?' in s:return None
@@ -93,3 +117,34 @@ def desktop_path(rects,position,gesture,distance=None):
             if xy!=points[-1]:points.append(xy)
         return points
     raise ValueError('Trajetória sai dos monitores disponíveis.')
+
+
+def plan_desktop_motion(rects,position,gesture,distance=None):
+    """Simulate first; preserve direction and reuse strict trajectory validation."""
+    if gesture in SHAPES:
+        return desktop_path(rects,position,gesture,distance),None
+    rects=[tuple(r) for r in rects if len(r)==4 and r[0]<r[2] and r[1]<r[3]]
+    if not rects:raise ValueError('Monitores não identificados.')
+    if position is None:
+        l,t,r,b=next((r for r in rects if contains(r,(0,0))),rects[0])
+        position=((l+r)//2,(t+b)//2)
+    position=tuple(position)
+    if not any(contains(r,position) for r in rects):raise ValueError('Cursor fora dos monitores atuais.')
+    requested=100 if distance is None else distance
+    if type(requested) is not int or not 1<=requested<=1200:raise ValueError('Distância inválida.')
+    directions=('direita','esquerda','baixo','cima') if gesture=='any' else (gesture,)
+    options=[]
+    for direction in directions:
+        if direction not in DIRECTIONS:continue
+        dx,dy=DIRECTIONS[direction]
+        reachable=0
+        for i in range(1,requested+1):
+            if not any(contains(rect,(position[0]+dx*i,position[1]+dy*i)) for rect in rects):break
+            reachable=i
+        options.append((reachable,direction))
+    if not options:raise ValueError('Direção inválida.')
+    reachable,direction=max(options,key=lambda option:option[0])
+    plan={'requested_px':requested,'planned_px':reachable,'direction':direction,
+          'limited_by_geometry':reachable<requested}
+    if not reachable:return [],plan
+    return desktop_path(rects,position,direction,reachable),plan

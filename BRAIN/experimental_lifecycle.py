@@ -45,6 +45,7 @@ class ExperimentalLifecycle:
         self.controller_version = subprocess.check_output(
             ['git','-C',str(ROOT),'rev-parse','HEAD'],text=True,timeout=5).strip()
         self.lock = threading.RLock()
+        self.reload_requested = threading.Event()
         self.scratch = Path(tempfile.mkdtemp(prefix='brainnet-lifecycle-'))
         self.services = None
         if os.getenv('BRAINNET_CONTROL_MANAGE_SERVICES')=='1':
@@ -178,6 +179,9 @@ class ExperimentalLifecycle:
                     return stopped
                 update = self._execute({'action':tool,'sha':sha})
                 if update['status']=='UPDATED':
+                    if (os.getenv('BRAINNET_CONTROL_RELOAD_PROTOCOL')=='1'
+                            and self.controller_version!=sha):
+                        return {'status':'UPDATED_RELOAD_PENDING','git':update,'reload_controller':True}
                     vite = self.services.restart_owned_vite() if self.services is not None else 'NOT_MANAGED'
                     if vite not in ('READY','VITE_NOT_OWNED','NOT_MANAGED'):
                         return {'status':'VITE_RESTART_FAILED','git':update,'vite_restart':vite}
@@ -254,6 +258,8 @@ def main():
                 raise SystemExit('Canal privado indisponivel')
             while worker[1].is_alive():
                 worker[1].join(timeout=1)
+            if lifecycle.reload_requested.is_set():
+                raise SystemExit(75)
             return
         worker = start_worker(logging.getLogger('experimental-lifecycle'), lifecycle)
         for line in sys.stdin:

@@ -3233,8 +3233,22 @@ class BrainnetBridge:
         else:
             message=(f'Movi meu cursor próprio de {observed[0]} para {observed[-1]} no desktop Windows, sem movimentar seu ponteiro.' if verified else
                 'Ainda não confirmei o deslocamento completo do cursor próprio: '+str(result.get('error') or result.get('status'))+'.')
-        return reply('EFFECT_VERIFIED' if verified else ('GOAL_UNVERIFIED' if result.get('status')=='PATH_OBSERVED' else result.get('status','GOAL_UNVERIFIED')),
-            message,
+        motion=result.get('motion_plan')
+        partial=False
+        if motion is not None:
+            achieved=sum(abs(a-b) for a,b in zip(observed[0],observed[-1])) if len(observed)>1 else 0
+            verified=bool(verified and achieved==motion['planned_px'] and achieved>0)
+            partial=verified and motion['limited_by_geometry']
+            motion={**motion,'observed_px':achieved,'remaining_px':max(0,motion['requested_px']-achieved)}
+            if partial:
+                message=(f'Movi {achieved} de {motion["requested_px"]} pixels com meu cursor próprio, até {observed[-1]}. '
+                         f'Os {motion["remaining_px"]} pixels restantes ultrapassam a área observada. Não movi seu mouse.')
+            elif result.get('status')=='GEOMETRY_LIMIT':
+                message='Meu cursor já está no limite nessa direção. Não executei movimento nem alterei a direção.'
+            elif not verified:
+                message='Ainda não confirmei o deslocamento planejado do cursor próprio.'
+        return reply('PARTIAL_EFFECT_VERIFIED' if partial else 'EFFECT_VERIFIED' if verified else ('GOAL_UNVERIFIED' if result.get('status')=='PATH_OBSERVED' else result.get('status','GOAL_UNVERIFIED')),
+            message,goal_verified=bool(verified and not partial),motion_plan=motion,
             own_cursor={'identity':'brainnet','adapter':'WINDOWS_VISUAL','coordinate_space':'WIN32_SCREEN',
                         'before':observed[0] if observed else None,'after':observed[-1] if observed else None,
                         'trajectory':observed,'physical_input_dispatched':False,'window_position_verified':bool(verified),

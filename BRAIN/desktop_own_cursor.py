@@ -7,7 +7,7 @@ import ctypes as C
 from ctypes import wintypes as W
 import threading
 import time
-from own_cursor import desktop_path,contains
+from own_cursor import plan_desktop_motion,contains
 from browser_chat_overlay import NativeChatOverlay
 
 SIZE=18
@@ -139,7 +139,11 @@ class DesktopOwnCursor:
                     state['target_monitor']=target
                     state['expected_position']=points[-1]
                 else:
-                    points=desktop_path(self._rects(),origin,gesture,distance)
+                    monitors=self._topology()
+                    points,plan=plan_desktop_motion([tuple(m['rect']) for m in monitors],origin,gesture,distance)
+                    if plan is not None:state['motion_plan']=plan
+                    if not points:
+                        state['status']='GEOMETRY_LIMIT';done.set();return
                 self.stop_idle()
                 if self.marker is None:self.marker=DesktopMarker()
                 if not self.hooked:
@@ -168,10 +172,10 @@ class DesktopOwnCursor:
                         handle=win32api.MonitorFromPoint(point,0)
                         if not handle:
                             finish('MONITOR_CHANGED');return
+                        info=win32api.GetMonitorInfo(handle)
+                        if not any(info.get('Device')==m['id'] and tuple(info['Monitor'])==tuple(m['rect']) for m in monitors):
+                            finish('MONITOR_CHANGED');return
                         if gesture in ('monitor','point','supervisor_test'):
-                            info=win32api.GetMonitorInfo(handle)
-                            if not any(info.get('Device')==m['id'] and tuple(info['Monitor'])==tuple(m['rect']) for m in monitors):
-                                finish('MONITOR_CHANGED');return
                             if (gesture=='supervisor_test' or index[0]==len(points)-1) and info.get('Device')!=target['id']:
                                 finish('MONITOR_CHANGED');return
                         observed=self.marker.move(point)
