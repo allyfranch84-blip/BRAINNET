@@ -2,3 +2,13 @@
 .bn-model-receipt{width:100%;margin:6px 0;padding:6px 0;border-top:1px solid var(--edge);font-size:11px;color:var(--muted);white-space:normal}.bn-model-receipt summary{cursor:pointer}.bn-model-receipt small{display:block;margin-top:6px;line-height:1.5;overflow-wrap:anywhere}
 
 .bn-map-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px}.bn-map-controls select{background:var(--cell);color:var(--text);border:1px solid var(--edge);padding:6px;border-radius:6px}.bn-map-legend{display:flex;align-items:center;gap:9px 15px;flex-wrap:wrap;font-size:12px}.bn-map-legend label{display:flex;align-items:center;gap:5px;cursor:pointer}.bn-layer-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--layer-color);border:1px solid var(--layer-color)}.bn-layer-session{background:transparent;border-width:2px}.bn-layer-abstraction{border-radius:0;transform:rotate(45deg)}.bn-note-symbol{width:10px;height:14px;border-radius:2px;background:#63b8cc}.bn-map-diagnostics{border:1px solid var(--edge);padding:7px 10px;border-radius:8px;font-size:11px;color:var(--muted);line-height:1.6;max-height:160px;overflow:auto;flex-shrink:0}.bn-map-diagnostics summary{cursor:pointer;color:var(--text)}.bn-map-counter{display:inline-block;margin-right:9px}.bn-concept-map .bn-graph-stage{background-image:radial-gradient(circle,var(--edge) 1px,transparent 1px);background-size:26px 26px}.bn-graph-detail blockquote{border-left:2px solid var(--edge);padding-left:6px;white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* Native disclosure keeps filter state mounted and gives the canvas the space
+   when closed. Long settings scroll inside the panel, not over the graph. */
+.bn-map-settings{flex-shrink:0;border:1px solid var(--edge);border-radius:8px;background:var(--bg-b)}
+.bn-map-settings>summary{padding:8px 10px;cursor:pointer;font-size:13px;font-weight:600;list-style-position:inside}
+.bn-map-settings>summary small{display:inline-block;font-weight:400;margin-left:12px}
+.bn-map-settings>summary:focus-visible{outline:2px solid var(--cyan);outline-offset:2px;border-radius:7px}
+.bn-map-settings[open]>summary{border-bottom:1px solid var(--edge)}
+.bn-map-settings-body{display:flex;flex-direction:column;gap:10px;padding:10px;max-height:min(40vh,360px);overflow:auto;overscroll-behavior:contain}
+.bn-map-settings-body>.bn-map-controls,.bn-map-settings-body>.bn-map-legend{flex-shrink:0}

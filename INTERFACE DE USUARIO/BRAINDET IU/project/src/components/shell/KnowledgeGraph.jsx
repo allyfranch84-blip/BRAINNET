@@ -146,7 +146,9 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
  return <div className={'bn-knowledge '+(kind==='concept'?'bn-concept-map':'bn-document-map')}>
    <header><div><h2>{kind==='notes'?'Mapa de notas':'Mapa de conceitos e abstrações'}</h2><small>{layout.nodes.length} nós · {layout.edges.length} relações{data?.truncated||(data?.nodes?.length||0)>500||(data?.edges?.length||0)>1500?' · recorte limitado':''}</small></div>
    <div className="bn-actions"><button aria-pressed={mode==='2D'&&timeMode==='space'} onClick={()=>{setMode('2D');setTimeMode('space');}}>2D</button><button aria-pressed={mode==='3D'&&timeMode==='space'} onClick={()=>{setMode('3D');setTimeMode('space');}}>3D</button>{kind==='concept'&&<button aria-pressed={timeMode==='projection'} onClick={()=>{setMode('3D');setTimeMode('projection');setTilt(.65);}}>4D</button>}<button onClick={()=>{setPan([0,0]);setZoom(1);setCamera(IDENTITY);}}>Centralizar</button><button onClick={load}>Atualizar</button></div></header>
-   {kind==='concept'?<>
+   {kind==='concept'?<details className="bn-map-settings">
+     <summary><span>Filtros e configurações</span><small>{layers.length}/{Object.keys(LAYERS).length} camadas · {relationFilters.length}/{Object.keys(RELATION_TYPES).length} tipos de relação{domainFilter?' · '+domainFilter:''}</small></summary>
+     <div className="bn-map-settings-body">
      <div className="bn-map-controls"><label>Escopo <select value={scopeMode} onChange={e=>{setData(null);setDomainFilter('');setScopeMode(e.target.value);}}><option value="archive">Conversas salvas e sessão ativa</option><option value="semantic_public">Memória semântica pública</option><option value="active_chat">Somente conversa ativa</option></select></label><small>Camadas de memória e domínios são dimensões distintas.</small></div>
      <div className="bn-map-legend">{Object.entries(LAYERS).map(([id,s])=><label key={id} style={{'--layer-color':s.color}}><input type="checkbox" checked={layers.includes(id)} onChange={e=>setLayers(old=>e.target.checked?[...old,id]:old.filter(v=>v!==id))}/><span className={'bn-layer-dot bn-layer-'+id}/><span>{s.name} <b>{totals[id]??0}</b></span></label>)}</div>
      <div className="bn-map-controls">
@@ -176,7 +178,8 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
        {diagnostic.warnings?.map(w=><div key={w} role="status">{w}</div>)}
        {data&&!data.nodes.length&&<p>Nenhum registro foi recuperado das fontes consultadas. A ausência pode ser falta de aquisição, banco ausente ou recorte de escopo. O mapa não cria conceitos artificiais.</p>}
      </details>
-   </>:<div className="bn-map-legend"><span className="bn-note-symbol"/> Documento salvo <span style={{color:NOTE_STYLES.EXPLICIT_LINK.color}}>━ Vínculo explícito</span><label><input type="checkbox" checked={noteCandidates} onChange={e=>setNoteCandidates(e.target.checked)}/><span>┄ Associações lexicais candidatas</span></label><small>Não representa conhecimento semântico aprendido.</small></div>}
+     </div>
+   </details>:<div className="bn-map-legend"><span className="bn-note-symbol"/> Documento salvo <span style={{color:NOTE_STYLES.EXPLICIT_LINK.color}}>━ Vínculo explícito</span><label><input type="checkbox" checked={noteCandidates} onChange={e=>setNoteCandidates(e.target.checked)}/><span>┄ Associações lexicais candidatas</span></label><small>Não representa conhecimento semântico aprendido.</small></div>}
    {error&&<p role="alert">{error}</p>}
    <div className="bn-graph-stage">
    <svg ref={stage} viewBox="0 0 800 520" role="img" aria-label="Mapa de relações reais"
