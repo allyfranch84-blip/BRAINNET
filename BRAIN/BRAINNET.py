@@ -3675,15 +3675,18 @@ class BrainnetBridge:
         budget=current_task_budget.get()
         scope=getattr(self,'_active_workspace_chat',None)
         mode=getattr(self,'_vehicle_chat_mode','auto')
-        if mode=='auto' and not notes and os.getenv('BRAINNET_MOAC_EXPERIMENT')=='1':
-            foundation_path=os.getenv('BRAINNET_EXPERIMENT_FOUNDATIONS')
-            if foundation_path:
-                from fundamental_concepts import retrieve_explanation
-                from moac_conceptual_memory import ConceptualIndex
-                timings={}
+        if mode=='auto' and not notes:
+            from fundamental_concepts import retrieve_explanation
+            from moac_conceptual_memory import ConceptualIndex
+            experiment=os.getenv('BRAINNET_MOAC_EXPERIMENT')=='1'
+            foundation_path=os.getenv('BRAINNET_EXPERIMENT_FOUNDATIONS') if experiment else None
+            foundation_path=Path(foundation_path) if foundation_path else Path(__file__).resolve().with_name('hmem_memory.db')
+            if foundation_path.is_file():
+                timings={} if experiment else None
                 recalled=retrieve_explanation(ConceptualIndex(foundation_path),question,timings=timings)
                 if recalled:
-                    recalled['experiment_recall_ms']=timings
+                    if timings is not None:
+                        recalled['experiment_recall_ms']=timings
                     return recalled
         cold=mode in ('llm','hibrido')
         if mode=='auto':

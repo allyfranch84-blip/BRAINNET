@@ -8,6 +8,7 @@ from pathlib import Path
 
 def build_graph(index,focus,scopes,*,pdag_path,active=None,all_chats=True,limit=160,public_only=False):
     from moac_conceptual_memory import normalized, PUBLIC_SCOPE
+    from fundamental_concepts import SCOPE as TAUGHT_SCOPE
     if public_only:
         graph=index.graph(PUBLIC_SCOPE,limit=max(1,min(limit,160)))
         return {**graph,'scope':'semantic_public','layers':{'durable':len(graph['nodes'])},
@@ -20,17 +21,19 @@ def build_graph(index,focus,scopes,*,pdag_path,active=None,all_chats=True,limit=
     if not all_chats:chosen=[s for s in chosen if s==active]
     if active in chosen:chosen.remove(active);chosen.insert(0,active)
     truncated=len(chosen)>50
-    visible_scopes=[scope for scope in chosen[:50] if scope!=PUBLIC_SCOPE]
+    shared_scopes={PUBLIC_SCOPE,TAUGHT_SCOPE}
+    visible_scopes=[scope for scope in chosen[:50] if scope not in shared_scopes]
     if all_chats:
-        visible_scopes.insert(0,PUBLIC_SCOPE)
+        visible_scopes[:0]=[PUBLIC_SCOPE,TAUGHT_SCOPE]
     for scope in visible_scopes:
-        if scope!=PUBLIC_SCOPE:
+        if scope not in shared_scopes:
             scanned+=1
         try:
             g=index.graph(scope,limit=max(1,min(limit,160)))
             states.add(g.get('store_state','READY'))
             truncated=truncated or g['truncated']
-            provenance={} if scope==PUBLIC_SCOPE else {'chat_scope':scope}
+            provenance=({'knowledge_origin':'TAUGHT_PROPOSAL'} if scope==TAUGHT_SCOPE else
+                        {} if scope==PUBLIC_SCOPE else {'chat_scope':scope})
             for n in g['nodes']:
                 nodes[n['id']]={**n,**provenance}
             for e in g['edges']:
@@ -38,7 +41,7 @@ def build_graph(index,focus,scopes,*,pdag_path,active=None,all_chats=True,limit=
         except Exception as exc:
             warnings.append('H-MEM: '+type(exc).__name__)
         try:
-            rows=focus.graph_candidates(scope,limit=80) if focus and scope!=PUBLIC_SCOPE else ()
+            rows=focus.graph_candidates(scope,limit=80) if focus and scope not in shared_scopes else ()
             def node(value):
                 key='ram:'+hashlib.sha256(json.dumps([scope,normalized(value)],ensure_ascii=False).encode()).hexdigest()
                 nodes.setdefault(key,{'id':key,'label':value,'kind':'concept','layer':'session',
