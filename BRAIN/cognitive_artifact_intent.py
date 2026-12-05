@@ -48,6 +48,20 @@ def artifact_intent(text):
     return None
 
 
+def paint_shape_goal(text):
+    if not isinstance(text,str) or len(text)>160:
+        return None
+    request=normalize_creation_verb(text).rstrip(" .!?")
+    body, suffix, app=request.rpartition(" no ")
+    if not suffix or app!="paint":
+        return None
+    visual=simple_shape(body)
+    if visual is None:
+        return None
+    kind, _, _, width, height, color=visual['shapes'][0]
+    return {'app':'Paint','shape':kind,'color':color,'aspect_ratio':width/height}
+
+
 def simple_shape(text):
     """Exact bounded geometry on the internal renderer; no motor action."""
     if not isinstance(text,str) or len(text)>160:return None

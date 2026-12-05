@@ -2272,6 +2272,7 @@ export default function MasterShell() {
     if (!import.meta.env.DEV || !new URLSearchParams(location.search).has('moac_experiment')) return;
     const harness = {
       running: false,
+      openConceptMap: () => setView('semantic'),
       ready: () => archive.ready.current && !executionRef.current.processing && !executionRef.current.stopping,
       async run(text) {
         if (this.running) throw new Error('EXPERIMENT_BUSY');

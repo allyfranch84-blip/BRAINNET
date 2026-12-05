@@ -1406,7 +1406,21 @@ class BrainnetBridge:
             return self._desktop_fact_query(fact)
         if p_norm == '/resposta continuar':
             return self._continue_conversation()
-        from cognitive_artifact_intent import artifact_intent, simple_shape
+        from cognitive_artifact_intent import artifact_intent, paint_shape_goal, simple_shape
+        app_goal=paint_shape_goal(prompt_raw) if getattr(self,'_vehicle_chat_mode','auto')=='auto' else None
+        if app_goal is not None:
+            present=getattr(self._kernel,'perceptual_present',None)
+            snapshot=present.snapshot() if present is not None else {}
+            channel=snapshot.get('channels',{}).get('windows',{})
+            windows=[w for w in snapshot.get('windows',[]) if not w.get('owned')
+                     and str(w.get('app','')).casefold() in ('paint','mspaint.exe')
+                     and not w.get('minimized') and w.get('hwnd') and w.get('pid')]
+            observed=channel.get('status')=='OBSERVED' and len(windows)==1
+            return {'status':'CAPABILITY_REQUIRED' if observed else 'TARGET_REQUIRED',
+                    'code':'PAINT_DRAWING_UNVERIFIED' if observed else 'PAINT_WINDOW_UNRESOLVED',
+                    'reply':('Identifiquei a janela do Paint e a forma pedida. A área de desenho e as ferramentas ainda precisam ser verificadas antes de desenhar.'
+                             if observed else 'Entendi a forma solicitada no Paint. Preciso identificar uma única janela do Paint antes de preparar a ação.'),
+                    'artifact_goal':app_goal,'goal_verified':False,'logs':[],'dispatched':False}
         primitive=simple_shape(prompt_raw)
         if primitive is not None:
             return {'status':'VISUAL_READY','reply':primitive['title']+' — representação geométrica preparada. Renderização na GUI ainda não observada.',

@@ -16,6 +16,7 @@ def main():
     parser.add_argument('--timeout', type=float, default=120)
     parser.add_argument('--foundation-repeats', type=int, choices=range(1, 51), default=1,
                         metavar='1..50')
+    parser.add_argument('--check-map', action='store_true', help='Inspect the concept SVG in the isolated WebView')
     parser.add_argument('--scenario', choices=['baseline','memory','acquisition','inverse','operators','writing','foundations','categories','grounding'], default='baseline')
     parser.add_argument('--memory', help='Existing H-MEM experiment database; never an operational database')
     parser.add_argument('--teach-constructions', action='store_true')
@@ -305,6 +306,52 @@ def main():
                     break
                 time.sleep(.25)
             records.append({'graph_api':graph})
+            if args.check_map:
+                try:
+                    window.evaluate_js("window.moacExperiment.openConceptMap()")
+                    for _ in range(30):
+                        if window.evaluate_js("Boolean(document.querySelector('.bn-concept-map [data-map-node]'))"):
+                            break
+                        time.sleep(.2)
+                    window.evaluate_js("Array.from(document.querySelectorAll('.bn-concept-map button')).find(b=>b.textContent==='3D')?.click()")
+                    time.sleep(.4)
+                    records.append({'map_dom':window.evaluate_js("""(() => {
+                        const map=document.querySelector('.bn-concept-map');
+                        const svg=map?.querySelector('svg[aria-label="Mapa de relações reais"]');
+                        return {nodes:svg?.querySelectorAll('[data-map-node]').length ?? 0,
+                            labels:svg?.querySelectorAll('[data-map-node] text').length ?? 0,
+                            grid:svg?.querySelectorAll('line[pointer-events="none"]').length ?? 0,
+                            mode3d:[...(map?.querySelectorAll('button[aria-pressed=true]')??[])].some(b=>b.textContent==='3D')};
+                    })()""")})
+                    window.evaluate_js("""(() => {
+                        const svg=document.querySelector('.bn-concept-map svg[aria-label="Mapa de relações reais"]');
+                        if(!svg)return;
+                        const position=()=>[...svg.querySelectorAll('line[pointer-events="none"]')]
+                            .map(l=>[l.getAttribute('x1'),l.getAttribute('y1')]).join(';');
+                        const drag=(button,dx,dy)=>{
+                            const r=svg.getBoundingClientRect(), x=r.left+r.width*.46, y=r.top+r.height*.38;
+                            for(const [type,a,b] of [['pointerdown',0,0],['pointermove',dx,dy],['pointerup',dx,dy]])
+                                svg.dispatchEvent(new PointerEvent(type,{pointerId:1,button,bubbles:true,clientX:x+a,clientY:y+b}));
+                        };
+                        const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+                        (async()=>{
+                            const initial=position(); drag(0,0,65); await frame(); await frame();
+                            const vertical=position(); drag(0,65,0); await frame(); await frame();
+                            const horizontal=position(); drag(2,30,30); await frame(); await frame();
+                            const panned=position(); svg.dispatchEvent(new WheelEvent('wheel',{deltaY:-100,cancelable:true}));
+                            await frame(); await frame();
+                            window.__mapProbe={vertical:initial!==vertical,horizontal:vertical!==horizontal,
+                                pan:horizontal!==panned,zoom:panned!==position()};
+                        })();
+                    })()""")
+                    for _ in range(25):
+                        result=window.evaluate_js("window.__mapProbe ?? null")
+                        if result is not None:
+                            break
+                        time.sleep(.2)
+                    records.append({'map_synthetic_gestures':result})
+                except Exception as exc:
+                    records.append({'map_status':'ERROR','error':type(exc).__name__})
         records.append({'status':'EXPERIMENT_COMPLETE'}); save()
         if args.scenario in ('foundations','categories','grounding'):
             window.destroy()

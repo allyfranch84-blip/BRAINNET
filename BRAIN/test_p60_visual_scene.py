@@ -197,3 +197,12 @@ def test_visual_limits_are_separate_from_extended_prose():
         assert visual['num_ctx']>=visual['num_predict']
     assert visual_generation_limits('BALANCED')['task_timeout']<conversation_generation('BALANCED')['timeout']
     assert visual_generation_limits('DEEP')['task_timeout']<conversation_generation('DEEP')['timeout']
+def test_paint_shape_goal_has_no_internal_render_or_fixed_destination():
+    from cognitive_artifact_intent import paint_shape_goal
+
+    assert paint_shape_goal('Crie um círculo vermelho no Paint') == {
+        'app': 'Paint', 'shape': 'ellipse', 'color': 'red', 'aspect_ratio': 1.0,
+    }
+    assert paint_shape_goal('Desenhe um quadrado azul no Paint')['shape'] == 'rect'
+    assert paint_shape_goal('Crie um círculo vermelho') is None
+    assert paint_shape_goal('Não crie um círculo vermelho no Paint') is None
