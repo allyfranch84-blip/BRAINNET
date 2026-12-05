@@ -100,8 +100,49 @@ def main():
             second=window.evaluate_js(sample)
             records.append({'grounding':record_grounded_entity(
                 ConceptualIndex(memory),identity,[first,second])})
+            # Render a controlled canvas in the real WebView. The learner receives
+            # only PNG pixels and supervision labels, never drawing parameters.
+            import base64
+            from io import BytesIO
+            from PIL import Image
+            from fundamental_concepts import describe_rendered_object, revise_invariants, induce_category
+            scenes=[('ellipse',12,12,'#c02020',8),('ellipse',20,20,'#2050c0',20),
+                    ('rect',16,16,'#239050',35),('ellipse',13,22,'#6020a0',16),
+                    ('ellipse',17,17,'#aa5010',24)]
+            measures=[]
+            for shape,w,h,color,x in scenes:
+                script="""(() => {
+                    const [shape,w,h,color,x]=%s;
+                    const canvas=document.createElement('canvas');
+                    canvas.width=96;canvas.height=96;
+                    const ctx=canvas.getContext('2d');
+                    ctx.fillStyle='white';ctx.fillRect(0,0,96,96);
+                    ctx.fillStyle=color;
+                    if(shape==='ellipse'){
+                        ctx.beginPath();ctx.ellipse(x+w,40,w,h,0,0,2*Math.PI);ctx.fill();
+                    }else ctx.fillRect(x,20,w*2,h*2);
+                    return canvas.toDataURL('image/png');
+                })()""" % json.dumps([shape,w,h,color,x])
+                png=window.evaluate_js(script).split(',',1)[1]
+                with Image.open(BytesIO(base64.b64decode(png))) as img:
+                    measures.append(describe_rendered_object(img))
+            features=[{k:m[k] for k in ('fill_band','aspect')} for m in measures]
+            before=revise_invariants(features[:2],[])
+            after=revise_invariants(features[:2],features[2:4])
+            from fundamental_concepts import classify
+            active={r['property']:r['value'] for r in after if r['status']=='CANDIDATE' and 'property' in r}
+            for row in after:
+                if row['status']=='CANDIDATE':
+                    active.update(row.get('invariants',{}))
+            category=induce_category(ConceptualIndex(memory),[
+                {'id':identity+str(i),'properties':{k:v for k,v in p.items() if k in active}}
+                for i,p in enumerate(features[:4])]) if active else None
+            records.append({'pixel_experiment':{'descriptors':measures,'before':before,'after':after,
+                'category':category,'heldout':classify(features[4],active) if active else 'ABSTAIN'}})
             save()
             messages=['O que é entidade?']
+            if category:
+                messages.append('Explique '+category['name'])
         if args.scenario=='categories':
             # Resolve the persisted category through the map.
             graph=ConceptualIndex(memory).graph('fundamentos_v8')

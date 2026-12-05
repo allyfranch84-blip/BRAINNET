@@ -1291,6 +1291,16 @@ Sem execução de GUI Windows nem testes locais nesta rodada. Testes focais test
 
 ## 2026-12-04 — mapa conceitual vazio: correção de integração
 
+Indução perceptiva controlada: PNGs gerados pelo WebView foram analisados
+sem passar parâmetros de desenho ao aprendiz. Dois círculos apoiaram duas
+hipóteses individuais e sua conjunção. Um quadrado rejeitou proporção como
+critério isolado e uma elipse alongada rejeitou preenchimento como critério
+isolado. A conjunção reconheceu um círculo reservado. Resultado e revisão
+em docs/reports/moac_pixel_revision_20261204.json. A revisão fica no recibo
+experimental e a hipótese induzida no H-MEM de teste. Evidência restrita a
+uma família e fundo branco, sem equivalência com identidade individual,
+avaliação PT/EN, percepção natural ou comparação com LLM.
+
 Aterramento inicial: o controlador experimental observa o mesmo nó DOM
 por referência no WebView, registra duas amostras em pixels CSS e usa o
 índice H-MEM de teste existente. Layout DOM não comprova visibilidade

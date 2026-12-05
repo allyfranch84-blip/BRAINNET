@@ -61,6 +61,40 @@ def classify(observed, invariants):
     return 'MATCH' if invariants.keys() <= observed.keys() else 'ABSTAIN'
 
 
+def describe_rendered_object(image):
+    """Measure a single foreground object on a controlled white canvas."""
+    from PIL import Image, ImageChops
+    from math import pi
+    rgb=image.convert('RGB')
+    if rgb.width*rgb.height>262144:
+        raise ValueError('Canvas exceeds experiment limit')
+    mask=ImageChops.difference(rgb, Image.new('RGB',rgb.size,'white')).convert('L')
+    bounds=mask.getbbox()
+    if not bounds:
+        return {}
+    x,y,r,b=bounds
+    area=rgb.crop(bounds).width*rgb.crop(bounds).height-mask.crop(bounds).histogram()[0]
+    fill=area/((r-x)*(b-y))
+    return {'fill_band': 'dense' if fill>.9 else 'oval' if abs(fill-pi/4)<.10 else 'sparse',
+            'aspect': 'balanced' if .88 <= (r-x)/(b-y) <= 1.14 else 'elongated',
+            'bounds':[x,y,r,b],'area':area}
+
+
+def revise_invariants(positive, negative):
+    """Retain competing single-property hypotheses with explicit rejection."""
+    if len(positive)<2:
+        return []
+    common=set(positive[0].items()).intersection(*(set(p.items()) for p in positive[1:]))
+    result=[{'property':key,'value':value,
+             'status':'REJECTED' if any(n.get(key)==value for n in negative) else 'CANDIDATE'}
+            for key,value in sorted(common)]
+    if len(common)>1:
+        joint=dict(sorted(common))
+        result.append({'invariants':joint,'status':'REJECTED' if any(
+            all(n.get(k)==v for k,v in joint.items()) for n in negative) else 'CANDIDATE'})
+    return result
+
+
 def induce_category(index, instances):
     """Contrast exact symbolic properties without using surface identity as a feature."""
     import hashlib
