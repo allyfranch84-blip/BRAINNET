@@ -1291,6 +1291,20 @@ Sem execução de GUI Windows nem testes locais nesta rodada. Testes focais test
 
 ## 2026-12-04 — mapa conceitual vazio: correção de integração
 
+Codec visual experimental: a única ativação autorizada do controle descartável
+registrou false antes, false sem intervenção e true após ativar, conforme previsto.
+Evento encontrado na API do mapa do H-MEM de teste. Em segunda execução sem
+ativação, entrada de vocabulário controlado produziu quadrado azul em Canvas.
+Os pixels sustentaram hipótese de quadrado por proporção e preenchimento. Cor
+não foi verificada pelo descritor. FHRR vinculou dois papéis aos valores e
+superpôs uma fase fracionária da posição X. Recuperação aproximada acertou
+12/12 campos em 256, 1024 e 10000 dimensões nesse conjunto pequeno. GHRR
+distinguiu a ordem de dois vetores com os mesmos bytes de payload por tamanho.
+Isso não comprova previsão geométrica por GHRR, robustez ou ganho de desempenho.
+Primeira medição incluiu custo de inicialização. Recibos em
+moac_affordance_authorized.json e moac_visual_codec_real.json em docs/reports.
+Chat normal para geração, cor verificada, 4D e comparação com VLM seguem pendentes.
+
 Percepção funcional: o ensaio WebView tem uma etapa opt-in para um botão
 criado exclusivamente no laboratório. O grafo existente recebe o DOM registrado
 em pixels CSS e Experience compara estado inicial, amostra sem intervenção

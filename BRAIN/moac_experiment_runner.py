@@ -111,6 +111,9 @@ def main():
             scenes=[('ellipse',12,12,'#c02020',8),('ellipse',20,20,'#2050c0',20),
                     ('rect',16,16,'#239050',35),('ellipse',13,22,'#6020a0',16),
                     ('ellipse',17,17,'#aa5010',24)]
+            from moac_visual_codec import visual_intent
+            intention='Produza um quadrado azul.'
+            scenes.append(visual_intent(intention))
             measures=[]
             for shape,w,h,color,x in scenes:
                 script="""(() => {
@@ -141,6 +144,12 @@ def main():
                 for i,p in enumerate(features[:4])]) if active else None
             records.append({'pixel_experiment':{'descriptors':measures,'before':before,'after':after,
                 'category':category,'heldout':classify(features[4],active) if active else 'ABSTAIN'}})
+            from moac_visual_codec import measure_codec
+            records.append({'codec_metrics':measure_codec(measures),
+                'composition_probe':{'intent':intention,'source':'controlled experiment input',
+                    'pixel_descriptor':measures[-1],
+                    'shape_hypothesis':'quadrado' if measures[-1]['fill_band']=='dense'
+                        and measures[-1]['aspect']=='balanced' else 'indeterminado'}})
             from fundamental_concepts import assess_continuity
             # Controlled alternatives reuse real WebView pixel measurements.
             # Duplicate descriptors model ambiguous candidates, not two tracked nodes.
