@@ -28,15 +28,22 @@ def probe(port, path, kind):
         return False
 
 
-def port_listening(port):
+def port_bind_state(port):
+    """Test actual bind availability, not whether a TCP connect times out.
+
+    Windows may take longer than a short connect timeout to reject a
+    connection on an unused loopback port. Exclusive bind detects occupied
+    or reserved ports without adopting or terminating any existing process.
+    """
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
-            return True
-    except ConnectionRefusedError:
-        return False
-    except OSError:
-        # Unknown is not permission to start a competing service.
-        return True
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as candidate:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                candidate.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            candidate.bind(("127.0.0.1", port))
+        return {"status": "AVAILABLE"}
+    except OSError as exc:
+        return {"status": "BIND_BLOCKED", "errno": exc.errno,
+                "winerror": getattr(exc, "winerror", None)}
 
 
 def service_env():
@@ -54,6 +61,7 @@ class ManagedServices:
         self.scratch = Path(scratch)
         self.gui = self.root / "INTERFACE DE USUARIO" / "BRAINDET IU" / "project"
         self.processes = {}
+        self.bind_checks = {}
         self.specs = {"vite": (5198, "/"), "ollama": (11435, "/api/version")}
 
     def _owned_active(self, name):
@@ -68,6 +76,7 @@ class ManagedServices:
             out[name] = {"ready": ready, "owned_process_running": owned,
                          "pid": self.processes[name].pid if owned else None,
                          "port": port,
+                         "last_bind_check": self.bind_checks.get(name),
                          "status": ("OWNED_READY" if owned else "EXTERNAL_READY") if ready
                                    else "UNAVAILABLE"}
         return out
@@ -93,8 +102,12 @@ class ManagedServices:
             return "READY"
         if self._owned_active(name):
             return "OWNED_SERVICE_NOT_READY"
-        if port_listening(port):
-            return "PORT_OCCUPIED_OR_UNKNOWN"
+        bind = port_bind_state(port)
+        self.bind_checks[name] = bind
+        if bind["status"] != "AVAILABLE":
+            return "PORT_BIND_BLOCKED"
+        # A successful bind is only a point-in-time observation. Vite
+        # still uses --strictPort; neither service may switch ports silently.
         command = self._command(name)
         if command is None:
             return "EXECUTABLE_OR_DEPENDENCIES_MISSING"

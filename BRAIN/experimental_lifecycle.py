@@ -235,9 +235,13 @@ def main():
         if serve:
             initial = lifecycle.execute({'action':'start'})
             print(json.dumps(initial), flush=True)
-            if initial.get('status') != 'RUNNING':
-                # Do not leave a competing mailbox worker behind.
+            if initial.get('status') not in ('RUNNING','SERVICES_NOT_READY'):
+                # Other-kernel / invalid-pairing failures must never start
+                # a competing worker. A service-only failure may remain
+                # reachable under the single controller lease.
                 raise SystemExit(1)
+            if initial.get('status') == 'SERVICES_NOT_READY':
+                print('Supervisor em modo degradado: diagnostico remoto disponivel; sem Kernel.', flush=True)
             worker = start_worker(logging.getLogger('experimental-lifecycle'), lifecycle)
             if worker is None:
                 raise SystemExit('Canal privado indisponivel')
