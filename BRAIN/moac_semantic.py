@@ -11,6 +11,7 @@ from abstract_understanding import Relation, PREDICATES
 
 MAX_TEXT=4096
 MAX_CANDIDATES=8
+MAX_PUBLIC_SOURCES=4
 WORD=r"[^\W\d_]{1,32}"
 SUBJECT=rf"{WORD}(?: {WORD}){{0,5}}?"
 COMPLEMENT=rf"{WORD}(?: {WORD}){{0,31}}"
@@ -211,6 +212,39 @@ def source_candidates(rows, scope):
             if len(out)>=MAX_CANDIDATES:break
     counters['entities']=len({c.relation.subject for c in out}|{c.relation.object for c in out})
     return tuple(out), {"reason":"SOURCE_EXTRACTED" if out else "SOURCE_NO_SUPPORTED_CLAUSE",**counters}
+
+def public_source_batches(rows, scope):
+    """Extract independently from at most four received article records.
+
+    Keep exact source/candidate pairing; an article cannot lend its evidence
+    or subject to another. This is acquisition, not cross-source verification.
+    source_candidates intentionally remains single-source for the existing
+    response composer until sense identity and revision alignment exist.
+    """
+    batches=[];seen=set()
+    totals={"sentences":0,"unsupported":0,"unresolved":0,"filtered":0,
+            "sources_examined":0,"sources_with_candidates":0,
+            "sources_duplicate":0,"sources_outside_budget":0}
+    if not isinstance(rows,list) or not rows:
+        return (),{"reason":"SOURCE_RECEIPT_MISSING",**totals}
+    totals["sources_outside_budget"]=max(0,len(rows)-MAX_PUBLIC_SOURCES)
+    for row in rows[:MAX_PUBLIC_SOURCES]:
+        totals["sources_examined"]+=1
+        candidates,report=source_candidates([row],scope)
+        for key in ("sentences","unsupported","unresolved","filtered"):
+            totals[key]+=report.get(key,0)
+        if not candidates:continue
+        # A receipt may repeat a URL. Do not combine two extracts of the
+        # same URL in RAM or count the repetition as independent evidence.
+        url=row["url"]
+        if url in seen:
+            totals["sources_duplicate"]+=1
+            continue
+        seen.add(url)
+        batches.append((row,candidates))
+        totals["sources_with_candidates"]+=1
+    return tuple(batches),{"reason":"SOURCE_EXTRACTED" if batches else "SOURCE_NO_SUPPORTED_CLAUSE",**totals}
+
 
 PHRASE_TITLE=rf"{WORD}(?: {WORD}){{0,5}}"
 

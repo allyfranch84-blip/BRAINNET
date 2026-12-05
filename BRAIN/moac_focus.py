@@ -93,7 +93,8 @@ class CognitiveFocus:
             self._last_semantic=reason
             self._semantic_stats[reason]+=1
             if report:
-                for name in ("sentences","unsupported","unresolved","filtered"):
+                for name in ("sentences","unsupported","unresolved","filtered",
+                             "sources_examined","sources_with_candidates","sources_duplicate","sources_outside_budget"):
                     self._semantic_stats[name]+=report.get(name,0)
 
     def observe_task(self, result, budget, *, resources=None, chat_scope=None):
@@ -139,6 +140,7 @@ class CognitiveFocus:
                 self._semantic_note("CHAT_SCOPE_MISSING")
                 continue
             scope="candidate:"+self._digest("TEXT","SCOPE",chat_scope,chat_scope)
+            batches=()
             if status=="VEHICLE_READY":
                 from moac_vehicle import plan_candidates
                 candidates,report=plan_candidates(result.get("vehicle"),scope)
@@ -146,8 +148,9 @@ class CognitiveFocus:
                 if result.get("research_origin")!="wikipedia_extracts":
                     self._semantic_note("SOURCE_RECEIPT_MISSING")
                     continue
-                from moac_semantic import source_candidates
-                candidates,report=source_candidates(result.get("sources"),scope)
+                from moac_semantic import public_source_batches
+                batches,report=public_source_batches(result.get("sources"),scope)
+                candidates=tuple(c for _,group in batches for c in group)
             else:
                 if result.get("semantic_learning_blocked"):
                     self._semantic_note("UNVERIFIED_PROCEDURE_SKIPPED")
@@ -162,13 +165,17 @@ class CognitiveFocus:
                 if event.event_id in self._queue and candidates:
                     self._candidates[event.event_id]=candidates
                     self._stats["relations_extracted"]+=len(candidates)
-            if status=="SOURCES_FOUND" and candidates and self._durable_public is not None:
-                try:
-                    stored=self._durable_public("store",chat_scope,result["sources"][0],candidates)
-                    with self._lock:
-                        self._stats["durable_units_added"]+=int(stored or 0)
-                except Exception:
-                    self._semantic_note("DURABLE_STORE_UNAVAILABLE")
+            if status=="SOURCES_FOUND" and self._durable_public is not None:
+                for source,group in batches:
+                    try:
+                        stored=self._durable_public("store",chat_scope,source,group)
+                        with self._lock:
+                            self._stats["durable_units_added"]+=int(stored or 0)
+                            self._stats["durable_sources_attempted"]+=1
+                    except Exception:
+                        self._semantic_note("DURABLE_STORE_UNAVAILABLE")
+                        with self._lock:
+                            self._stats["durable_sources_failed"]+=1
         return decisions
 
     def recall_candidates(self, subject, chat_scope, *, include_origin=False):
@@ -180,12 +187,24 @@ class CognitiveFocus:
         subject=canonical(subject)
         with self._lock:
             unique={}
-            for candidates in self._candidates.values():
-                for candidate in candidates:
-                    r=candidate.relation
-                    if r.scope==scope and (r.subject==subject or candidate.source_alias==subject):
-                        unique[(r.fingerprint,candidate.source,candidate.source_url)]=candidate
-            rows=list(unique.values())[:8]
+            # Keep the newest matching public receipt and one source from
+            # that receipt for ordinary composition. Distinct article
+            # revisions/senses remain available as separate evidence, not
+            # a merged definition. Model candidates never displace evidence.
+            public=[]
+            for candidates in reversed(tuple(self._candidates.values())):
+                matched=[c for c in candidates if c.relation.scope==scope and
+                         (c.relation.subject==subject or c.source_alias==subject)]
+                if not public:
+                    current=[c for c in matched if c.source=="PUBLIC_SOURCE_UNVERIFIED"]
+                    if current:
+                        key=(current[0].source_url,current[0].source_title)
+                        public=[c for c in current if (c.source_url,c.source_title)==key]
+                for candidate in matched:
+                    if candidate.source!="PUBLIC_SOURCE_UNVERIFIED":
+                        r=candidate.relation
+                        unique.setdefault((r.fingerprint,candidate.source,candidate.source_url),candidate)
+            rows=(public or list(unique.values()))[:8]
         if self._durable_public is not None and not any(c.source=="PUBLIC_SOURCE_UNVERIFIED" for c in rows):
             try:
                 durable=self._durable_public("recall",chat_scope,subject,scope) or ()
@@ -288,7 +307,8 @@ class CognitiveFocus:
             return {"scope":"SESSION_ONLY","durable_public_adapter":self._durable_public is not None,
                     "queued":len(self._queue),"capacity":self.capacity,
                     "by_kind":dict(kinds),"counts":{k:self._stats[k] for k in
-                        ("received","cataloged","duplicate","resource_skipped","capacity_skipped","evicted","durable_units_added")},
+                        ("received","cataloged","duplicate","resource_skipped","capacity_skipped","evicted","durable_units_added",
+                         "durable_sources_attempted","durable_sources_failed")},
                     "inference_calls_added":0,"worker_started":False,"facts_promoted":0,
                     "semantic_learning":"CANDIDATES_ONLY","visual_learning":"NOT_INTEGRATED",
                     "candidate_relations":sum(len(v) for v in self._candidates.values()),

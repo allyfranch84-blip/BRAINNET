@@ -284,17 +284,12 @@ class ConceptualIndex:
         return self.ingest(scope,kind="public",reference=url,label=title,text=body,
                            proposals=proposals,origin_scope=origin_scope)
 
-    def recall_public(self,scope,subject,relation_scope):
+    def _public_candidates(self,scope,rows,relation_scope):
         from abstract_understanding import Relation
-        from moac_semantic import Candidate,canonical,SOURCE_ORIGIN
-        rows=self.query(scope,canonical(subject),role="subject",source_kind="public",limit=16)
-        if not rows:rows=self.query(scope,canonical(subject),role="alias",source_kind="public",limit=16)
-        if not rows:return ()
-        # Do not merge different revisions merely because the subject agrees.
-        newest=rows[0]["source_id"]
+        from moac_semantic import Candidate,SOURCE_ORIGIN
         out=[]
         for row in rows:
-            if row["source_id"]!=newest or row["kind"]!="relation":continue
+            if row["kind"]!="relation":continue
             roles=row["roles"]
             try:
                 evidence=self.evidence(scope,row["unit_id"])
@@ -304,6 +299,49 @@ class ConceptualIndex:
                     SOURCE_ORIGIN,evidence,row["reference"],row["label"],roles.get("alias","")))
             except (ValueError,KeyError,zlib.error):continue
             if len(out)>=8:break
+        return tuple(out)
+
+    def recall_public(self,scope,subject,relation_scope):
+        from moac_semantic import canonical
+        rows=self.query(scope,canonical(subject),role="subject",source_kind="public",limit=16)
+        if not rows:rows=self.query(scope,canonical(subject),role="alias",source_kind="public",limit=16)
+        if not rows:return ()
+        # Preserve the existing fast path: one source version, not a claim
+        # that all versions or identical labels are semantically equivalent.
+        newest=rows[0]["source_id"]
+        return self._public_candidates(scope,[row for row in rows if row["source_id"]==newest],relation_scope)
+
+    def recall_public_evidence(self,scope,subject,relation_scope,*,max_sources=4):
+        """Bounded multi-version inspection for future sense/analogy learning.
+
+        Returns distinct source_id groups, with verified excerpt integrity,
+        not verified truth or independent corroboration. An empty result is
+        not proof of absence. At most 32 exact-role hits are scanned per role.
+        This path is separate from the latency-sensitive ordinary composer.
+        """
+        from moac_semantic import canonical
+        if type(max_sources) is not int or not 1<=max_sources<=4:
+            raise ValueError("INVALID_SOURCE_LIMIT")
+        value=canonical(subject)
+        # Subject matches precede aliases; both remain attributable.
+        rows=self.query(scope,value,role="subject",source_kind="public",limit=32)
+        rows+=self.query(scope,value,role="alias",source_kind="public",limit=32)
+        groups={};seen=set()
+        for row in rows:
+            if row["unit_id"] in seen:continue
+            seen.add(row["unit_id"])
+            key=row["source_id"]
+            if key not in groups:
+                if len(groups)>=max_sources:continue
+                groups[key]=[]
+            if len(groups[key])<8:groups[key].append(row)
+        out=[]
+        for sid,group in groups.items():
+            candidates=self._public_candidates(scope,group,relation_scope)
+            if candidates:
+                out.append({"source_id":sid,"reference":group[0]["reference"],
+                            "label":group[0]["label"],"candidates":candidates,
+                            "facts_verified":False})
         return tuple(out)
 
 def packed_signature(units,vsa):
