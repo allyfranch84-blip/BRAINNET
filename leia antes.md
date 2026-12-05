@@ -10,6 +10,22 @@ E isso muda todas as decisões futuras.
 
 ---
 
+
+### Marco operacional — supervisão externa bilateral (2026-12-05)
+
+**Estado confirmado:** o ChatGPT externo conseguiu ler o repositório privado de comunicação, publicar uma consulta `status` e recuperar o recibo correspondente, que informou Kernel experimental ONLINE com permissão `observe`. Comunicação bilateral via GitHub demonstrada; transporte determinístico, sem inferência externa paga e sem Codex retransmitindo mensagens. O canal operacional permanece privado; não registrar neste repositório público sessões, credenciais, identificadores de recibos privados, PIDs, observações pessoais ou dados operacionais. O Qwen não é necessário para transportar consultas. A confirmação do recibo não demonstra atuação remota, aprendizagem ou inferência linguística independente.
+
+**Estado de integração:** conforme relatório local do Codex, existem alterações ainda não publicadas para observação/diagnóstico, sincronização de código no launcher e consulta periódica, ciclo de vida do sincronizador e transporte privado. O checkpoint local comunicado é 7aa7ab1 (ainda não publicado quando este registro foi escrito). Os 64 testes foram relatados pelo Codex, não repetidos pelo ChatGPT externo. A seleção de destino da calculadora ainda não foi resolvida; o novo diagnóstico precisa ser validado ao vivo. Preservar o trabalho local na reconciliação, sem reset ou force push.
+
+**Diretriz do usuário:** a BRAINNET deve ser um ambiente cognitivo persistente utilizável por diferentes LLMs. O ChatGPT externo pode propor e publicar mudanças revisadas na branch de desenvolvimento, consultar a instância experimental, conduzir testes práticos autorizados, diagnosticar falhas, ensinar competências e verificar sua persistência. Codex deixa de ser intermediário obrigatório. Não confundir autorização ampla de desenvolvimento com permissões técnicas já implementadas ou autorização irrestrita sobre dados/processos pessoais. O canal atualmente demonstrado só oferece leitura.
+
+**Próximo incremento P0 — controle operacional e atualização de versão:** publicar seletivamente os módulos locais de supervisão e sincronização revisados; reconciliar a documentação; habilitar operações tipadas e limitadas com validação local do Kernel, sessão, prazo, escopo, alvo observado e deduplicação. Primeiro teste motor: cursor próprio da BRAINNET no monitor experimental, deslocamento limitado, sem clique, com posição inicial/final e evidência real. Ampliar depois para objetivos, propostas cognitivas, cancelamento, retomada, ensino e avaliação. Não oferecer shell arbitrário nem interpretar mensagens remotas como scripts.
+
+**Reinicialização e aplicação de mudanças:** implementar ou reutilizar um supervisor de ciclo de vida local, independente do processo do Kernel, para continuar acessível quando este estiver offline. O supervisor deve aceitar somente operações de atualização/reinício explicitamente autorizadas e vinculadas ao SHA revisado, branch de revisão, identidade da instância experimental e sessão; verificar árvore limpa, ancestralidade e autorização de versão; preservar checkpoints e impedir atualização durante tarefa com efeitos; encerrar graciosamente, verificar identidade e término do processo, nunca iniciar segundo Kernel concorrente, aplicar fast-forward autorizado, iniciar exclusivamente a instância experimental e validar status/versão/novo PID. Em erro, manter versão anterior ou recuperação segura mediante estado conhecido, relatar causa e bloquear repetições automáticas. Não usar launcher que encerra Ollama ou outras instâncias sem autorização contextual. O sincronizador não deve baixar e executar código livre a partir de mensagens. Preservar controle humano de pausa/desconexão e funcionamento offline.
+
+**Critérios de aceite:** recibo remoto de movimento com efeito observado; atualização de SHA revisado e reinício real com antes/depois, PID e versão verificados, sem afetar outros processos; reconexão do canal após reinício; regressões, latência integral e cancelamento registrados; aprendizagem demonstrada em tarefas inéditas com Qwen e sem supervisor externo. Estes marcos são pendentes, não capacidades já comprovadas.
+
+
 # O que é a Brainnet?
 
 ## Definição (rascunho v1)
