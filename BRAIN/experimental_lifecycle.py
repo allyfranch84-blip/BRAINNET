@@ -13,7 +13,7 @@ import threading
 import psutil
 
 from git_startup_sync import ROOT, inspect_update
-from remote_supervisor import start_worker, mcp_request
+from remote_supervisor import start_worker, mcp_request, worker_settings
 import logging
 
 
@@ -158,19 +158,50 @@ class ExperimentalLifecycle:
         return {'status':'UNSUPPORTED_ACTION'}
 
 
+def acquire_controller_lease():
+    """Keep at most one controller in this Windows interactive session."""
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel32.CreateMutexW.argtypes = (ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    ctypes.set_last_error(0)
+    handle = kernel32.CreateMutexW(None, False, r'Local\BRAINNET.ExperimentalLifecycle.v1')
+    error = ctypes.get_last_error()
+    if not handle:
+        raise ctypes.WinError(error)
+    if error == 183:  # ERROR_ALREADY_EXISTS
+        kernel32.CloseHandle(handle)
+        return None
+    return kernel32, handle
+
+
 def main():
     if os.name!='nt':
         raise SystemExit('O controlador experimental exige Windows')
-    lifecycle = ExperimentalLifecycle()
-    worker = start_worker(logging.getLogger('experimental-lifecycle'),lifecycle)
+    serve = sys.argv[1:] == ['--serve']
+    if serve and worker_settings() is None:
+        raise SystemExit('Configure o canal privado antes de iniciar o supervisor')
+    lease = acquire_controller_lease()
+    if lease is None:
+        raise SystemExit('CONTROLADOR_JA_ATIVO')
+    lifecycle = None
+    worker = None
     try:
-        if sys.argv[1:] == ['--serve']:
+        lifecycle = ExperimentalLifecycle()
+        if serve:
+            initial = lifecycle.execute({'action':'start'})
+            print(json.dumps(initial), flush=True)
+            if initial.get('status') != 'RUNNING':
+                # Do not leave a competing mailbox worker behind.
+                raise SystemExit(1)
+            worker = start_worker(logging.getLogger('experimental-lifecycle'), lifecycle)
             if worker is None:
-                raise SystemExit('Configure o canal privado antes de iniciar o supervisor')
-            print(json.dumps(lifecycle.execute({'action':'start'})),flush=True)
+                raise SystemExit('Canal privado indisponivel')
             while worker[1].is_alive():
                 worker[1].join(timeout=1)
             return
+        worker = start_worker(logging.getLogger('experimental-lifecycle'), lifecycle)
         for line in sys.stdin:
             started = time.monotonic()
             try:
@@ -180,10 +211,14 @@ def main():
                 reply = {'status':'FAILED','error':type(exc).__name__}
             print(json.dumps({**reply,'elapsed_ms':(time.monotonic()-started)*1000}),flush=True)
     finally:
-        if worker:
-            worker[0].set()
-            worker[1].join(timeout=2)
-        lifecycle.stop()
+        try:
+            if worker:
+                worker[0].set()
+                worker[1].join(timeout=2)
+            if lifecycle is not None:
+                lifecycle.stop()
+        finally:
+            lease[0].CloseHandle(lease[1])
 
 
 if __name__=='__main__':

@@ -1,0 +1,92 @@
+# Explicit local opt-in. No credentials or session values are stored in Git.
+[CmdletBinding()]
+param(
+    [switch]$Configurar,
+    [switch]$Desativar,
+    [switch]$PermitirReinicio,
+    [switch]$PermitirCursor,
+    [string]$Python
+)
+$ErrorActionPreference = 'Stop'
+$Root = Split-Path -Parent $PSScriptRoot
+$Dir = Join-Path $env:LOCALAPPDATA 'BRAINNET\Supervisao'
+$ConfigPath = Join-Path $Dir 'channel.clixml'
+
+if ($Configurar -and $Desativar) {
+    throw 'Escolha Configurar ou Desativar.'
+}
+
+if ($Configurar) {
+    $Session = Read-Host 'Identificador da sessao autorizada'
+    $Author = Read-Host 'ID numerico do autor GitHub autorizado'
+    $Issue = Read-Host 'Numero da issue privada (padrao 1)'
+    if ([string]::IsNullOrWhiteSpace($Issue)) { $Issue = '1' }
+    if ($Session -cnotmatch '^[a-zA-Z0-9_-]{16,64}$' -or
+        $Author -notmatch '^[1-9][0-9]{0,19}$' -or
+        $Issue -notmatch '^[1-9][0-9]{0,9}$') {
+        throw 'Identidade ou sessao invalida.'
+    }
+    $Token = Read-Host 'Token dedicado ao repositorio privado de controle' -AsSecureString
+    if ($Token.Length -lt 1) { throw 'Credencial ausente.' }
+    New-Item -Path $Dir -ItemType Directory -Force | Out-Null
+    [pscustomobject]@{
+        Version = 1
+        Session = $Session
+        Author = $Author
+        Issue = $Issue
+        Token = $Token
+        AllowRestart = [bool]$PermitirReinicio
+        AllowCursor = [bool]$PermitirCursor
+    } | Export-Clixml -LiteralPath $ConfigPath
+    Write-Host 'Perfil experimental habilitado para as proximas inicializacoes da BRAINNET.'
+    Write-Host 'A credencial usa protecao DPAPI do usuario Windows atual.'
+    return
+}
+
+if ($Desativar) {
+    if (Test-Path -LiteralPath $ConfigPath) {
+        Remove-Item -LiteralPath $ConfigPath
+    }
+    Write-Host 'Perfil desativado para futuras inicializacoes. Encerre o supervisor atual no seu terminal.'
+    return
+}
+
+if (-not (Test-Path -LiteralPath $ConfigPath)) {
+    throw 'Configure primeiro o perfil experimental local com -Configurar.'
+}
+$Cfg = Import-Clixml -LiteralPath $ConfigPath
+if ($Cfg.Version -ne 1 -or
+    $Cfg.Token -isnot [System.Security.SecureString] -or
+    $Cfg.Session -cnotmatch '^[a-zA-Z0-9_-]{16,64}$' -or
+    $Cfg.Author -notmatch '^[1-9][0-9]{0,19}$' -or
+    $Cfg.Issue -notmatch '^[1-9][0-9]{0,9}$' -or
+    $Cfg.AllowRestart -isnot [bool] -or $Cfg.AllowCursor -isnot [bool]) {
+    throw 'Configuracao local invalida. Reconfigure o perfil.'
+}
+if (-not $Python) { $Python = Join-Path $Root 'VENV\Scripts\python.exe' }
+if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) {
+    throw 'Ambiente Python da BRAINNET nao encontrado.'
+}
+$env:BRAINNET_CONTROL_ENABLED = '1'
+$env:BRAINNET_CONTROL_SESSION = $Cfg.Session
+$env:BRAINNET_CONTROL_AUTHOR_ID = $Cfg.Author
+$env:BRAINNET_CONTROL_ISSUE = $Cfg.Issue
+$env:BRAINNET_CONTROL_INTERVAL = '15'
+$env:BRAINNET_CONTROL_ALLOW_RESTART = if ($Cfg.AllowRestart) { '1' } else { '0' }
+$env:BRAINNET_CONTROL_ALLOW_CURSOR_TEST = if ($Cfg.AllowCursor) { '1' } else { '0' }
+# Experimental profile must not inherit the regular launcher's physical-input switches.
+$env:BRAINNET_P4_PHYSICAL_PROPOSALS = '0'
+$env:BRAINNET_P4_DIRECT_MOVE = '0'
+$env:BRAINNET_SUPERVISOR_TOKEN = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+$Ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Cfg.Token)
+try {
+    $env:BRAINNET_CONTROL_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($Ptr)
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($Ptr)
+    $Ptr = [IntPtr]::Zero
+    & $Python (Join-Path $Root 'BRAIN\experimental_lifecycle.py') --serve
+    $Result = $LASTEXITCODE
+} finally {
+    if ($Ptr -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($Ptr) }
+    Remove-Item Env:BRAINNET_CONTROL_TOKEN, Env:BRAINNET_SUPERVISOR_TOKEN -ErrorAction SilentlyContinue
+}
+exit $Result

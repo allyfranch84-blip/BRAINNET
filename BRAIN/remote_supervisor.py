@@ -109,8 +109,8 @@ def synchronize(owner, issue, token, author_id, session, lifecycle=None):
     return False
 
 
-def start_worker(logger, lifecycle=None):
-    """Poll only when the local operator explicitly configured this session."""
+def worker_settings():
+    """Validate local opt-in without creating a polling thread."""
     if os.getenv('BRAINNET_CONTROL_ENABLED') != '1':
         return None
     token = os.getenv('BRAINNET_CONTROL_TOKEN')
@@ -123,6 +123,15 @@ def start_worker(logger, lifecycle=None):
         return None
     if not token or not re.fullmatch(r'[a-zA-Z0-9_-]{16,64}', session) or min(issue,author)<1 or not 5<=interval<=3600:
         return None
+    return token, session, issue, author, interval
+
+
+def start_worker(logger, lifecycle=None):
+    """Poll only when the local operator explicitly configured this session."""
+    settings = worker_settings()
+    if settings is None:
+        return None
+    token, session, issue, author, interval = settings
     stop = threading.Event()
 
     def run():

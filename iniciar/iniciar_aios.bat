@@ -39,6 +39,9 @@ echo Aguardando a interface responder...
 powershell.exe -NoProfile -Command "$end=(Get-Date).AddSeconds(30); do { try { $r=Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:%BRAINNET_MINIMAL_GUI_PORT%/' -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } } catch {}; Start-Sleep -Milliseconds 500 } while ((Get-Date) -lt $end); exit 1"
 if errorlevel 1 goto :vite_failed
 
+rem A local DPAPI-protected opt-in selects the experimental lifecycle launcher.
+if exist "%LOCALAPPDATA%\BRAINNET\Supervisao\channel.clixml" goto :supervised_kernel
+
 rem Kernel owns inference startup, cleanup, warmup and recovery. No second supervisor.
 set "OLLAMA_HOST=127.0.0.1:11435"
 if not defined BRAINNET_INFERENCE_BACKEND set "BRAINNET_INFERENCE_BACKEND=ollama"
@@ -51,6 +54,14 @@ pushd "%ROOT%\BRAIN"
 "%PYTHON%" "%ROOT%\BRAIN\BRAINNET.py"
 set "KERNEL_EXIT=%ERRORLEVEL%"
 popd
+goto :kernel_done
+
+:supervised_kernel
+echo Iniciando perfil experimental com supervisao local autorizada...
+powershell.exe -NoProfile -File "%ROOT%\iniciar\supervisao_local.ps1" -Python "%PYTHON%"
+set "KERNEL_EXIT=%ERRORLEVEL%"
+
+:kernel_done
 echo Kernel encerrado. Codigo: %KERNEL_EXIT%
 echo Feche o terminal Vite P4.4 quando nao precisar mais da interface.
 pause
