@@ -196,6 +196,19 @@ class ManagedServices:
         return {"ok": len(results) == 2 and all(v == "READY" for v in results.values()),
                 "results": results, "services": self.status()}
 
+    def restart_owned_vite(self):
+        """Restart only the exact subprocess created by this controller."""
+        if not self._owned_active("vite"):
+            return "VITE_NOT_OWNED"
+        process = self.processes["vite"]
+        try:
+            process.terminate()
+            process.wait(timeout=8)
+        except (OSError, subprocess.TimeoutExpired):
+            return "VITE_SHUTDOWN_UNCONFIRMED"
+        self.processes.pop("vite", None)
+        return self._ensure_one("vite")
+
     def close(self):
         # Only Popen handles created here. Never stop a pre-existing listener.
         for process in reversed(list(self.processes.values())):

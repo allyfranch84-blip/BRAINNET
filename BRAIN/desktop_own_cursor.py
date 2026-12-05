@@ -132,7 +132,7 @@ class DesktopOwnCursor:
                     from monitor_navigation import plan_monitor_path,plan_point_path,plan_owned_cursor_test
                     monitors=self._topology()
                     if gesture=='supervisor_test':
-                        points,target=plan_owned_cursor_test(monitors,origin)
+                        points,target=plan_owned_cursor_test(monitors,origin,2 if distance is None else distance)
                     else:
                         points,target=(plan_monitor_path(monitors,origin,distance) if gesture=='monitor'
                                        else plan_point_path(monitors,origin,distance))

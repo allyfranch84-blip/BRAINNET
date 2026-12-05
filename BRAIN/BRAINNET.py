@@ -1289,10 +1289,11 @@ class BrainnetBridge:
             prompt_raw='/'+prompt_raw[1:].lstrip()
         p_low = prompt_raw.lower()
         p_norm = re.sub(r"\s+", " ", p_low).strip()
-        if p_norm=='/supervisor-cursor-test':
+        if p_norm in ('/supervisor-cursor-test','/supervisor-cursor-test 1','/supervisor-cursor-test 2'):
             if (getattr(self._kernel,'minimal_mode',False)
                     and os.getenv('BRAINNET_CONTROL_ALLOW_CURSOR_TEST')=='1'):
-                return self._move_desktop_cursor('supervisor_test')
+                selector=1 if p_norm.endswith(' 1') else 2
+                return self._move_desktop_cursor('supervisor_test',selector)
             return {'status':'ACTION_BLOCKED','reply':'Ensaio do cursor próprio desabilitado.',
                     'logs':[],'dispatched':False}
         from moac_vehicle import topic_command, chat_mode_command
@@ -3223,9 +3224,9 @@ class BrainnetBridge:
             if gesture=='supervisor_test' and target and observed:
                 from own_cursor import contains
                 from monitor_navigation import monitor_number
-                distance=sum(abs(a-b) for a,b in zip(observed[0],observed[-1]))
-                verified=(result.get('status')=='PATH_OBSERVED' and monitor_number(target['id'])==2
-                          and 0<distance<=100 and tuple(observed[-1])==tuple(result.get('expected_position') or ())
+                travel=sum(abs(a-b) for a,b in zip(observed[0],observed[-1]))
+                verified=(result.get('status')=='PATH_OBSERVED' and monitor_number(target['id'])==(2 if distance is None else distance)
+                          and 0<travel<=100 and tuple(observed[-1])==tuple(result.get('expected_position') or ())
                           and all(contains(target['rect'],point) for point in observed))
             message=(f'Meu cursor próprio está no {monitor_label(target)}, posição {observed[-1]}. Não usei seu mouse.' if verified else
                 'Ainda não confirmei o destino do cursor próprio: '+str(result.get('error') or result.get('status'))+'.')

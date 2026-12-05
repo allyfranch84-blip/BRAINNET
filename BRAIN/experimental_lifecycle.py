@@ -142,8 +142,11 @@ class ExperimentalLifecycle:
             if tool=='move_owned_cursor':
                 if os.getenv('BRAINNET_CONTROL_ALLOW_CURSOR_TEST')!='1' or self.status()['status']!='RUNNING':
                     return {'status':'CURSOR_TEST_NOT_AUTHORIZED'}
-                return mcp_request('tools/call',{'name':'submit_goal',
-                                                'arguments':{'text':'/supervisor-cursor-test'}})
+                selector=request.get('monitor')
+                if selector is not None and (type(selector) is not int or selector not in (1,2)):
+                    return {'status':'INVALID_MONITOR'}
+                text='/supervisor-cursor-test' if selector is None else f'/supervisor-cursor-test {selector}'
+                return mcp_request('tools/call',{'name':'submit_goal','arguments':{'text':text}})
             if tool in ('restart','apply_reviewed') and os.getenv('BRAINNET_CONTROL_ALLOW_RESTART')!='1':
                 return {'status':'RESTART_NOT_AUTHORIZED'}
             if tool in ('restart','apply_reviewed') and self.status()['status']=='RUNNING':
@@ -175,7 +178,10 @@ class ExperimentalLifecycle:
                     return stopped
                 update = self._execute({'action':tool,'sha':sha})
                 if update['status']=='UPDATED':
-                    return {'status':'UPDATED','git':update,'kernel':self.start()}
+                    vite = self.services.restart_owned_vite() if self.services is not None else 'NOT_MANAGED'
+                    if vite not in ('READY','VITE_NOT_OWNED','NOT_MANAGED'):
+                        return {'status':'VITE_RESTART_FAILED','git':update,'vite_restart':vite}
+                    return {'status':'UPDATED','git':update,'vite_restart':vite,'kernel':self.start()}
                 return update
             return self._execute({'action':tool,'sha':request.get('sha')})
 

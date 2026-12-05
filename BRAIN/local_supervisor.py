@@ -12,6 +12,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 TOOL_FIELDS = {'status': {}, 'capabilities': {}, 'get_task': {},
                'submit_goal': {'text': {'type': 'string', 'maxLength': 300}},
                'metrics': {}, 'observe': {}, 'get_plan': {}, 'get_failure': {},
+               'observe_monitors': {},
                'chat_chat_poll': {},
                'chat_chat_published': {'message_id': {'type':'string','maxLength':32}},
                'chat_chat_reply': {'message_id': {'type':'string','maxLength':32},
@@ -41,7 +42,7 @@ def start(bridge):
                                 if key in ('goal','method','steps','verification')},
                        'goal_verified': result.get('goal_verified') is True,
                        'dispatch_reported': result.get('dispatched') is True}
-            if text=='/supervisor-cursor-test' and isinstance(result.get('own_cursor'),dict):
+            if text in ('/supervisor-cursor-test','/supervisor-cursor-test 1','/supervisor-cursor-test 2') and isinstance(result.get('own_cursor'),dict):
                 cursor = result['own_cursor']
                 outcome['cursor'] = {key:cursor[key] for key in
                     ('before','after','physical_input_dispatched','window_position_verified') if key in cursor}
@@ -91,7 +92,10 @@ def start(bridge):
                         response = box.receive_reply(arguments['message_id'], arguments['text'])
                 elif name == 'submit_goal':
                     text = arguments['text']
-                    if not approved_goal or type(text) is not str or len(text)>300 or text != approved_goal:
+                    cursor_allowed = (approved_goal=='/supervisor-cursor-test'
+                        and os.getenv('BRAINNET_CONTROL_ALLOW_CURSOR_TEST')=='1'
+                        and text in ('/supervisor-cursor-test 1','/supervisor-cursor-test 2'))
+                    if not approved_goal or type(text) is not str or len(text)>300 or (text != approved_goal and not cursor_allowed):
                         response = {'status': 'BLOCKED', 'reason': 'GOAL_NOT_AUTHORIZED'}
                     else:
                         if not task:
@@ -99,6 +103,9 @@ def start(bridge):
                             task['status'] = 'RUNNING'
                             threading.Thread(target=run,args=(text,),daemon=True).start()
                         response = dict(task)
+                elif name == 'observe_monitors':
+                    from supervisor_monitor_observation import observe_monitors
+                    response = observe_monitors()
                 elif name in ('get_task','metrics','observe','get_plan','get_failure'):
                     response = dict(task) or {'status': 'NO_TASK'}
                     sequence = getattr(bridge,'_browser_goal_sequence',None)

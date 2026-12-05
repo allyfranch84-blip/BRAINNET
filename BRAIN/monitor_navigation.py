@@ -36,11 +36,13 @@ def center(rect):
     return ((l+r)//2,(t+b)//2)
 
 
-def plan_owned_cursor_test(monitors, position):
-    """A single fixed 100-pixel excursion inside GDI DISPLAY2."""
-    monitor=resolve_monitor(monitors,2)
+def plan_owned_cursor_test(monitors, position, selector=2):
+    """A bounded excursion inside one explicitly selected GDI display."""
+    if type(selector) is not int or selector not in (1,2):
+        raise ValueError('Monitor experimental inválido.')
+    monitor=resolve_monitor(monitors,selector)
     rect=tuple(monitor['rect'])
-    origin=tuple(position) if position is not None else center(rect)
+    origin=tuple(position) if position is not None and contains(rect,position) else center(rect)
     from own_cursor import desktop_path
     return desktop_path([rect],origin,'any',100),monitor
 

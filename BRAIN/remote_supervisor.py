@@ -14,7 +14,7 @@ from chat_chat_transport import publish_pending, list_bounded_comments
 
 
 READ_ONLY = frozenset({'status', 'capabilities', 'observe', 'get_plan',
-                       'get_task', 'get_failure', 'metrics'})
+                       'get_task', 'get_failure', 'metrics', 'observe_monitors'})
 LIFECYCLE_READ = frozenset({'lifecycle_status', 'check_update'})
 LIFECYCLE_EFFECTS = frozenset({'restart', 'apply_reviewed', 'move_owned_cursor'})
 API = 'https://api.github.com'
@@ -44,6 +44,8 @@ def validate_request(comment, *, author_id, session, now, lifecycle=False):
         return None
     tool = request['tool']
     fields = {'session','tool','expires'}
+    if lifecycle and tool=='move_owned_cursor' and 'monitor' in request:
+        fields.add('monitor')
     if lifecycle and tool=='apply_reviewed':
         fields.add('sha')
     if lifecycle and tool=='chat_chat_reply':
@@ -54,6 +56,8 @@ def validate_request(comment, *, author_id, session, now, lifecycle=False):
     if (request['session'] != session or not isinstance(request['tool'], str)
             or tool not in allowed or type(request['expires']) is not int
             or not created_at <= now < request['expires'] <= created_at + 300):
+        return None
+    if tool=='move_owned_cursor' and 'monitor' in request and (type(request['monitor']) is not int or request['monitor'] not in (1,2)):
         return None
     if tool=='apply_reviewed' and not re.fullmatch('[a-f0-9]{40}',str(request['sha'])):
         return None
