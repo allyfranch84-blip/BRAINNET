@@ -22,6 +22,8 @@ class TeacherWritingTests(unittest.TestCase):
             self.assertEqual(result["claims"], len(lesson()))
             self.assertIn("potenciais de ação", result["body"])
             self.assertIn("gradientes iônicos", result["body"])
+            self.assertIn("## Conceito axônio", result["body"])
+            self.assertNotIn("## Conceito:", result["body"])
             self.assertTrue(all(r["evidence"] for r in result["references"]))
             reply = chat_explanation(db, "O que é axônio?")
             self.assertEqual(reply["chat_vehicle"]["path"], "VEHICLE_TAUGHT_RELATIONS")

@@ -122,7 +122,11 @@ def compose(index, topic, check=lambda: None):
             evidence = index.evidence(SCOPE, row["unit_id"])
             if not evidence:
                 continue
-            heading = HEADINGS[q["predicate"]] if depth == 0 else "Conceito: " + subject
+            # Headings obey the existing fragment contract (no colon).
+            # Long concept names remain intact in claims, not truncated into aliases.
+            heading = HEADINGS[q["predicate"]] if depth == 0 else (
+                "Conceito " + subject if len(subject) <= 71
+                else "Conceito relacionado " + str(len(visited)))
             if heading not in groups and len(sections) + len(groups) >= 8:
                 continue
             group = groups.setdefault(heading, [])
