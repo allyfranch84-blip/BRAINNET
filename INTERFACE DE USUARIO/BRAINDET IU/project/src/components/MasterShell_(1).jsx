@@ -56,6 +56,8 @@ import VoiceToast from "./VoiceToast";
 import SendStopButton from "./SendStopButton";
 import { useChatInputFocus, CopyButton, MessageActions, SearchButton } from "./ChatActions";
 import EditableChatInput from "./EditableChatInput";
+import MessageQueuePanel from "./shell/MessageQueuePanel";
+import {validateMessageQueue,queueMayContinue} from "./shell/messageQueue.mjs";
 import { visibleChatMessages, chatHistoryText } from "./chatHistory.mjs";
 import {
   AnimatePresence, motion, useMotionTemplate, useMotionValue, useReducedMotion, useSpring, useTransform,
@@ -1071,7 +1073,7 @@ function ReasoningPanel({ events, stream }) {
 function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort, effortError, reasoningByTask, streamByTask, currentTaskId, conversationStatus, compact=false, peek=false }) {
   const [isDragging, setIsDragging] = useState(false);
   const [dropNotice, setDropNotice] = useState("");
-  const { stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab, openNoteTab } = useContext(ShellFxCtx);
+  const { stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab, openNoteTab, queueOpen, setQueueOpen, queueRunning, queueState, runMessageQueue } = useContext(ShellFxCtx);
   const [text, setText] = useState("");
   const [visibleCount, setVisibleCount] = useState(100);
   const visibleMessages = useMemo(() => peek?messages.slice(-2):visibleChatMessages(messages, visibleCount), [messages, visibleCount, peek]);
@@ -1223,13 +1225,14 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
           ))}
         </div>
       )}
-      <div className="bn-chat-composer">
+      <div className="bn-chat-composer" style={{position:"relative"}}>
+      {queueOpen&&!peek&&<MessageQueuePanel key={archive.id||"unbound"} running={queueRunning} result={queueState?.chat===archive.id?queueState:null} disabled={pending||archive.busy||!archive.id} onRun={runMessageQueue} onCancel={stopExecution} onClose={()=>setQueueOpen(false)}/>}
       <LiveTask pending={pending} events={reasoningByTask[currentTaskId]} stream={streamByTask[currentTaskId]}/>
       <VoiceReview draft={voiceDraft ?? null} setDraft={setVoiceDraft} onSend={onSend} pending={pending} status={voiceStatus}/>
       <form onSubmit={submit} className="bn-main-form" style={{ background: "var(--chip)", border: "1px solid var(--edge)" }}>
         <EditableChatInput inputRef={inputRef} value={text} onValueChange={setText} placeholder={isSearchMode ? "🔍 O que você quer pesquisar?" : "Digite uma mensagem ou /comando…"} className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
         <div className="bn-chat-tools">
-          <details className="bn-composer-menu"><summary aria-label="Menu de ferramentas da conversa" title="Ferramentas da conversa">+</summary><div className="bn-chat-pop"><CopyButton text={historyText} label="Copiar chat inteiro"/><small>{conversationStatus?.automatic?"Modelo automático":conversationStatus?.model||"Modelo não confirmado"} · {effortMode||"Modo não confirmado"}</small>{latestResearch&&<button type="button" aria-expanded={showSources} onClick={()=>setShowSources(v=>!v)}>Fontes da pesquisa</button>}<button type="button" disabled={pending} onClick={()=>onSend("/visual monitores")}>Mapa dos monitores</button><button type="button" disabled={pending} onClick={()=>onSend("/visual memoria")}>Gráfico de memória</button><button type="button" disabled={pending} onClick={()=>onSend("/simular workflow")}>Simulação de tokens</button><button type="button" disabled={pending} onClick={()=>onSend("/navegador")}>Navegador</button><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><details className="bn-composer-models"><summary>Modelo LLM</summary><div className="flex flex-col gap-2"><button type="button" disabled={pending||modelMenuBusy} onClick={refreshModelCatalog}>{modelCatalog?"Atualizar catálogo":"Carregar modelos do Ollama"}</button><select aria-label="Modelo de conversação" disabled={pending||modelMenuBusy} value={conversationStatus?.automatic?"auto":modelCatalog?.includes(conversationStatus?.model)?conversationStatus.model:""} onChange={e=>chooseConversationModel(e.target.value)}><option value="" disabled>{conversationStatus?.model||"Modelo não confirmado"}</option><option value="auto">Automático</option>{(modelCatalog||[]).filter(m=>m!=="auto").map(m=><option key={m} value={m}>{m}</option>)}</select>{modelMenuStatus&&<small role="status">{modelMenuStatus}</small>}</div></details><details className="bn-composer-models"><summary>Veículo de linguagem</summary><div className="flex flex-col gap-1">{[["auto","Automático · memória e fallback"],["llm","LLM direto · ensaio"],["hibrido","Híbrido · ensaio"],["memoria","Somente memória · experimental"],["complementar","Memória + complemento · experimental"],["status","Consultar modo"]].map(([id,label])=><button key={id} type="button" disabled={pending} onClick={()=>onSend(id==="status"?"/veiculo modo":"/veiculo modo "+id)}>{label}</button>)}</div></details></div></details>
+          <details className="bn-composer-menu"><summary aria-label="Menu de ferramentas da conversa" title="Ferramentas da conversa">+</summary><div className="bn-chat-pop"><CopyButton text={historyText} label="Copiar chat inteiro"/><small>{conversationStatus?.automatic?"Modelo automático":conversationStatus?.model||"Modelo não confirmado"} · {effortMode||"Modo não confirmado"}</small>{latestResearch&&<button type="button" aria-expanded={showSources} onClick={()=>setShowSources(v=>!v)}>Fontes da pesquisa</button>}<button type="button" onClick={()=>onSend("/fila")}>Fila de mensagens</button><button type="button" disabled={pending} onClick={()=>onSend("/visual monitores")}>Mapa dos monitores</button><button type="button" disabled={pending} onClick={()=>onSend("/visual memoria")}>Gráfico de memória</button><button type="button" disabled={pending} onClick={()=>onSend("/simular workflow")}>Simulação de tokens</button><button type="button" disabled={pending} onClick={()=>onSend("/navegador")}>Navegador</button><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><details className="bn-composer-models"><summary>Modelo LLM</summary><div className="flex flex-col gap-2"><button type="button" disabled={pending||modelMenuBusy} onClick={refreshModelCatalog}>{modelCatalog?"Atualizar catálogo":"Carregar modelos do Ollama"}</button><select aria-label="Modelo de conversação" disabled={pending||modelMenuBusy} value={conversationStatus?.automatic?"auto":modelCatalog?.includes(conversationStatus?.model)?conversationStatus.model:""} onChange={e=>chooseConversationModel(e.target.value)}><option value="" disabled>{conversationStatus?.model||"Modelo não confirmado"}</option><option value="auto">Automático</option>{(modelCatalog||[]).filter(m=>m!=="auto").map(m=><option key={m} value={m}>{m}</option>)}</select>{modelMenuStatus&&<small role="status">{modelMenuStatus}</small>}</div></details><details className="bn-composer-models"><summary>Veículo de linguagem</summary><div className="flex flex-col gap-1">{[["auto","Automático · memória e fallback"],["llm","LLM direto · ensaio"],["hibrido","Híbrido · ensaio"],["memoria","Somente memória · experimental"],["complementar","Memória + complemento · experimental"],["status","Consultar modo"]].map(([id,label])=><button key={id} type="button" disabled={pending} onClick={()=>onSend(id==="status"?"/veiculo modo":"/veiculo modo "+id)}>{label}</button>)}</div></details></div></details>
           <select aria-label="Profundidade" title={effortError || "Profundidade de raciocínio"} value={effortMode || ""} disabled={pending} onChange={e=>changeEffort(e.target.value)}><option value="" disabled>Indisponível</option>{['FAST','BALANCED','DEEP','AUTO'].map(mode=><option key={mode} value={mode}>{mode==="DEEP"?"DeepThink":mode}</option>)}</select>
           <MicControl voiceOn={voiceOn} toggleVoice={toggleVoice} voiceMode={voiceMode} setVoiceMode={setVoiceMode}/>
         </div>
@@ -2079,8 +2082,12 @@ export default function MasterShell() {
   ]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
-  const pending = isProcessing || isStopping;
-  const executionRef = useRef({ id: 0, processing: false, stopping: false });
+  const [queueOpen,setQueueOpen]=useState(false);
+  const [queueRunning,setQueueRunning]=useState(false);
+  const [queueState,setQueueState]=useState(null);
+  const queueRun=useRef(null);
+  const pending = isProcessing || isStopping || queueRunning;
+  const executionRef = useRef({ id: 0, processing: false, stopping: false, queue: null });
   const makeWelcome=useCallback(()=>({id:crypto.randomUUID(),role:"ai",text:"BRAINNET pronta.",timestamp:Date.now()}),[]);
   const archive=useChatArchive(kernel,messages,setMessages,pending,executionRef,makeWelcome);
   const [voiceOn, setVoiceOn] = useState(false);
@@ -2211,7 +2218,12 @@ export default function MasterShell() {
     };
   }, [kernel.call, pushLog, pushMessage]);
 
-  const sendCommand = useCallback(async (text, experimentTimings) => {
+  const sendCommand = useCallback(async (text, experimentTimings, queueToken=null) => {
+    if(typeof text!=="string")return;
+    if(text.trim().toLowerCase()==="/fila"&&!queueToken){
+      setQueueOpen(true);setView("chat");return {status:"QUEUE_PANEL"};
+    }
+    if(executionRef.current.queue && executionRef.current.queue!==queueToken)return;
     if (!archive.ready.current || executionRef.current.processing || executionRef.current.stopping) return;
     setBrowserChoice(null);
     const request = ++executionRef.current.id;
@@ -2279,6 +2291,35 @@ export default function MasterShell() {
       }
     }
   }, [kernel.call, pushLog, pushMessage, archive.ready,archive.id,openBrowserTab,titleBrowserTab]);
+
+  const runMessageQueue=useCallback(async (drafts,stopOnFailure=true)=>{
+    const validation=validateMessageQueue(drafts);
+    if(!validation.ok||!archive.id||!archive.ready.current||archive.busy||executionRef.current.queue||executionRef.current.processing||executionRef.current.stopping)return false;
+    const run={id:crypto.randomUUID(),chat:archive.id,cancelled:false};
+    queueRun.current=run;executionRef.current.queue=run;
+    let rows=validation.messages.map(text=>({text,status:"QUEUED"}));
+    const publish=(status)=>setQueueState({status,chat:run.chat,rows:rows.map(r=>({...r}))});
+    setQueueRunning(true);publish("RUNNING");
+    let terminal="COMPLETED";
+    try{
+      for(let i=0;i<rows.length;i++){
+        if(run.cancelled||!archive.ready.current||voiceChatRef.current!==run.chat){terminal="CANCELLED";break;}
+        rows[i].status="RUNNING";publish("RUNNING");
+        const started=performance.now();
+        let result;
+        try{result=await sendCommand(rows[i].text,undefined,run);}
+        catch{result=undefined;}
+        rows[i]={...rows[i],status:result?.status||"UNCONFIRMED",durationMs:Math.round(performance.now()-started)};
+        if(run.cancelled){terminal="CANCELLED";break;}
+        if(!queueMayContinue(result,stopOnFailure)){terminal="PAUSED";break;}
+        publish("RUNNING");
+      }
+    }finally{
+      if(terminal!=="COMPLETED")rows=rows.map(r=>r.status==="QUEUED"?{...r,status:"NOT_SENT"}:r);
+      publish(terminal);queueRun.current=null;executionRef.current.queue=null;setQueueRunning(false);
+    }
+    return true;
+  },[archive.id,archive.ready,archive.busy,sendCommand]);
 
   const resolveBrowserChoice=useCallback(async (scope,remember=false)=>{
     const choice=browserChoice;
@@ -2370,7 +2411,9 @@ export default function MasterShell() {
   },[voiceQueue,voiceOn,pending,browserChoice,choiceResolving,kernel.call,sendCommand,voiceMode,archive.id,archive.busy]);
 
   const stopExecution = useCallback(async () => {
+    if(queueRun.current)queueRun.current.cancelled=true;
     if (executionRef.current.stopping) return;
+    if(executionRef.current.queue&&!executionRef.current.processing)return;
     executionRef.current.stopping = true;
     setIsStopping(true);
     try {
@@ -2503,7 +2546,7 @@ export default function MasterShell() {
   }, [dynamicSchema, kernel, pushLog]);
 
   return (
-    <ShellFxCtx.Provider value={{ lite: lite || widgetMode, stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab, openNoteTab }}>
+    <ShellFxCtx.Provider value={{ lite: lite || widgetMode, stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab, openNoteTab, queueOpen, setQueueOpen, queueRunning, queueState, runMessageQueue }}>
       <style>{`
         @keyframes aios-iris{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
         @keyframes aios-breathe{0%,100%{opacity:.5}50%{opacity:1}}

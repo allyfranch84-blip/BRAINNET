@@ -48,7 +48,7 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
     persist(id,messages).then(refresh).then(()=>setError("")).catch(e=>setError(String(e.message||e)));
   },[id,messages,busy,pending,persist,refresh]);
   const open=useCallback(async key=>{
-    if(!ready.current||executionRef.current.processing||executionRef.current.stopping||pending||busy)return false;
+    if(!ready.current||executionRef.current.queue||executionRef.current.processing||executionRef.current.stopping||pending||busy)return false;
     if(key===active.current){setOpenIds(old=>old.includes(key)?old:[...old,key]);return true;}
     ready.current=false;setBusy(true);
     try{
@@ -59,7 +59,7 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
     finally{setBusy(false);}
   },[persist,activate,refresh,pending,busy,executionRef]);
   const manage=useCallback(async(action,...args)=>{
-    if(!ready.current||pending||busy||executionRef.current.processing||executionRef.current.stopping)return false;
+    if(!ready.current||pending||busy||executionRef.current.queue||executionRef.current.processing||executionRef.current.stopping)return false;
     ready.current=false;setBusy(true);
     try{
       await persist(active.current,last.current);
@@ -73,7 +73,7 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
     finally{ready.current=true;setBusy(false);}
   },[kernel.call,persist,activate,refresh,pending,busy,executionRef]);
   const close=useCallback(async key=>{
-    if(!ready.current||pending||busy||executionRef.current.processing||executionRef.current.stopping)return false;
+    if(!ready.current||pending||busy||executionRef.current.queue||executionRef.current.processing||executionRef.current.stopping)return false;
     if(key===active.current){
       const next=openIds.filter(x=>x!==key).at(-1);
       if(next){if(!await open(next))return false;}
