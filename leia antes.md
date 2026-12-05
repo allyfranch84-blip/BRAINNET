@@ -1291,6 +1291,18 @@ Sem execução de GUI Windows nem testes locais nesta rodada. Testes focais test
 
 ## 2026-12-04 — mapa conceitual vazio: correção de integração
 
+Abstrações primordiais, primeiro lote: três instâncias com forma e cor
+anotadas produziram uma hipótese de categoria por interseção de propriedades
+com contraste. Forma redonda permaneceu, cor variou. A avaliação focalizada
+testou instância nova, contraexemplo e abstenção por falta de propriedades.
+A MasterShell experimental recuperou a hipótese em conversa comum nos
+processos 1792 e 24244, sendo o segundo iniciado sem ensino. A API do mapa
+retornou has_invariants com proveniência de hipótese induzida. Tempos do
+handler: 121,45 e 118,96 ms. Recibos separados em docs/reports/moac_categories_*.
+Sem validação de transferência entre domínios, invariância de identidade,
+revisão incremental ou comparação com LLM. Este lote usa propriedades
+anotadas, sem percepção geométrica automática ou aprendizado por ação.
+
 Primeiro ciclo V8 de fundamentos: entidade, propriedade e identidade foram
 anotadas como propostas de professor com termos PT/EN, exemplos e
 contraexemplos, em um escopo H-MEM experimental. Pela MasterShell real,

@@ -14,18 +14,25 @@ def main():
     parser.add_argument('--output', required=True)
     parser.add_argument('--port', type=int, default=5198)
     parser.add_argument('--timeout', type=float, default=120)
-    parser.add_argument('--scenario', choices=['baseline','memory','acquisition','inverse','operators','writing','foundations'], default='baseline')
+    parser.add_argument('--scenario', choices=['baseline','memory','acquisition','inverse','operators','writing','foundations','categories'], default='baseline')
     parser.add_argument('--memory', help='Existing H-MEM experiment database; never an operational database')
     parser.add_argument('--teach-constructions', action='store_true')
     args = parser.parse_args()
-    if args.scenario=='foundations':
+    if args.scenario in ('foundations','categories'):
         memory=Path(args.memory).resolve() if args.memory else None
         if not memory or not memory.is_file() or memory.name!='hmem_test.db':
             parser.error('Foundations requires an existing experimental hmem_test.db')
         from moac_conceptual_memory import ConceptualIndex
         from fundamental_concepts import teach
         if args.teach_constructions:
-            teach(ConceptualIndex(memory))
+            if args.scenario=='categories':
+                from fundamental_concepts import induce_category
+                induce_category(ConceptualIndex(memory),[
+                    {'id':'a','properties':{'shape':'round','color':'blue'}},
+                    {'id':'b','properties':{'shape':'round','color':'green'}},
+                    {'id':'c','properties':{'shape':'square','color':'yellow'}}])
+            else:
+                teach(ConceptualIndex(memory))
         os.environ['BRAINNET_EXPERIMENT_FOUNDATIONS']=str(memory)
     if args.scenario=='operators':
         from moac_conceptual_memory import ConceptualIndex
@@ -77,6 +84,11 @@ def main():
         messages = ['/veiculo teste limite 800', '/modelo usar qwen2.5:1.5b']
         if args.scenario=='foundations':
             messages=['O que é identidade?', 'Explique propriedade']
+        if args.scenario=='categories':
+            # Resolve the persisted category through the map.
+            graph=ConceptualIndex(memory).graph('fundamentos_v8')
+            names={n['id']:n['label'] for n in graph['nodes']}
+            messages=['Explique '+names[e['source']] for e in graph['edges'] if e['label']=='has_invariants'][:1]
         for index, question in enumerate(questions if args.scenario=='baseline' else []):
             for mode in (['hibrido','llm'] if index%2==0 else ['llm','hibrido']):
                 messages.extend(['/veiculo modo '+mode, question])
@@ -127,7 +139,7 @@ def main():
             except Exception as exc:
                 records.append({'input':text,'status':'CONTROLLER_ERROR','error':str(exc)})
                 save(); return
-        if args.scenario=='foundations':
+        if args.scenario in ('foundations','categories'):
             window.evaluate_js('window.pywebview.api.workspace_concept_graph().then(value => { window.__foundationGraph = value; })')
             graph=None
             for _ in range(20):
@@ -137,7 +149,7 @@ def main():
                 time.sleep(.25)
             records.append({'graph_api':graph})
         records.append({'status':'EXPERIMENT_COMPLETE'}); save()
-        if args.scenario=='foundations':
+        if args.scenario in ('foundations','categories'):
             window.destroy()
 
     def start(*a, **kw):
