@@ -99,6 +99,7 @@ class ExperimentalLifecycle:
                'LOCALAPPDATA':str(self.scratch),'APPDATA':str(self.scratch)}
         if self.evaluation_archive_path is not None:
             env['BRAINNET_EVALUATION_ARCHIVE']=str(self.evaluation_archive_path)
+            env['BRAINNET_EDITOR_REVIEW_DIR']=str(self.evaluation_archive_path.parent/'EditorDrafts')
         env.pop('BRAINNET_CONTROL_TOKEN',None)
         env.pop('BRAINNET_SUPERVISOR_GOAL',None)
         if env.get('BRAINNET_CONTROL_ALLOW_CURSOR_TEST')=='1':

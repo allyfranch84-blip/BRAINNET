@@ -56,6 +56,7 @@ import VoiceToast from "./VoiceToast";
 import SendStopButton from "./SendStopButton";
 import { useChatInputFocus, CopyButton, MessageActions, SearchButton } from "./ChatActions";
 import EditableChatInput from "./EditableChatInput";
+import NativeCodeEditor from "./shell/NativeCodeEditor";
 import MessageQueuePanel from "./shell/MessageQueuePanel";
 import {validateMessageQueue,queueMayContinue} from "./shell/messageQueue.mjs";
 import { visibleChatMessages, chatHistoryText } from "./chatHistory.mjs";
@@ -1232,7 +1233,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
       <form onSubmit={submit} className="bn-main-form" style={{ background: "var(--chip)", border: "1px solid var(--edge)" }}>
         <EditableChatInput inputRef={inputRef} value={text} onValueChange={setText} placeholder={isSearchMode ? "🔍 O que você quer pesquisar?" : "Digite uma mensagem ou /comando…"} className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
         <div className="bn-chat-tools">
-          <details className="bn-composer-menu"><summary aria-label="Menu de ferramentas da conversa" title="Ferramentas da conversa">+</summary><div className="bn-chat-pop"><CopyButton text={historyText} label="Copiar chat inteiro"/><small>{conversationStatus?.automatic?"Modelo automático":conversationStatus?.model||"Modelo não confirmado"} · {effortMode||"Modo não confirmado"}</small>{latestResearch&&<button type="button" aria-expanded={showSources} onClick={()=>setShowSources(v=>!v)}>Fontes da pesquisa</button>}<button type="button" onClick={()=>onSend("/fila")}>Fila de mensagens</button><button type="button" disabled={pending} onClick={()=>onSend("/visual monitores")}>Mapa dos monitores</button><button type="button" disabled={pending} onClick={()=>onSend("/visual memoria")}>Gráfico de memória</button><button type="button" disabled={pending} onClick={()=>onSend("/simular workflow")}>Simulação de tokens</button><button type="button" disabled={pending} onClick={()=>onSend("/navegador")}>Navegador</button><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><details className="bn-composer-models"><summary>Modelo LLM</summary><div className="flex flex-col gap-2"><button type="button" disabled={pending||modelMenuBusy} onClick={refreshModelCatalog}>{modelCatalog?"Atualizar catálogo":"Carregar modelos do Ollama"}</button><select aria-label="Modelo de conversação" disabled={pending||modelMenuBusy} value={conversationStatus?.automatic?"auto":modelCatalog?.includes(conversationStatus?.model)?conversationStatus.model:""} onChange={e=>chooseConversationModel(e.target.value)}><option value="" disabled>{conversationStatus?.model||"Modelo não confirmado"}</option><option value="auto">Automático</option>{(modelCatalog||[]).filter(m=>m!=="auto").map(m=><option key={m} value={m}>{m}</option>)}</select>{modelMenuStatus&&<small role="status">{modelMenuStatus}</small>}</div></details><details className="bn-composer-models"><summary>Veículo de linguagem</summary><div className="flex flex-col gap-1">{[["auto","Automático · memória e fallback"],["llm","LLM direto · ensaio"],["hibrido","Híbrido · ensaio"],["memoria","Somente memória · experimental"],["complementar","Memória + complemento · experimental"],["status","Consultar modo"]].map(([id,label])=><button key={id} type="button" disabled={pending} onClick={()=>onSend(id==="status"?"/veiculo modo":"/veiculo modo "+id)}>{label}</button>)}</div></details></div></details>
+          <details className="bn-composer-menu"><summary aria-label="Menu de ferramentas da conversa" title="Ferramentas da conversa">+</summary><div className="bn-chat-pop"><CopyButton text={historyText} label="Copiar chat inteiro"/><small>{conversationStatus?.automatic?"Modelo automático":conversationStatus?.model||"Modelo não confirmado"} · {effortMode||"Modo não confirmado"}</small>{latestResearch&&<button type="button" aria-expanded={showSources} onClick={()=>setShowSources(v=>!v)}>Fontes da pesquisa</button>}<button type="button" onClick={()=>onSend("/editor")}>Editor de código</button><button type="button" onClick={()=>onSend("/fila")}>Fila de mensagens</button><button type="button" disabled={pending} onClick={()=>onSend("/visual monitores")}>Mapa dos monitores</button><button type="button" disabled={pending} onClick={()=>onSend("/visual memoria")}>Gráfico de memória</button><button type="button" disabled={pending} onClick={()=>onSend("/simular workflow")}>Simulação de tokens</button><button type="button" disabled={pending} onClick={()=>onSend("/navegador")}>Navegador</button><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><details className="bn-composer-models"><summary>Modelo LLM</summary><div className="flex flex-col gap-2"><button type="button" disabled={pending||modelMenuBusy} onClick={refreshModelCatalog}>{modelCatalog?"Atualizar catálogo":"Carregar modelos do Ollama"}</button><select aria-label="Modelo de conversação" disabled={pending||modelMenuBusy} value={conversationStatus?.automatic?"auto":modelCatalog?.includes(conversationStatus?.model)?conversationStatus.model:""} onChange={e=>chooseConversationModel(e.target.value)}><option value="" disabled>{conversationStatus?.model||"Modelo não confirmado"}</option><option value="auto">Automático</option>{(modelCatalog||[]).filter(m=>m!=="auto").map(m=><option key={m} value={m}>{m}</option>)}</select>{modelMenuStatus&&<small role="status">{modelMenuStatus}</small>}</div></details><details className="bn-composer-models"><summary>Veículo de linguagem</summary><div className="flex flex-col gap-1">{[["auto","Automático · memória e fallback"],["llm","LLM direto · ensaio"],["hibrido","Híbrido · ensaio"],["memoria","Somente memória · experimental"],["complementar","Memória + complemento · experimental"],["status","Consultar modo"]].map(([id,label])=><button key={id} type="button" disabled={pending} onClick={()=>onSend(id==="status"?"/veiculo modo":"/veiculo modo "+id)}>{label}</button>)}</div></details></div></details>
           <select aria-label="Profundidade" title={effortError || "Profundidade de raciocínio"} value={effortMode || ""} disabled={pending} onChange={e=>changeEffort(e.target.value)}><option value="" disabled>Indisponível</option>{['FAST','BALANCED','DEEP','AUTO'].map(mode=><option key={mode} value={mode}>{mode==="DEEP"?"DeepThink":mode}</option>)}</select>
           <MicControl voiceOn={voiceOn} toggleVoice={toggleVoice} voiceMode={voiceMode} setVoiceMode={setVoiceMode}/>
         </div>
@@ -2083,6 +2084,7 @@ export default function MasterShell() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
   const [queueOpen,setQueueOpen]=useState(false);
+  const [editorOpen,setEditorOpen]=useState(false);
   const [queueRunning,setQueueRunning]=useState(false);
   const [queueState,setQueueState]=useState(null);
   const queueRun=useRef(null);
@@ -2220,6 +2222,9 @@ export default function MasterShell() {
 
   const sendCommand = useCallback(async (text, experimentTimings, queueToken=null) => {
     if(typeof text!=="string")return;
+    if(text.trim().toLowerCase()==="/editor"&&!queueToken){
+      setEditorOpen(true);return {status:"EDITOR_PANEL"};
+    }
     if(text.trim().toLowerCase()==="/fila"&&!queueToken){
       setQueueOpen(true);setView("chat");return {status:"QUEUE_PANEL"};
     }
@@ -2695,6 +2700,7 @@ export default function MasterShell() {
         )}
       </AnimatePresence>
 
+      {editorOpen&&<NativeCodeEditor kernel={kernel} onClose={()=>setEditorOpen(false)}/>}
       {widgetMode && (
         <Hotbar 
           isMicActive={voiceOn}

@@ -6157,6 +6157,28 @@ class BrainnetBridge:
             pass
         return {"route":voice_route(text)}
 
+    def code_editor(self, operation, arguments=None):
+        """Explicit local GUI-only editing laboratory; never applies source."""
+        import native_editor_bridge as editor
+        args=arguments if isinstance(arguments,dict) else {}
+        operations={'list':editor.catalog,'open':editor.open_source,'preview':editor.preview,
+                    'save_draft':editor.save_draft,'suggest':editor.suggest}
+        try:
+            if operation not in operations:return {'ok':False,'error':'INVALID_EDITOR_OPERATION'}
+            if operation=='suggest':
+                lock=getattr(self._kernel,'_runtime_task_lock',None)
+                if lock is None:return {'ok':False,'error':'KERNEL_UNAVAILABLE'}
+                with lock:
+                    if self._kernel._runtime_tasks:return {'ok':False,'error':'KERNEL_BUSY'}
+                args={**args,'model':self.get_conversation_status()['model'],
+                      'endpoint':OLLAMA_GENERATE_URL.removesuffix('/api/generate')}
+            return operations[operation](**args)
+        except ValueError as exc:
+            code=str(exc)
+            return {'ok':False,'error':code if re.fullmatch('[A-Z_]{1,80}',code) else 'EDITOR_VALIDATION_FAILED'}
+        except Exception as exc:
+            return {'ok':False,'error':type(exc).__name__}
+
     def evaluation_history(self, dialogue_id=None, batch_id=None):
         """Read only the separate synthetic evaluation database."""
         from evaluation_archive import EvaluationArchive

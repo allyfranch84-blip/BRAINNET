@@ -1,5 +1,6 @@
 """Command descriptions only; existing bridge remains the sole dispatcher."""
 COMMANDS = (
+ ('Chat','/editor','Abre o editor Rust local de código versionado e propostas em revisão.','experimental','GUI; Rust compilado para prévia','sim: salvar rascunho, não aplicar código'),
  ('Chat','/fila','Abre painel local para preparar e enviar mensagens sequencialmente no chat atual.','experimental','interface GUI','sim: envio explícito da fila'),
  ('Chat','/projeto corrida | /projeto cancelar','Esclarece requisitos ou cancela o protótipo local de corrida.','experimental','Node.js para verificação','sim: arquivos de projeto'),
  ('Chat','/pesquisa wikipedia <termo>','Busca artigos na Wikipédia em português e devolve links para as fontes.','disponível','Wikipédia acessível','não para pesquisa'),
