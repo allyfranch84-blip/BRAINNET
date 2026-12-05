@@ -754,6 +754,10 @@ class BrainnetBridge:
             task_deadline=max(task_deadline,45)
         if text.strip().casefold()=='/refletir':
             task_deadline=max(task_deadline,45)
+        from owned_command_sequence import compile_sequence
+        owned_sequence=compile_sequence(text)
+        if owned_sequence and owned_sequence['status']=='READY':
+            task_deadline=max(task_deadline,6*len(owned_sequence['steps'])+5)
         from conversation_policy import task_token_limit
         task_budget = SharedTaskBudget(uuid.uuid4().hex, effective, time.monotonic() + task_deadline,
                                        current_authorization(), ExecutionLimits(8, 8, limits['visual_steps'],
@@ -1483,6 +1487,24 @@ class BrainnetBridge:
             budget=current_task_budget.get()
             if budget is not None:budget.check_active()
             return command(self._apprenticeship(),prompt_raw)
+        if not physical_lab:
+            from owned_command_sequence import compile_sequence,execute_sequence
+            sequence_plan=compile_sequence(prompt_raw)
+            if sequence_plan is not None:
+                if sequence_plan['status']!='READY':
+                    return {'status':'CLARIFICATION_REQUIRED','reply':sequence_plan['reason'],'logs':[],'dispatched':False}
+                if not self._semantic_sequence_lock.acquire(blocking=False):
+                    return {'status':'BUSY','reply':'Uma tarefa motora já está em execução.','logs':[],'dispatched':False}
+                try:
+                    from adaptive_resource_controller import current_task_budget
+                    budget=current_task_budget.get()
+                    def run_owned(step):
+                        if step['kind']=='monitor':
+                            return self._move_desktop_cursor('monitor',step['selector'])
+                        return self._move_desktop_cursor(step['gesture'],step['distance'])
+                    return execute_sequence(sequence_plan,run_owned,budget.check_active if budget is not None else lambda:None)
+                finally:
+                    self._semantic_sequence_lock.release()
         from monitor_navigation import monitor_move_intent
         monitor_target=monitor_move_intent(prompt_raw)
         if monitor_target is not None and not physical_lab:

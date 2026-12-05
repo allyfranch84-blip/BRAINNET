@@ -19,7 +19,10 @@ def fold(text):
 
 def _one_edit(a,b):
     if a==b or abs(len(a)-len(b))>1:return False
-    if len(a)==len(b):return sum(x!=y for x,y in zip(a,b))==1
+    if len(a)==len(b):
+        diff=[i for i,(x,y) in enumerate(zip(a,b)) if x!=y]
+        return len(diff)==1 or (len(diff)==2 and diff[1]==diff[0]+1
+                                and a[diff[0]:diff[1]+1]==b[diff[0]:diff[1]+1][::-1])
     short,long=sorted((a,b),key=len)
     return any(long[:i]+long[i+1:]==short for i in range(len(long)))
 
@@ -28,18 +31,23 @@ def own_cursor_intent(text):
     if result is not None:return result
     if not isinstance(text,str) or len(text)>300:return None
     words=fold(text).split()
-    if not words or words[0] not in ('mova','mover','movimente','desloque'):return None
+    if not words:return None
+    verbs=('mova','mover','movimente','desloque')
+    if words[0] not in verbs and not any(_one_edit(words[0],verb) for verb in verbs):
+        return None
+    # Never repair negations, targets, numbers, or effect classes.
     vocabulary=('qualquer','direcao','direita','esquerda','cima','baixo')
+    if words[0] not in verbs:vocabulary=verbs
     candidates=[]
     for index,word in enumerate(words):
-        if len(word)<4 or word in vocabulary:continue
+        if len(word)<4 or word in vocabulary or (vocabulary==verbs and index!=0):continue
         for target in vocabulary:
             if _one_edit(word,target):
                 corrected=words[:];corrected[index]=target
                 intent=_strict_own_cursor_intent(' '.join(corrected))
                 if intent and intent['gesture'] in ('any','direita','esquerda','cima','baixo'):
                     candidates.append(intent)
-    return candidates[0] if len(candidates)==1 else None
+    return candidates[0] if candidates and all(c==candidates[0] for c in candidates) else None
 
 def _strict_own_cursor_intent(text):
     if not isinstance(text,str) or len(text)>300:return None
