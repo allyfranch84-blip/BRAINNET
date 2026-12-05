@@ -6157,10 +6157,12 @@ class BrainnetBridge:
             pass
         return {"route":voice_route(text)}
 
-    def code_editor(self, operation, arguments=None):
+    def code_editor(self, operation, payload=None):
         """Explicit local GUI-only editing laboratory; never applies source."""
+        # PyWebView builds JS functions from Python parameter names. Never use
+        # `arguments` here: it shadows the generated JS arguments object.
         import native_editor_bridge as editor
-        args=arguments if isinstance(arguments,dict) else {}
+        args=payload if isinstance(payload,dict) else {}
         operations={'list':editor.catalog,'list_dir':editor.list_directory,'open':editor.open_source,'preview':editor.preview,
                     'save_draft':editor.save_draft,'suggest':editor.suggest}
         if operation=='terminal':
@@ -6183,10 +6185,10 @@ class BrainnetBridge:
         except Exception as exc:
             return {'ok':False,'error':type(exc).__name__}
 
-    def editor_powershell(self, operation, arguments=None):
+    def editor_powershell(self, operation, payload=None):
         """Dedicated trusted local GUI session, never registered as an agent tool."""
         import powershell_session as shell
-        args=arguments if isinstance(arguments,dict) else {}
+        args=payload if isinstance(payload,dict) else {}
         try:
             if operation=='open' and not args:return shell.open_session()
             if operation=='poll' and set(args)=={'session','cursor'}:return shell.get_session(args['session']).poll(args['cursor'])
