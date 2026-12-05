@@ -128,11 +128,14 @@ class DesktopOwnCursor:
                 if self.job is not None:
                     state['status']='BUSY';done.set();return
                 origin=position if position is not None else self.position
-                if gesture in ('monitor','point'):
-                    from monitor_navigation import plan_monitor_path,plan_point_path
+                if gesture in ('monitor','point','supervisor_test'):
+                    from monitor_navigation import plan_monitor_path,plan_point_path,plan_owned_cursor_test
                     monitors=self._topology()
-                    points,target=(plan_monitor_path(monitors,origin,distance) if gesture=='monitor'
-                                   else plan_point_path(monitors,origin,distance))
+                    if gesture=='supervisor_test':
+                        points,target=plan_owned_cursor_test(monitors,origin)
+                    else:
+                        points,target=(plan_monitor_path(monitors,origin,distance) if gesture=='monitor'
+                                       else plan_point_path(monitors,origin,distance))
                     state['target_monitor']=target
                     state['expected_position']=points[-1]
                 else:
@@ -165,11 +168,11 @@ class DesktopOwnCursor:
                         handle=win32api.MonitorFromPoint(point,0)
                         if not handle:
                             finish('MONITOR_CHANGED');return
-                        if gesture in ('monitor','point'):
+                        if gesture in ('monitor','point','supervisor_test'):
                             info=win32api.GetMonitorInfo(handle)
                             if not any(info.get('Device')==m['id'] and tuple(info['Monitor'])==tuple(m['rect']) for m in monitors):
                                 finish('MONITOR_CHANGED');return
-                            if index[0]==len(points)-1 and info.get('Device')!=target['id']:
+                            if (gesture=='supervisor_test' or index[0]==len(points)-1) and info.get('Device')!=target['id']:
                                 finish('MONITOR_CHANGED');return
                         observed=self.marker.move(point)
                         if observed!=point:

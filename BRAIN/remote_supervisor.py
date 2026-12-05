@@ -13,6 +13,8 @@ from local_supervisor import mcp_request
 
 READ_ONLY = frozenset({'status', 'capabilities', 'observe', 'get_plan',
                        'get_task', 'get_failure', 'metrics'})
+LIFECYCLE_READ = frozenset({'lifecycle_status', 'check_update'})
+LIFECYCLE_EFFECTS = frozenset({'restart', 'apply_reviewed', 'move_owned_cursor'})
 API = 'https://api.github.com'
 
 
@@ -21,7 +23,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def validate_request(comment, *, author_id, session, now):
+def validate_request(comment, *, author_id, session, now, lifecycle=False):
     """Accept only attributed, fresh requests for this experimental session."""
     body = comment.get('body')
     if (comment.get('user', {}).get('id') != author_id
@@ -36,16 +38,25 @@ def validate_request(comment, *, author_id, session, now):
         created_at = created.timestamp()
     except (ValueError, KeyError, AttributeError):
         return None
-    if not isinstance(request, dict) or set(request) != {'session', 'tool', 'expires'}:
+    if not isinstance(request, dict) or not isinstance(request.get('tool'),str):
         return None
+    tool = request['tool']
+    fields = {'session','tool','expires'}
+    if lifecycle and tool=='apply_reviewed':
+        fields.add('sha')
+    if set(request)!=fields:
+        return None
+    allowed = READ_ONLY | (LIFECYCLE_READ | LIFECYCLE_EFFECTS if lifecycle else frozenset())
     if (request['session'] != session or not isinstance(request['tool'], str)
-            or request['tool'] not in READ_ONLY or type(request['expires']) is not int
+            or tool not in allowed or type(request['expires']) is not int
             or not created_at <= now < request['expires'] <= created_at + 300):
+        return None
+    if tool=='apply_reviewed' and not re.fullmatch('[a-f0-9]{40}',str(request['sha'])):
         return None
     return request
 
 
-def synchronize(owner, issue, token, author_id, session):
+def synchronize(owner, issue, token, author_id, session, lifecycle=None):
     """Run one polling cycle. The Kernel client exposes only bounded receipts."""
     repo = f'/repos/{owner}/BRAINNET-CONTROL'
 
@@ -69,17 +80,26 @@ def synchronize(owner, issue, token, author_id, session):
     processed = set()
     for comment in comments:
         if comment.get('user', {}).get('id') == account_id:
-            match = re.match(r'^<!-- brainnet-receipt:(\d+) -->', comment.get('body') or '')
+            match = re.match(r'^<!-- brainnet-(?:receipt|claim):(\d+) -->', comment.get('body') or '')
             if match:
                 processed.add(int(match[1]))
     for comment in comments:
         if comment['id'] in processed:
             continue
-        request = validate_request(comment, author_id=author_id, session=session, now=time.time())
+        request = validate_request(comment, author_id=author_id, session=session, now=time.time(),
+                                   lifecycle=lifecycle is not None)
         if request is None:
             continue
         started = time.monotonic()
-        receipt = mcp_request('tools/call', {'name': request['tool'], 'arguments': {}})
+        tool = request['tool']
+        if tool in LIFECYCLE_EFFECTS:
+            # Claim before dispatch. An interrupted write must not replay an effect.
+            api(path, {'body':f'<!-- brainnet-claim:{comment["id"]} -->'})
+        if tool in LIFECYCLE_READ or tool in LIFECYCLE_EFFECTS:
+            response = lifecycle.remote(request)
+            receipt = {'content':[{'type':'text','text':json.dumps(response)}]}
+        else:
+            receipt = kernel_independent_receipt('tools/call', {'name':tool,'arguments':{}})
         payload = {'request_id': comment['id'], 'tool': request['tool'],
                    'mcp_roundtrip_ms': round((time.monotonic()-started)*1000, 2),
                    'receipt': receipt}
@@ -89,7 +109,7 @@ def synchronize(owner, issue, token, author_id, session):
     return False
 
 
-def start_worker(logger):
+def start_worker(logger, lifecycle=None):
     """Poll only when the local operator explicitly configured this session."""
     if os.getenv('BRAINNET_CONTROL_ENABLED') != '1':
         return None
@@ -109,7 +129,7 @@ def start_worker(logger):
         delay = interval
         while not stop.is_set():
             try:
-                processed = synchronize('allyfranch84-blip',issue,token,author,session)
+                processed = synchronize('allyfranch84-blip',issue,token,author,session,lifecycle)
                 delay = interval if processed else min(max(interval,60),delay+interval)
             except (OSError, RuntimeError, ValueError, KeyError) as exc:
                 logger.warning('[REMOTE_SUPERVISOR] %s',type(exc).__name__)
@@ -119,6 +139,15 @@ def start_worker(logger):
     worker = threading.Thread(target=run,name='brainnet-remote-supervisor',daemon=True)
     worker.start()
     return stop,worker
+
+
+def kernel_independent_receipt(method, params):
+    """Keep the private mailbox responsive when the local Kernel is absent."""
+    result = mcp_request(method, params)
+    if result.get('isError'):
+        return {'content':[{'type':'text','text':json.dumps({
+            'status':'KERNEL_UNREACHABLE','supervisor':'ONLINE','authorized_effects':[]})}]}
+    return result
 
 
 def main():

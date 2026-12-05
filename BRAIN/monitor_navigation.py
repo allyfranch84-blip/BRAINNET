@@ -36,6 +36,15 @@ def center(rect):
     return ((l+r)//2,(t+b)//2)
 
 
+def plan_owned_cursor_test(monitors, position):
+    """A single fixed 100-pixel excursion inside GDI DISPLAY2."""
+    monitor=resolve_monitor(monitors,2)
+    rect=tuple(monitor['rect'])
+    origin=tuple(position) if position is not None else center(rect)
+    from own_cursor import desktop_path
+    return desktop_path([rect],origin,'any',100),monitor
+
+
 def portal(a,b):
     """Two adjacent pixels across a shared edge; gaps are not traversable."""
     y0,y1=max(a[1],b[1]),min(a[3],b[3])

@@ -1285,6 +1285,12 @@ class BrainnetBridge:
             prompt_raw='/'+prompt_raw[1:].lstrip()
         p_low = prompt_raw.lower()
         p_norm = re.sub(r"\s+", " ", p_low).strip()
+        if p_norm=='/supervisor-cursor-test':
+            if (getattr(self._kernel,'minimal_mode',False)
+                    and os.getenv('BRAINNET_CONTROL_ALLOW_CURSOR_TEST')=='1'):
+                return self._move_desktop_cursor('supervisor_test')
+            return {'status':'ACTION_BLOCKED','reply':'Ensaio do cursor próprio desabilitado.',
+                    'logs':[],'dispatched':False}
         from moac_vehicle import topic_command, chat_mode_command
         if os.getenv('BRAINNET_MOAC_EXPERIMENT')=='1' and prompt_raw.startswith('/veiculo operadores '):
             import json as operator_json
@@ -3202,7 +3208,7 @@ class BrainnetBridge:
             registry.record_agent(self._own_pointer_position,adapter='WINDOWS_VISUAL')
         verified=result.get('status')=='PATH_OBSERVED' and len(set(tuple(p) for p in observed))>1
         target=result.get('target_monitor')
-        if gesture in ('monitor','point'):
+        if gesture in ('monitor','point','supervisor_test'):
             from monitor_navigation import monitor_label
             snapshot=registry.snapshot()
             agent=next((c for c in snapshot['cursors'] if c['id']=='agent_0'),{})
@@ -3210,6 +3216,13 @@ class BrainnetBridge:
                 and tuple(observed[-1])==tuple(result.get('expected_position') or ())
                 and agent.get('monitor_id')==target['id']
                 and any(m['id']==target['id'] and tuple(m['rect'])==tuple(target['rect']) for m in snapshot['monitors']))
+            if gesture=='supervisor_test' and target and observed:
+                from own_cursor import contains
+                from monitor_navigation import monitor_number
+                distance=sum(abs(a-b) for a,b in zip(observed[0],observed[-1]))
+                verified=(result.get('status')=='PATH_OBSERVED' and monitor_number(target['id'])==2
+                          and 0<distance<=100 and tuple(observed[-1])==tuple(result.get('expected_position') or ())
+                          and all(contains(target['rect'],point) for point in observed))
             message=(f'Meu cursor próprio está no {monitor_label(target)}, posição {observed[-1]}. Não usei seu mouse.' if verified else
                 'Ainda não confirmei o destino do cursor próprio: '+str(result.get('error') or result.get('status'))+'.')
         else:

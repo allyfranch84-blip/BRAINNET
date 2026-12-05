@@ -37,6 +37,10 @@ def start(bridge):
                                 if key in ('goal','method','steps','verification')},
                        'goal_verified': result.get('goal_verified') is True,
                        'dispatch_reported': result.get('dispatched') is True}
+            if text=='/supervisor-cursor-test' and isinstance(result.get('own_cursor'),dict):
+                cursor = result['own_cursor']
+                outcome['cursor'] = {key:cursor[key] for key in
+                    ('before','after','physical_input_dispatched','window_position_verified') if key in cursor}
         except Exception:
             outcome = {'status': 'FAILED'}
         with lock:
@@ -91,8 +95,17 @@ def start(bridge):
                              'semantic_status','candidate_count','scroll_steps','rejections','recoveries',
                              'selection_receipts')}
                 else:
+                    kernel = getattr(bridge,'_kernel',None)
+                    task_lock = getattr(kernel,'_runtime_task_lock',None)
+                    active_tasks = None
+                    if task_lock is not None:
+                        with task_lock:
+                            active_tasks = len(kernel._runtime_tasks)
+                    sequence = getattr(bridge,'_browser_goal_sequence',None)
                     response = {'status': 'ONLINE', 'pid': os.getpid(),
-                                'permissions': ['observe']+(['submit_once'] if approved_goal else [])}
+                                'permissions': ['observe']+(['submit_once'] if approved_goal else []),
+                                'active_tasks':active_tasks,
+                                'browser_stage':sequence.summary()['stage'] if sequence else None}
             payload = json.dumps(response).encode()
             self.send_response(200)
             self.send_header('Content-Type','application/json')
