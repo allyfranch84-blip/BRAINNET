@@ -8,6 +8,12 @@ MAX_CHARS = 280
 TTL_SECONDS = 600
 
 
+def valid_text(text):
+    return (type(text) is str and bool(text.strip()) and len(text) <= MAX_CHARS
+            and not any((ord(c) < 32 and c not in "\n\t")
+                        or 0xD800 <= ord(c) <= 0xDFFF for c in text))
+
+
 class ChatChatOutbox:
     def __init__(self, enabled, clock=time.monotonic):
         self.enabled = bool(enabled)
@@ -16,20 +22,28 @@ class ChatChatOutbox:
         self.message = None
         self.deadline = 0.0
         self.exposed = False
+        self.published = False
+        self.reply = None
 
     def _expire(self):
         if self.message is not None and self.clock() >= self.deadline:
             self.message = None
             self.exposed = False
+            self.published = False
+            self.reply = None
 
     def status(self):
         with self.lock:
             self._expire()
             return {"ok": self.enabled, "status": (
                 "DISABLED" if not self.enabled else
+                "REPLIED" if self.reply is not None else
+                "PUBLISHED" if self.published else
                 "AVAILABLE_TO_SUPERVISOR" if self.message and not self.exposed else
                 "READ_BY_LOCAL_BRIDGE" if self.message else "EMPTY"),
                 "message": dict(self.message) if self.message else None,
+                "published": self.published,
+                "reply": self.reply,
                 "max_chars": MAX_CHARS,
                 "remaining_s": max(0, int(self.deadline-self.clock())) if self.message else 0}
 
@@ -48,6 +62,8 @@ class ChatChatOutbox:
                             "kind": "user_explicit_message"}
             self.deadline = self.clock() + TTL_SECONDS
             self.exposed = False
+            self.published = False
+            self.reply = None
             return {"ok": True, "status": "AVAILABLE_TO_SUPERVISOR",
                     "message_id": self.message["message_id"]}
 
@@ -55,8 +71,31 @@ class ChatChatOutbox:
         with self.lock:
             self.message = None
             self.exposed = False
+            self.published = False
+            self.reply = None
             self.deadline = 0.0
         return {"ok": True}
+
+    def mark_published(self, message_id):
+        with self.lock:
+            self._expire()
+            if not self.enabled or not self.message or self.message["message_id"] != message_id:
+                return {"ok": False, "status": "MESSAGE_UNAVAILABLE"}
+            self.published = True
+            return {"ok": True, "status": "PUBLISHED"}
+
+    def receive_reply(self, message_id, text):
+        if not valid_text(text):
+            return {"ok": False, "status": "INVALID_TEXT"}
+        with self.lock:
+            self._expire()
+            if (not self.enabled or not self.message or not self.published
+                    or self.message["message_id"] != message_id):
+                return {"ok": False, "status": "MESSAGE_UNAVAILABLE"}
+            if self.reply is not None and self.reply != text:
+                return {"ok": False, "status": "REPLY_ALREADY_EXISTS"}
+            self.reply = text
+            return {"ok": True, "status": "REPLIED", "message_id": message_id}
 
     def read_for_supervisor(self):
         with self.lock:

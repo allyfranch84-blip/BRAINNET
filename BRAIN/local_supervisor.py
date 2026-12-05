@@ -11,7 +11,11 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 TOOL_FIELDS = {'status': {}, 'capabilities': {}, 'get_task': {},
                'submit_goal': {'text': {'type': 'string', 'maxLength': 300}},
-               'metrics': {}, 'observe': {}, 'get_plan': {}, 'get_failure': {}}
+               'metrics': {}, 'observe': {}, 'get_plan': {}, 'get_failure': {},
+               'chat_chat_poll': {},
+               'chat_chat_published': {'message_id': {'type':'string','maxLength':32}},
+               'chat_chat_reply': {'message_id': {'type':'string','maxLength':32},
+                                   'text': {'type':'string','maxLength':280}}}
 LIMIT = 4096
 
 
@@ -73,7 +77,19 @@ def start(bridge):
                 self.send_error(400)
                 return
             with lock:
-                if name == 'submit_goal':
+                if name in ('chat_chat_poll', 'chat_chat_published', 'chat_chat_reply'):
+                    box = getattr(bridge, '_chat_chat_outbox', None)
+                    if box is None:
+                        response = {'ok': False, 'status': 'DISABLED'}
+                    elif name == 'chat_chat_poll':
+                        # Do not include the reply or any ordinary chat/history.
+                        state = box.status()
+                        response = {key:state[key] for key in ('ok','message','published')}
+                    elif name == 'chat_chat_published':
+                        response = box.mark_published(arguments['message_id'])
+                    else:
+                        response = box.receive_reply(arguments['message_id'], arguments['text'])
+                elif name == 'submit_goal':
                     text = arguments['text']
                     if not approved_goal or type(text) is not str or len(text)>300 or text != approved_goal:
                         response = {'status': 'BLOCKED', 'reason': 'GOAL_NOT_AUTHORIZED'}

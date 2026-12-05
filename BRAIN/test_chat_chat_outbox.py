@@ -27,6 +27,22 @@ class ChatChatTests(unittest.TestCase):
         self.assertIsNone(box.read_for_supervisor())
         self.assertEqual(box.status()["status"],"EMPTY")
 
+    def test_reply_bound_to_published_message_and_idempotent(self):
+        box=ChatChatOutbox(True)
+        mid=box.send("olá")["message_id"]
+        self.assertFalse(box.receive_reply(mid,"resposta")["ok"])
+        self.assertFalse(box.mark_published("x")["ok"])
+        self.assertTrue(box.mark_published(mid)["ok"])
+        self.assertFalse(box.receive_reply("x","resposta")["ok"])
+        self.assertFalse(box.receive_reply(mid,"a"*281)["ok"])
+        self.assertTrue(box.receive_reply(mid,"resposta")["ok"])
+        self.assertTrue(box.receive_reply(mid,"resposta")["ok"])
+        self.assertFalse(box.receive_reply(mid,"diferente")["ok"])
+        self.assertEqual(box.status()["reply"],"resposta")
+        self.assertEqual(box.status()["status"],"REPLIED")
+        box.clear()
+        self.assertFalse(box.receive_reply(mid,"resposta")["ok"])
+
     def test_invalid_text_and_bound(self):
         box=ChatChatOutbox(True)
         for text in (None,""," ", "a"*281, "\x00", "\ud800"):

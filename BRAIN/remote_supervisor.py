@@ -9,6 +9,8 @@ import time
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from local_supervisor import mcp_request
+from chat_chat_outbox import valid_text
+from chat_chat_transport import publish_pending, list_bounded_comments
 
 
 READ_ONLY = frozenset({'status', 'capabilities', 'observe', 'get_plan',
@@ -44,14 +46,20 @@ def validate_request(comment, *, author_id, session, now, lifecycle=False):
     fields = {'session','tool','expires'}
     if lifecycle and tool=='apply_reviewed':
         fields.add('sha')
+    if lifecycle and tool=='chat_chat_reply':
+        fields.update(('message_id','text'))
     if set(request)!=fields:
         return None
-    allowed = READ_ONLY | (LIFECYCLE_READ | LIFECYCLE_EFFECTS if lifecycle else frozenset())
+    allowed = READ_ONLY | (LIFECYCLE_READ | LIFECYCLE_EFFECTS | {'chat_chat_reply'} if lifecycle else frozenset())
     if (request['session'] != session or not isinstance(request['tool'], str)
             or tool not in allowed or type(request['expires']) is not int
             or not created_at <= now < request['expires'] <= created_at + 300):
         return None
     if tool=='apply_reviewed' and not re.fullmatch('[a-f0-9]{40}',str(request['sha'])):
+        return None
+    if tool=='chat_chat_reply' and (type(request['message_id']) is not str
+            or not re.fullmatch('[a-f0-9]{32}',request['message_id'])
+            or not valid_text(request['text'])):
         return None
     return request
 
@@ -73,10 +81,7 @@ def synchronize(owner, issue, token, author_id, session, lifecycle=None):
             owner+'/BRAINNET-CONTROL').casefold():
         raise RuntimeError('Canal privado não confirmado')
     path = f'{repo}/issues/{issue}/comments'
-    comments = api(path+'?per_page=100')
-    # The bounded mailbox must be rotated manually before it fills.
-    if len(comments) >= 100:
-        raise RuntimeError('Canal cheio')
+    comments = list_bounded_comments(api, path)
     processed = set()
     for comment in comments:
         if comment.get('user', {}).get('id') == account_id:
@@ -98,6 +103,9 @@ def synchronize(owner, issue, token, author_id, session, lifecycle=None):
         if tool in LIFECYCLE_READ or tool in LIFECYCLE_EFFECTS:
             response = lifecycle.remote(request)
             receipt = {'content':[{'type':'text','text':json.dumps(response)}]}
+        elif tool == 'chat_chat_reply':
+            receipt = kernel_independent_receipt('tools/call', {'name':tool,
+                'arguments':{'message_id':request['message_id'],'text':request['text']}})
         else:
             receipt = kernel_independent_receipt('tools/call', {'name':tool,'arguments':{}})
         payload = {'request_id': comment['id'], 'tool': request['tool'],
@@ -106,6 +114,8 @@ def synchronize(owner, issue, token, author_id, session, lifecycle=None):
         body = f'<!-- brainnet-receipt:{comment["id"]} -->\n\n'+json.dumps(payload, ensure_ascii=False)
         api(path, {'body': body})
         return True
+    if lifecycle is not None and lifecycle.status()['status']=='RUNNING':
+        return publish_pending(api, path, comments, account_id, session, mcp_request)
     return False
 
 
