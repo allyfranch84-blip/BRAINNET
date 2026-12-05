@@ -227,7 +227,8 @@ def main():
         raise SystemExit('Configure o canal privado antes de iniciar o supervisor')
     lease = acquire_controller_lease()
     if lease is None:
-        raise SystemExit('CONTROLADOR_JA_ATIVO')
+        print('CONTROLADOR_JA_ATIVO: nao foi iniciado outro Kernel nem servidor.', flush=True)
+        return
     lifecycle = None
     worker = None
     try:
