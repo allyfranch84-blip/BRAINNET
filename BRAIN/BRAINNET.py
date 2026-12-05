@@ -3719,6 +3719,14 @@ class BrainnetBridge:
         mode=getattr(self,'_vehicle_chat_mode','auto')
         from moac_discourse import mechanism_request,explicit_depth
         discourse_request=mechanism_request(question) if mode=='auto' else None
+        # Explicit laboratory opt-in; normal chat questions reuse taught
+        # relations before the professor. Never write to operational H-MEM.
+        teacher_memory=os.getenv('BRAINNET_TEACHER_WRITING_LAB')
+        if mode=='auto' and not notes and teacher_memory:
+            from moac_taught_relations import chat_explanation
+            taught=chat_explanation(teacher_memory,question,budget.check_active)
+            if taught is not None:
+                return taught
         if mode=='auto' and not notes and not discourse_request and not explicit_depth(question):
             from fundamental_concepts import retrieve_explanation
             from moac_conceptual_memory import ConceptualIndex

@@ -1,0 +1,206 @@
+"""Experimental teacher-to-H-MEM-to-procedural writing, without inference.
+
+Relations and exact evidence are teacher proposals, not independently verified
+facts. This laboratory never reads or writes an operational memory database.
+"""
+import json
+import re
+import time
+from collections import deque
+from pathlib import Path
+
+from moac_conceptual_memory import ConceptualIndex
+from moac_semantic import canonical
+from moac_vehicle import parse_plan, realize, verify_realization, measure, PlanError
+
+SCOPE = "teacher_writing_lab"
+PREFIX = "teacher-writing:"
+MAX_RELATIONS = 32
+MAX_CONCEPTS = 4
+MAX_CLAIMS = 24
+FIELDS = {"subject", "subject_surface", "number", "predicate", "object_surface",
+          "link", "evidence"}
+HEADINGS = {"is_a": "Identidade", "has_part": "Estrutura", "part_of": "Estrutura",
+            "has_function": "Função", "enables": "Mecanismo", "causes": "Mecanismo",
+            "uses": "Mecanismo", "depends_on": "Condições", "occurs_in": "Contexto",
+            "contributes_to": "Mecanismo"}
+
+
+def lab_index(path, *, create=False):
+    path = Path(path).resolve()
+    if path.name != "hmem_test.db" or path.parent.name != "teacher-writing":
+        raise ValueError("TEACHER_LAB_PATH_REQUIRED")
+    if not create and not path.is_file():
+        raise ValueError("TEACHER_LAB_NOT_FOUND")
+    if create:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    return ConceptualIndex(path)
+
+
+def _claim(roles):
+    return {"subject": roles["subject_surface"], "number": roles["number"],
+            "predicate": roles["predicate"], "object": roles["object_surface"],
+            "connector": "none"}
+
+
+def _concept(value):
+    if not isinstance(value, str):
+        raise ValueError("INVALID_CONCEPT")
+    value = canonical(value)
+    if not re.fullmatch(r"[^\W\d_]+(?:[ -][^\W\d_]+){0,7}", value) or len(value) > 90:
+        raise ValueError("INVALID_CONCEPT")
+    return value
+
+
+def teach(index, lesson_id, relations):
+    """One transactional, idempotent, explicitly attributed lesson."""
+    if not isinstance(lesson_id, str) or not re.fullmatch(r"[a-z0-9_-]{1,64}", lesson_id):
+        raise ValueError("INVALID_LESSON")
+    if not isinstance(relations, list) or not 1 <= len(relations) <= MAX_RELATIONS:
+        raise ValueError("INVALID_RELATION_COUNT")
+    proposals, parts, offset = [], [], 0
+    for r in relations:
+        if not isinstance(r, dict) or set(r) != FIELDS:
+            raise ValueError("INVALID_RELATION_FIELDS")
+        name = _concept(r["subject"])
+        if _concept(r["subject_surface"]) != name:
+            raise ValueError("SUBJECT_IDENTITY_MISMATCH")
+        evidence = r["evidence"]
+        if not isinstance(evidence, str) or not 12 <= len(evidence) <= 384 or any(ord(c) < 32 for c in evidence):
+            raise ValueError("INVALID_EVIDENCE")
+        roles = {"subject": name, "subject_surface": r["subject_surface"],
+                 "number": r["number"], "predicate": r["predicate"],
+                 "object": r["object_surface"], "object_surface": r["object_surface"],
+                 "origin": "teacher_relation_v1"}
+        if r["link"] is not None:
+            link = _concept(r["link"])
+            if _concept(r["object_surface"]) != link:
+                raise ValueError("LINK_IDENTITY_MISMATCH")
+            roles["linked_concept"] = link
+        # Existing grammar is authoritative, before any memory mutation.
+        parse_plan(json.dumps({"title": name, "sections": [
+            {"heading": "Relação", "claims": [_claim(roles)]}]}))
+        proposals.append({"kind": "relation", "roles": roles, "gloss": "",
+                          "start": offset, "end": offset + len(evidence)})
+        parts.append(evidence)
+        offset += len(evidence) + 1
+    return index.ingest(SCOPE, kind="document", reference=PREFIX + lesson_id,
+                        label="Propostas de professor (laboratório)", text="\n".join(parts),
+                        proposals=proposals)
+
+
+def compose(index, topic, check=lambda: None):
+    """Retrieve relation units and follow only explicit, taught concept links.
+
+    No text replay, embeddings, model call, new fact, or identity inference.
+    """
+    root = _concept(topic)
+    queue = deque([(root, 0)])
+    visited, seen, sections, refs, missing = set(), set(), [], [], []
+    started = time.perf_counter()
+    while queue and len(visited) < MAX_CONCEPTS and len(refs) < MAX_CLAIMS:
+        check()
+        subject, depth = queue.popleft()
+        if subject in visited:
+            continue
+        visited.add(subject)
+        rows = index.query(SCOPE, subject, role="subject", limit=32, source_kind="document")
+        groups = {}
+        for row in rows:
+            check()
+            roles = row["roles"]
+            if (row["kind"] != "relation" or not row["reference"].startswith(PREFIX)
+                    or roles.get("origin") != "teacher_relation_v1"
+                    or roles.get("subject") != subject):
+                continue
+            if len(refs) >= MAX_CLAIMS:
+                break
+            q = _claim(roles)
+            key = (canonical(q["subject"]), q["predicate"], canonical(q["object"]))
+            if key in seen:
+                continue
+            evidence = index.evidence(SCOPE, row["unit_id"])
+            if not evidence:
+                continue
+            heading = HEADINGS[q["predicate"]] if depth == 0 else "Conceito: " + subject
+            if heading not in groups and len(sections) + len(groups) >= 8:
+                continue
+            group = groups.setdefault(heading, [])
+            if len(group) >= 6:
+                continue
+            group.append(q)
+            seen.add(key)
+            refs.append({"unit_id": row["unit_id"], "source_id": row["source_id"],
+                         "reference": row["reference"], "subject": subject,
+                         "predicate": q["predicate"], "object": q["object"],
+                         "evidence": evidence})
+            link = roles.get("linked_concept")
+            if depth < 2 and link and link not in visited:
+                queue.append((link, depth + 1))
+        if not groups:
+            missing.append(subject)
+            if depth == 0:
+                return None
+        sections.extend({"heading": h, "claims": claims} for h, claims in groups.items())
+    if not sections:
+        return None
+    plan = parse_plan(json.dumps({"title": root.capitalize(), "sections": sections}, ensure_ascii=False))
+    planning = time.perf_counter() - started
+    start = time.perf_counter()
+    body, spans = realize(plan, check)
+    realization = time.perf_counter() - start
+    start = time.perf_counter()
+    verified = verify_realization(plan, body, spans, check)
+    verification = time.perf_counter() - start
+    if not verified or len(spans) != len(refs):
+        raise PlanError("TAUGHT_REALIZATION_MISMATCH")
+    omitted = sorted({name for name, _ in queue if name not in visited})
+    return {"body": body, "plan": plan, "references": refs,
+            "planning_s": planning, "realization_s": realization,
+            "verification_s": verification, "surface_verified": True,
+            "facts_verified": False, "missing_concepts": sorted(set(missing + omitted)),
+            "claims": len(refs), "concepts": len(visited),
+            "mechanism_claims": sum(r["predicate"] in ("enables", "causes", "uses", "contributes_to")
+                                    for r in refs),
+            "words": measure(body, max(planning + realization + verification, 1e-9))["words"]}
+
+
+def question_topic(question):
+    from moac_discourse import mechanism_request
+    from moac_vehicle import definition_topic, explanation_topic
+    mechanism = mechanism_request(question)
+    if mechanism:
+        return mechanism["topic"], True
+    topic = definition_topic(question) or explanation_topic(question)
+    return (topic, False) if topic else None
+
+
+def chat_explanation(path, question, check=lambda: None):
+    """Opt-in ordinary chat route: not a command or an answer cache."""
+    request = question_topic(question)
+    if not request:
+        return None
+    topic, mechanism = request
+    try:
+        result = compose(lab_index(path), topic, check)
+    except (OSError, ValueError, PlanError):
+        return None
+    if result is None:
+        return None
+    # Structural coverage is not a proof of explanatory sufficiency.
+    incomplete = mechanism or bool(result["missing_concepts"])
+    reply = result["body"] + "\n\n*Composição procedural de relações ensinadas no laboratório. Propostas do professor, sem validação factual independente.*"
+    if incomplete:
+        reply += "\n\n*A profundidade ou completude da explicação ainda não foi demonstrada.*"
+    return {"status": "INCOMPLETE" if incomplete else "VEHICLE_READY", "reply": reply,
+            "logs": [], "dispatched": False, "goal_verified": False,
+            "semantic_learning_blocked": True, "moac_diagnostic": True,
+            "chat_vehicle": {"mode": "auto", "path": "VEHICLE_TAUGHT_RELATIONS",
+                             "planning_s": result["planning_s"],
+                             "realization_s": result["realization_s"],
+                             "verification_s": result["verification_s"],
+                             "retrieved_relations": result["claims"],
+                             "vehicle_words": result["words"],
+                             "concepts": result["concepts"],
+                             "surface_verified": True, "facts_verified": False},
+            "teacher_writing": {k: v for k, v in result.items() if k not in ("body", "plan")}}
