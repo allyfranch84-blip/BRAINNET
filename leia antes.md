@@ -1858,3 +1858,8 @@ Editor /editor agora é view da barra lateral e abas do workspace, com abas de a
 ### Home personalizável e Configurações
 
 Opções antes no topo da Home (tema, navegador, memória seletiva automática, modo leve, indicadores, Hotbar e conexão/histórico ChatGPT) foram movidas para view Configurações, acessível por novo cartão e menu lateral. Home mantém os cartões existentes e permite arrastar/soltar dentro das seções Sistema e Habilidades, com setas opcionais e restaurar padrão. Ordenação salva em home_layout.json na pasta persistente do supervisor, fallback GUI; sem editar configurações cognitivas diretamente. Corrigida lista de views reconhecidas para editor, navigation_lab e settings. Tamanhos originais dos blocos preservados; sem posicionamento livre ou redimensionamento nesta revisão. Testes JS/Python adicionados, execução e GUI Windows pendentes.
+
+
+### Correção de regressão GUI e proteção de animações
+
+Relato: GUI preta após c126f9e, Kernel/Vite/Ollama ainda ONLINE pelo supervisor. Causa exata da tela preta não confirmada. Retirado Treino de navegação da barra lateral e da rota normal, mantendo módulo experimental no código. Editor explicitamente reconhecido e carregado sob demanda com limite de erro isolado, retry da listagem. Home: grade original grid-flow-dense e motion.div original como filho direto, sem wrapper DOM, mantendo todos os parâmetros de animação; drag/drop por contexto sem geometria adicional. App carrega MasterShell sob Suspense/error boundary, com mensagem de recuperação em falhas de módulo/render; recibo GUI sanitizado no status local. AGENTS registra proibição permanente de alterações das animações sem autorização. Build/validação visual pendentes.

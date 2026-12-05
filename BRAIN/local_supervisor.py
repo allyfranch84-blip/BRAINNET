@@ -161,7 +161,8 @@ def start(bridge):
                     response = {'status': 'ONLINE', 'pid': os.getpid(),
                                 'permissions': ['observe','synthetic_evaluation']+(['submit_once'] if approved_goal else []),
                                 'active_tasks':active_tasks+int(evaluation.active()) if active_tasks is not None else None,
-                                'browser_stage':sequence.summary()['stage'] if sequence else None}
+                                'browser_stage':sequence.summary()['stage'] if sequence else None,
+                                'gui':getattr(bridge,'_gui_health',{'stage':'NO_RENDER_RECEIPT'})}
             if name == 'observe':
                 from chat_chat_outbox import attach_to_observe
                 response = attach_to_observe(

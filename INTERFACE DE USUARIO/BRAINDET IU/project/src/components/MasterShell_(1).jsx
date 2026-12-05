@@ -34,7 +34,8 @@ import {THEMES, THEME_NAMES, isLightTheme} from "./shell/themes";
 import {useShellSettings} from "./shell/useShellSettings";
 import ThemePicker from "./shell/ThemePicker";
 import SettingsPage from "./shell/SettingsPage";
-import {useHomeLayout,SortableHomeGrid} from "./shell/HomeLayout";
+import {useHomeLayout,SortableHomeGrid,TileDragContext} from "./shell/HomeLayout";
+import GuiRecoveryBoundary from "./shell/GuiRecoveryBoundary";
 import "./shell/performance.css";
 import WorkspaceNotes from "./shell/WorkspaceNotes";
 import KnowledgeGraph from "./shell/KnowledgeGraph";
@@ -57,8 +58,7 @@ import VoiceToast from "./VoiceToast";
 import SendStopButton from "./SendStopButton";
 import { useChatInputFocus, CopyButton, MessageActions, SearchButton } from "./ChatActions";
 import EditableChatInput from "./EditableChatInput";
-import NativeCodeEditor from "./shell/NativeCodeEditor";
-import NavigationLab from "./shell/NavigationLab";
+const NativeCodeEditor=lazy(()=>import("./shell/NativeCodeEditor"));
 import MessageQueuePanel from "./shell/MessageQueuePanel";
 import {validateMessageQueue,queueMayContinue} from "./shell/messageQueue.mjs";
 import { visibleChatMessages, chatHistoryText } from "./chatHistory.mjs";
@@ -577,6 +577,7 @@ const VARIANT = {
 
 function Tile({ id, span = "sm", variant = "glass", index = 0, onClick, children, smoke = 0, label }) {
   const { hot, setHot } = useContext(FocusCtx);
+  const dragTile=useContext(TileDragContext);
   const { lite } = useContext(ShellFxCtx);
   const reduce = useReducedMotion();
   const v = VARIANT[variant];
@@ -596,7 +597,7 @@ function Tile({ id, span = "sm", variant = "glass", index = 0, onClick, children
   const leave = () => { mx.set(0.5); my.set(0.5); setHot(null); };
 
   return (
-    <motion.div className={`relative h-full ${SPAN[span]}`} style={{ zIndex: isHot ? 30 : 1 }}
+    <motion.div {...(dragTile?.events||{})} className={`relative ${SPAN[span]}`} style={{ zIndex: isHot ? 30 : 1, ...(dragTile?.style||{}) }}
       animate={reduce ? undefined : { y: [0, -5, 0] }} transition={{ duration: 6 + (index % 4), repeat: Infinity, ease: "easeInOut", delay: (index % 5) * 0.4 }}>
       <motion.div role="button" tabIndex={0} aria-label={label} onClick={onClick}
         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick?.(); } }}
@@ -612,6 +613,7 @@ function Tile({ id, span = "sm", variant = "glass", index = 0, onClick, children
         <span aria-hidden className="pointer-events-none absolute inset-0" style={{ backgroundImage: GRAIN, opacity: 0.05, mixBlendMode: "overlay" }} />
         <div className="relative z-10 flex h-full flex-col justify-between gap-2 p-4 sm:p-5">{children}</div>
       </motion.div>
+      {dragTile?.controls}
     </motion.div>
   );
 }
@@ -1898,7 +1900,7 @@ function KernelConsole({ logs, open, onToggle }) {
 let _uid = 0;
 const uid = () => ++_uid;
 const readLS = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
-const VIEW_NAMES = { settings: "Configurações", editor:"Editor de código", navigation_lab:"Treino de navegação", notes: "Notas", automations: "Automações", home: "Início", chat: "Conversa", brain: "Cérebro", semantic: "Rede Semântica", telemetry: "Telemetria", schema: "Painel" };
+const VIEW_NAMES = { settings: "Configurações", editor:"Editor de código", notes: "Notas", automations: "Automações", home: "Início", chat: "Conversa", brain: "Cérebro", semantic: "Rede Semântica", telemetry: "Telemetria", schema: "Painel" };
 
 const groupSkills = (skills) => {
   const loose = []; const map = new Map();
@@ -2472,7 +2474,7 @@ export default function MasterShell() {
     browserTabsRef.current=browserTabsRef.current.filter(t=>t.id!==id);setBrowserTabs(old=>old.filter(t=>t.id!==id));
     setView(old=>old===id?(browserTabsRef.current.at(-1)?.id||browserReturnView.current||"home"):old);
   };
-  const known = !!activeBrowser || noteTabs.some(t=>view==='note-'+t.id) || view === "notes" || ["settings","editor","navigation_lab"].includes(view) || view === "automations" || view === "home" || view === "chat" || view === "semantic" || view === "telemetry" || view === "schema" || skills.some((s) => s.id === view);
+  const known = !!activeBrowser || noteTabs.some(t=>view==='note-'+t.id) || view === "notes" || ["settings","editor"].includes(view) || view === "automations" || view === "home" || view === "chat" || view === "semantic" || view === "telemetry" || view === "schema" || skills.some((s) => s.id === view);
   const v = known ? view : "home";
   const activeSkill = skills.find((s) => s.id === v) || null;
   const activity = Math.min(1, 0.22 + (voiceOn ? 0.35 : 0) + (pending ? 0.4 : 0));
@@ -2644,9 +2646,7 @@ export default function MasterShell() {
                 ) : v === "settings" ? (
                   <motion.div key="settings" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><SettingsPage theme={theme} onToggleTheme={toggleTheme} browserPreference={browserPreference} onBrowserPreference={changeBrowserPreference} browserPreferenceError={browserPreferenceError} autoMemory={autoMemory} onAutoMemory={toggleAutoMemory} lite={lite} onLite={setLite} showPointers={showPointers} onShowPointers={setShowPointers} onHotbar={toggleWidget} kernel={kernel} homeLayout={homeLayout} onBack={()=>navigate("home")}/></motion.div>
                 ) : v === "editor" ? (
-                  <motion.div key="editor" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><NativeCodeEditor kernel={kernel} onClose={()=>navigate("chat")}/></motion.div>
-                ) : v === "navigation_lab" ? (
-                  <motion.div key="navigation_lab" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><NavigationLab kernel={kernel} onSend={sendCommand} pending={pending}/></motion.div>
+                  <motion.div key="editor" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><GuiRecoveryBoundary scope="editor" onBack={()=>navigate("home")}><Suspense fallback={<p role="status">Carregando editor…</p>}><NativeCodeEditor kernel={kernel} onClose={()=>navigate("chat")}/></Suspense></GuiRecoveryBoundary></motion.div>
                 ) : v === "chat" ? (
                   <motion.div key="chat" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><ChatPanel messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} conversationStatus={conversationStatus} /></motion.div>
                 ) : (

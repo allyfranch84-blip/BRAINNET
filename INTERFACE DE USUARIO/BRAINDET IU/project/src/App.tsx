@@ -1,7 +1,16 @@
-import MasterShell from '@/components/MasterShell_(1)';
+import {lazy,Suspense,useEffect} from 'react';
+import GuiRecoveryBoundary from './components/shell/GuiRecoveryBoundary';
 
-function App() {
-  return <MasterShell />;
+const MasterShell=lazy(()=>import('@/components/MasterShell_(1)'));
+function BootReport(){
+ useEffect(()=>{
+  const report=()=>{try{(window as any).pywebview?.api?.gui_health?.('RENDER_MOUNTED');}catch{}};
+  report();window.addEventListener('pywebviewready',report,{once:true});
+  return()=>window.removeEventListener('pywebviewready',report);
+ },[]);
+ return <MasterShell/>;
 }
-
+function App(){
+ return <GuiRecoveryBoundary scope="root"><Suspense fallback={<div role="status" style={{padding:24,color:'#edf3fa',background:'#192232'}}>Carregando interface BRAINNET…</div>}><BootReport/></Suspense></GuiRecoveryBoundary>;
+}
 export default App;

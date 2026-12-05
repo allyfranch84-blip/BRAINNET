@@ -23,3 +23,6 @@
 - Comando seguro `/uia scan <HWND> <PID>`: janela externa explicitamente indicada, identidade revalidada antes/depois, contagem/tipos/retângulos limitados; não exibir nomes/textos de controles por padrão.
 - `/uia scan` sem alvo não deve inferir que a MasterShell ou foreground corresponde à intenção do usuário.
 - A primeira leitura pode levar mais tempo por inicialização de Python; separar latência do provedor da duração total do processo.
+
+## Preservação visual da Home (requisito do usuário)
+- Nunca modificar animações, tempos, curvas, transições, partículas, iluminação dinâmica, flutuação, inclinação 3D, tipografia cinética e efeitos de hover/foco da Home sem autorização explícita. Alterações de organização devem manter os componentes animados originais e a grade, sem wrappers DOM que alterem sua geometria. Validar build e renderização antes de declarar sucesso.

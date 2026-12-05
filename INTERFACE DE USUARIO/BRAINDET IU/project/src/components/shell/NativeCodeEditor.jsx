@@ -16,7 +16,8 @@ export default function NativeCodeEditor({kernel,onClose}){
    catch(e){setError(String(e.message||e));}
    finally{locked.current=false;setBusy(false);}
  }
- useEffect(()=>{call("list",{},r=>{setFiles(r.files||[]);setReady(r.native_ready);});},[]);
+ function refresh(){call("list",{},r=>{setFiles(Array.isArray(r.files)?r.files.filter(x=>typeof x==="string"):[]);setReady(r.native_ready===true);});}
+ useEffect(()=>{refresh();},[kernel.call,kernel.bridge]);
  function chooseRange(d,a,z){
    const all=d.text.split("\n");if(all.at(-1)==="")all.pop();
    setFirst(a);setLast(z);setReplacement(all.slice(a-1,z).map((x,i)=>x.replace(/\r$/,"")+((z<all.length||i<z-a||d.text.endsWith("\n"))?"\n":"")).join(""));
@@ -37,7 +38,7 @@ export default function NativeCodeEditor({kernel,onClose}){
  return <div role="dialog" aria-label="Editor de código BRAINNET" style={{height:"100%",minHeight:0,display:"flex",flexDirection:"column",gap:10,padding:18,background:"var(--surface,#161b25)",color:"var(--text)",border:"1px solid var(--edge)",borderRadius:15,boxShadow:"0 12px 60px #0009"}}>
  <header style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}><strong>Editor BRAINNET · Rust</strong><div style={{display:"flex",gap:6}}><button style={btn} onClick={()=>setTerminalOpen(x=>!x)}>{terminalOpen?"Ocultar terminal":"Mostrar terminal"}</button><button style={btn} onClick={onClose}>Voltar ao chat</button></div></header>
  <small>{ready?"Motor nativo disponível":"Compile o motor Rust para habilitar prévia e rascunhos."} · Fontes versionadas · Nenhuma alteração aplicada ao Kernel.</small>
- {error&&<p role="alert">{error}</p>}
+ {error&&<p role="alert">{error} <button style={btn} disabled={busy} onClick={refresh}>Tentar novamente</button></p>}
  <div style={{display:"grid",gridTemplateColumns:"minmax(150px,24%) minmax(0,1fr)",gap:12,flex:1,minHeight:0}}>
  <aside style={{overflowY:"auto",borderRight:"1px solid var(--edge)",paddingRight:8}}>
  <input style={input} placeholder="Filtrar arquivos..." aria-label="Filtrar arquivos" value={filter} onChange={e=>setFilter(e.target.value)}/>

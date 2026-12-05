@@ -6182,6 +6182,12 @@ class BrainnetBridge:
         except Exception as exc:
             return {'ok':False,'error':type(exc).__name__}
 
+    def gui_health(self, stage):
+        if stage not in ('RENDER_MOUNTED','RENDER_ERROR','EDITOR_ERROR'):
+            return {'ok':False}
+        self._gui_health={'stage':stage,'observed_at':time.time()}
+        return {'ok':True}
+
     def home_layout(self, value=None):
         from home_layout import preference
         try:return {"ok":True,"layout":preference(value)}
