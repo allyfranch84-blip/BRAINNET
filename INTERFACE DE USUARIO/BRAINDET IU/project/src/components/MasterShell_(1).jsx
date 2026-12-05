@@ -34,7 +34,7 @@ import {THEMES, THEME_NAMES, isLightTheme} from "./shell/themes";
 import {useShellSettings} from "./shell/useShellSettings";
 import ThemePicker from "./shell/ThemePicker";
 import SettingsPage from "./shell/SettingsPage";
-import {useHomeLayout,SortableHomeGrid,TileDragContext} from "./shell/HomeLayout";
+import {useHomeLayout,SortableHomeGrid,TileDragContext} from "./shell/HomeLayout.jsx";
 import GuiRecoveryBoundary from "./shell/GuiRecoveryBoundary";
 import "./shell/performance.css";
 import WorkspaceNotes from "./shell/WorkspaceNotes";

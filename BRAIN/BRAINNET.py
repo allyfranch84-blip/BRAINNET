@@ -6182,10 +6182,12 @@ class BrainnetBridge:
         except Exception as exc:
             return {'ok':False,'error':type(exc).__name__}
 
-    def gui_health(self, stage):
+    def gui_health(self, stage, code=None):
         if stage not in ('RENDER_MOUNTED','RENDER_ERROR','EDITOR_ERROR'):
             return {'ok':False}
-        self._gui_health={'stage':stage,'observed_at':time.time()}
+        if code not in (None,'MODULE_EXPORT','MODULE_LOAD','SYNTAX_ERROR','REFERENCE_ERROR','TYPE_ERROR','OTHER_RENDER_ERROR'):
+            return {'ok':False}
+        self._gui_health={'stage':stage,'code':code,'observed_at':time.time()}
         return {'ok':True}
 
     def home_layout(self, value=None):

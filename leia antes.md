@@ -1863,3 +1863,8 @@ Opções antes no topo da Home (tema, navegador, memória seletiva automática, 
 ### Correção de regressão GUI e proteção de animações
 
 Relato: GUI preta após c126f9e, Kernel/Vite/Ollama ainda ONLINE pelo supervisor. Causa exata da tela preta não confirmada. Retirado Treino de navegação da barra lateral e da rota normal, mantendo módulo experimental no código. Editor explicitamente reconhecido e carregado sob demanda com limite de erro isolado, retry da listagem. Home: grade original grid-flow-dense e motion.div original como filho direto, sem wrapper DOM, mantendo todos os parâmetros de animação; drag/drop por contexto sem geometria adicional. App carrega MasterShell sob Suspense/error boundary, com mensagem de recuperação em falhas de módulo/render; recibo GUI sanitizado no status local. AGENTS registra proibição permanente de alterações das animações sem autorização. Build/validação visual pendentes.
+
+
+### Hotfix de resolução do frontend no Windows
+
+GUI exibiu fallback de erro após 671e1a7. Causa provável encontrada: import sem extensão ./shell/HomeLayout colide em Windows (case-insensitive) com homeLayout.mjs, que não exporta componentes React, e Vite considera .mjs antes de .jsx. Import corrigido para HomeLayout.jsx explicitamente; teste de contrato adicionado. Fallback mostra mensagem técnica apenas localmente e transmite somente código de diagnóstico enumerado. Nenhum parâmetro visual ou animação alterado. Causa definitiva e renderização ainda dependem de recibo do cliente; testes não executados nesta revisão.
