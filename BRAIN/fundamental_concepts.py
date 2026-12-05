@@ -155,7 +155,7 @@ def record_affordance_trial(index, trial_id, observation, before, control, after
     return receipt
 
 
-def propose_toggle_transfer(index, scene):
+def propose_toggle_transfer(index, scene, *, require_purpose=False):
     """Retrieve a verified fixture episode and screen structural candidates."""
     episodes=index.query(SCOPE,'alternar estado local',role='action',limit=8)
     if not episodes:
@@ -165,7 +165,8 @@ def propose_toggle_transfer(index, scene):
         for evidence in node.evidence:
             if (evidence.source=='DOM' and evidence.role=='button' and
                     evidence.state.get('enabled') is True and
-                    type(evidence.state.get('pressed')) is bool):
+                    type(evidence.state.get('pressed')) is bool and
+                    (not require_purpose or evidence.state.get('purpose_match') is True)):
                 candidates.append(node.element_id)
                 break
     return {'status':'TRANSFER_HYPOTHESIS' if len(candidates)==1 else

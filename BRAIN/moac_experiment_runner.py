@@ -161,20 +161,49 @@ def main():
             from fundamental_concepts import propose_toggle_transfer
             from ui_scene_graph import build_scene_graph
             registration='passive-'+uuid.uuid4().hex
-            observed=window.evaluate_js("""(() => Array.from(
+            scan="""((purpose) => Array.from(
                 document.querySelectorAll('button[aria-pressed]')).flatMap(button => {
                     const r=button.getBoundingClientRect();
                     const pressed=button.getAttribute('aria-pressed');
                     if(!r.width || !r.height || !['true','false'].includes(pressed)) return [];
                     return [{role:'button', bbox:[r.left,r.top,r.right,r.bottom],
                         state:{enabled:!button.disabled && button.getAttribute('aria-disabled')!=='true',
-                            pressed:pressed==='true'},coordinate_space:'viewport_css'}];
-                }).slice(0,32))()""")
+                            pressed:pressed==='true',
+                            purpose_match:purpose !== null &&
+                                button.getAttribute('aria-label') === purpose},
+                        coordinate_space:'viewport_css'}];
+                }))(%s)"""
+            observed=window.evaluate_js(scan % 'null')
             scene=build_scene_graph(app={'process_name':'MasterShell'},
                 frame={'registration_id':registration},
                 dom=[dict(row,registration_id=registration) for row in observed])
-            records.append({'passive_transfer':propose_toggle_transfer(ConceptualIndex(memory),scene),
-                'structural_candidates':len(observed)})
+            index=ConceptualIndex(memory)
+            baseline=propose_toggle_transfer(index,scene)
+            records.append({'passive_transfer':baseline,'structural_candidates':len(observed)})
+            if baseline['status']=='AMBIGUOUS':
+                import psutil
+                from adaptive_resource_controller import (
+                    AdaptiveResourceController, PerceptualSignals, ResourceSample,
+                )
+                sample=ResourceSample(cpu_pct=psutil.cpu_percent(interval=.1),
+                    ram_available_mb=psutil.virtual_memory().available / 2**20,
+                    active_tasks=1,timestamp=time.monotonic(),sources={'cpu':'psutil','ram':'psutil'})
+                decision=AdaptiveResourceController().update(sample,
+                    PerceptualSignals(explicit_request=True,uncertainty_high=True,roi_identified=True))
+                followup={'status':'DEFERRED_RESOURCE_PRESSURE','effect_verified':False}
+                elapsed_ms=None
+                if decision['state'] not in ('HIGH_LOAD','CRITICAL'):
+                    started=time.perf_counter()
+                    rows=window.evaluate_js(scan % json.dumps('Modo de pesquisa'))
+                    registration='purpose-'+uuid.uuid4().hex
+                    refined=build_scene_graph(app={'process_name':'MasterShell'},
+                        frame={'registration_id':registration},
+                        dom=[dict(row,registration_id=registration) for row in rows])
+                    followup=propose_toggle_transfer(index,refined,require_purpose=True)
+                    elapsed_ms=(time.perf_counter()-started)*1000
+                records.append({'purpose_followup':followup,'resource_decision':decision,
+                    'intent':'Identificar o controle do modo de pesquisa sem ativá-lo',
+                    'followup_ms':elapsed_ms})
             if args.authorize_test_toggle:
                 from ui_scene_graph import build_scene_graph
                 from fundamental_concepts import record_affordance_trial

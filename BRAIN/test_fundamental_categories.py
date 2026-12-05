@@ -2,6 +2,27 @@ from fundamental_concepts import classify, induce_category, retrieve_explanation
 from moac_conceptual_memory import ConceptualIndex
 
 
+def test_toggle_followup_requires_matching_purpose():
+    from fundamental_concepts import propose_toggle_transfer
+    from ui_scene_graph import build_scene_graph
+
+    class PriorExperience:
+        def query(self, *args, **kwargs):
+            return [{'unit_id': 'prior'}]
+
+    for purposes, expected in [([False, True], 'TRANSFER_HYPOTHESIS'),
+                               ([True, True], 'AMBIGUOUS'), ([False], 'ABSTAIN')]:
+        scene = build_scene_graph(app={'process_name': 'fixture'},
+            frame={'registration_id': 'followup'}, dom=[
+                {'role': 'button', 'bbox': [i*20, 0, i*20+10, 10],
+                 'registration_id': 'followup', 'coordinate_space': 'viewport_css',
+                 'state': {'enabled': True, 'pressed': False, 'purpose_match': match}}
+                for i, match in enumerate(purposes)])
+        result = propose_toggle_transfer(PriorExperience(), scene, require_purpose=True)
+        assert result['status'] == expected
+        assert result['effect_verified'] is False
+
+
 def test_continuity_distinguishes_prediction_absence_and_ambiguity():
     from fundamental_concepts import assess_continuity
     past=[{'bounds':[0,0,10,10]},{'bounds':[10,0,20,10]}]
