@@ -6161,13 +6161,14 @@ class BrainnetBridge:
         """Explicit local GUI-only editing laboratory; never applies source."""
         import native_editor_bridge as editor
         args=arguments if isinstance(arguments,dict) else {}
-        operations={'list':editor.catalog,'open':editor.open_source,'preview':editor.preview,
+        operations={'list':editor.catalog,'list_dir':editor.list_directory,'open':editor.open_source,'preview':editor.preview,
                     'save_draft':editor.save_draft,'suggest':editor.suggest}
         if operation=='terminal':
             from editor_terminal import terminal
             operations['terminal']=terminal
         try:
-            if operation not in operations:return {'ok':False,'error':'INVALID_EDITOR_OPERATION'}
+            # Public GUI methods never accept a caller-supplied workspace root or executable.
+            if operation not in operations or 'root' in args:return {'ok':False,'error':'INVALID_EDITOR_OPERATION'}
             if operation=='suggest':
                 lock=getattr(self._kernel,'_runtime_task_lock',None)
                 if lock is None:return {'ok':False,'error':'KERNEL_UNAVAILABLE'}
@@ -6181,6 +6182,21 @@ class BrainnetBridge:
             return {'ok':False,'error':code if re.fullmatch('[A-Z_]{1,80}',code) else 'EDITOR_VALIDATION_FAILED'}
         except Exception as exc:
             return {'ok':False,'error':type(exc).__name__}
+
+    def editor_powershell(self, operation, arguments=None):
+        """Dedicated trusted local GUI session, never registered as an agent tool."""
+        import powershell_session as shell
+        args=arguments if isinstance(arguments,dict) else {}
+        try:
+            if operation=='open' and not args:return shell.open_session()
+            if operation=='poll' and set(args)=={'session','cursor'}:return shell.get_session(args['session']).poll(args['cursor'])
+            if operation=='write' and set(args)=={'session','text'}:return shell.get_session(args['session']).write(args['text'])
+            if operation=='close' and set(args)=={'session'}:return shell.close_session(args['session'])
+            return {'ok':False,'error':'INVALID_TERMINAL_OPERATION'}
+        except ValueError as exc:
+            code=str(exc)
+            return {'ok':False,'error':code if re.fullmatch('[A-Z_]{1,80}',code) else 'TERMINAL_ERROR'}
+        except Exception as exc:return {'ok':False,'error':type(exc).__name__}
 
     def gui_health(self, stage, code=None):
         if stage not in ('RENDER_MOUNTED','RENDER_ERROR','EDITOR_ERROR'):
@@ -6591,6 +6607,8 @@ if __name__ == "__main__":
             logger.warning('[SUPERVISOR] canal local indisponível')
         webview.start(debug=False, private_mode=False)
     finally:
+        from powershell_session import close_all as close_editor_terminal
+        close_editor_terminal()
         if git_observer is not None:
             git_observer.set()
         if remote_worker is not None:

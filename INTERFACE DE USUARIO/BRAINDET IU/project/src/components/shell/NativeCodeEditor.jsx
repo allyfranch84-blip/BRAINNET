@@ -1,9 +1,10 @@
 import React,{useEffect,useState,useRef} from "react";
-import EditorTerminal from "./EditorTerminal";
+import EditorTerminal from "./EditorTerminal.jsx";
+import ProjectExplorer from "./ProjectExplorer.jsx";
 const btn={border:"1px solid var(--edge)",borderRadius:7,padding:"6px 10px",background:"var(--chip)",color:"var(--text)"};
 const input={...btn,width:"100%"};
 export default function NativeCodeEditor({kernel,onClose}){
- const [files,setFiles]=useState([]),[filter,setFilter]=useState(""),[doc,setDoc]=useState(null);
+ const [entries,setEntries]=useState([]),[root,setRoot]=useState(""),[revision,setRevision]=useState(0),[filter,setFilter]=useState(""),[doc,setDoc]=useState(null);
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const [first,setFirst]=useState(1),[last,setLast]=useState(1),[replacement,setReplacement]=useState("");
  const [instruction,setInstruction]=useState(""),[audit,setAudit]=useState(null),[preview,setPreview]=useState(null),[saved,setSaved]=useState("");
@@ -16,7 +17,7 @@ export default function NativeCodeEditor({kernel,onClose}){
    catch(e){setError(String(e.message||e));}
    finally{locked.current=false;setBusy(false);}
  }
- function refresh(){call("list",{},r=>{setFiles(Array.isArray(r.files)?r.files.filter(x=>typeof x==="string"):[]);setReady(r.native_ready===true);});}
+ function refresh(){call("list",{},r=>{setEntries(Array.isArray(r.entries)?r.entries:[]);setRoot(r.root||"");setReady(r.native_ready===true);setRevision(x=>x+1);});}
  useEffect(()=>{refresh();},[kernel.call,kernel.bridge]);
  function chooseRange(d,a,z){
    const all=d.text.split("\n");if(all.at(-1)==="")all.pop();
@@ -37,12 +38,13 @@ export default function NativeCodeEditor({kernel,onClose}){
  function verify(){call("preview",{...args(),replacement},r=>{setPreview(r);setSaved("");});}
  return <div role="dialog" aria-label="Editor de código BRAINNET" style={{height:"100%",minHeight:0,display:"flex",flexDirection:"column",gap:10,padding:18,background:"var(--surface,#161b25)",color:"var(--text)",border:"1px solid var(--edge)",borderRadius:15,boxShadow:"0 12px 60px #0009"}}>
  <header style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}><strong>Editor BRAINNET · Rust</strong><div style={{display:"flex",gap:6}}><button style={btn} onClick={()=>setTerminalOpen(x=>!x)}>{terminalOpen?"Ocultar terminal":"Mostrar terminal"}</button><button style={btn} onClick={onClose}>Voltar ao chat</button></div></header>
- <small>{ready?"Motor nativo disponível":"Compile o motor Rust para habilitar prévia e rascunhos."} · Fontes versionadas · Nenhuma alteração aplicada ao Kernel.</small>
+ <small>{ready?"Motor nativo disponível":"Compile o motor Rust para habilitar prévia e rascunhos."} · Fontes da instalação local · Propostas salvas como rascunhos.</small>
  {error&&<p role="alert">{error} <button style={btn} disabled={busy} onClick={refresh}>Tentar novamente</button></p>}
  <div style={{display:"grid",gridTemplateColumns:"minmax(150px,24%) minmax(0,1fr)",gap:12,flex:1,minHeight:0}}>
  <aside style={{overflowY:"auto",borderRight:"1px solid var(--edge)",paddingRight:8}}>
- <input style={input} placeholder="Filtrar arquivos..." aria-label="Filtrar arquivos" value={filter} onChange={e=>setFilter(e.target.value)}/>
- {files.filter(x=>x.toLowerCase().includes(filter.toLowerCase())).map(x=><button style={{...btn,display:"block",width:"100%",textAlign:"left",overflowWrap:"anywhere",marginTop:4}} disabled={busy} key={x} onClick={()=>open(x)}>{x}</button>)}
+ <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}><strong>EXPLORADOR</strong><button type="button" style={btn} disabled={busy} onClick={refresh}>↻</button></div>
+ <input style={input} placeholder="Filtrar arquivos abertos na árvore..." aria-label="Filtrar arquivos" value={filter} onChange={e=>setFilter(e.target.value)}/>
+ <ProjectExplorer key={revision} kernel={kernel} root={root} entries={entries} filter={filter} onOpen={open} disabled={busy}/>
  </aside>
  <section style={{overflowY:"auto",minHeight:0}}>
  <nav aria-label="Abas de código" style={{display:"flex",gap:4,overflowX:"auto",marginBottom:8}}>{tabs.map(path=><button key={path} style={{...btn,borderColor:doc?.path===path?"var(--cyan)":"var(--edge)",whiteSpace:"nowrap"}} disabled={busy} title={path} onClick={()=>open(path)}>{path.split("/").at(-1)}</button>)}</nav>
@@ -66,5 +68,5 @@ export default function NativeCodeEditor({kernel,onClose}){
  {preview&&<div><h4>Diferenças · {preview.syntax}</h4><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",fontSize:12}}>{preview.diff}</pre><small>Rust · {preview.elapsed_ms} ms · prévia, não teste funcional</small><div><button style={btn} disabled={busy||preview.syntax==="AST_INVALID"} onClick={()=>call("save_draft",{...args(),replacement,candidate_sha:preview.candidate_sha},r=>setSaved(r.draft_id))}>Salvar rascunho para revisão</button></div></div>}
  {saved&&<p role="status">Rascunho {saved} salvo. Fonte original intacta.</p>}
  </>}
- </section></div>{terminalOpen&&<EditorTerminal kernel={kernel} disabled={busy} onBuilt={()=>call("list",{},r=>setReady(r.native_ready))}/>}</div>;
+ </section></div><div style={{display:terminalOpen?"flex":"none",flex:"0 0 25%",minHeight:135,maxHeight:280}}><EditorTerminal kernel={kernel} onRefresh={refresh}/></div></div>;
 }

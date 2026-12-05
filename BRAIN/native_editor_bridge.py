@@ -1,4 +1,4 @@
-"""Local editor workspace. Only tracked source reads and inert patch drafts.
+"""Local editor workspace. Root-relative source reads and inert patch drafts.
 
 No apply-to-tree, shell, generated-code execution, remote endpoint or automatic
 model execution. The native process receives bytes, never a path or command.
@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import stat
 import time
 import uuid
 import threading
@@ -24,21 +25,71 @@ INFERENCE_LOCK=threading.Lock()
 SECRET=re.compile(r'(?:^|[_-])(?:secret|secrets|credentials?|passwords?|tokens?|config|private)(?:[_-]|\.|$)',re.I)
 
 def digest(value):return hashlib.sha256(value).hexdigest()
+# Do not enumerate model weights, caches, nested Git copies or private runtime data.
+SKIP_DIRS=frozenset(('.git','.venv','venv','node_modules','target','dist','build','__pycache__',
+    '.pytest_cache','.mypy_cache','logs','log','models','modelos','memory','memoria','data','dados',
+    'credentials','secrets','private','supervisao','editordrafts'))
+SOURCE_EXT=frozenset(('.py','.rs','.js','.jsx','.ts','.tsx','.mjs','.cjs','.css','.html',
+    '.md','.toml','.ps1','.bat','.cmd','.txt','.json','.yaml','.yml','.ini','.cfg','.sql'))
+def safe_parts(name):
+    if type(name) is not str or not 1<=len(name)<=512 or any(ord(c)<32 for c in name) or '\\' in name or ':' in name:
+        raise ValueError('SOURCE_NOT_ALLOWED')
+    parts=name.split('/')
+    if any(not p or p in ('.','..') or p.startswith('.') or p.endswith((' ','.'))
+           or p.casefold() in SKIP_DIRS or SECRET.search(p)
+           or re.search(r'[<>|?*"]',p) for p in parts):
+        raise ValueError('SOURCE_NOT_ALLOWED')
+    return parts
 def eligible(name):
-    if type(name) is not str or len(name)>180 or SECRET.search(name.rsplit('/',1)[-1]):return False
-    return re.fullmatch(r'(?:BRAIN/[A-Za-z0-9_]+\.py|native/code_editor/src/[A-Za-z0-9_]+\.rs)',name) is not None
+    try:
+        parts=safe_parts(name)
+        return Path(parts[-1]).suffix.casefold() in SOURCE_EXT
+    except ValueError:return False
+
+def checked_path(name,root=ROOT):
+    root=Path(root).resolve()
+    path=root
+    if not name:return path
+    for part in safe_parts(name):
+        path=path/part
+        info=path.lstat()
+        if path.is_symlink() or getattr(info,'st_file_attributes',0)&getattr(stat,'FILE_ATTRIBUTE_REPARSE_POINT',1024):
+            raise ValueError('SOURCE_NOT_ALLOWED')
+        if not path.resolve().is_relative_to(root):raise ValueError('SOURCE_NOT_ALLOWED')
+    return path
+
+def list_directory(name='',root=ROOT):
+    if type(name) is not str:raise ValueError('SOURCE_NOT_ALLOWED')
+    path=checked_path(name,root)
+    if not path.is_dir():raise ValueError('SOURCE_NOT_ALLOWED')
+    rows=[]
+    with os.scandir(path) as entries:
+        for entry in entries:
+            rel=(name+'/' if name else '')+entry.name
+            try:
+                safe_parts(rel)
+                info=entry.stat(follow_symlinks=False)
+                if entry.is_symlink() or getattr(info,'st_file_attributes',0)&getattr(stat,'FILE_ATTRIBUTE_REPARSE_POINT',1024):continue
+                directory=entry.is_dir(follow_symlinks=False)
+                # The old nested BRAINNET checkout is not part of this workspace.
+                if directory and (entry.name.casefold()=='brainnet' or (Path(entry.path)/'.git').exists()):continue
+                if not directory and (not eligible(rel) or not entry.is_file(follow_symlinks=False) or info.st_size>MAX_BYTES):continue
+                rows.append({'name':entry.name,'path':rel,'kind':'folder' if directory else 'file'})
+            except (OSError,ValueError):continue
+            if len(rows)>3000:raise ValueError('DIRECTORY_LIMIT')
+    rows.sort(key=lambda r:(r['kind']!='folder',r['name'].casefold()))
+    return {'ok':True,'root':str(Path(root).resolve()),'directory':name,'entries':rows}
 
 def tracked(root=ROOT):
-    raw=subprocess.check_output(['git','-C',str(root),'ls-files','-z','--','BRAIN','native/code_editor/src'],
+    raw=subprocess.check_output(['git','-C',str(root),'ls-files','-z'],
                                timeout=5,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     if len(raw)>2*MAX_BYTES:raise ValueError('SOURCE_INDEX_LIMIT')
     return sorted({name for name in raw.decode('utf-8').split('\0') if eligible(name)})
 
 def source(name,root=ROOT):
-    if not eligible(name) or name not in tracked(root):raise ValueError('SOURCE_NOT_ALLOWED')
-    root=Path(root).resolve()
-    path=root/name
-    if path.resolve()!=path or not path.is_file():raise ValueError('SOURCE_NOT_ALLOWED')
+    if not eligible(name):raise ValueError('SOURCE_NOT_ALLOWED')
+    path=checked_path(name,root)
+    if not path.is_file():raise ValueError('SOURCE_NOT_ALLOWED')
     with path.open('rb') as f:raw=f.read(MAX_BYTES+1)
     if len(raw)>MAX_BYTES or b'\0' in raw:raise ValueError('SOURCE_LIMIT')
     raw.decode('utf-8')
@@ -78,7 +129,7 @@ def native_preview(raw,start,end,expected,replacement,executable=NATIVE):
     return candidate
 
 def catalog():
-    return {'ok':True,'files':tracked(),'native_ready':NATIVE.is_file(),'scope':'tracked_source_only'}
+    return {**list_directory(),'native_ready':NATIVE.is_file(),'scope':'local_project_source'}
 
 def open_source(name):
     raw=source(name);text=raw.decode('utf-8');symbols=[]
@@ -134,6 +185,7 @@ def save_draft(name,sha,first,last,replacement,candidate_sha):
 def suggest(name,sha,first,last,instruction,mode,model,endpoint):
     if mode not in ('audit','propose') or type(instruction) is not str or not 1<=len(instruction.strip())<=700:
         raise ValueError('INVALID_REQUEST')
+    if name not in tracked():raise ValueError('MODEL_REQUIRES_TRACKED_SOURCE')
     raw,start,end,expected=checked_source(name,sha,first,last)
     if len(expected)>MODEL_FRAGMENT:raise ValueError('MODEL_SELECTION_LIMIT')
     if not INFERENCE_LOCK.acquire(blocking=False):raise ValueError('EDITOR_BUSY')
