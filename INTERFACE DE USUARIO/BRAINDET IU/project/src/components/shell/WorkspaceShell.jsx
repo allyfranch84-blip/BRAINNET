@@ -2,15 +2,15 @@ import React from 'react';
 import ThemePicker from './ThemePicker';
 import ChatChatPanel from './ChatChatPanel';
 import {ChatArchiveMenu} from './ChatWorkspace';
-import {Home,MessageSquare,NotebookPen,Network,Activity,Workflow,Terminal,Mic,MicOff,Menu,Code2,Globe} from 'lucide-react';
-const navIcons={home:Home,chat:MessageSquare,notes:NotebookPen,semantic:Network,telemetry:Activity,automations:Workflow,editor:Code2,navigation_lab:Globe};
+import {Home,MessageSquare,NotebookPen,Network,Activity,Workflow,Terminal,Mic,MicOff,Menu,Code2,Globe,Settings} from 'lucide-react';
+const navIcons={home:Home,chat:MessageSquare,notes:NotebookPen,semantic:Network,telemetry:Activity,automations:Workflow,editor:Code2,navigation_lab:Globe,settings:Settings};
 
-export const WORKSPACE_LABELS={home:'Início',chat:'Conversa',notes:'Notas',semantic:'Rede semântica',telemetry:'Telemetria',automations:'Automações',schema:'Painel',editor:'Editor de código',navigation_lab:'Treino de navegação'};
+export const WORKSPACE_LABELS={home:'Início',chat:'Conversa',notes:'Notas',semantic:'Rede semântica',telemetry:'Telemetria',automations:'Automações',schema:'Painel',editor:'Editor de código',navigation_lab:'Treino de navegação',settings:'Configurações'};
 const names=(id,skills=[])=>WORKSPACE_LABELS[id]||skills.find(s=>s.id===id)?.name||id;
 export function WorkspaceSidebar({expanded,onToggle,view,onNavigate,skills,voice,archive,pending,consoleOpen,onToggleConsole}){
   const item=id=>{const Icon=navIcons[id]||Workflow;return <button key={id} title={names(id,skills)} aria-current={view===id?'page':undefined} onClick={()=>onNavigate(id)}><Icon size={expanded?18:22}/>{expanded&&<span>{names(id,skills)}</span>}</button>;};
   return <aside className={"bn-side"+(expanded?"":" bn-side-compact")} style={{width:expanded?205:66}}><button onClick={onToggle} aria-expanded={expanded} aria-label="Menu"><Menu size={expanded?19:23}/>{expanded&&<span>BRAINNET</span>}</button>
-    {expanded?<details open><summary>Workspace</summary>{['home','chat','notes','editor','navigation_lab'].map(item)}</details>:<div className="bn-side-icon-group">{['home','chat','notes','editor','navigation_lab'].map(item)}</div>}
+    {expanded?<details open><summary>Workspace</summary>{['home','chat','notes','editor','navigation_lab','settings'].map(item)}</details>:<div className="bn-side-icon-group">{['home','chat','notes','editor','navigation_lab','settings'].map(item)}</div>}
     {expanded&&archive&&<details className="bn-sidebar-chats" open><summary>Conversas</summary><ChatArchiveMenu archive={archive} pending={pending} onNavigate={()=>onNavigate('chat')}/></details>}
     {expanded?<details><summary>Cognição</summary>{['semantic'].map(item)}</details>:<div className="bn-side-icon-group">{item('semantic')}</div>}
     {expanded?<details><summary>Sistema</summary>{item('telemetry')}<button aria-pressed={consoleOpen} onClick={onToggleConsole}><Terminal size={18}/>Logs</button></details>:<div className="bn-side-icon-group">{item('telemetry')}<button title="Logs" aria-label="Logs" aria-pressed={consoleOpen} onClick={onToggleConsole}><Terminal size={22}/></button></div>}

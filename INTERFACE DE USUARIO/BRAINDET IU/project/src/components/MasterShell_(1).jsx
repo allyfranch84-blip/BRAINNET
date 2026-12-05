@@ -33,7 +33,8 @@ import Hotbar from "./Hotbar";
 import {THEMES, THEME_NAMES, isLightTheme} from "./shell/themes";
 import {useShellSettings} from "./shell/useShellSettings";
 import ThemePicker from "./shell/ThemePicker";
-import RemoteChatLauncher from "./shell/RemoteChatLauncher";
+import SettingsPage from "./shell/SettingsPage";
+import {useHomeLayout,SortableHomeGrid} from "./shell/HomeLayout";
 import "./shell/performance.css";
 import WorkspaceNotes from "./shell/WorkspaceNotes";
 import KnowledgeGraph from "./shell/KnowledgeGraph";
@@ -169,6 +170,7 @@ function useKernel() {
 
 /* ── 3. Ícones ─────────────────────────────────────────────────── */
 const ICONS = {
+  settings: <><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/><circle cx="12" cy="12" r="7"/></>,
   network: <><path d="M7 6 12 16 19 7M7 6l12 1" /><circle cx="6" cy="5" r="3" /><circle cx="12" cy="19" r="3" /><circle cx="20" cy="6" r="3" /></>,
   home: <path d="M3 11.5 12 4l9 7.5M5.5 10v9a1 1 0 0 0 1 1H10v-5h4v5h3.5a1 1 0 0 0 1-1v-9" />,
   chat: <><path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-8l-5 4v-4H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z" /><path d="M8 10.5h.01M12 10.5h.01M16 10.5h.01" strokeWidth="2.4" /></>,
@@ -594,7 +596,7 @@ function Tile({ id, span = "sm", variant = "glass", index = 0, onClick, children
   const leave = () => { mx.set(0.5); my.set(0.5); setHot(null); };
 
   return (
-    <motion.div className={`relative ${SPAN[span]}`} style={{ zIndex: isHot ? 30 : 1 }}
+    <motion.div className={`relative h-full ${SPAN[span]}`} style={{ zIndex: isHot ? 30 : 1 }}
       animate={reduce ? undefined : { y: [0, -5, 0] }} transition={{ duration: 6 + (index % 4), repeat: Infinity, ease: "easeInOut", delay: (index % 5) * 0.4 }}>
       <motion.div role="button" tabIndex={0} aria-label={label} onClick={onClick}
         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick?.(); } }}
@@ -735,7 +737,8 @@ function Omnibar({ messages, pending, onSend, voice }) {
   );
 }
 
-function Home({ groups, messages, logs, theme, onToggleTheme, voice, onNavigate, consoleOpen, onToggleConsole, activity, openFolder, setOpenFolder, onSend, pending, bridge }) {
+function Home({ groups, messages, logs, theme, onToggleTheme, voice, onNavigate, consoleOpen, onToggleConsole, activity, openFolder, setOpenFolder, onSend, pending, bridge, homeLayout }) {
+  const [editing,setEditing]=useState(false);
   const [hot, setHot] = useState(null);
   const d = useClock();
   const last3 = messages.slice(-3);
@@ -764,9 +767,10 @@ function Home({ groups, messages, logs, theme, onToggleTheme, voice, onNavigate,
                 </div>
 
                 {/* SISTEMA */}
-                <SectionTitle count="04">Sistema</SectionTitle>
-                <div className={GRID} style={{ perspective: 1400 }}>
-                  <Tile id="chat" span="lg" variant="glass" index={0} onClick={() => onNavigate("chat")} label="Abrir chat">
+                <div className="flex flex-wrap items-end justify-between gap-2"><SectionTitle count="06">Sistema</SectionTitle><div className="mb-3 flex items-center gap-2 text-xs"><button type="button" aria-pressed={editing} onClick={()=>setEditing(x=>!x)} className="rounded-lg border px-3 py-2" style={{borderColor:"var(--edge)",background:"var(--chip)"}}>{editing?"Concluir organização":"Organizar blocos"}</button>{editing&&<button type="button" disabled={!homeLayout.ready} onClick={homeLayout.reset}>Restaurar</button>}</div></div>
+                {editing&&<p className="mb-2 text-xs opacity-70">Arraste um cartão sobre outro ou use as setas. A disposição é salva automaticamente.</p>}
+                {homeLayout.notice&&<p className="mb-2 text-xs" role="status">{homeLayout.notice}</p>}
+                <SortableHomeGrid section="system" {...homeLayout} editing={editing} gridClass={GRID} items={[{id:"chat",label:"Conversa",span:SPAN["lg"],node:(<Tile id="chat" span="lg" variant="glass" index={0} onClick={() => onNavigate("chat")} label="Abrir chat">
                     <TileHead tag="comms // live" icon="chat" />
                     <div className="flex flex-col gap-2 overflow-hidden">
                       {last3.map((m) => (
@@ -776,48 +780,39 @@ function Home({ groups, messages, logs, theme, onToggleTheme, voice, onNavigate,
                       ))}
                     </div>
                     <TileFoot title="Conversa" sub="toque para abrir em tela cheia" big />
-                  </Tile>
-
-                  <Tile id="notes" span="lg" variant="glass" index={1} onClick={() => onNavigate("notes")} label="Abrir notas">
+                  </Tile>)},
+{id:"notes",label:"Notas",span:SPAN["lg"],node:(<Tile id="notes" span="lg" variant="glass" index={1} onClick={() => onNavigate("notes")} label="Abrir notas">
                     <TileHead tag="workspace // local" icon="file" />
                     <div className="pointer-events-none absolute inset-x-6 top-8 bottom-16 grid place-items-center"><Icon name="file" className="w-24 h-24" style={{color:"var(--cyan)",opacity:.65}}/></div>
                     <div className="relative mt-auto"><TileFoot title="Notas" sub="Conhecimento · Markdown · Links" big /></div>
-                  </Tile>
-
-                  <Tile id="voice" span="wide" variant="iris" index={2} onClick={voice.onToggle} label="Alternar comando por voz">
+                  </Tile>)},
+{id:"voice",label:"Voz",span:SPAN["wide"],node:(<Tile id="voice" span="wide" variant="iris" index={2} onClick={voice.onToggle} label="Alternar comando por voz">
                     <TileHead tag={voice.active ? "mic // on" : "mic // off"} icon="mic" />
                     <div className="flex items-end justify-between gap-3">
                       <TileFoot title="Voz" sub={voice.active ? "SISTEMA ATIVO // OUVINDO" : "toque para ativar"} big />
                       <Wave active={voice.active} />
                     </div>
-                  </Tile>
-
-                  <Tile id="theme" span="sm" variant="ink" index={3} onClick={onToggleTheme} label="Alternar tema">
+                  </Tile>)},
+{id:"theme",label:"Tema",span:SPAN["sm"],node:(<Tile id="theme" span="sm" variant="ink" index={3} onClick={onToggleTheme} label="Alternar tema">
                     <TileHead tag="display" icon={isLightTheme(theme) ? "sun" : "moon"} />
                     <TileFoot title="Tema" sub={THEME_NAMES[theme]} />
-                  </Tile>
-
-                  <Tile id="kernel" span="sm" variant="glass" index={4} onClick={onToggleConsole} label="Alternar logs do kernel">
+                  </Tile>)},
+{id:"kernel",label:"Logs",span:SPAN["sm"],node:(<Tile id="kernel" span="sm" variant="glass" index={4} onClick={onToggleConsole} label="Alternar logs do kernel">
                     <TileHead tag={consoleOpen ? "log // visível" : "log // oculto"} icon="terminal" />
                     <div className="min-w-0">
                       <LiveLine lines={logLines.length ? logLines : ["sem sinais"]} className="text-[11px]" style={{ ...MONO, color: "var(--cyan)" }} />
                       <div className="mt-1 text-[11px] opacity-60" style={MONO}>{logs.length} sinais</div>
                     </div>
-                  </Tile>
-                </div>
+                  </Tile>)},
+{id:"settings",label:"Configurações",span:SPAN.wide,node:(<Tile id="settings" span="wide" index={5} onClick={()=>onNavigate("settings")} label="Abrir configurações"><TileHead tag="sistema // preferências" icon="settings"/><TileFoot title="Configurações" sub="Memória · Desempenho · ChatGPT"/></Tile>)}]}/>
 
                 {/* HABILIDADES */}
                 <SectionTitle count={String(groups.loose.length + groups.folders.length).padStart(2, "0")}>Habilidades</SectionTitle>
-                <div className={GRID} style={{ perspective: 1400 }}>
-                  {groups.folders.map((f, i) => <FolderTile key={f.name} folder={f} i={i} onOpen={() => setOpenFolder(f.name)} />)}
-                  {groups.loose.map((s, i) => <SkillTile key={s.id} s={s} i={i} onOpen={() => onNavigate(s.id)} />)}
-                  {empty && (
-                    <Tile id="empty" span="wide" variant="glass" index={9} label="Nenhuma habilidade">
-                      <TileHead tag="vazio" icon="plug" />
-                      <TileFoot title="Sem habilidades" sub="o Kernel ainda não carregou plugins" />
-                    </Tile>
-                  )}
-                </div>
+                <SortableHomeGrid section="skills" {...homeLayout} editing={editing} gridClass={GRID} items={[
+                  ...groups.folders.map((f,i)=>({id:"folder-"+f.name,label:f.name,span:SPAN.lg,node:<FolderTile folder={f} i={i} onOpen={()=>setOpenFolder(f.name)}/>})),
+                  ...groups.loose.map((s,i)=>({id:"skill-"+s.id,label:s.name,span:SPAN[SKILL_SPANS[i%6]],node:<SkillTile s={s} i={i} onOpen={()=>onNavigate(s.id)}/>})),
+                  ...(empty?[{id:"empty",label:"Sem habilidades",span:SPAN.wide,node:<Tile id="empty" span="wide" variant="glass" index={9} label="Nenhuma habilidade"><TileHead tag="vazio" icon="plug"/><TileFoot title="Sem habilidades" sub="o Kernel ainda não carregou plugins"/></Tile>}]:[])
+                ]}/>
               </motion.div>
             ) : (
               <motion.div key={`folder-${folder.name}`} initial={{ opacity: 0, x: 60, filter: "blur(10px)" }} animate={{ opacity: 1, x: 0, filter: "blur(0px)" }} exit={{ opacity: 0, x: 60, filter: "blur(10px)" }} transition={SPRING}>
@@ -1903,7 +1898,7 @@ function KernelConsole({ logs, open, onToggle }) {
 let _uid = 0;
 const uid = () => ++_uid;
 const readLS = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
-const VIEW_NAMES = { notes: "Notas", automations: "Automações", home: "Início", chat: "Conversa", brain: "Cérebro", semantic: "Rede Semântica", telemetry: "Telemetria", schema: "Painel" };
+const VIEW_NAMES = { settings: "Configurações", editor:"Editor de código", navigation_lab:"Treino de navegação", notes: "Notas", automations: "Automações", home: "Início", chat: "Conversa", brain: "Cérebro", semantic: "Rede Semântica", telemetry: "Telemetria", schema: "Painel" };
 
 const groupSkills = (skills) => {
   const loose = []; const map = new Map();
@@ -2026,6 +2021,7 @@ export default function MasterShell() {
 
   // 3. ESTADOS NUCLEARES
   const [view, setView] = useState("home");
+  const homeLayout=useHomeLayout(kernel);
   const workspaceViewRef=useRef(view);
   workspaceViewRef.current=view;
   const [tabs, setTabs] = useState(["home"]);
@@ -2476,7 +2472,7 @@ export default function MasterShell() {
     browserTabsRef.current=browserTabsRef.current.filter(t=>t.id!==id);setBrowserTabs(old=>old.filter(t=>t.id!==id));
     setView(old=>old===id?(browserTabsRef.current.at(-1)?.id||browserReturnView.current||"home"):old);
   };
-  const known = !!activeBrowser || noteTabs.some(t=>view==='note-'+t.id) || view === "notes" || view === "automations" || view === "home" || view === "chat" || view === "semantic" || view === "telemetry" || view === "schema" || skills.some((s) => s.id === view);
+  const known = !!activeBrowser || noteTabs.some(t=>view==='note-'+t.id) || view === "notes" || ["settings","editor","navigation_lab"].includes(view) || view === "automations" || view === "home" || view === "chat" || view === "semantic" || view === "telemetry" || view === "schema" || skills.some((s) => s.id === view);
   const v = known ? view : "home";
   const activeSkill = skills.find((s) => s.id === v) || null;
   const activity = Math.min(1, 0.22 + (voiceOn ? 0.35 : 0) + (pending ? 0.4 : 0));
@@ -2625,9 +2621,7 @@ export default function MasterShell() {
                 {v === "notes" || v.startsWith("note-") || activeBrowser ? null : v === "home" ? (
                   <motion.div key="home" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}>
                     <div className="flex h-full min-h-0 flex-col gap-3">
-                      <div className="bn-home-settings"><label>Tema <ThemePicker theme={theme} onToggle={toggleTheme}/></label><label>Navegador <select value={browserPreference} onChange={e=>changeBrowserPreference(e.target.value)} style={{background:"var(--chip)",color:"var(--text)"}}><option value="ask">Perguntar</option><option value="internal">Interno por padrão</option></select></label>{browserPreferenceError&&<span role="alert">{browserPreferenceError}</span>}<label title="Registra declarações explícitas de preferência e objetivo como notas locais; não infere traços pessoais"><input type="checkbox" checked={autoMemory} onChange={e=>toggleAutoMemory(e.target.checked)}/> Memória seletiva automática</label><label><input type="checkbox" checked={lite} onChange={e=>setLite(e.target.checked)}/> Modo leve</label><label><input type="checkbox" checked={showPointers} onChange={e=>setShowPointers(e.target.checked)}/> Indicadores de ações</label><button onClick={toggleWidget} disabled={kernel.bridge!=="pywebview"}>Hotbar</button></div>
-                      <RemoteChatLauncher kernel={kernel}/>
-                      <div className="min-h-0 flex-1"><Home groups={groups} messages={messages} logs={logs} theme={theme} onToggleTheme={toggleTheme} voice={voice} onNavigate={navigate} consoleOpen={consoleOpen} onToggleConsole={()=>setConsoleOpen(o=>!o)} activity={activity} openFolder={openFolder} setOpenFolder={setOpenFolder} onSend={sendCommand} pending={pending} bridge={kernel.bridge}/></div>
+                      <div className="min-h-0 flex-1"><Home groups={groups} messages={messages} logs={logs} theme={theme} onToggleTheme={toggleTheme} voice={voice} onNavigate={navigate} consoleOpen={consoleOpen} onToggleConsole={()=>setConsoleOpen(o=>!o)} activity={activity} openFolder={openFolder} setOpenFolder={setOpenFolder} onSend={sendCommand} pending={pending} bridge={kernel.bridge} homeLayout={homeLayout}/></div>
                     </div>
                   </motion.div>
                 ) : v === "schema" ? (
@@ -2647,6 +2641,8 @@ export default function MasterShell() {
                   <motion.div key="telemetry" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><Suspense fallback={<p role="status">Carregando telemetria…</p>}><TelemetryDashboard task={taskTelemetry} bridge={kernel.bridge} conversationStatus={conversationStatus} skills={skills} /></Suspense></motion.div>
                 ) : ["semantic","automations"].includes(v) ? (
                   <motion.div key={v} className="h-full min-h-0 min-w-0 flex-1" {...PAGE}>{v==="semantic"?<KnowledgeGraph kernel={kernel} kind="concept" scopeKey={archive.id}/>:<CognitiveStatus type={v} task={taskTelemetry} conversationStatus={conversationStatus} skills={skills} kernel={kernel}/>}</motion.div>
+                ) : v === "settings" ? (
+                  <motion.div key="settings" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><SettingsPage theme={theme} onToggleTheme={toggleTheme} browserPreference={browserPreference} onBrowserPreference={changeBrowserPreference} browserPreferenceError={browserPreferenceError} autoMemory={autoMemory} onAutoMemory={toggleAutoMemory} lite={lite} onLite={setLite} showPointers={showPointers} onShowPointers={setShowPointers} onHotbar={toggleWidget} kernel={kernel} homeLayout={homeLayout} onBack={()=>navigate("home")}/></motion.div>
                 ) : v === "editor" ? (
                   <motion.div key="editor" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><NativeCodeEditor kernel={kernel} onClose={()=>navigate("chat")}/></motion.div>
                 ) : v === "navigation_lab" ? (

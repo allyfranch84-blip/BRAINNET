@@ -6182,6 +6182,11 @@ class BrainnetBridge:
         except Exception as exc:
             return {'ok':False,'error':type(exc).__name__}
 
+    def home_layout(self, value=None):
+        from home_layout import preference
+        try:return {"ok":True,"layout":preference(value)}
+        except Exception:return {"ok":False,"error":"Organização da Home indisponível."}
+
     def navigation_lab_status(self):
         """Read current navigation receipts, never dispatch browser operations."""
         tracker=getattr(self,'_browser_goal_tracker',None)
