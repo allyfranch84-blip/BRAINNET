@@ -36,6 +36,11 @@ CREATE TABLE IF NOT EXISTS hmem_concept_roles (
  FOREIGN KEY(scope,unit_id) REFERENCES hmem_concept_units(scope,unit_id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_hmem_concept_value ON hmem_concept_roles(scope,value,role);
+CREATE TABLE IF NOT EXISTS hmem_public_source_keys (
+ scope TEXT NOT NULL, lookup_key TEXT NOT NULL, source_id TEXT NOT NULL,
+ PRIMARY KEY(scope,lookup_key,source_id),
+ FOREIGN KEY(scope,source_id) REFERENCES hmem_concept_sources(scope,source_id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS hmem_concept_provenance (
  scope TEXT NOT NULL, source_id TEXT NOT NULL, origin_scope TEXT NOT NULL,
  PRIMARY KEY(scope,source_id,origin_scope),
@@ -175,7 +180,7 @@ class ConceptualIndex:
         self._ensure(con)
         return con.execute(sql, args)
 
-    def ingest(self,scope,*,kind,reference,label,text,proposals,origin_scope=None):
+    def ingest(self,scope,*,kind,reference,label,text,proposals,origin_scope=None,lookup_keys=()):
         """Host-supplied proposals; ranges validate location, not meaning.
 
         A source version and all its units/index entries commit together.
@@ -192,7 +197,7 @@ class ConceptualIndex:
         reference=_string(reference,512);label=_string(label,160)
         if not isinstance(text,str) or not 1<=len(text)<=MAX_SOURCE:
             raise ValueError("SOURCE_SIZE")
-        if not isinstance(proposals,(list,tuple)) or not 1<=len(proposals)<=MAX_UNITS:
+        if not isinstance(proposals,(list,tuple)) or not (0 if scope==PUBLIC_SCOPE else 1)<=len(proposals)<=MAX_UNITS:
             raise ValueError("UNIT_COUNT")
         units=[_unit(p,text) for p in proposals]
         digest=_sha(text)
@@ -209,6 +214,10 @@ class ConceptualIndex:
                 if origin_scope is not None:
                     con.execute("INSERT OR IGNORE INTO hmem_concept_provenance VALUES(?,?,?)",
                                 (scope,sid,origin_scope))
+                if lookup_keys:
+                    if scope!=PUBLIC_SCOPE or len(lookup_keys)>2:raise ValueError("INVALID_LOOKUP_KEYS")
+                    con.executemany("INSERT OR IGNORE INTO hmem_public_source_keys VALUES(?,?,?)",
+                        [(scope,normalized(_string(k,160)),sid) for k in lookup_keys])
                 for index,u in enumerate(units):
                     uid=_sha(_json([sid,u]))
                     cur=con.execute("INSERT OR IGNORE INTO hmem_concept_units VALUES(?,?,?,?,?,?,?,?,?)",
@@ -267,7 +276,7 @@ class ConceptualIndex:
             if scope==PUBLIC_SCOPE:
                 from moac_semantic import PUBLIC_URL
                 source_ids=list(dict.fromkeys(r[7] for r in rows[:limit]
-                    if r[1]=='relation' and r[3]=='public' and PUBLIC_URL.fullmatch(r[5])))
+                    if r[1] in ('relation','state') and r[3]=='public' and PUBLIC_URL.fullmatch(r[5])))
                 association_truncated=len(source_ids)>24
                 for sid in source_ids[:24]:
                     row=con.execute("SELECT compressed,digest,chars,raw_bytes FROM hmem_concept_sources "
@@ -275,7 +284,7 @@ class ConceptualIndex:
                     if row is None:continue
                     try:bodies[sid]=_source_text(*row)
                     except (ValueError,TypeError,zlib.error):body_errors+=1
-        nodes={};edges=[];subjects={}
+        nodes={};edges=[];subjects={};profiles={}
         def node(value,kind,namespace=None):
             identity=[scope,kind,normalized(value)]
             if namespace is not None:identity.append(namespace)
@@ -300,6 +309,19 @@ class ConceptualIndex:
                 edges.append({'source':s,'target':o,'label':roles['predicate'],'status':'PROPOSED',
                               'evidence_id':uid,'origin':source_kind,'reference':reference,
                               'source_label':label,'timestamp':created,'event_kind':'SOURCE_STORED'})
+            elif scope==PUBLIC_SCOPE and source_kind=='public' and kind=='state' and roles.get('state')=='public_study_proposal':
+                s=node(roles['entity'],'sense_candidate',sid)
+                nodes[s].update({'status':'SOURCE_SENSE_CANDIDATE','source_id':sid})
+                if sid in bodies:
+                    subjects[s]={'subject':roles['entity'],'alias':'','source_id':sid,'reference':reference,'label':label}
+                    profile=profiles.setdefault(s,{'source_id':sid,'title':label,'url':reference,'claims':[]})
+                    # Recover evidence only from the same source and exact unit.
+                    # The graph row includes only references; fetch bounded spans below.
+                    profile['claims'].append({'facet':roles['facet'],'value':roles['value'],'unit_id':uid})
+                o=node(roles['value'],'relation_value',s)
+                edges.append({'source':s,'target':o,'label':roles['facet'],'status':'STUDY_PROPOSAL',
+                              'evidence_id':uid,'origin':'PUBLIC_STUDY_UNVERIFIED','reference':reference,
+                              'source_label':label,'timestamp':created,'event_kind':'SOURCE_STORED'})
             else:
                 hub=node(uid,kind);nodes[hub]['label']=kind+': '+label
                 for role,value in roles.items():
@@ -309,10 +331,24 @@ class ConceptualIndex:
                                   'source_label':label,'timestamp':created,'event_kind':'SOURCE_STORED'})
         mentions,mention_limited=_public_mentions(subjects,bodies) if scope==PUBLIC_SCOPE else ([],False)
         edges.extend(mentions)
+        # Source bodies were integrity-checked before projection. Retrieve
+        # bounded exact spans for candidate associations without model calls.
+        associations=[]
+        if profiles:
+            from moac_public_study import map_associations
+            for p in profiles.values():
+                claims=[]
+                for c in p['claims']:
+                    try:span=self.evidence(scope,c['unit_id'])
+                    except (ValueError,zlib.error,sqlite3.Error):continue
+                    if span:claims.append({**c,'evidence':span})
+                p['claims']=claims
+            associations=map_associations(profiles)
+            edges.extend(associations)
         return {'nodes':list(nodes.values()),'edges':edges,
                 'truncated':len(rows)>limit or association_truncated or mention_limited,
                 'scope':'active_chat','facts_verified':False,'store_state':'READY',
-                'association_count':len(mentions),'association_source_errors':body_errors}
+                'association_count':len(mentions),'semantic_association_count':len(associations),'association_source_errors':body_errors}
 
     def evidence(self,scope,unit_id):
         """Exact span recovery, bounded source decompression and integrity check."""
@@ -340,11 +376,9 @@ class ConceptualIndex:
                 con.execute("DELETE FROM hmem_concept_sources WHERE scope=?",(_scope(scope),))
 
     def ingest_public(self,scope,source,candidates,*,origin_scope=None):
-        from moac_semantic import PUBLIC_URL,SOURCE_ORIGIN
-        if not isinstance(source,dict):raise ValueError("INVALID_SOURCE")
-        url=source.get("url");body=source.get("extract");title=source.get("title")
-        if not isinstance(url,str) or not PUBLIC_URL.fullmatch(url) or not isinstance(body,str):
-            raise ValueError("INVALID_PUBLIC_SOURCE")
+        from moac_semantic import SOURCE_ORIGIN,valid_public_record,canonical
+        if not valid_public_record(source):raise ValueError("INVALID_PUBLIC_SOURCE")
+        url=source["url"];body=source["extract"];title=source["title"]
         proposals=[]
         for c in candidates[:8]:
             if c.source!=SOURCE_ORIGIN or c.source_url!=url or c.source_title!=title or c.relation.negative:
@@ -359,9 +393,61 @@ class ConceptualIndex:
             if c.source_alias:roles["alias"]=c.source_alias
             proposals.append({"kind":"relation","roles":roles,
                 "gloss":"","start":start,"end":start+len(span)})
-        if not proposals:return {"added":0,"status":"NO_SUPPORTED_UNITS"}
+        keys=[canonical(title)]
+        alias=source.get("resolved_from")
+        if source.get("identity_resolution")=="MEDIAWIKI_REDIRECT" and isinstance(alias,str) and 1<=len(alias)<=160:
+            keys.append(canonical(alias))
         return self.ingest(scope,kind="public",reference=url,label=title,text=body,
-                           proposals=proposals,origin_scope=origin_scope)
+                           proposals=proposals,origin_scope=origin_scope,lookup_keys=keys if scope==PUBLIC_SCOPE else ())
+
+    def public_sources(self,subject):
+        """Exact indexed source retrieval, independent of extracted relations.
+        Read only; old databases without the new index remain readable.
+        """
+        from pathlib import Path
+        from moac_semantic import canonical,PUBLIC_URL
+        path=Path(self.db_path).resolve()
+        if not path.is_file():return ()
+        key=canonical(subject)
+        with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=.5)) as con:
+            tables={r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "hmem_concept_sources" not in tables:return ()
+            cols="s.source_id,s.reference,s.label,s.compressed,s.digest,s.chars,s.raw_bytes"
+            base=" FROM hmem_concept_sources s WHERE s.scope=? AND s.kind='public'"
+            args=[PUBLIC_SCOPE]
+            if "hmem_public_source_keys" in tables:
+                base+=" AND (EXISTS (SELECT 1 FROM hmem_public_source_keys k WHERE k.scope=s.scope AND k.source_id=s.source_id AND k.lookup_key=?) OR s.label=? COLLATE NOCASE)"
+                args.extend((key,subject))
+            else:
+                base+=" AND s.label=? COLLATE NOCASE"
+                args.append(subject)
+            rows=con.execute("SELECT "+cols+base+" ORDER BY s.created DESC LIMIT 5",args).fetchall()
+            if len(rows)>4:return ()
+            out=[]
+            for sid,url,label,data,digest,chars,nbytes in rows:
+                if not PUBLIC_URL.fullmatch(url):continue
+                try:body=_source_text(data,digest,chars,nbytes)
+                except (ValueError,TypeError,zlib.error):continue
+                units=con.execute("SELECT roles,gloss,start,end FROM hmem_concept_units WHERE scope=? AND source_id=? AND kind='state' ORDER BY ordinal LIMIT 12",(PUBLIC_SCOPE,sid)).fetchall()
+                claims=[]
+                for raw,gloss,start,end in units:
+                    roles=json.loads(raw)
+                    if roles.get("state")!="public_study_proposal" or not 0<=start<end<=len(body):continue
+                    claims.append({"facet":roles["facet"],"value":roles["value"],"claim":gloss,"evidence":body[start:end]})
+                out.append({"source_id":sid,"title":label,"url":url,"extract":body,"claims":claims})
+        return tuple(out)
+
+    def ingest_public_study(self,source,claims,*,origin_scope):
+        from moac_public_study import proposals
+        from moac_semantic import canonical
+        units=proposals(source,claims)
+        if not units:raise ValueError("NO_GROUNDED_STUDY")
+        keys=[canonical(source["title"])]
+        alias=source.get("resolved_from")
+        if source.get("identity_resolution")=="MEDIAWIKI_REDIRECT" and isinstance(alias,str) and 1<=len(alias)<=160:
+            keys.append(canonical(alias))
+        return self.ingest(PUBLIC_SCOPE,kind="public",reference=source["url"],label=source["title"],
+                           text=source["extract"],proposals=units,origin_scope=origin_scope,lookup_keys=keys)
 
     def _public_candidates(self,scope,rows,relation_scope):
         from abstract_understanding import Relation

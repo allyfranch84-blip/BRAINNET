@@ -233,7 +233,8 @@ def public_source_batches(rows, scope):
         candidates,report=source_candidates([row],scope)
         for key in ("sentences","unsupported","unresolved","filtered"):
             totals[key]+=report.get(key,0)
-        if not candidates:continue
+        # Archive a valid attributed source even when no clause is understood.
+        if not valid_public_record(row):continue
         # A receipt may repeat a URL. Do not combine two extracts of the
         # same URL in RAM or count the repetition as independent evidence.
         url=row["url"]
@@ -242,11 +243,19 @@ def public_source_batches(rows, scope):
             continue
         seen.add(url)
         batches.append((row,candidates))
-        totals["sources_with_candidates"]+=1
-    return tuple(batches),{"reason":"SOURCE_EXTRACTED" if batches else "SOURCE_NO_SUPPORTED_CLAUSE",**totals}
+        totals["sources_with_candidates"]+=bool(candidates)
+    return tuple(batches),{"reason":"SOURCE_EXTRACTED" if totals["sources_with_candidates"] else "SOURCE_NO_SUPPORTED_CLAUSE",**totals}
 
 
 PHRASE_TITLE=rf"{WORD}(?: {WORD}){{0,5}}"
+
+def valid_public_record(row):
+    if not isinstance(row,dict):return False
+    title,body,url=(row.get(k) for k in ("title","extract","url"))
+    return (isinstance(title,str) and 1<=len(title)<=160 and
+            bool(title.strip()) and not any(ord(c)<32 for c in title) and
+            isinstance(body,str) and 1<=len(body)<=2400 and
+            isinstance(url,str) and bool(PUBLIC_URL.fullmatch(url)))
 
 
 def teacher_acquisition_unit(text, teacher):

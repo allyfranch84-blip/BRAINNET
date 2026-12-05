@@ -928,6 +928,10 @@ class BrainnetBridge:
             if action=="recall":
                 return (index.recall_public(PUBLIC_SCOPE,first,second) or
                         index.recall_public(scope,first,second))
+            if action=="sources":
+                return index.public_sources(first)
+            if action=="study":
+                return index.ingest_public_study(first,second,origin_scope=scope)
             raise ValueError("INVALID_CONCEPTUAL_OPERATION")
 
     def _moac_status(self):
@@ -3729,6 +3733,51 @@ class BrainnetBridge:
         topic=definition_topic(question)
         memory_topic=topic or explanation_topic(question)
         eligible=chat_plan_eligible(question)
+        from moac_public_study import relation_topics,compare_sources,render_study,study_prompt,parse_study
+        archived=()
+        def archived_sources(name):
+            try:return self._moac_durable_public("sources",scope,name,None) or ()
+            except (ValueError,OSError,RuntimeError):
+                return ()
+        def study_source(source):
+            # Archive BEFORE any model call; never lose a source when study fails.
+            self._moac_durable_public("store",scope,source,())
+            learned=self._budgeted_conversation(study_prompt(source),return_result=True,vehicle_stage='public_study')
+            if learned.finish_reason in ('length','max_tokens','timeout_partial'):
+                raise ValueError("STUDY_TRUNCATED")
+            claims=parse_study(source,learned.text)
+            stored=self._moac_durable_public("study",scope,source,claims)
+            if not stored:raise ValueError("STUDY_STORE_UNAVAILABLE")
+            meta['path']='PUBLIC_STUDY_TEACHER'
+            meta['model']=learned.model
+            meta['study_proposals']=len(claims)
+            meta['study_units_added']=stored.get('added',0)
+            return render_study({**source,'claims':claims})
+        if mode=='auto' and not notes and scope:
+            terms=relation_topics(question)
+            if terms:
+                a,b=(archived_sources(t) for t in terms)
+                if len(a)==len(b)==1:
+                    try:comparison=compare_sources(a[0],b[0])
+                    except (ImportError,ValueError,ArithmeticError):comparison=None
+                    if comparison:
+                        meta['path']='VEHICLE_STUDY_ASSOCIATION'
+                        return result('VEHICLE_READY',comparison['reply'],association=comparison['association'])
+            if memory_topic:
+                archived=archived_sources(memory_topic)
+                if len(archived)==1 and archived[0]['claims']:
+                    meta['path']='VEHICLE_STUDY_MEMORY'
+                    meta['study_proposals']=len(archived[0]['claims'])
+                    return result('VEHICLE_READY',render_study(archived[0]))
+                if len(archived)==1 and not archived[0]['claims']:
+                    try:
+                        answer=study_source(archived[0])
+                        return result('VEHICLE_READY',answer)
+                    except (ValueError,InferenceError,OSError) as exc:
+                        meta['study_error']=type(exc).__name__
+                        # Do not re-fetch a source we already possess.
+                        from research_sources import format_research
+                        return result('INCOMPLETE','Fonte preservada; interpretação ainda não concluída.\n\n'+format_research(list(archived)))
         def local(plan,origin,urls=(),learned=None,body_only=False):
             budget.check_active()
             start=time.perf_counter()
@@ -3855,6 +3904,16 @@ class BrainnetBridge:
             research=self._readonly_research(question,automatic=True)
             meta['path']='PUBLIC_SOURCE'
             if topic and research.get('status')=='SOURCES_FOUND':
+                # A new source is studied once under the normal inference budget.
+                # Older definition-only realization stays available if study fails.
+                try:
+                    sources=research.get('sources') or []
+                    if scope and len(sources)==1:
+                        research['reply']=study_source(sources[0])
+                        research['chat_vehicle']=dict(meta)
+                        return research
+                except (ValueError,InferenceError,OSError) as exc:
+                    meta['study_error']=type(exc).__name__
                 start=time.perf_counter()
                 try:
                     candidates,_=source_candidates(research.get('sources'),"candidate:chat-vehicle")
@@ -4140,6 +4199,8 @@ class BrainnetBridge:
                 model=vehicle_model
         if isinstance(vehicle_model,str) and vehicle_model:
             model=vehicle_model
+        if vehicle_stage=='public_study':
+            limits={**limits,'num_predict':1024,'num_ctx':4096,'timeout':120}
         if vehicle_stage in ('chat_benchmark_plan','chat_benchmark_direct'):
             from moac_benchmark import token_cap
             limits={**limits,'num_predict':token_cap(benchmark_limit),'num_ctx':4096,'timeout':90}
@@ -4156,7 +4217,7 @@ class BrainnetBridge:
                         timeout=min(2,max(.001,budget.deadline_monotonic-time.monotonic()))) as response:
                     catalog=json.loads(response.read(1024*1024))
                 models=[row['name'] for row in catalog.get('models',[]) if isinstance(row,dict) and isinstance(row.get('name'),str)]
-                model=choose_model(models,'BALANCED' if (visual_generation or structured_intent or vehicle_stage in ('plan','chat_quality')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
+                model=choose_model(models,'BALANCED' if (visual_generation or structured_intent or vehicle_stage in ('plan','chat_quality','public_study')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
             except Exception:
                 logger.warning('[CONVERSATION] Catálogo indisponível; modelo configurado mantido.')
         if settings['profile'] == 'LIVRE':
@@ -4181,6 +4242,10 @@ class BrainnetBridge:
             if vehicle_stage in ('plan','chat_plan'):
                 from moac_vehicle import plan_schema
                 schema=plan_schema()
+            if vehicle_stage=='public_study':
+                from moac_public_study import study_schema
+                schema=study_schema()
+                timeout=limits['timeout']
             if vehicle_stage=='chat_benchmark_plan':
                 from moac_benchmark import schema as compact_schema
                 schema=compact_schema()
@@ -4197,7 +4262,7 @@ class BrainnetBridge:
             remaining=budget.deadline_monotonic-time.monotonic()
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
-                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan'),json_schema=schema,
+                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study'),json_schema=schema,
                 cancellation_event=budget.cancellation_event if visual_generation or vehicle_stage else None)
             if visual_generation:
                 # Structured content remains private until the whole proposal
