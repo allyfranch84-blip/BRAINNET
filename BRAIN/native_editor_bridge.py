@@ -157,16 +157,19 @@ def preview(name,sha,first,last,replacement):
     if b'\r\n' in expected and expected.count(b'\r\n')==expected.count(b'\n'):
         replacement=replacement.replace('\n','\r\n')
     candidate=native_preview(raw,start,end,expected,replacement.encode())
-    syntax='NOT_CHECKED'
+    syntax='NOT_CHECKED';diagnostic=None
     if name.endswith('.py'):
         try:ast.parse(candidate.decode('utf-8'));syntax='AST_VALID'
-        except (SyntaxError,ValueError,RecursionError):syntax='AST_INVALID'
+        except SyntaxError as exc:
+            syntax='AST_INVALID'
+            diagnostic={'line':exc.lineno,'column':exc.offset,'message':exc.msg}
+        except (ValueError,RecursionError):syntax='AST_INVALID'
     # Unified diff is display/review evidence only; not an executable script.
     delta=''.join(difflib.unified_diff(raw.decode().splitlines(keepends=True),candidate.decode().splitlines(keepends=True),
                                        fromfile='a/'+name,tofile='b/'+name))
     if len(delta.encode())>64000:raise ValueError('DIFF_LIMIT')
     return {'ok':True,'status':'PREVIEW','sha':sha,'candidate_sha':digest(candidate),'diff':delta,
-            'syntax':syntax,'native_engine':'rust','elapsed_ms':round((time.perf_counter()-started)*1000,2),
+            'syntax':syntax,'diagnostic':diagnostic,'native_engine':'rust','elapsed_ms':round((time.perf_counter()-started)*1000,2),
             'source_modified':False}
 
 def save_draft(name,sha,first,last,replacement,candidate_sha):
