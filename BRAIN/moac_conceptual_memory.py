@@ -97,6 +97,20 @@ class ConceptualIndex:
     def _ensure(self,con):
         con.executescript(SCHEMA)
 
+    def _select(self, con, sql, args):
+        """Initialize legacy or empty stores only when a required table is absent."""
+        try:
+            return con.execute(sql, args)
+        except sqlite3.OperationalError as exc:
+            if str(exc) not in {
+                "no such table: hmem_concept_sources",
+                "no such table: hmem_concept_units",
+                "no such table: hmem_concept_roles",
+            }:
+                raise
+        self._ensure(con)
+        return con.execute(sql, args)
+
     def ingest(self,scope,*,kind,reference,label,text,proposals):
         """Host-supplied proposals; ranges validate location, not meaning.
 
@@ -153,8 +167,7 @@ class ConceptualIndex:
         if source_kind is not None:sql+=" AND s.kind=?";args.append(source_kind)
         sql+=" ORDER BY s.created DESC,u.ordinal ASC,u.unit_id ASC LIMIT ?";args.append(limit)
         with closing(self._connect()) as con:
-            self._ensure(con)
-            rows=con.execute(sql,args).fetchall()
+            rows=self._select(con,sql,args).fetchall()
         return [{"unit_id":r[0],"source_id":r[1],"kind":r[2],"roles":json.loads(r[3]),
                  "gloss":r[4],"start":r[5],"end":r[6],"source_kind":r[7],
                  "reference":r[8],"label":r[9],"digest":r[10],"status":"PROPOSED",
@@ -204,8 +217,7 @@ class ConceptualIndex:
         if not isinstance(unit_id,str) or not re.fullmatch(r"[0-9a-f]{64}",unit_id):
             raise ValueError("INVALID_UNIT_ID")
         with closing(self._connect()) as con:
-            self._ensure(con)
-            row=con.execute(
+            row=self._select(con,
                 "SELECT s.compressed,s.digest,s.chars,s.raw_bytes,u.start,u.end "
                 "FROM hmem_concept_units u JOIN hmem_concept_sources s "
                 "ON s.scope=u.scope AND s.source_id=u.source_id WHERE u.scope=? AND u.unit_id=?",
