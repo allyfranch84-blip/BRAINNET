@@ -244,3 +244,41 @@ def read_active_browser(host,context,budget=None):
             return {'ok':False,'status':sample['status']}
         wait()
     return {'ok':False,'status':'TIMEOUT'}
+
+
+def draw_observed_browser(host,context,*,budget=None,source='browser'):
+    """Fresh read-only layout -> graph -> MOAC renderer. No image or text capture."""
+    from situated_web_intent import still_matches
+    def reply(status,message,**extra):
+        return {'status':status,'reply':message,'dispatched':False,'logs':[],'goal_verified':False,**extra}
+    if host is None or context is None or context.get('kind')!='NATIVE_TAB' or context.get('status')!='LOADED':
+        return reply('TARGET_REQUIRED','Não confirmei uma aba interna carregada para reconstruir. Não inventei um desenho.')
+    key=context['tab_id'];expected={'expected_url':context['url'],'expected_generation':context['generation']}
+    deadline=min(time.monotonic()+5,budget.deadline_monotonic) if budget is not None else time.monotonic()+5
+    if budget is not None:budget.check_active()
+    start=host.call('visible_read_start',key,{**expected,'authorized':True,'structure_only':True})
+    if not start.get('ok') or not isinstance(start.get('request_id'),str):
+        return reply('UNAVAILABLE','A observação estrutural não iniciou.')
+    while time.monotonic()<deadline:
+        if budget is not None:budget.check_active()
+        result=host.call('visible_read_poll',key,{**expected,'request_id':start['request_id']})
+        if not result.get('ok'):return reply('PERCEPTION_INCOMPLETE','A observação estrutural não foi confirmada.')
+        if result.get('status')=='PENDING':
+            if budget is not None:budget.cancellation_event.wait(.08)
+            else:time.sleep(.08)
+            continue
+        if not still_matches(context,None,host.call('active_context')):
+            return reply('TARGET_CHANGED','A aba mudou durante a observação; não desenhei a cena antiga.')
+        if result.get('status')!='OBSERVED' or not result.get('graph',{}).get('parts'):
+            return reply('PERCEPTION_INCOMPLETE','Não confirmei elementos estruturais visíveis; isso não prova que a página está vazia.')
+        from moac_visual_codec import render_observed_layout
+        graph=result['graph']
+        try:visual=render_observed_layout(graph)
+        except (ValueError,TypeError,KeyError,OverflowError):
+            return reply('VISUAL_INVALID','A estrutura observada não pôde ser convertida em desenho válido.')
+        scope='A tela inteira não foi observada. ' if source=='screen' else ''
+        return reply('VISUAL_READY',scope+'Desenhei uma representação estrutural da aba interna observada. Cinza representa regiões de texto, azul controles, verde-azulado campos editáveis e laranja regiões visuais. As cores são simbólicas; não reproduzi pixels, textos ou detalhes gráficos. Renderização na GUI ainda não verificada.',
+            visual=visual,observation_receipt={'source':'DOM_LAYOUT','elements':len(graph['parts']),'shapes':len(visual['shapes']),
+                'truncated':graph['truncated'],'pixels_observed':False,'model_calls':0,'persistent_memory_written':False},
+            visual_representation_kind='OBSERVED_LAYOUT')
+    return reply('PERCEPTION_INCOMPLETE','O prazo de observação terminou; não inventei o desenho.')
