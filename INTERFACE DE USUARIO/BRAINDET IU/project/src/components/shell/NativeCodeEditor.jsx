@@ -4,7 +4,7 @@ import ProjectExplorer from "./ProjectExplorer.jsx";
 import {CodeSurface,ReferencePane} from "./EditorCodeSurface.jsx";
 import {boundedLine} from "./editorWorkspace.mjs";
 import "./nativeEditor.css";
-const btn={border:"1px solid var(--edge)",borderRadius:7,padding:"6px 10px",background:"var(--chip)",color:"var(--text)"};
+const btn={border:"1px solid var(--edge)",borderRadius:10,padding:"6px 10px",background:"var(--chip)",color:"var(--text)"};
 const input={...btn,width:"100%"};
 export default function NativeCodeEditor({kernel,onClose}){
  const [entries,setEntries]=useState([]),[root,setRoot]=useState(""),[revision,setRevision]=useState(0),[filter,setFilter]=useState(""),[doc,setDoc]=useState(null);
@@ -51,7 +51,7 @@ export default function NativeCodeEditor({kernel,onClose}){
  const args=()=>({name:doc.path,sha:doc.sha,first:loadedFirst,last:loadedLast});
  function model(mode){call("suggest",{...args(),instruction,mode},r=>{setAudit(r);if(mode==="propose"){setReplacement(r.replacement);setPreview(null);setSaved("");}});}
  function verify(){call("preview",{...args(),replacement},r=>{setPreview(r);setSaved("");});}
- return <div className="bn-native-editor" role="dialog" aria-label="Editor de código BRAINNET" style={{height:"100%",minHeight:0,display:"flex",flexDirection:"column",gap:6,padding:8,background:"var(--surface,#161b25)",color:"var(--text)",border:"1px solid var(--edge)",borderRadius:15,boxShadow:"0 12px 60px #0009"}}>
+ return <div className="bn-native-editor" role="dialog" aria-label="Editor de código BRAINNET" style={{height:"100%",minHeight:0,display:"flex",flexDirection:"column",gap:6,padding:8,background:"var(--cell)",color:"var(--text)",border:"1px solid var(--edge)",borderRadius:15,boxShadow:"0 12px 36px -24px var(--shadow)"}}>
  <header style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}><strong>Editor BRAINNET · Rust</strong><div style={{display:"flex",gap:6}}><button style={btn} onClick={()=>setTerminalOpen(x=>!x)}>{terminalOpen?"Ocultar terminal":"Mostrar terminal"}</button><button style={btn} onClick={onClose}>Voltar ao chat</button></div></header>
  <small>{ready?"Motor nativo disponível":"Compile o motor Rust para habilitar prévia e rascunhos."} · Fontes da instalação local · Propostas salvas como rascunhos.</small>
  {error&&<p role="alert">{error} <button style={btn} disabled={busy} onClick={refresh}>Tentar novamente</button></p>}
