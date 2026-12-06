@@ -46,6 +46,20 @@ def save(chat_id, messages):
                 row["visual"]=validate_visual(m["visual"])
             except (ValueError,TypeError,OverflowError):
                 pass  # Keep textual fallback; never archive invalid visual data.
+        # A user-saved numeric simulation scenario is archive data, not authority.
+        # Retain the original visual and ignore unsupported or invalid state.
+        state=m.get("simulationState")
+        visual=row.get("visual")
+        if (m["role"]=="ai" and isinstance(visual,dict) and visual.get("type")=="simulation"
+                and isinstance(state,dict) and set(state)=={"version","model","params"}
+                and type(state["version"]) is int and state["version"]==1 and state["model"]==visual["model"]
+                and isinstance(state["params"],dict) and set(state["params"])==set(visual["params"])):
+            from visual_simulation import simulation_spec
+            try:
+                saved=simulation_spec(visual["model"],state["params"])
+                row["simulationState"]={"version":1,"model":saved["model"],"params":saved["params"]}
+            except (ValueError,TypeError,OverflowError):
+                pass
         rows.append(row)
     raw = json.dumps(rows, ensure_ascii=False)
     if len(raw.encode("utf-8")) > 16*1024*1024:

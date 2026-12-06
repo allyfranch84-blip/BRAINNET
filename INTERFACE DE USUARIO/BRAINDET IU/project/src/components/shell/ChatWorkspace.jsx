@@ -1,6 +1,7 @@
 
 import React,{useState,useEffect,useRef,useCallback} from "react";
 import {Mic,MicOff,ChevronDown,Plus} from "lucide-react";
+import {prepareSimulationSave} from "./simulationState.mjs";
 
 const newId=()=>crypto.randomUUID().replaceAll("-","");
 export function useChatArchive(kernel,messages,setMessages,pending,executionRef,makeWelcome){
@@ -47,6 +48,18 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
     if(!id||!ready.current||busy||pending)return;
     persist(id,messages).then(refresh).then(()=>setError("")).catch(e=>setError(String(e.message||e)));
   },[id,messages,busy,pending,persist,refresh]);
+  const saveSimulation=useCallback(async(chatKey,messageId,params)=>{
+    if(kernel.bridge!=="pywebview"||!chatKey||active.current!==chatKey||!ready.current||pending||busy||executionRef.current.queue||executionRef.current.processing||executionRef.current.stopping)return false;
+    const next=prepareSimulationSave(last.current,messageId,params);
+    if(!next)return false;
+    ready.current=false;setBusy(true);
+    try{
+      await persist(chatKey,next);
+      if(active.current!==chatKey)return false;
+      last.current=next;setMessages(next);setError("");return true;
+    }catch(e){setError(String(e.message||e));return false;}
+    finally{ready.current=true;setBusy(false);}
+  },[kernel.bridge,pending,busy,executionRef,persist,setMessages]);
   const open=useCallback(async key=>{
     if(!ready.current||executionRef.current.queue||executionRef.current.processing||executionRef.current.stopping||pending||busy)return false;
     if(key===active.current){setOpenIds(old=>old.includes(key)?old:[...old,key]);return true;}
@@ -81,7 +94,7 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
     }
     setOpenIds(old=>old.filter(x=>x!==key));return true;
   },[openIds,open,persist,pending,busy,executionRef]);
-  return {id,rows,folders,error,busy,ready,open,openIds,close,create:()=>open(newId()),manage,
+  return {id,rows,folders,error,busy,ready,open,openIds,close,create:()=>open(newId()),manage,saveSimulation,
           fork:index=>manage("fork",active.current,index)};
 }
 export function ChatArchiveMenu({archive,pending,onNavigate}){

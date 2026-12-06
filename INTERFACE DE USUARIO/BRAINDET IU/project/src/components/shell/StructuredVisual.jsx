@@ -54,10 +54,10 @@ function Desktop({data}){
  </>;
 }
 
-export default function StructuredVisual({data}){
+export default function StructuredVisual({data,savedState,onSave,saveDisabled}){
  if(!validVisual(data))return <small>Representação visual indisponível; consulte o texto da resposta.</small>;
  return <figure className="bn-structured-visual">
   <figcaption>{data.title}</figcaption>
-  {data.type==='scene'?<VisualScene data={data}/>:data.type==='simulation'?<Simulation data={data}/>:(data.type==='bar_chart'||data.type==='line_chart')?<InteractiveChart key={JSON.stringify(data)} data={data}/>:data.type==='diagram'?<Diagram data={data}/>:<Desktop data={data}/>}
+  {data.type==='scene'?<VisualScene data={data}/>:data.type==='simulation'?<Simulation data={data} savedState={savedState} onSave={onSave} saveDisabled={saveDisabled}/>:(data.type==='bar_chart'||data.type==='line_chart')?<InteractiveChart key={JSON.stringify(data)} data={data}/>:data.type==='diagram'?<Diagram data={data}/>:<Desktop data={data}/>}
  </figure>;
 }
