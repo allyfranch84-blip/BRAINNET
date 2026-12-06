@@ -3064,6 +3064,8 @@ class BrainnetBridge:
         shell=_shell_browser_for_command.get()
         host=getattr(self,'_embedded_browser',None)
         context=situation(shell,host,getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
+        if typed is not None and (context is None or typed.get('expected_context')!=context):
+            return {'status':'TARGET_CHANGED','reply':'O contexto mudou entre o plano e a execução. Nenhuma nova ação executada.','logs':[],'dispatched':False}
         # A prior focus is a transient referent, never authorization to write.
         ref=getattr(self,'_browser_editable_reference',None)
         self._browser_editable_reference=None
