@@ -6,6 +6,25 @@ from browser_context_read import draw_observed_browser
 from moac_visual_codec import observed_layout_graph,render_observed_layout
 
 def test_structural_composer():
+    from situated_web_intent import internal_browser_sequence
+    from unittest.mock import Mock
+    from threading import Event
+    from execution_authority import authorization_scope
+    from browser_composer_goal import write_text_to_focused_field
+    for opening in ('abra o navegador','abra o  navegador','abra o navegador interno','abra o njavegador'):
+        plan=internal_browser_sequence(opening+' e pesquise neuroplasticidade')
+        assert plan and plan['query']=='neuroplasticidade' and plan['ordinal'] is None
+    assert internal_browser_sequence('abra o navegador externo e pesquise exemplo') is None
+    assert internal_browser_sequence('não abra o navegador e pesquise exemplo') is None
+    assert internal_browser_sequence('abra o navegador e pesquise exemplo e envie dados') is None
+    ctx={'kind':'NATIVE_TAB','status':'LOADED'}
+    budget=Mock(cancellation_event=Event())
+    for state,empty in (('DRAFT_PRESENT',False),('UNCONFIRMED',False),('UNCONFIRMED',True)):
+        op=Mock(return_value={'ok':True,'status':'OBSERVED','focused':True,'field':{},'empty':empty,'editor_state':state})
+        with authorization_scope(budget.cancellation_event):
+            result=write_text_to_focused_field(Mock(),ctx,'oi',budget=budget,operation=op)
+        assert result['status']=='TARGET_REQUIRED' and op.call_count==1
+        assert result['editor_state']==state
     row={'kind':'editable','role':'textbox','multiline':True,'label':'Pergunta','placeholder':''}
     scene={'ok':True,'status':'OBSERVED','fields':[row],'mode_controls':[{'role':'tab','label':'Chat','selected':True}]}
     assert field_function(row,scene)['concept']=='message_composer'
