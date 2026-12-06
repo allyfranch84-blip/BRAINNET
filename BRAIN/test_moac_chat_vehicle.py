@@ -5,6 +5,28 @@ from moac_vehicle import chat_mode_command,chat_plan_eligible,definition_topic
 from inference_backend import InferenceResult
 from test_moac_vehicle import compact
 
+import pytest
+from pathlib import Path
+
+@pytest.fixture(autouse=True)
+def isolated_chat_storage(monkeypatch, tmp_path):
+    """Keep chat regression off the operational H-MEM and user archive."""
+    import moac_conceptual_memory as memory
+    import BRAINNET
+    import moac_taught_relations
+    index = memory.ConceptualIndex
+    operational = Path(BRAINNET.__file__).resolve().with_name('hmem_memory.db')
+    isolated = tmp_path / 'hmem_memory.db'
+    def factory(path, **kwargs):
+        target = isolated if Path(path).resolve() == operational else path
+        return index(target, **kwargs)
+    monkeypatch.setattr(memory, 'ConceptualIndex', factory)
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+    monkeypatch.setenv('APPDATA', str(tmp_path))
+    monkeypatch.delenv('BRAINNET_MOAC_EXPERIMENT', raising=False)
+    monkeypatch.delenv('BRAINNET_TEACHER_WRITING_LAB', raising=False)
+    monkeypatch.setattr(moac_taught_relations, 'recall_lesson', lambda *a, **k: None)
+
 def setup_bridge(monkeypatch):
     from test_v97r22_production import make_bridge
     b=make_bridge()
@@ -111,6 +133,13 @@ def test_auto_reuse_in_normal_chat(monkeypatch):
     rows,_=source_candidates([{"title":"Sinapse","url":"https://pt.wikipedia.org/?oldid=71101754",
         "extract":"Sinapses são zonas ativas de contato entre neurônios."}],"candidate:test")
     b._get_moac_focus().recall_candidates=Mock(return_value=rows)
+    # Reproduce a real archived-but-unstudied source without writing any DB.
+    source={'title':'Sinapse','url':'https://pt.wikipedia.org/?oldid=71101754',
+            'extract':'Sinapses são zonas ativas de contato entre neurônios.','claims':[]}
+    def durable(action, scope, first, second):
+        assert action == 'sources', 'unexpected durable mutation or retrieval'
+        return (source,)
+    b._moac_durable_public=Mock(side_effect=durable)
     b._readonly_research=Mock(side_effect=AssertionError("no new search"))
     b._budgeted_conversation=Mock(side_effect=AssertionError("no inference"))
     r=b.send_command("O que é uma sinapse?")
