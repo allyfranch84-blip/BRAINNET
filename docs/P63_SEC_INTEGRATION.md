@@ -1,0 +1,17 @@
+# P63-SEC-INTEGRATION — integração de segurança no caminho existente
+
+Base candidato 53fb24c77627ac74fcbf18734317fa741b991ef5. Branch de conciliação, sem alterar PR10 congelado nem candidato diretamente. GOV-005 F03/F08/F11, CUT-P63-01. Não é release.
+
+## Código consumido
+- BRAINNET.py importa browser_task_plan.propose/resume nos caminhos do chat comum e continuação. Preservado prefixo P63 (shared_context e scoped_search_goal), reconciliado ciclo EVT-002 e lock por bridge para serializar resumes de planos substituídos.
+- A fila revalida a autoridade existente e orçamento antes/depois de tentativas; interrupção elimina o plano, não repete automaticamente efeito incerto. Despacho, efeito no compositor e entrega são separados. Envio com despacho observado mas efeito ausente termina GOAL_UNVERIFIED sem executar etapas dependentes; compositor vazio não prova entrega. PLAN_COMPLETED descreve etapas, não objetivo global.
+- SEC-001/002 incorporados por blobs exatos após verificar que os arquivos legados do candidato eram idênticos aos da base original. O perfil completo usa BrowserDeepBridge; pesquisa pela extensão legada fica deliberadamente indisponível. WebView2 nativo não é modificado.
+- Nenhum novo token, autoridade, scheduler, banco ou método GUI. Supervisão continua obrigatória nas rotas existentes. Lock serializa resume por bridge, não todos os produtores de efeitos nem revoga adaptador já iniciado. Identidade de plano checada nas fronteiras; não garantia atômica com efeito externo.
+
+## Evidência local
+Linux: python -m unittest -q test_browser_task_lifecycle test_browser_task_authority_integration; 15 testes OK em 0,007 s (9 regressões e 6 novos). Trecho resume/_resume_locked reproduzido FNV 33c660ae; funções require_action_allowed/authorization_scope reproduzidas FNV 691a1915 do candidato. Blobs dos testes 45f228bad7a34f3934a86aa5d81337935db2984f e 68acae099c43f806a2120fc512d50b98e45dd852. Dependências WebGoal/search_url/same_search/situation e bridge/budget simuladas, autoridade real no trecho; não checkout completo, não testes de proposta semântica/shared_context em execução. Contenções SEC-001/002 reutilizadas com 6+8 testes históricos, não reexecutados neste ciclo. Nenhuma mensagem, navegador ou atuação real. Regressão completa e Windows pendentes.
+
+## Gates de integração restantes
+P63 deve revisar SEC-001/002 e este delta, rodar regressão combinada do candidato e congelar SHA. Descartar PR10 como alternativa ao novo PR apenas por decisão explícita do integrador.
+SEC-003/004/005 continuam inativos; prova Windows de bootstrap e identidade do servidor/documento, substituição do receptor e validação de métodos reais são necessárias antes de ativar. Firewall não demonstrado.
+GOV-004A: autoridade central pertence ao P63. O contrato precisa de concessão local explícita por tarefa/canal/conta/destinatário, operações e parâmetros, duração, risco, limites cumulativos, revogação/pausa, validade do contexto e recibos. Eventos/LLM/observação nunca criam concessão. Só após acordo e verificação de ingressos confiáveis poderá a fila consumir concessão e continuar sem confirmação repetida dentro do escopo. Sem autoenvio neste delta; não substituir token expirado por autorização implícita, ausência do usuário ou origem web. Solicitar revisão da rota soberign_idle_scope e dos outros ingressos de efeito ao P63. Integrar verificação no ponto de efeito, não somente na fila. A01–A09 e regressão GUI antes de ativar. Não alterar designer, main, operacional, candidato ou reiniciar.
