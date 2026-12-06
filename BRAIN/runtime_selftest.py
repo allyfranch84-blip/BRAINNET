@@ -144,7 +144,7 @@ def run(bridge_type):
         rows.append({'case':case,'status':status,'elapsed_ms':round((time.perf_counter()-started)*1000,2)})
     from test_functional_field import test_field_functions,test_reference_separates_function_and_label,test_empty_conversation_interface
     from test_p623_situated_visual import test_structural_composer,test_observed_drawing
-    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type)),('p623_submission',lambda:test_message_submission(bridge_type)),('p624_dialogue',lambda:test_dialogue_context(bridge_type)),('p625_plan_contract',test_pragmatic_plan_contract),('p626_deliberation',test_deliberation_contract)):
+    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type)),('p623_submission',lambda:test_message_submission(bridge_type)),('p624_dialogue',lambda:test_dialogue_context(bridge_type)),('p625_plan_contract',test_pragmatic_plan_contract),('p626_deliberation',test_deliberation_contract),('p626_typed_queue',test_typed_queue)):
         started=time.perf_counter()
         try:
             fn()
@@ -486,3 +486,33 @@ def test_deliberation_contract():
     ctx={**CONTEXT,'url':'https://atlas.example.org/'}
     require(service_matches(ctx,'Atlas') and not service_matches(ctx,'Gemini'))
     require(parse_decision(json.dumps({'route':'web','recipient':'Atlas','steps':[{'op':'open_service','value':'Atlas'}]}),'abra Atlas') is not None)
+
+
+def test_typed_queue():
+    from browser_task_plan import propose,resume
+    from execution_authority import authorization_scope
+    import json
+    ctx={**CONTEXT,'url':'https://atlas.example.org/'}
+    steps=[{'op':'write','value':'oi'},{'op':'send'}]
+    class Bridge:
+        _active_workspace_chat='synthetic'
+        _embedded_browser=None
+        def __init__(self):self.calls=[];self.fail=False
+        def _budgeted_conversation(self,prompt,**kw):return SimpleNamespace(text=json.dumps({'route':'web','recipient':'Atlas','steps':steps}),finish_reason='stop')
+        def _situated_web_request(self,text,*,typed):
+            require(text=='' and typed['expected_context']==ctx)
+            self.calls.append(typed['op'])
+            if typed['op']=='write':return {'status':'TARGET_REQUIRED' if self.fail else 'EFFECT_VERIFIED','reply':'fixture'}
+            require(typed['op']=='send')
+            return {'status':'GOAL_UNVERIFIED','reply':'fixture dispatch','submission_receipt':{'dispatch_confirmed':True,'delivery_verified':False}}
+    cancel=Event();budget=SimpleNamespace(check_active=lambda:require(not cancel.is_set()),deadline_monotonic=time.monotonic()+2,cancellation_event=cancel)
+    for fail in (False,True):
+        b=Bridge();b.fail=fail
+        require(propose(b,'manda oi pro Atlas',budget,ctx)['status']=='PLAN_PROPOSED' and not b.calls)
+        with authorization_scope(cancel):r=resume(b,ctx,budget)
+        require(b.calls==(['write'] if fail else ['write','send']))
+        require(r['status']==('PARTIAL' if fail else 'PLAN_COMPLETED'))
+        require(b._browser_task_plan is None)
+    b=Bridge();propose(b,'manda oi pro Atlas',budget,ctx)
+    with authorization_scope(cancel):r=resume(b,{**ctx,'generation':2},budget)
+    require(r['status']=='TARGET_CHANGED' and not b.calls)
