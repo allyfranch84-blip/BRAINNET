@@ -759,8 +759,8 @@ class BrainnetBridge:
             # Separate planning and baseline budgets; no motor limit changes.
             task_deadline={'antes':TIMEOUT,'plano':PLAN_TIMEOUT,'comparar':BASE_TIMEOUT}[trial[0]]
         if editor_request:
-            chat_extra=max(chat_extra,2400)
-            task_deadline=max(task_deadline,180)
+            chat_extra=max(chat_extra,3600)
+            task_deadline=max(task_deadline,300)
         from cognitive_artifact_intent import artifact_intent
         artifact=artifact_intent(text)
         if artifact and artifact.kind=='observed_visual':task_deadline=max(task_deadline,12)
@@ -4645,7 +4645,7 @@ class BrainnetBridge:
         return response('VEHICLE_STATUS',summary_metrics(record,record.get('after')),moac_diagnostic=True)
 
     def _prepare_editor_project(self, question, budget):
-        from editor_agent import prompt, parse
+        from editor_generation import generate_project, ProjectRejected
         from inference_backend import InferenceError
         def reply(status, text, **extra):
             return {'status':status,'reply':text,'logs':[],'dispatched':False,
@@ -4653,19 +4653,19 @@ class BrainnetBridge:
         pending=getattr(self,'_editor_agent_draft',None)
         if pending:
             return reply('EDITOR_PROJECT_DRAFT','Há um projeto aguardando revisão no editor. Crie os arquivos ou descarte o rascunho antes de solicitar outro.',editor_draft_id=pending['id'])
+        def infer(prompt, model):
+            return self._budgeted_conversation(prompt,return_result=True,
+                vehicle_stage='editor_file',specialist_question=question,vehicle_model=model)
         try:
-            answer=self._budgeted_conversation(prompt(question),return_result=True,
-                vehicle_stage='editor_project',specialist_question=question)
-            budget.check_active()
-            if answer.finish_reason in ('length','max_tokens','timeout_partial'):
-                raise ValueError('PROJECT_TRUNCATED')
-            draft=parse(answer.text)
-            draft['model']=answer.model
+            draft=generate_project(question,infer,budget.check_active)
+        except ProjectRejected as exc:
+            return reply('INCOMPLETE',f'Projeto rejeitado na etapa {exc.stage}: {exc.reason}. Modelo: {exc.model}; tokens: {exc.tokens}. A tentativa de reparo não foi suficiente. Nenhum arquivo criado ou teste executado.',editor_failure={'stage':exc.stage,'reason':exc.reason,'model':exc.model,'tokens':exc.tokens})
         except (ValueError,SyntaxError,TypeError,InferenceError,RecursionError) as exc:
-            return reply('INCOMPLETE','O especialista não produziu um projeto Python válido nesta tentativa. Nenhum arquivo foi criado e nenhum teste executado. ('+type(exc).__name__+')')
+            return reply('INCOMPLETE','Falha na geração do projeto: '+type(exc).__name__+'. Nenhum arquivo criado ou teste executado.',editor_failure={'reason':type(exc).__name__})
         budget.check_active()
         self._editor_agent_draft=draft
-        return reply('EDITOR_PROJECT_DRAFT','Preparei solution.py e test_solution.py no editor local. A sintaxe passou na análise AST; os testes ainda não foram executados. Revise os arquivos e confirme a criação.',editor_draft_id=draft['id'],editor_model=answer.model)
+        attempts=draft['generation_attempts']
+        return reply('EDITOR_PROJECT_DRAFT',f'Preparei solution.py e test_solution.py no editor local com {draft["model"]}, em {len(attempts)} inferências. Sintaxe e estrutura dos testes verificadas; testes não executados. Revise os arquivos e confirme a criação.',editor_draft_id=draft['id'],editor_model=draft['model'],editor_generation=attempts)
 
     def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False, structured_intent=False, visual_kind=None, vehicle_stage=None, vehicle_model=None, vehicle_progress=None, benchmark_limit=None, specialist_question=None):
         """Main conversational inference; no retry or implicit backend fallback."""
@@ -4695,6 +4695,8 @@ class BrainnetBridge:
             model=vehicle_model
         if vehicle_stage=='editor_project':
             limits={**limits,'num_predict':2400,'num_ctx':4096,'timeout':170}
+        if vehicle_stage=='editor_file':
+            limits={**limits,'num_predict':1200,'num_ctx':4096,'timeout':95}
         if vehicle_stage=='public_study':
             limits={**limits,'num_predict':1024,'num_ctx':4096,'timeout':120}
         if vehicle_stage=='chat_discourse':
@@ -4721,7 +4723,7 @@ class BrainnetBridge:
                 model=choose_model(models,'BALANCED' if (visual_generation or structured_intent or vehicle_stage in ('plan','chat_quality','public_study','chat_discourse')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
                 # Only read-only conversation supplies the original question. Never
                 # route a structured motor proposal or a cold comparison by this hint.
-                if not visual_generation and not structured_intent and vehicle_stage in (None,'chat_direct','chat_quality','editor_project'):
+                if not visual_generation and not structured_intent and vehicle_stage in (None,'chat_direct','chat_quality','editor_project','editor_file'):
                     from neural_specialist import coding_hint, resident_inventory, choose_coder
                     if coding_hint(specialist_question):
                         residents={}
@@ -4762,6 +4764,8 @@ class BrainnetBridge:
             if vehicle_stage in ('plan','chat_plan'):
                 from moac_vehicle import plan_schema
                 schema=plan_schema()
+            if vehicle_stage=='editor_file':
+                timeout=limits['timeout']
             if vehicle_stage=='editor_project':
                 from editor_agent import schema as editor_schema
                 schema=editor_schema()
