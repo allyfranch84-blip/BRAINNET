@@ -144,9 +144,10 @@ def internal_browser_compound_scope(request):
     import re
     from internal_browser import browser_open_intent
     if not isinstance(request,str) or len(request)>1800 or any(ord(c)<32 for c in request):return None
-    match=re.fullmatch(r'(abra|abrir|abre|inicie|iniciar|pode abrir)\s+(?:(?:o|um)\s+)?([a-z]+)\s+([a-z]+)\s*(?:,\s*|\s+e\s+|\s+depois\s+)(.+)',request.strip().rstrip('.!'),re.I)
-    if not match or browser_open_intent('abra o '+match[2]+' '+match[3])!='internal':return None
-    return match[4].strip()
+    # Resolve the opening clause with the same browser identity contract.
+    match=re.fullmatch(r'(.+?)\s*(?:,\s*|\s+(?:e depois|em seguida|depois|e)\s+)(.+)',request.strip().rstrip('.!'),re.I)
+    if not match or browser_open_intent(match[1].strip())!='internal':return None
+    return match[2].strip()
 
 
 def explicit_engine_search(clause):
