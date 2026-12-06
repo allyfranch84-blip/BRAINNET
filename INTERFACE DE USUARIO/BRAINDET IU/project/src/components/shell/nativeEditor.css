@@ -9,5 +9,14 @@
 .bn-native-editor .bn-code-main > div:not(.bn-editor-audit):not(.bn-editor-controls) { min-width: 0; }
 .bn-native-editor .bn-editor-controls { flex: 0 0 auto; max-height: 28%; overflow: auto; border: 1px solid var(--edge); padding: 5px; }
 .bn-native-editor .bn-editor-audit { flex: 0 1 auto; max-height: 38%; overflow: auto; border-top: 1px solid var(--edge); padding: 6px 0; }
-.bn-native-editor select { background: var(--surface, #161b25); color: var(--text, #dbe6ef); }
-.bn-native-editor select option { background: var(--surface, #161b25); color: var(--text, #dbe6ef); }
+.bn-native-editor select { background: var(--bg-a); color: var(--text); }
+.bn-native-editor select option { background: var(--bg-a); color: var(--text); }
+
+/* Chrome follows the selected theme; code and PowerShell retain their own
+   readable palettes. Never change the code overlay's font metrics. */
+.bn-native-editor .bn-editor-controls {border-radius:10px;}
+.bn-native-editor button:not(:disabled):hover {box-shadow:inset 0 0 0 1px var(--edge);}
+.bn-native-editor :is(button,input,textarea,select,summary):focus-visible {outline:2px solid var(--cyan);outline-offset:-2px;}
+.bn-native-editor .bn-editor-terminal {border-radius:10px;}
+.bn-native-editor .bn-editor-terminal :is(select,select option) {background:#1c2730;color:#dbe6ef;}
+.bn-native-editor .bn-editor-terminal :is(button,input,select,summary):focus-visible {outline-color:#8ec9ff;}

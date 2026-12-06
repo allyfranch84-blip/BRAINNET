@@ -1,49 +1,55 @@
 import React,{useEffect,useRef,useState} from "react";
 import RichText from "./RichText";
 import {nextVisibleText} from "./moacStream.mjs";
+import {createReplyPacer} from "./replyPacer.mjs";
 
-// Presentation only. Never blocks the kernel, never reveals text that has
-// not arrived, and does not overwrite the archived authoritative answer.
-export default function ProgressiveReply({text,initial="",startedAt,initialFirstMs,onFrame,live=false,...richProps}){
-  const target=useRef(text);
-  target.current=text;
-  const [shown,setShown]=useState(initial);
-  const displayed=useRef(initial);
-  const frame=useRef(null);
-  const callback=useRef(onFrame);
-  callback.current=onFrame;
-  const [firstMs,setFirstMs]=useState(initialFirstMs??null);
-  const first=useRef(initialFirstMs??null);
-  const firstPaint=useRef(null);
-
-  useEffect(()=>{
-    const tick=()=>{
-      frame.current=null;
-      const reduced=window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches||document.hidden;
-      const next=nextVisibleText(displayed.current,target.current,reduced);
-      if(next!==displayed.current){displayed.current=next;setShown(next);}
-      if(next!==target.current)frame.current=requestAnimationFrame(tick);
-    };
-    if(frame.current===null && displayed.current!==target.current)frame.current=requestAnimationFrame(tick);
-  },[text]);
-  useEffect(()=>()=>{if(frame.current!==null)cancelAnimationFrame(frame.current);
-    if(firstPaint.current!==null)cancelAnimationFrame(firstPaint.current);
-    frame.current=null;firstPaint.current=null;},[]);
-  useEffect(()=>{
-    if(!shown)return;
-    callback.current?.(shown,first.current);
-    if(first.current===null&&Number.isFinite(startedAt)&&firstPaint.current===null){
-      firstPaint.current=requestAnimationFrame(()=>{
-        firstPaint.current=null;
-        first.current=Math.max(0,performance.now()-startedAt);
-        setFirstMs(first.current);
-        callback.current?.(displayed.current,first.current);
-      });
-    }
-  },[shown,startedAt]);
-  return <>
-    {shown&&<RichText text={shown} {...richProps}/>}
-    {live&&shown&&<span className="bn-expression-caret" aria-hidden="true">▍</span>}
-    {firstMs!==null&&<small className="bn-expression-timing">Primeira expressão GUI (aprox.): {Math.round(firstMs)} ms</small>}
-  </>;
+// Presentation only. The authoritative text and stream reducer remain unchanged.
+export default function ProgressiveReply({text,initial="",startedAt,initialFirstMs,onFrame,live=false,lite=false,...richProps}){
+ const [shown,setShown]=useState(initial);
+ const displayed=useRef(initial);
+ const pacer=useRef(null);
+ const callback=useRef(onFrame);callback.current=onFrame;
+ const [firstMs,setFirstMs]=useState(initialFirstMs??null);
+ const first=useRef(initialFirstMs??null);
+ const [visible,setVisible]=useState(()=>!document.hidden);
+ const [reduced,setReduced]=useState(()=>!!window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+ useEffect(()=>{
+  const media=window.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const visibility=()=>setVisible(!document.hidden);
+  const preference=()=>setReduced(!!media?.matches);
+  document.addEventListener("visibilitychange",visibility);
+  if(media?.addEventListener)media.addEventListener("change",preference);else media?.addListener?.(preference);
+  visibility();preference();
+  return ()=>{document.removeEventListener("visibilitychange",visibility);if(media?.removeEventListener)media.removeEventListener("change",preference);else media?.removeListener?.(preference);};
+ },[]);
+ useEffect(()=>{
+  const instance=createReplyPacer({initial:displayed.current,requestFrame:fn=>requestAnimationFrame(fn),cancelFrame:id=>cancelAnimationFrame(id),advance:nextVisibleText,onText:next=>{displayed.current=next;setShown(next);}});
+  pacer.current=instance;
+  return ()=>{instance.dispose();pacer.current=null;};
+ },[]);
+ useEffect(()=>{
+  pacer.current?.mode({visible:visible&&!document.hidden,immediate:lite||reduced});
+  pacer.current?.update(text);
+ },[visible,reduced,lite,text]);
+ useEffect(()=>{
+  if(!visible||document.hidden||!shown)return;
+  callback.current?.(shown,first.current);
+ },[shown,visible]);
+ // Do not attribute hidden/offscreen time to an observed paint.
+ // This remains an approximate frame timestamp, not pixel-level evidence.
+ useEffect(()=>{
+  if(!visible||document.hidden||!shown||first.current!==null||!Number.isFinite(startedAt))return;
+  const id=requestAnimationFrame(()=>{
+   if(document.hidden||first.current!==null)return;
+   first.current=Math.max(0,performance.now()-startedAt);
+   setFirstMs(first.current);
+   callback.current?.(displayed.current,first.current);
+  });
+  return ()=>cancelAnimationFrame(id);
+ },[!!shown,visible,startedAt]);
+ return <>
+  {shown&&<RichText text={shown} {...richProps}/>}
+  {live&&shown&&visible&&<span className="bn-expression-caret" aria-hidden="true" style={lite||reduced?{animation:"none"}:undefined}>▍</span>}
+  {firstMs!==null&&<small className="bn-expression-timing">Primeira expressão GUI (aprox.): {Math.round(firstMs)} ms</small>}
+ </>;
 }
