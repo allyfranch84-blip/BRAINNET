@@ -1,6 +1,7 @@
 """In-memory perceptual present: independently sampled, versioned sensor evidence.
 No inference, persistence, screenshots, native input or authorization."""
 from copy import deepcopy
+import math
 import os
 import threading
 import time
@@ -116,11 +117,13 @@ class PerceptualPresent:
         if before!=after or win32gui.GetForegroundWindow()!=hwnd:
             return {'status':'CONTEXT_CHANGED'}
         types=Counter(str(row.get('control_type') or 'unknown') for row in rows)
-        return {'status':'OBSERVED' if rows else 'UNAVAILABLE','window':before,
+        return {'status':('PARTIAL' if len(rows)>=300 else 'OBSERVED') if rows else 'UNAVAILABLE','window':before,
                 'count':len(rows),'types':dict(types),'truncated':len(rows)>=300}
 
     def publish(self, name, value, started, ended, *, status='OBSERVED'):
-        if name not in self.intervals or ended<started:
+        if (name not in self.intervals or type(started) not in (int,float)
+                or type(ended) not in (int,float) or not math.isfinite(started)
+                or not math.isfinite(ended) or ended<started):
             raise ValueError('invalid sensor sample')
         with self._lock:
             previous=self._channels.get(name)
@@ -145,7 +148,7 @@ class PerceptualPresent:
             started=self.clock()
             try:
                 value=self.readers[name]()
-                self.publish(name,value,started,self.clock(),status=value.get('status','OBSERVED') if name=='windows' else 'OBSERVED')
+                self.publish(name,value,started,self.clock(),status=value.get('status','OBSERVED'))
             except Exception as exc:
                 self.publish(name,{'error':type(exc).__name__},started,self.clock(),status='UNAVAILABLE')
             self._stop.wait(self.intervals[name])
@@ -191,7 +194,7 @@ class PerceptualPresent:
             last=next((w for w in windows if (w['hwnd'],w['pid'],w['started'])==
                        (last['hwnd'],last['pid'],last['started']) and not w['minimized']),None)
         uia=channels['uia']
-        if uia['status']=='OBSERVED':
+        if uia['status'] in ('OBSERVED','PARTIAL'):
             uia_window=uia['value'].get('window')
             if not uia_window:
                 uia['status']=uia['value'].get('status','UNAVAILABLE')
@@ -201,6 +204,34 @@ class PerceptualPresent:
                 'focus_state':'TRANSITION' if foreground==0 else 'UNKNOWN' if foreground is None else 'OBSERVED',
                 'windows':windows,'external_foreground':live_external,'last_external':last,
                 'channels':channels,'action_authorized':False}
+
+    def observation_receipt(self):
+        """Metadata-only view of the existing present; never captures or grants authority.
+
+        Acquisition timestamps share this instance's monotonic clock, not wall time.
+        A receipt is not a memory admission, semantic concept or proof of simultaneity.
+        Consumers must honor each channel's status and revalidate before any effect.
+        """
+        snapshot = self.snapshot()
+        channels = {}
+        for name, sample in snapshot['channels'].items():
+            channels[name] = {
+                'status': sample['status'],
+                'version': sample.get('version'),
+                'started': sample.get('started'),
+                'ended': sample.get('ended'),
+                'age_ms': sample.get('age_ms'),
+            }
+        return {
+            'schema': 'brainnet.perceptual_present.receipt.v1',
+            'clock': 'monotonic_session',
+            'version': snapshot['version'],
+            'at': snapshot['at'],
+            'channels': channels,
+            'focus_state': snapshot['focus_state'],
+            'action_authorized': False,
+            'requires_revalidation': True,
+        }
 
 
 def describe_monitor(snapshot, number):
