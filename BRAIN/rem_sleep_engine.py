@@ -173,15 +173,11 @@ class REMSleepEngine:
     # --------------------------------------------------------------------------
 
     def prune_hmem_nodes(self, retention_days: float = 30) -> int:
-        with closing(sqlite3.connect(self.db_path)) as conn:
-            if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'hmem_nodes'").fetchone() is None:
-                return 0
-            cutoff = time.time() - (retention_days * 86400)
-            cursor = conn.execute("DELETE FROM hmem_nodes WHERE timestamp < ?", (cutoff,))
-            conn.commit()
-            if cursor.rowcount > 0:
-                conn.execute("VACUUM;")
-            return cursor.rowcount
+        """REM must not implicitly delete episodic evidence by age."""
+        import warnings
+        warnings.warn("REM episodic deletion disabled; no episodes removed.",
+                      RuntimeWarning, stacklevel=2)
+        return 0
 
     def crystallize_habits_to_skills(self) -> List[str]:
         """

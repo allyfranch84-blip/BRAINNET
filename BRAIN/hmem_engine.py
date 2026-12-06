@@ -151,64 +151,11 @@ class HMemEngine:
         return len(sources)
 
     def compress_episodes_to_schema(self, concept: str, keep_last: int = 3) -> int:
-        """Funde episódios antigos no 'Conceito Ideal' (FHRR Bundle).
-        
-        Preserva: is_permanent=1 e os keep_last mais recentes.
-        Bundle: vetoriza o CONTEÚDO de cada payload, não o nome do conceito.
-        Transação: BEGIN IMMEDIATE explícito (autocommit = isolation_level=None).
-        """
-        cols = {r[1] for r in self._conn.execute("PRAGMA table_info(hmem_nodes)")}
-        perm_clause = " AND is_permanent = 0" if "is_permanent" in cols else ""
-        cursor = self._conn.execute(
-            f"SELECT node_id, payload_json, context_tuple FROM hmem_nodes "
-            f"WHERE concept_label = ?{perm_clause} ORDER BY timestamp DESC",
-            (concept,)
-        )
-        rows = cursor.fetchall()
-        if len(rows) <= keep_last:
-            return 0
-
-        to_compress = rows[keep_last:]
-        node_ids = [r[0] for r in to_compress]
-        payload_vectors, payload_samples, contexts = [], [], {}
-        for _node_id, payload_json, context_tuple in to_compress:
-            try:
-                payload = json.loads(payload_json)
-                text = json.dumps(payload, ensure_ascii=False, sort_keys=True)
-                payload_vectors.append(self.vsa.text_to_hypervector(text))
-                if len(payload_samples) < 5:
-                    payload_samples.append({"context": context_tuple, "payload": payload})
-                contexts[context_tuple] = contexts.get(context_tuple, 0) + 1
-            except Exception:
-                continue
-        if not payload_vectors:
-            return 0
-
-        v_schema = self.vsa.bundle(payload_vectors)
-        schema_id = f"SCH_{int(time.time() * 1000)}_{concept[:20]}"
-        summary = {
-            "concept": concept,
-            "samples": len(to_compress),
-            "most_common_context": max(contexts.items(), key=lambda kv: kv[1])[0] if contexts else "unknown",
-            "sample_payloads": payload_samples,
-        }
-        payload_str = json.dumps(summary, ensure_ascii=False)
-
-        try:
-            self._conn.execute("BEGIN IMMEDIATE")
-            self._conn.execute(
-                """INSERT OR REPLACE INTO hmem_schemas
-                   (schema_id, concept_label, vector_blob, payload_json, sample_count, last_updated)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
-                (schema_id, concept, v_schema.tobytes(), payload_str, len(to_compress), time.time())
-            )
-            placeholders = ','.join('?' * len(node_ids))
-            self._conn.execute(f"DELETE FROM hmem_nodes WHERE node_id IN ({placeholders})", node_ids)
-            self._conn.execute("COMMIT")
-        except Exception:
-            self._conn.execute("ROLLBACK")
-            raise
-        return len(to_compress)
+        """Legacy destructive compression is deferred; use explicit preserved sources."""
+        import warnings
+        warnings.warn("Destructive H-MEM compression disabled; no episodes removed.",
+                      RuntimeWarning, stacklevel=2)
+        return 0
 
     def query_mode_1_sequential(self, concept_anchor: str, limit: int = 5) -> List[Dict[str, Any]]:
         """Busca Semântica Ancorada seguida de Expansão Temporal."""
