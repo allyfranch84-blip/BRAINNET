@@ -35,7 +35,7 @@ class InterfaceLessonTests(unittest.TestCase):
             teach_general_interface(index)
             # An unrelated lesson with the same lexical subject must not leak.
             teach(index, "unreviewed", [dict(subject="abrir", subject_surface="abrir",
-                number="singular", predicate="has_function", object_surface="um marcador de teste",
+                number="singular", predicate="has_function", object_surface="registrar um marcador de teste",
                 link=None, evidence="Relação artificial destinada exclusivamente ao teste.")])
             before = path.read_bytes()
             reader = lab_index(path, read_only=True)
