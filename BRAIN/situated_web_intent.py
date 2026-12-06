@@ -38,6 +38,17 @@ def contextual_composition(request):
     return payload if valid_composition_text(payload) else None
 
 
+def message_submission_intent(request):
+    """Explicit submission and literal Enter; never infer consent from a draft."""
+    if not isinstance(request,str) or len(request)>160 or observation_only(request):return None
+    q=' '.join(normalized_words(request))
+    if re.fullmatch(r'(?:envie|enviar|mande|mandar|submeta) (?:a )?mensagem(?: no navegador(?: interno)?)?',q):
+        return 'send'
+    if re.fullmatch(r'(?:pressione|aperte|tecle) (?:a tecla )?enter(?: no navegador(?: interno)?)?',q):
+        return 'enter'
+    return None
+
+
 def observation_only(request):
     """Conservative authority boundary, not a grammar for executing tasks.
 
