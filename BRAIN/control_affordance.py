@@ -72,7 +72,7 @@ def field_function(row,scene=None):
     chat_surface=chat_mode_evidence(scene)
     if chat_surface:evidence.append('chat_interface_context')
     # Generic send alone is insufficient; contact forms also send messages.
-    if (send and (conversation or log)) or (conversation and assist and row.get('multiline') is True) or (log and assist and row.get('multiline') is True) or (chat_surface and assist):
+    if (send and (conversation or log)) or (conversation and assist and row.get('multiline') is True) or (log and assist and row.get('multiline') is True) or (chat_surface and assist) or (chat_surface and conversation and row.get('multiline') is True):
         return {'concept':'message_composer','evidence':evidence}
     return {'concept':'text_entry','evidence':evidence}
 
