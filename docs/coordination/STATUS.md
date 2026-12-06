@@ -1,7 +1,6 @@
-# BRAINNET — coordenação R02
-Estado: R02_INTEGRATED_CANDIDATE; se este arquivo estiver na operacional, o corte está publicado. RUNTIME_VERIFIED pendente. Base comum b211b60ec1063443150ff593cdfc932a46e96706.
-- Chat 1: 4c0752f28752a7b44e8a5a7d0eb62dabe4db662f
-- Chat 2: ef737d7713bfe7b1f6c59cece0bef3c15aeceef6 (PARTIAL, incremento encerrado)
-- Chat 3: f5282c197edc732322a59e6d1085a98c0c1763f3
-- PR38/39 mescladas na round/R02/integration. Logs: R02/CHAT1.md, CHAT2.md, CHAT3.md, INTEGRATION.md. R01 permanece no histórico.
-- Próxima rodada: R03 somente após confirmação do usuário; base comum é HEAD operacional após publicação R02, não a base anterior. Chat1 planejamento generalista; Chat2 abstração e associação hiperdimensional; Chat3 percepção visual contínua leve. Validar contratos e não duplicar módulos. Sem novos efeitos, main/force push, dados reais, permissões ou reinício não confirmado.
+# BRAINNET — coordenação R03
+Estado: OPEN. R02 publicada; runtime Windows pendente. Base comum imutável: d52e1c4bc259f34fa15c58ee26d58fc41ca90e71. Branches round/R03/chat-1, round/R03/chat-2, round/R03/chat-3 criadas dessa base. Durante a rodada consultar este arquivo na branch round/R03/chat-1.
+- Chat1: planejamento generalista e continuidade; reusar GoalFrame, planejadores e verificadores existentes. Proprietário Kernel, motor_sequence, contratos de execução e coordenação.
+- Chat2: abstração estrutural e associação hiperdimensional calibrada; memória/MOAC textual, sem editar Kernel ou motor_sequence.
+- Chat3: percepção visual contínua leve, atenção e rastreamento; sensores e veículos perceptivos, sem editar Kernel ou módulos de memória.
+- Logs exclusivos docs/coordination/R03/CHAT1.md, CHAT2.md, CHAT3.md nas respectivas branches. Fixar SHA, testes, limitações, contratos. Encerrar READY/PARTIAL/BLOCKED. Chat1 consolida após as três entregas; publicação operacional por fast-forward, sem force push/main. Não ativar capacidades ou gravar dados privados por presunção. Não iniciar R04 antes do corte conjunto.
