@@ -268,6 +268,37 @@ class ConceptualIndex:
                  "reference":r[8],"label":r[9],"digest":r[10],"status":"PROPOSED",
                  "facts_verified":False} for r in rows]
 
+    def recall_evidenced(self, scope, value, *, role, limit=16, source_kind=None):
+        """Shared read-only retrieval of scoped, source-attributed proposals.
+
+        Exact normalized role matches are candidates, not sense identity.
+        Use one extra row to disclose truncation. Missing/corrupt evidence
+        fails closed; no writes, inferred facts or execution authorization.
+        """
+        if not self.read_only:
+            raise ValueError("READ_ONLY_REQUIRED")
+        if type(limit) is not int or not 1 <= limit <= 31:
+            raise ValueError("INVALID_LIMIT")
+        if not isinstance(role, str) or role == "predicate" or role.endswith("_surface"):
+            raise ValueError("INVALID_INDEXED_ROLE")
+        rows = self.query(scope, value, role=role, limit=limit + 1,
+                          source_kind=source_kind)
+        truncated = len(rows) > limit
+        candidates = []
+        for row in rows[:limit]:
+            excerpt = self.evidence(scope, row["unit_id"])
+            if not isinstance(excerpt, str) or not excerpt:
+                raise ValueError("EVIDENCE_UNAVAILABLE")
+            candidates.append({**row, "scope": scope, "evidence": excerpt,
+                               "identity_verified": False, "facts_verified": False,
+                               "execution_authorized": False})
+        return {"scope": scope, "role": role, "value": normalized(value),
+                "status": "TRUNCATED" if truncated else
+                          ("CANDIDATES" if candidates else "NO_MATCH"),
+                "truncated": truncated, "candidates": candidates,
+                "identity_verified": False, "facts_verified": False,
+                "execution_authorized": False}
+
     def query_relations_by_subjects(self,scope,subjects,*,source_kind,reference,limit=32):
         """Indexed, bounded lookup of source-attributed relation proposals.
 
