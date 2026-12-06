@@ -698,10 +698,9 @@ function SectionTitle({ children, count }) {
 
 /* ── 9. Home (tela de blocos) ──────────────────────────────────── */
 function Omnibar({ messages, pending, onSend, voice }) {
-  const { stopExecution, isStopping } = useContext(ShellFxCtx);
+  const { stopExecution, isStopping, openBrowserTab } = useContext(ShellFxCtx);
   const [text, setText] = useState("");
   const inputRef = useChatInputFocus(messages, pending);
-  const [isSearchMode, setIsSearchMode] = useState(false);
   const [toast, setToast] = useState(null);
   const last = messages[messages.length - 1];
   const seen = useRef(last?.id);
@@ -711,7 +710,7 @@ function Omnibar({ messages, pending, onSend, voice }) {
     const t = setTimeout(() => setToast(null), 7000);
     return () => clearTimeout(t);
   }, [last]);
-  const submit = (e) => { e.preventDefault(); if (pending) return; const v = text.trim(); if (!v) return; onSend(isSearchMode && !v.startsWith("/") ? `/pesquise ${v}` : v); setText(""); };
+  const submit = (e) => { e.preventDefault(); if (pending) return; const v = text.trim(); if (!v) return; onSend(v); setText(""); };
   return (
     <div className="relative shrink-0 pt-3">
       <AnimatePresence>
@@ -724,12 +723,12 @@ function Omnibar({ messages, pending, onSend, voice }) {
         )}
       </AnimatePresence>
       <form onSubmit={submit} className="flex items-center gap-2 rounded-full py-2 pl-6 pr-2" style={{ ...GLASS_FX, border: "1px solid var(--edge)", boxShadow: "inset 0 1px 0 var(--spec),0 24px 50px -24px var(--shadow)" }}>
-        <EditableChatInput inputRef={inputRef} value={text} onValueChange={setText} placeholder={isSearchMode ? "🔍 O que você quer pesquisar?" : "Peça algo ao BRAINNET… ou use /comando"} className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
+        <EditableChatInput inputRef={inputRef} value={text} onValueChange={setText} placeholder="Peça algo ao BRAINNET… ou use /comando" className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
         <motion.button type="button" aria-label="Comando por voz" onClick={voice.onToggle} whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.88 }} transition={JELLY}
           className="grid h-11 w-11 place-items-center rounded-full" style={{ color: voice.active ? "var(--cyan)" : "var(--muted)", background: "var(--chip)", boxShadow: voice.active ? "0 0 22px var(--glow)" : "none" }}>
           <Icon name="mic" className="h-5 w-5" />
         </motion.button>
-        <SearchButton isSearchMode={isSearchMode} toggle={() => { setIsSearchMode((value) => !value); inputRef.current?.focus({ preventScroll: true }); }} pending={pending} />
+        <SearchButton draft={text} openBrowserTab={openBrowserTab} onOpened={()=>setText("")} pending={pending} />
         <SendStopButton processing={pending} stopping={isStopping} onStop={stopExecution} whileHover={{ scale: 1.1 }} whileTap={{ scaleX: 0.86, scaleY: 0.8 }} transition={JELLY}
           className="grid h-11 w-11 place-items-center rounded-full text-[#10101a]" style={{ background: IRIS, boxShadow: text ? "0 0 22px var(--glow)" : "none" }}>
           <Icon name="send" className="h-5 w-5" />
@@ -1078,7 +1077,6 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
   const visibleMessages = useMemo(() => peek?messages.slice(-2):visibleChatMessages(messages, visibleCount), [messages, visibleCount, peek]);
   const historyText = useMemo(() => chatHistoryText(messages), [messages]);
   const inputRef = useChatInputFocus(messages, pending, !compact);
-  const [isSearchMode, setIsSearchMode] = useState(false);
   const [showSources,setShowSources]=useState(false);
   const [modelCatalog,setModelCatalog]=useState(null),[modelMenuStatus,setModelMenuStatus]=useState("");
   const [modelMenuBusy,setModelMenuBusy]=useState(false);
@@ -1133,7 +1131,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
       onFrame={()=>endRef.current?.scrollIntoView({behavior:"auto",block:"end"})} {...props}/>{footer}</>;
   };
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "auto", block: "end" }); }, [messages, pending, liveStream?.content]);
-  const submit = (e) => { e.preventDefault(); if (pending) return; const v = text.trim(); if (!v) return; onSend(isSearchMode && !v.startsWith("/") ? `/pesquise ${v}` : v); setText(""); };
+  const submit = (e) => { e.preventDefault(); if (pending) return; const v = text.trim(); if (!v) return; onSend(v); setText(""); };
   const handleDrop = async (e) => {
     e.preventDefault();
     setIsDragging(false);
@@ -1229,13 +1227,13 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
       <LiveTask pending={pending} events={reasoningByTask[currentTaskId]} stream={streamByTask[currentTaskId]}/>
       <VoiceReview draft={voiceDraft ?? null} setDraft={setVoiceDraft} onSend={onSend} pending={pending} status={voiceStatus}/>
       <form onSubmit={submit} className="bn-main-form" style={{ background: "var(--chip)", border: "1px solid var(--edge)" }}>
-        <EditableChatInput inputRef={inputRef} value={text} onValueChange={setText} placeholder={isSearchMode ? "🔍 O que você quer pesquisar?" : "Digite uma mensagem ou /comando…"} className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
+        <EditableChatInput inputRef={inputRef} value={text} onValueChange={setText} placeholder="Digite uma mensagem ou /comando…" className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
         <div className="bn-chat-tools">
           <details className="bn-composer-menu"><summary aria-label="Menu de ferramentas da conversa" title="Ferramentas da conversa">+</summary><div className="bn-chat-pop"><CopyButton text={historyText} label="Copiar chat inteiro"/><small>{conversationStatus?.automatic?"Modelo automático":conversationStatus?.model||"Modelo não confirmado"} · {effortMode||"Modo não confirmado"}</small>{latestResearch&&<button type="button" aria-expanded={showSources} onClick={()=>setShowSources(v=>!v)}>Fontes da pesquisa</button>}<button type="button" onClick={()=>onSend("/editor")}>Editor de código</button><button type="button" onClick={()=>onSend("/fila")}>Fila de mensagens</button><button type="button" disabled={pending} onClick={()=>onSend("/visual monitores")}>Mapa dos monitores</button><button type="button" disabled={pending} onClick={()=>onSend("/visual memoria")}>Gráfico de memória</button><button type="button" disabled={pending} onClick={()=>onSend("/simular workflow")}>Simulação de tokens</button><button type="button" disabled={pending} onClick={()=>onSend("/navegador")}>Navegador</button><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><details className="bn-composer-models"><summary>Modelo LLM</summary><div className="flex flex-col gap-2"><button type="button" disabled={pending||modelMenuBusy} onClick={refreshModelCatalog}>{modelCatalog?"Atualizar catálogo":"Carregar modelos do Ollama"}</button><select aria-label="Modelo de conversação" disabled={pending||modelMenuBusy} value={conversationStatus?.automatic?"auto":modelCatalog?.includes(conversationStatus?.model)?conversationStatus.model:""} onChange={e=>chooseConversationModel(e.target.value)}><option value="" disabled>{conversationStatus?.model||"Modelo não confirmado"}</option><option value="auto">Automático</option>{(modelCatalog||[]).filter(m=>m!=="auto").map(m=><option key={m} value={m}>{m}</option>)}</select>{modelMenuStatus&&<small role="status">{modelMenuStatus}</small>}</div></details><details className="bn-composer-models"><summary>Veículo de linguagem</summary><div className="flex flex-col gap-1">{[["auto","Automático · memória e fallback"],["llm","LLM direto · ensaio"],["hibrido","Híbrido · ensaio"],["memoria","Somente memória · experimental"],["complementar","Memória + complemento · experimental"],["status","Consultar modo"]].map(([id,label])=><button key={id} type="button" disabled={pending} onClick={()=>onSend(id==="status"?"/veiculo modo":"/veiculo modo "+id)}>{label}</button>)}</div></details></div></details>
           <select aria-label="Profundidade" title={effortError || "Profundidade de raciocínio"} value={effortMode || ""} disabled={pending} onChange={e=>changeEffort(e.target.value)}><option value="" disabled>Indisponível</option>{['FAST','BALANCED','DEEP','AUTO'].map(mode=><option key={mode} value={mode}>{mode==="DEEP"?"DeepThink":mode}</option>)}</select>
           <MicControl voiceOn={voiceOn} toggleVoice={toggleVoice} voiceMode={voiceMode} setVoiceMode={setVoiceMode}/>
         </div>
-        <SearchButton isSearchMode={isSearchMode} toggle={() => { setIsSearchMode((value) => !value); inputRef.current?.focus({ preventScroll: true }); }} pending={pending} />
+        <SearchButton draft={text} openBrowserTab={openBrowserTab} onOpened={()=>setText("")} pending={pending} />
         <SendStopButton processing={pending} stopping={isStopping} onStop={stopExecution} whileHover={{ scale: 1.08 }} whileTap={{ scaleX: 0.86, scaleY: 0.8 }} transition={JELLY}
           className="grid h-10 w-10 place-items-center rounded-full" style={{ color: "var(--violet)", background: "var(--chip)", boxShadow: text ? "0 0 18px var(--glow)" : "none" }}>
           <Icon name="send" className="h-5 w-5" />

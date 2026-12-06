@@ -191,6 +191,23 @@ def internal_browser_sequence(request):
     return {'engine':engine or 'google','query':query,'ordinal':ordinal,'engine_prerequisite':engine_prerequisite}
 
 
+def described_field_reference(request):
+    """Separate an explicit editable-object description from its literal label.
+
+    No site dictionary, inferred label, compound action or page-provided order.
+    The actual unique editable target is still resolved by fresh DOM evidence.
+    """
+    import re
+    if not isinstance(request,str) or len(request)>300 or observation_only(request):return None
+    pattern=r'(?:clique|clica|clicar|aperte|click|foque)\s+(?:no|na|em)\s+(?:campo|caixa|barra|area|área|entrada)(?:\s+de\s+(?:chat|texto|mensagem|mensagens|pesquisa|busca|entrada|composi[çc][aã]o))?\s+(?:onde\s+(?:est[aá]\s+escrito|aparece|se\s+l[eê])|com\s+(?:o\s+)?(?:texto|r[oó]tulo|placeholder))\s*[:：]?\s+(.+)'
+    m=re.fullmatch(pattern,request.strip().rstrip('.!'),re.I)
+    if not m:return None
+    label=m[1].strip().strip('“”"\'').strip()
+    if not label or len(label)>100 or any(ord(c)<32 for c in label):return None
+    if re.search(r'[;?]|\b(?:e|depois|em seguida)\s+(?:clique|aperte|digite|envie|escreva|execute|abra|mova)\b',label,re.I):return None
+    return label
+
+
 def explicit_click_reference(request):
     """Recognize a single literal click reference, not the identity of its object.
 

@@ -29,3 +29,12 @@ export function addRecentSite(previous,url){
   return [{label:u.hostname.replace(/^www\./,''),url:origin},...previous.filter(x=>x.url!==origin)].slice(0,8);
  }catch{return previous;}
 }
+
+// Search is always a literal query, not a URL or an AI command.
+export function chatSearchTarget(draft){
+ const raw=String(draft??'');
+ if(/[\u0000-\u001f]/.test(raw)||raw.length>1600)throw Error('Consulta inválida ou longa demais.');
+ const value=raw.trim();
+ if(value.startsWith('/'))throw Error('Use Enviar para comandos da BRAINNET.');
+ return value?'https://www.google.com/search?q='+encodeURIComponent(value):'https://www.google.com/';
+}

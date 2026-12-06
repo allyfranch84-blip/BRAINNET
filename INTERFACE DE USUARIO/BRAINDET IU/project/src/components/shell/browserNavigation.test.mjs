@@ -16,3 +16,5 @@ test('recent origins deduplicate and omit page data',()=>{
  assert.equal(addRecentSite(first,'file:///C:/secret'),first);
 });
 test('fixed shortcut resolves by accented name',()=>assert.equal(addressTarget('wikipédia'),'https://pt.wikipedia.org/'));
+
+test('chat search uses a literal query or opens Google in a fresh tab',async()=>{const {chatSearchTarget}=await import('./browserNavigation.mjs');assert.equal(chatSearchTarget(''),'https://www.google.com/');assert.equal(chatSearchTarget('a & b'),'https://www.google.com/search?q=a%20%26%20b');assert.equal(chatSearchTarget('https://example.org/'),'https://www.google.com/search?q=https%3A%2F%2Fexample.org%2F');assert.throws(()=>chatSearchTarget('/editor'));});
