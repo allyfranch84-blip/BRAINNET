@@ -86,3 +86,4 @@ def test_profile_gate_does_not_read_even_valid_lesson(context_lab, monkeypatch):
     monkeypatch.delenv('BRAINNET_CONTROL_SESSION')
     shared = read(snapshot, browser)
     assert shared['concept_candidates'] == () and not shared['action_authorized']
+    assert path.read_bytes() == before
