@@ -115,6 +115,8 @@ def dialogue_answer(intent,context,observed,episode=None):
         return 'PERCEPTION_INCOMPLETE','O envio foi acionado em '+host+', mas a mensagem original não está confirmada na amostra visível. Não atribuí uma resposta sem essa ligação.'
     anchor=anchors[-1]
     before=episode.get('before')
+    if before is not None and sum(_hash(rows[i]['text'])==_hash(episode['prompt']) for i in anchors)<=before.count(_hash(episode['prompt'])):
+        return 'PERCEPTION_INCOMPLETE','A mensagem observada pode pertencer a um diálogo anterior. Não confirmei uma nova ocorrência após o envio.'
     candidates=[]
     for r in rows[anchor+1:]:
         if r['actor']=='user':break
@@ -134,6 +136,6 @@ def dialogue_answer(intent,context,observed,episode=None):
         if total+len(t)>3200:break
         snippets.append(t);total+=len(t)
     if not snippets:return 'PERCEPTION_INCOMPLETE','A resposta observada excede o limite desta amostra.'
-    heading='Resposta observada em '+host+':' if explicit else 'Trechos novos observados após sua mensagem em '+host+' (provável resposta, autoria não confirmada):'
+    heading='Resposta observada em '+host+':' if explicit and before is not None else 'Trechos novos observados após sua mensagem em '+host+' (provável resposta, autoria não confirmada):'
     return 'OBSERVED',heading+'\n\n'+'\n'.join(snippets)+('\n\nAmostra limitada à região visível.' if observed['truncated'] else '')
 
