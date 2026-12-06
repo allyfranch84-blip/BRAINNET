@@ -2028,10 +2028,15 @@ class BrainnetBridge:
                          and getattr(bridge, '_running', False) and active_workers)
             minimal = bool(kernel.minimal_mode)
             direct = minimal and os.getenv('BRAINNET_P4_PHYSICAL_PROPOSALS') == '1' and os.getenv('BRAINNET_P4_DIRECT_MOVE') == '1'
+            from operations_status import integration_inventory
+            inventory = integration_inventory(kernel, self)
+            subsystem_lines = ['Inventário de instâncias (não comprova funcionamento):']
+            subsystem_lines.extend(f"{name}: {state}" for name, state in inventory['subsystems'].items())
             return {'status': 'READY' if ready else 'UNAVAILABLE',
-                    'reply': f"Kernel real: {'pronto' if ready else 'indisponível'}; PID {os.getpid()}; perfil {'mínimo' if minimal else 'completo'}; workers ativos: {active_workers}; movimento direto configurado: {'sim' if direct else 'não'}.",
+                    'reply': f"Kernel real: {'pronto' if ready else 'indisponível'}; PID {os.getpid()}; perfil {'mínimo' if minimal else 'completo'}; workers ativos: {active_workers}; movimento direto configurado: {'sim' if direct else 'não'}.\n" + '\n'.join(subsystem_lines),
                     'logs': [], 'pid': os.getpid(), 'minimal': minimal,
-                    'active_workers': active_workers, 'direct_move_enabled': direct}
+                    'active_workers': active_workers, 'direct_move_enabled': direct,
+                    'integration_inventory': inventory}
         semantic_route=None
         from conversation_router import classify_message,clearly_conversational,needs_situated_context
         from conversation_policy import independent_question
