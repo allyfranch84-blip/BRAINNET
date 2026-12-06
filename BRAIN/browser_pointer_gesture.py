@@ -104,6 +104,8 @@ class PointerJob:
         self.events=[]
         self.expected_link=args.get('expected_link')
         self.allow_expected_popup=args.get('allow_expected_popup') is True
+        self.expected_sponsored=args.get('expected_sponsored') is True
+        if self.expected_sponsored and self.expected_link is None:raise ValueError('Publicidade sem alvo confirmado.')
         if self.allow_expected_popup and self.expected_link is None:raise ValueError('Popup sem alvo observado.')
         self.expected_field=args.get('expected_field')
         if self.expected_field is not None and (not isinstance(self.expected_field,dict)
@@ -172,7 +174,7 @@ class PointerJob:
                 if not self.event_checked:
                     mode='field_hit' if self.expected_field is not None else 'link_hit' if self.expected_link is not None else 'viewport'
                     self.tasks=[self.core.ExecuteScriptAsync(script_for(mode,self.url,
-                        {'x':self.points[0][0],'y':self.points[0][1],'href':self.expected_link,'field':self.expected_field,'allow_expected_popup':self.allow_expected_popup}))]
+                        {'x':self.points[0][0],'y':self.points[0][1],'href':self.expected_link,'field':self.expected_field,'allow_expected_popup':self.allow_expected_popup,'expected_sponsored':self.expected_sponsored}))]
                     return
                 # Refresh the visual marker when acting at a remembered position.
                 # The independent hit-test above remains the authority for the event.

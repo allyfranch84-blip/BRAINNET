@@ -177,7 +177,7 @@ def resolve_visible_link(host,context,rank,*,results_only,rank_scope='all',budge
     if not isinstance(second,dict) or first.get('links')!=second.get('links') or first.get('scroll')!=second.get('scroll') or rank_candidate(second,rank,rank_scope)!=(target,ordinal):
         return failure('TARGET_CHANGED','A lista de links mudou durante a verificação. Não naveguei.')
     blocked=blocked_link_continuation(second,ordinal)
-    if blocked:return {**blocked,'reference_identity':link_reference_identity(target),'visible_ordinal':ordinal}
+    if blocked:return {**blocked,'reference_identity':link_reference_identity(target),'visible_ordinal':ordinal,'_confirmation_target':target}
     return {'status':'OBSERVED','target':target,'visible_ordinal':ordinal,'rank_scope':rank_scope,'action_authorized':False}
 
 
@@ -258,7 +258,7 @@ def inspect_visible_links(host,context,*,results_only,rank=None,budget=None,oper
     return reply('OBSERVED',message+'\n\nNão confirmei o total da página; não rolei nem naveguei.',browser_observation=evidence)
 
 
-def click_observed_link(host,context,target,*,budget=None,operation=run_local_operation,clock=None):
+def click_observed_link(host,context,target,*,budget=None,operation=run_local_operation,clock=None,confirmed_sponsored=False):
     """Act on a revalidated link using the browser's own cursor.
     A motor acknowledgement is not a successful load.
     """
@@ -271,7 +271,7 @@ def click_observed_link(host,context,target,*,budget=None,operation=run_local_op
     clock=clock or time.monotonic
     def reply(status,message,**extra):
         return {'status':status,'reply':message,'logs':[],'dispatched':False,**extra}
-    url,reason=observed_link_policy(target.get('href'),sponsored=target.get('sponsored') is True)
+    url,reason=observed_link_policy(target.get('href'),sponsored=target.get('sponsored') is True and confirmed_sponsored is not True)
     if reason or url!=target.get('url'):
         reason=reason or 'target_mismatch'
         alternative=' Você pode pedir para listar os resultados visíveis e escolher um não patrocinado pelo texto.' if reason=='sponsored' else ''
@@ -310,7 +310,7 @@ def click_observed_link(host,context,target,*,budget=None,operation=run_local_op
     if not moved.get('ok') or moved.get('status')!='PATH_OBSERVED' or (moved.get('trajectory') or [None])[-1]!=xy:
         return reply('MOTOR_UNCONFIRMED','Movimento não confirmado ('+str(moved.get('status'))+').')
     event=run('pointer_event',{**point,'gesture':'click_esquerdo','expected_link':target['href'],
-        'allow_expected_popup':target.get('new_tab',False)})
+        'allow_expected_popup':target.get('new_tab',False),'expected_sponsored':confirmed_sponsored is True and target.get('sponsored') is True})
     live=host.call('active_context')
     if live.get('ok') and live.get('tab_id')==key and type(live.get('generation')) is int and live['generation']>context['generation']:
         if live.get('status')=='LOADED' and urlsplit(live.get('url','')).hostname==urlsplit(target['url']).hostname:

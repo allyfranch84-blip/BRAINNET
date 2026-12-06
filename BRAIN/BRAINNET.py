@@ -1291,6 +1291,12 @@ class BrainnetBridge:
         prompt_raw = text.strip()
         if prompt_raw.startswith('/'):
             prompt_raw='/'+prompt_raw[1:].lstrip()
+        from response_choices import choice_answer
+        pending_choice=getattr(self,'_pending_response_choice',None)
+        answer=choice_answer(prompt_raw,pending_choice)
+        if answer is not None and not physical_lab:
+            return self._resolve_response_choice(*answer)
+        self._pending_response_choice=None
         from situated_web_intent import anaphoric_click
         if not anaphoric_click(prompt_raw):
             self._browser_selection_reference=None
@@ -2956,6 +2962,37 @@ class BrainnetBridge:
         except (InferenceError,ValueError,RuntimeError,AttributeError,OSError) as exc:
             return reply('UNAVAILABLE','A tradução situada ainda não foi concluída ('+type(exc).__name__+'). Não recorri ao mouse físico.')
 
+    def _resolve_response_choice(self,ident,answer):
+        from response_choices import choice_valid
+        from situated_web_intent import situation
+        from adaptive_resource_controller import current_task_budget
+        from browser_link_grounding import resolve_visible_link,click_observed_link
+        pending=getattr(self,'_pending_response_choice',None)
+        def reply(status,message):
+            return {'status':status,'reply':message,'logs':[],'dispatched':False}
+        if not pending or pending['id']!=ident:
+            return reply('TARGET_REQUIRED','Essa escolha não está mais disponível.')
+        # Consume before any motor operation: no retries, replay or durable permission.
+        self._pending_response_choice=None
+        self._browser_selection_reference=None
+        if pending['chat']!=getattr(self,'_active_workspace_chat',None):
+            return reply('TARGET_CHANGED','A conversa mudou. Nenhum clique realizado.')
+        if answer=='nao':
+            return reply('CANCELLED','Tudo bem. Não cliquei no link.')
+        host=getattr(self,'_embedded_browser',None)
+        context=situation(_shell_browser_for_command.get(),host,False)
+        budget=current_task_budget.get()
+        if budget is None or not choice_valid(pending,ident,context,getattr(self,'_active_workspace_chat',None)):
+            return reply('TARGET_CHANGED','A escolha expirou ou o contexto mudou. Não cliquei.')
+        budget.check_active()
+        observed=resolve_visible_link(host,context,pending['ordinal'],results_only=pending['results_only'],budget=budget)
+        if (observed.get('link_rejection')!='sponsored' or observed.get('reference_identity')!=pending['identity']
+                or observed.get('_confirmation_target')!=pending['target']):
+            return reply('TARGET_CHANGED','O link ou sua posição mudou. Não cliquei.')
+        result=click_observed_link(host,context,observed['_confirmation_target'],budget=budget,confirmed_sponsored=True)
+        result['choice_receipt']={'kind':'sponsored_link','decision':'sim','consumed':True}
+        return result
+
     def _situated_web_request(self,text):
         from situated_web_intent import situation,intent_prompt,parse_intent,resolve_web_goal,still_matches,observation_fallback,observation_only,direct_relation_intent,explicit_click_reference,explicit_composition
         from inference_backend import InferenceError
@@ -3081,6 +3118,12 @@ class BrainnetBridge:
             from browser_link_grounding import resolve_visible_link
             observed=resolve_visible_link(host,context,intent['rank'],results_only=action=='follow_result',budget=budget,**({'rank_scope':intent['rank_scope']} if 'rank_scope' in intent else {}))
             if observed['status']!='OBSERVED':
+                from response_choices import make_link_choice,public_choice
+                pending=make_link_choice(context,getattr(self,'_active_workspace_chat',None),observed,action=='follow_result')
+                if pending is not None and budget is not None:
+                    self._pending_response_choice=pending
+                    label=pending['target']['label']
+                    return reply('RESPONSE_CHOICE_REQUIRED','O link “'+label+'” está sinalizado como propaganda. Devo clicar nele? A confirmação vale apenas para este link.',response_choice=public_choice(pending))
                 if observed.get('reference_identity'):
                     self._browser_selection_reference={'identity':observed['reference_identity'],
                         'context':dict(context),'chat':getattr(self,'_active_workspace_chat',None),
@@ -6354,6 +6397,7 @@ class BrainnetBridge:
                     return {"ok":False,"error":"Há uma tarefa ativa; aguarde ou cancele."}
                 rows=archive.load(chat_id)
                 if chat_id != getattr(self, '_active_workspace_chat', None):
+                    self._pending_response_choice=None
                     with self._p4_lock:
                         self._pending_app_choice = None
                         self._motor_plan_cache.clear()
@@ -6520,6 +6564,7 @@ class BrainnetBridge:
         """Revoke active command authority; do not claim native work has ended."""
         from execution_authority import revoke_all_commands
         tokens = revoke_all_commands()
+        self._pending_response_choice=None
         sequence=getattr(self,'_browser_goal_sequence',None)
         if sequence is not None:sequence.cancel('STOP_EXECUTION')
         with self._kernel._runtime_task_lock:

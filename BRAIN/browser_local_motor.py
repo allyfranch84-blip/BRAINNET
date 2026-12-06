@@ -195,14 +195,14 @@ def script_for(mode,url,data):
         x,y,href=data.get('x'),data.get('y'),data.get('href')
         if type(x) is not int or type(y) is not int:raise ValueError('Ponto inválido.')
         public_initial_url(href)
-        args=json.dumps({'url':url,'x':x,'y':y,'href':href,'allow_expected_popup':data.get('allow_expected_popup') is True},ensure_ascii=True)
+        args=json.dumps({'url':url,'x':x,'y':y,'href':href,'allow_expected_popup':data.get('allow_expected_popup') is True,'expected_sponsored':data.get('expected_sponsored') is True},ensure_ascii=True)
         return r"""((args)=>{
           const receipt=__VIEWPORT__;
           const v=window.visualViewport;
           const hit=document.elementFromPoint(args.x,args.y);
           const a=hit?.closest('a[href]');
           receipt.link_match=!!(location.href===args.url&&(!v||(v.scale===1&&!v.offsetLeft&&!v.offsetTop))
-            &&a&&a.href===args.href&&!a.hasAttribute('download')&&!a.relList.contains('sponsored')&&!a.closest('[data-ad],[data-ad-client],[data-ad-slot],[data-text-ad],[data-ad-format]')&&
+            &&a&&a.href===args.href&&!a.hasAttribute('download')&&(!!(a.relList.contains('sponsored')||a.closest('[data-ad],[data-ad-client],[data-ad-slot],[data-text-ad],[data-ad-format]'))===args.expected_sponsored)&&
             (!a.target||a.target.toLowerCase()==='_self'||args.allow_expected_popup)&&!a.closest('[hidden],[inert],[aria-hidden=true]')&&
             a.getAttribute('aria-disabled')!=='true');
           return receipt;
