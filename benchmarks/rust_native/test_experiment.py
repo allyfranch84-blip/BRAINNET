@@ -77,3 +77,15 @@ def test_native_if_available():
     with ThreadPoolExecutor(max_workers=4) as pool:
         results=list(pool.map(lambda _: candidates(m,q,e,mode='shadow'),range(32)))
     assert all(result[2]=='shadow_match' for result in results)
+
+
+def test_phase_cutoff_counterexample():
+    # Document a negative result: compact phases must not decide eligibility.
+    q=np.ones(10000,dtype=np.complex64)
+    thresholds=np.array([.69998,.69999,.699999,.7,.700001,.70001,.70002])
+    m=np.exp(1j*np.arccos(thresholds[:,None])*np.ones((len(thresholds),10000))).astype(np.complex64)
+    decoded=decode(encode(m)); e=np.ones(len(m),dtype=bool)
+    # BLAS rounding is platform-dependent. Compare scalar mathematical scores
+    # to show quantization itself moves the .69999 row across .70.
+    assert float(m[1,0].real)<.70<float(decoded[1,0].real)
+    assert np.max(np.abs(m-decoded))<5e-5
