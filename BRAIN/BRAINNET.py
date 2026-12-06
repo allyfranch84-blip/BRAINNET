@@ -735,6 +735,9 @@ class BrainnetBridge:
         from moac_discourse import mechanism_request, PLAN_TOKENS as DISCOURSE_TOKENS, PLAN_TIMEOUT as DISCOURSE_TIMEOUT
         trial=topic_command(text)
         chat_mode=getattr(self,'_vehicle_chat_mode','auto')
+        from editor_agent import implementation_request
+        editor_request=(getattr(self._kernel,'minimal_mode',False) and chat_mode=='auto'
+                        and not getattr(self,'_workspace_context_ids',()) and implementation_request(text))
         discourse_request=mechanism_request(text) if chat_mode=='auto' else None
         # Reserve planning + direct fallback only for eligible ordinary prose.
         chat_extra=0
@@ -755,6 +758,9 @@ class BrainnetBridge:
         if trial and trial[0] in ('antes','plano','comparar'):
             # Separate planning and baseline budgets; no motor limit changes.
             task_deadline={'antes':TIMEOUT,'plano':PLAN_TIMEOUT,'comparar':BASE_TIMEOUT}[trial[0]]
+        if editor_request:
+            chat_extra=max(chat_extra,2400)
+            task_deadline=max(task_deadline,180)
         from cognitive_artifact_intent import artifact_intent
         artifact=artifact_intent(text)
         if artifact and artifact.kind=='observed_visual':task_deadline=max(task_deadline,12)
@@ -807,8 +813,8 @@ class BrainnetBridge:
                 if profile is not None:
                     profile['setup_and_events_ms'] = (handler_started-command_started)*1000-profile['preparation_ms']
                 from browser_task_plan import candidate_request,grounded_fast_path,propose
-                result=None
-                if candidate_request(text):
+                result=self._prepare_editor_project(text,task_budget) if editor_request else None
+                if result is None and candidate_request(text):
                     # The same scoped choice and local skills as in the normal
                     # router. A pending goal alone never authorizes a search.
                     result=self._resume_browser_search_goal(text)
@@ -4638,6 +4644,29 @@ class BrainnetBridge:
                             moac_diagnostic=True)
         return response('VEHICLE_STATUS',summary_metrics(record,record.get('after')),moac_diagnostic=True)
 
+    def _prepare_editor_project(self, question, budget):
+        from editor_agent import prompt, parse
+        from inference_backend import InferenceError
+        def reply(status, text, **extra):
+            return {'status':status,'reply':text,'logs':[],'dispatched':False,
+                    'goal_verified':False,'semantic_learning_blocked':True,**extra}
+        pending=getattr(self,'_editor_agent_draft',None)
+        if pending:
+            return reply('EDITOR_PROJECT_DRAFT','Há um projeto aguardando revisão no editor. Crie os arquivos ou descarte o rascunho antes de solicitar outro.',editor_draft_id=pending['id'])
+        try:
+            answer=self._budgeted_conversation(prompt(question),return_result=True,
+                vehicle_stage='editor_project',specialist_question=question)
+            budget.check_active()
+            if answer.finish_reason in ('length','max_tokens','timeout_partial'):
+                raise ValueError('PROJECT_TRUNCATED')
+            draft=parse(answer.text)
+            draft['model']=answer.model
+        except (ValueError,SyntaxError,TypeError,InferenceError,RecursionError) as exc:
+            return reply('INCOMPLETE','O especialista não produziu um projeto Python válido nesta tentativa. Nenhum arquivo foi criado e nenhum teste executado. ('+type(exc).__name__+')')
+        budget.check_active()
+        self._editor_agent_draft=draft
+        return reply('EDITOR_PROJECT_DRAFT','Preparei solution.py e test_solution.py no editor local. A sintaxe passou na análise AST; os testes ainda não foram executados. Revise os arquivos e confirme a criação.',editor_draft_id=draft['id'],editor_model=answer.model)
+
     def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False, structured_intent=False, visual_kind=None, vehicle_stage=None, vehicle_model=None, vehicle_progress=None, benchmark_limit=None, specialist_question=None):
         """Main conversational inference; no retry or implicit backend fallback."""
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
@@ -4664,6 +4693,8 @@ class BrainnetBridge:
                 model=vehicle_model
         if isinstance(vehicle_model,str) and vehicle_model:
             model=vehicle_model
+        if vehicle_stage=='editor_project':
+            limits={**limits,'num_predict':2400,'num_ctx':4096,'timeout':170}
         if vehicle_stage=='public_study':
             limits={**limits,'num_predict':1024,'num_ctx':4096,'timeout':120}
         if vehicle_stage=='chat_discourse':
@@ -4690,7 +4721,7 @@ class BrainnetBridge:
                 model=choose_model(models,'BALANCED' if (visual_generation or structured_intent or vehicle_stage in ('plan','chat_quality','public_study','chat_discourse')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
                 # Only read-only conversation supplies the original question. Never
                 # route a structured motor proposal or a cold comparison by this hint.
-                if not visual_generation and not structured_intent and vehicle_stage in (None,'chat_direct','chat_quality'):
+                if not visual_generation and not structured_intent and vehicle_stage in (None,'chat_direct','chat_quality','editor_project'):
                     from neural_specialist import coding_hint, resident_inventory, choose_coder
                     if coding_hint(specialist_question):
                         residents={}
@@ -4731,6 +4762,10 @@ class BrainnetBridge:
             if vehicle_stage in ('plan','chat_plan'):
                 from moac_vehicle import plan_schema
                 schema=plan_schema()
+            if vehicle_stage=='editor_project':
+                from editor_agent import schema as editor_schema
+                schema=editor_schema()
+                timeout=limits['timeout']
             if vehicle_stage=='public_study':
                 from moac_public_study import study_schema
                 schema=study_schema()
@@ -4755,7 +4790,7 @@ class BrainnetBridge:
             remaining=budget.deadline_monotonic-time.monotonic()
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
-                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse'),json_schema=schema,
+                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse','editor_project'),json_schema=schema,
                 cancellation_event=budget.cancellation_event if visual_generation or vehicle_stage else None)
             if visual_generation:
                 # Structured content remains private until the whole proposal
@@ -6477,6 +6512,23 @@ class BrainnetBridge:
             from editor_terminal import terminal
             operations['terminal']=terminal
         try:
+            if operation in ('agent_draft','agent_create','agent_discard'):
+                if operation=='agent_draft' and not args:
+                    return {'ok':True,'draft':getattr(self,'_editor_agent_draft',None)}
+                if operation=='agent_draft' or set(args)!={'id'}:
+                    return {'ok':False,'error':'INVALID_EDITOR_OPERATION'}
+                lock=getattr(self._kernel,'_runtime_task_lock',None)
+                if lock is None:return {'ok':False,'error':'KERNEL_UNAVAILABLE'}
+                with lock:
+                    if self._kernel._runtime_tasks:return {'ok':False,'error':'KERNEL_BUSY'}
+                    draft=getattr(self,'_editor_agent_draft',None)
+                    if not draft or args['id']!=draft['id']:return {'ok':False,'error':'DRAFT_NOT_FOUND'}
+                    if operation=='agent_create':
+                        from editor_agent import create_files
+                        result=create_files(draft,args['id'],editor.ROOT)
+                    else:result={'ok':True,'status':'DRAFT_DISCARDED'}
+                    self._editor_agent_draft=None
+                    return result
             # Public GUI methods never accept a caller-supplied workspace root or executable.
             if operation not in operations or 'root' in args:return {'ok':False,'error':'INVALID_EDITOR_OPERATION'}
             if operation=='suggest':
