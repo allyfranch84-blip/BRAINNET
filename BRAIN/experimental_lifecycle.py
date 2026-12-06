@@ -75,7 +75,7 @@ class ExperimentalLifecycle:
             return {'status':'LOCAL_PAIRING_REQUIRED'}
         # Pin the observed branch HEAD; the Git helper revalidates fast-forward.
         if automatic_updates_enabled():
-            update = inspect_update()
+            update = inspect_update(restore_startup_document=True)
             if (update.get('status')=='UPDATE_AVAILABLE' and update.get('branch')==BRANCH
                     and update.get('dirty') is False and update.get('ahead')==0
                     and update_authorized(update.get('remote'),approved_update_sha())):
@@ -83,11 +83,11 @@ class ExperimentalLifecycle:
             if update.get('status') not in ('UPDATED','CURRENT_OR_AHEAD') or update.get('ahead')!=0 or update.get('branch')!=BRANCH:
                 return {'status':'GIT_START_PRECONDITION_FAILED','git':update}
         else:
-            update = inspect_update(reviewed_sha=approved_update_sha())
+            update = inspect_update(reviewed_sha=approved_update_sha(), restore_startup_document=True)
         if (update.get('status')=='UPDATED' and os.getenv('BRAINNET_CONTROL_RELOAD_PROTOCOL')=='1'
                 and self.controller_version!=update.get('local')):
             return {'status':'UPDATED_RELOAD_PENDING','git':update}
-        if update.get('dirty') or update.get('status') in ('DIVERGED','UNEXPECTED_ORIGIN'):
+        if update.get('dirty') or update.get('status') in ('DIVERGED','UNEXPECTED_ORIGIN','CHECK_UNAVAILABLE'):
             return {'status':'GIT_START_PRECONDITION_FAILED','git':update}
         if self.services is not None:
             service_state = self.services.ensure()
@@ -177,7 +177,7 @@ class ExperimentalLifecycle:
                 if current.get('active_tasks')!=0 or current.get('browser_stage') is not None:
                     return {'status':'KERNEL_NOT_IDLE'}
             if tool=='restart':
-                plan = inspect_update()
+                plan = inspect_update(restore_startup_document=True)
                 if plan.get('dirty') or plan.get('branch')!='review/moac-integracao-cotidiana' or plan.get('ahead')!=0:
                     return {'status':'RESTART_PRECONDITION_FAILED','git':plan}
                 if plan.get('status')=='UPDATE_AVAILABLE' and not update_authorized(plan.get('remote'),approved_update_sha()):
