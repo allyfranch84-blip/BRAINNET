@@ -97,13 +97,20 @@ def _unit(proposal,text):
 
 def _source_text(data,digest,chars,nbytes):
     """Recover exact stored text, with the same integrity guard as evidence."""
-    if not 1<=chars<=MAX_SOURCE or not 1<=nbytes<=4*MAX_SOURCE:
+    if (not isinstance(data,bytes) or type(chars) is not int or type(nbytes) is not int
+            or not 1<=chars<=MAX_SOURCE or not 1<=nbytes<=4*MAX_SOURCE):
         raise ValueError("SOURCE_CORRUPT")
     decoder=zlib.decompressobj()
-    raw=decoder.decompress(data,nbytes+1)
+    try:
+        raw=decoder.decompress(data,nbytes+1)
+    except zlib.error as exc:
+        raise ValueError("SOURCE_CORRUPT") from exc
     if len(raw)!=nbytes or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
         raise ValueError("SOURCE_CORRUPT")
-    text=raw.decode("utf-8")
+    try:
+        text=raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError("SOURCE_CORRUPT") from exc
     if len(text)!=chars or _sha(text)!=digest:
         raise ValueError("SOURCE_CORRUPT")
     return text
