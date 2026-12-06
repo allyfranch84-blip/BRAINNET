@@ -18,7 +18,7 @@ TOOL_FIELDS = {'status': {}, 'capabilities': {}, 'get_task': {},
                'eval_batch_submit': {'batch_id':{'type':'string'},'dialogue_id':{'type':'string'},
                                      'shared_context':{'type':'boolean'},'items':{'type':'array'}},
                'eval_batch_result': {'batch_id':{'type':'string'}},
-               'observe_monitors': {}, 'runtime_selftest': {},
+               'observe_monitors': {}, 'observe_browser_structure': {}, 'runtime_selftest': {},
                'chat_chat_poll': {},
                'chat_chat_published': {'message_id': {'type':'string','maxLength':32}},
                'chat_chat_reply': {'message_id': {'type':'string','maxLength':32},
@@ -149,6 +149,18 @@ def start(bridge):
                                 from runtime_selftest import run as run_selftest
                                 response=run_selftest(type(bridge))
                                 response['pid']=os.getpid()
+                elif name == 'observe_browser_structure':
+                    kernel=getattr(bridge,'_kernel',None)
+                    task_lock=getattr(kernel,'_runtime_task_lock',None)
+                    if task_lock is None:
+                        response={'status':'UNAVAILABLE'}
+                    else:
+                        with task_lock:
+                            if kernel._runtime_tasks or evaluation.active() or task.get('status')=='RUNNING':
+                                response={'status':'KERNEL_BUSY'}
+                            else:
+                                from supervisor_browser_observation import observe_browser_structure
+                                response=observe_browser_structure(bridge)
                 elif name == 'observe_monitors':
                     from supervisor_monitor_observation import observe_monitors
                     response = observe_monitors()
@@ -211,7 +223,7 @@ def mcp_request(method, params):
     request = Request(f'http://127.0.0.1:{port}/supervisor', json.dumps(params).encode(),
                       {'Authorization':'Bearer '+token,'Content-Type':'application/json'})
     try:
-        with build_opener(ProxyHandler({})).open(request,timeout=4) as reply:
+        with build_opener(ProxyHandler({})).open(request,timeout=10 if params.get('name')=='observe_browser_structure' else 4) as reply:
             limit=65536 if params.get('name') in ('eval_result','eval_batch_result') else LIMIT
             raw=reply.read(limit+1)
             if len(raw)>limit:return {'isError':True,'content':[{'type':'text','text':'RESPONSE_LIMIT'}]}
