@@ -2,7 +2,7 @@
 # BRAINNET V8 - SISTEMA OPERACIONAL COGNITIVO
 # MODULO: autonomous_harvester.py
 # FUNCAO: Modo Treinamento Contínuo com Autolimitação de Hardware (Xeon/RAM),
-#         Busca Multi-Aba em Thorium/Chromium, Rotação Anti-Bloqueio e Poda.
+#         Pesquisa HTTP sem atuação implícita em navegador ou desktop.
 # ==============================================================================
 
 from __future__ import annotations
@@ -205,7 +205,7 @@ class AutonomousHarvester:
         return {}
 
     def harvest_batch(self, terms: List[str], budget: int = 3) -> int:
-        """Colhe uma lista explícita de termos. Fallback para HTTP se extensão estiver off."""
+        """Colhe termos explícitos por HTTP; não concede autoridade de atuação."""
         if not terms:
             return 0
         try:
@@ -220,79 +220,10 @@ class AutonomousHarvester:
             try:
                 dados_pagina = self._buscar_wikipedia_api(termo)
                 
-                # Fallback 1: Roteamento Cognitivo (Sovereign Idle) - AGORA É O PRIMEIRO
-                if not dados_pagina:
-                    try:
-                        from execution_authority import sovereign_idle_scope
-                        with sovereign_idle_scope(idle_threshold_sec=60.0) as token:
-                            logger.info(f"[HARVESTER]: Autorizado. Acionando trajetória cognitiva para '{termo}'...")
-                            
-                            if getattr(self, "trajectory_engine", None) and getattr(self, "kernel", None) and self.kernel.loop:
-                                import asyncio
-                                import sqlite3
-                                coro = self.trajectory_engine.executar_trajetoria_completa(
-                                    f"abra o thorium e pesquise sobre {termo}",
-                                    is_background=False,
-                                    authorization_token=token
-                                )
-                                fut = asyncio.run_coroutine_threadsafe(coro, self.kernel.loop)
-                                res_traj = fut.result(timeout=60)
-                                
-                                with sqlite3.connect(self.db_path) as conn:
-                                    row = conn.execute(
-                                        "SELECT summary_text FROM hd_web_memory WHERE query LIKE ? ORDER BY created_at DESC LIMIT 1", 
-                                        (f"%{termo}%",)
-                                    ).fetchone()
-                                    if row and len(row[0]) > 60:
-                                        dados_pagina = {"text_excerpt": row[0], "title": f"Pesquisa: {termo}", "url": "trajectory_auto"}
-                            else:
-                                self.browser_bridge.ensure_preferred_browser()
-                                time.sleep(3.0)
-                                if self.browser_bridge.extension_connected:
-                                    res = self.browser_bridge.deep_search_and_optionally_open_link(termo, open_link_index=1)
-                                    if res.get("ok"):
-                                        dados_pagina = res.get("active_page")
-                    except PermissionError as ex:
-                        logger.info(f"[HARVESTER]: Navegador bloqueado ({ex}). Usando apenas HTTP.")
-                        
-                # Fallback 2: DuckDuckGo (HTTP Puro) - SÓ SE O COGNITIVO FALHAR
+                # Idle is a scheduling signal, never permission to operate a browser.
+                # Preserve the existing HTTP research path; no motor or extension fallback.
                 if not dados_pagina:
                     dados_pagina = self._buscar_duckduckgo_http(termo)
-                    try:
-                        from execution_authority import sovereign_idle_scope
-                        with sovereign_idle_scope(idle_threshold_sec=300.0) as token:
-                            logger.info(f"[HARVESTER]: Autorizado pela ociosidade. Acionando trajetória cognitiva para '{termo}'...")
-                            
-                            if getattr(self, "trajectory_engine", None) and getattr(self, "kernel", None) and self.kernel.loop:
-                                import asyncio
-                                import sqlite3
-                                # A IA usa o próprio cérebro para planejar como pesquisar
-                                coro = self.trajectory_engine.executar_trajetoria_completa(
-                                    f"abra o thorium e pesquise sobre {termo}",
-                                    is_background=False,
-                                    authorization_token=token
-                                )
-                                fut = asyncio.run_coroutine_threadsafe(coro, self.kernel.loop)
-                                res_traj = fut.result(timeout=60)
-                                
-                                # Puxa o texto que a trajetória acabou de salvar no banco
-                                with sqlite3.connect(self.db_path) as conn:
-                                    row = conn.execute(
-                                        "SELECT summary_text FROM hd_web_memory WHERE query LIKE ? ORDER BY created_at DESC LIMIT 1", 
-                                        (f"%{termo}%",)
-                                    ).fetchone()
-                                    if row and len(row[0]) > 60:
-                                        dados_pagina = {"text_excerpt": row[0], "title": f"Pesquisa: {termo}", "url": "trajectory_auto"}
-                            else:
-                                # Fallback bruto caso o motor cognitivo esteja offline
-                                self.browser_bridge.ensure_preferred_browser()
-                                time.sleep(3.0)
-                                if self.browser_bridge.extension_connected:
-                                    res = self.browser_bridge.deep_search_and_optionally_open_link(termo, open_link_index=1)
-                                    if res.get("ok"):
-                                        dados_pagina = res.get("active_page")
-                    except PermissionError as ex:
-                        logger.info(f"[HARVESTER]: Navegador bloqueado ({ex}). Usando apenas HTTP.")
 
                 if dados_pagina and len(dados_pagina.get("text_excerpt", "")) > 60:
                     trecho = dados_pagina["text_excerpt"][:1500]
@@ -330,11 +261,7 @@ class AutonomousHarvester:
                     # Tentativa 1: API Estruturada Rápida
                     dados_pagina = self._buscar_wikipedia_api(termo)
 
-                    # Tentativa 2: Busca profunda no Thorium via Ponte se a extensão estiver conectada
-                    if not dados_pagina and self.browser_bridge.extension_connected:
-                        res = self.browser_bridge.deep_search_and_optionally_open_link(termo, open_link_index=1)
-                        if res.get("ok"):
-                            dados_pagina = res.get("active_page")
+                    # No browser fallback or new external query for unattended memory-derived terms.
 
                     # Se coletou conteúdo denso, grava na Hiperdimensão C^10.000
                     if dados_pagina and len(dados_pagina.get("text_excerpt", "")) > 60:
