@@ -4,7 +4,7 @@ import RemoteChatLauncher from "./RemoteChatLauncher";
 export default function SettingsPage({theme,onToggleTheme,browserPreference,onBrowserPreference,browserPreferenceError,autoMemory,onAutoMemory,lite,onLite,showPointers,onShowPointers,onHotbar,kernel,homeLayout,onBack}){
  const card={border:"1px solid var(--edge)",borderRadius:16,padding:18,background:"var(--glass)",display:"flex",flexDirection:"column",gap:14};
  const line={display:"flex",alignItems:"center",justifyContent:"space-between",gap:14,flexWrap:"wrap"};
- return <div style={{height:"100%",overflowY:"auto",padding:12,display:"flex",flexDirection:"column",gap:16}}>
+ return <div className="bn-workspace-settings" style={{height:"100%",overflowY:"auto",padding:12,display:"flex",flexDirection:"column",gap:16}}>
   <header style={line}><div><h1 style={{fontSize:34,fontWeight:300}}>Configurações</h1><p style={{opacity:.7}}>Preferências e conexões da BRAINNET</p></div><button className="bn-field" onClick={onBack}>Voltar ao início</button></header>
   <section style={card}><h2 style={{fontSize:20}}>Aparência e desempenho</h2>
    <label style={line}>Tema <ThemePicker theme={theme} onToggle={onToggleTheme}/></label>
