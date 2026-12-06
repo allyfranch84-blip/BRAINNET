@@ -78,3 +78,20 @@ def test_cancel_after_lookup_is_not_swallowed():
     with pytest.raises(RuntimeError, match='cancelled'):
         shared_public_planning_memory(bridge(memory), [{'subject': 'dobradica'}], check)
     assert len(memory.calls) == 1
+
+
+def test_both_planners_share_existing_snapshot_without_poll(monkeypatch):
+    import moac_taught_relations
+    from cognitive_context import deliberation_context
+    memory = Memory()
+    host = bridge(memory)
+    host._kernel.perceptual_present = SimpleNamespace(
+        snapshot=lambda: pytest.fail('unexpected second capture'))
+    monkeypatch.setattr(moac_taught_relations, 'reviewed_planning_relations',
+                        lambda request, check: ({'subject': 'dobradica'},))
+    snapshot = {'version': 42, 'channels': {'windows': {'status': 'UNAVAILABLE'}}}
+    result = deliberation_context(host, 'objetivo', None, snapshot=snapshot)
+    assert result['perceptual_version'] == 42
+    assert result['public_memory']['status'] == 'CANDIDATES'
+    assert result['action_authorized'] is False
+    assert result['desktop']['windows'] == []
