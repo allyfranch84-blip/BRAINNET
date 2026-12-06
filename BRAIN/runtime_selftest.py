@@ -144,7 +144,7 @@ def run(bridge_type):
         rows.append({'case':case,'status':status,'elapsed_ms':round((time.perf_counter()-started)*1000,2)})
     from test_functional_field import test_field_functions,test_reference_separates_function_and_label,test_empty_conversation_interface
     from test_p623_situated_visual import test_structural_composer,test_observed_drawing
-    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type)),('p623_submission',lambda:test_message_submission(bridge_type)),('p624_dialogue',lambda:test_dialogue_context(bridge_type)),('p625_plan_contract',test_pragmatic_plan_contract)):
+    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type)),('p623_submission',lambda:test_message_submission(bridge_type)),('p624_dialogue',lambda:test_dialogue_context(bridge_type)),('p625_plan_contract',test_pragmatic_plan_contract),('p626_deliberation',test_deliberation_contract)):
         started=time.perf_counter()
         try:
             fn()
@@ -452,8 +452,9 @@ def test_pragmatic_plan_contract():
     req='mim querer Atlas na tela mensagem oi respota ler e continuar conversa'
     steps=[{'op':'open_service','value':'Atlas'},{'op':'write','value':'oi'},{'op':'send'},{'op':'read_reply'}]
     require(candidate_request(req) and parse_plan(json.dumps({'steps':steps}),req)==steps)
-    require(not candidate_request('no compositor de mensagem escreva oi.'))
-    require(not candidate_request('qual foi a resposta?'))
+    require(candidate_request('no compositor de mensagem escreva oi.'))
+    require(candidate_request('qual foi a resposta?'))
+    require(not candidate_request('/inference status'))
     require(parse_plan(json.dumps({'steps':[{'op':'open_service','value':'invented'},{'op':'write','value':'oi'}]}),req) is None)
     require(parse_plan(json.dumps({'steps':[{'op':'open_service','value':'Atlas'},{'op':'send'}]}),req) is None)
     require(resume_request('continue o plano'))
@@ -468,3 +469,20 @@ def test_pragmatic_plan_contract():
     require(episode_context_matches(ep,nextctx,'chat',after))
     require(not episode_context_matches(ep,{**nextctx,'url':SOURCE},'chat',after))
     require(dialogue_answer({'kind':'reply','name':''},ctx,after,None)[0]=='OBSERVED')
+
+
+def test_deliberation_contract():
+    import json
+    from browser_task_plan import candidate_request,parse_decision,goal_frames,service_matches,grounded_fast_path
+    request='manda oi pro Atlas'
+    steps=[{'op':'write','value':'oi'},{'op':'send'}]
+    raw=json.dumps({'route':'web','recipient':'Atlas','steps':steps})
+    require(candidate_request(request) and not grounded_fast_path(request))
+    d=parse_decision(raw,request);require(d is not None and d['steps']==steps)
+    frames=goal_frames(steps,'Atlas');require(frames[0].arguments()['value']=='oi' and frames[1].postconditions==('dispatch_observed',))
+    require(parse_decision(raw,'não '+request) is None)
+    require(parse_decision(raw,request+'?') is None)
+    require(parse_decision(raw.replace('oi','inventado'),request) is None)
+    ctx={**CONTEXT,'url':'https://atlas.example.org/'}
+    require(service_matches(ctx,'Atlas') and not service_matches(ctx,'Gemini'))
+    require(parse_decision(json.dumps({'route':'web','recipient':'Atlas','steps':[{'op':'open_service','value':'Atlas'}]}),'abra Atlas') is not None)
