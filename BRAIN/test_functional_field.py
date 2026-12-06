@@ -26,3 +26,20 @@ def test_reference_separates_function_and_label():
     assert functional_field_request('clique na barra de pesquisa')['concept']=='search_query'
     assert functional_field_request('não clique na barra de chat') is None
     assert functional_field_request('clique na barra de chat e envie dados') is None
+
+def test_empty_conversation_interface():
+    from browser_context_read import describe_interface,interface_read_intent
+    from control_affordance import functional_field_candidates
+    field={'id':1,'kind':'editable','role':'textbox','multiline':True,'label':'','placeholder':'Digite @ para ver mais',
+           'nearby_controls':[{'role':'button','label':'Microfone'}]}
+    probe={'ok':True,'status':'OBSERVED','fields':[field],'title':'Synthetic assistant','headings':['Welcome'],
+           'mode_controls':[{'label':'Chat','role':'button','selected':False},{'label':'Tasks','role':'button','selected':False}]}
+    scene,answer=describe_interface(probe,[{'text':'Uma IA pode cometer erros.'}])
+    assert scene['kind']=='conversation_interface' and scene['ai_context_hypothesis']
+    assert scene['action_authorized'] is False and scene['function_verified'] is False
+    assert functional_field_candidates([field],'message_composer',probe)==[field]
+    assert functional_field_candidates([field],'message_composer',{**probe,'mode_controls':[]})==[]
+    search={**field,'kind':'search'}
+    assert describe_interface({**probe,'fields':[search]})[0]['kind']=='interface_unclassified'
+    assert interface_read_intent('o que está na tela?') and interface_read_intent('o que está no navegador interno?')
+    assert not interface_read_intent('o que está escrito na tela?')

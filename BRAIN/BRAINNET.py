@@ -1623,7 +1623,11 @@ class BrainnetBridge:
         if search_intent is not None:
             contextual=self._contextual_browser_search(*search_intent)
             if contextual is not None:return contextual
-        from browser_context_read import visible_read_intent
+        from browser_context_read import visible_read_intent,interface_read_intent
+        if interface_read_intent(prompt_raw):
+            observation=self._read_contextual_browser(prompt_raw,interface_only=True)
+            if observation is not None:return observation
+            return {'status':'TARGET_REQUIRED','reply':'Não confirmei a interface interna ativa. Para observar outra janela ou monitor, indique o alvo.','logs':[],'dispatched':False}
         if visible_read_intent(prompt_raw):
             # Direct inspection is not a question about how browsers work.
             explicit_internal=bool(re.fullmatch(r'o que (?:esta|tem|ha) no navegador interno',focus_query))
@@ -2415,7 +2419,7 @@ class BrainnetBridge:
                 'commands':['/navegador','/navegador observar','/pagina ler'],
                 'content_observed_for_this_turn':False}
 
-    def _read_contextual_browser(self,question,*,semantic_context=None,extractive_only=False):
+    def _read_contextual_browser(self,question,*,semantic_context=None,extractive_only=False,interface_only=False):
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from inference_backend import InferenceError
         from browser_context_read import (read_active_browser, interpretation_prompt, extractive_reply,
@@ -2440,6 +2444,29 @@ class BrainnetBridge:
         if (shell and shell['tab_id']!=ctx.get('tab_id')) or ctx.get('status')!='LOADED':
             return reply('TARGET_REQUIRED','A aba mudou ou a página ainda não está pronta para leitura. Não posso afirmar que ela esteja vazia.')
         result=read_active_browser(host,ctx,current_task_budget.get())
+        if interface_only:
+            from browser_local_motor import run_local_operation
+            from browser_context_read import describe_interface
+            from situated_web_intent import still_matches
+            expected={'kind':'NATIVE_TAB',**{key:ctx.get(key) for key in ('tab_id','url','generation','status')}}
+            live=host.call('active_context')
+            if not still_matches(expected,shell,live):
+                return reply('TARGET_CHANGED','A página mudou durante a observação.')
+            probe=run_local_operation(host,ctx,'field_probe',budget=current_task_budget.get())
+            live=host.call('active_context')
+            if not still_matches(expected,shell,live):
+                return reply('TARGET_CHANGED','A página mudou durante a observação.')
+            blocks=result.get('blocks',[]) if result.get('ok') else []
+            scene,answer=describe_interface(probe,blocks)
+            if scene['status']=='OBSERVED':
+                if blocks:
+                    from browser_context_read import observed_reply
+                    answer+='\n\n'+observed_reply({'blocks':blocks})
+                return reply('OBSERVED',answer,interface_scene=scene)
+            if result.get('ok') and blocks:
+                from browser_context_read import observed_reply
+                return reply('OBSERVED',answer+'\n\n'+observed_reply(result),interface_scene=scene)
+            return reply('PERCEPTION_INCOMPLETE',answer,interface_scene=scene)
         if result.get('ok') and result.get('status')=='OBSERVED' and result.get('blocks'):
             scene=result.get('_attention_scene')
             evidence={k:v for k,v in result.items() if k not in ('ok','_attention_scene')}

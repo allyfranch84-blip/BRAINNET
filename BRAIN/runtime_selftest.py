@@ -142,8 +142,8 @@ def run(bridge_type):
             shell_var.reset(st)
             current_task_budget.reset(bt)
         rows.append({'case':case,'status':status,'elapsed_ms':round((time.perf_counter()-started)*1000,2)})
-    from test_functional_field import test_field_functions,test_reference_separates_function_and_label
-    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label)):
+    from test_functional_field import test_field_functions,test_reference_separates_function_and_label,test_empty_conversation_interface
+    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface)):
         started=time.perf_counter()
         try:
             fn()

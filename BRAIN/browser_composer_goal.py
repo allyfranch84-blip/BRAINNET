@@ -227,7 +227,12 @@ FIELD_SCRIPT=r"""((args)=>{
    for(const e of all)found.add(e);
  }
  for(const e of found){const row=describe(e);if(row)fields.push({...row,id:fields.length+1});if(fields.length>32)return {status:'PARTIAL'};}
- return {status:'OBSERVED',url:location.href,width:innerWidth,height:innerHeight,fields,
+ const mode_controls=Array.isArray(args.region)?[]:Array.from(document.querySelectorAll('button,[role=button],[role=tab],a[href]')).filter(visible).slice(0,80).map(e=>({
+   label:clean(e.getAttribute('aria-label')||e.getAttribute('title')||e.innerText,80),
+   selected:e.getAttribute('aria-selected')==='true'||e.getAttribute('aria-pressed')==='true'||e.getAttribute('aria-current')==='page',
+   role:e.getAttribute('role')||e.tagName.toLowerCase()
+ })).filter(e=>e.label);
+ return {status:'OBSERVED',url:location.href,width:innerWidth,height:innerHeight,fields,mode_controls,
    title:document.title.slice(0,120),headings:Array.isArray(args.region)?[]:Array.from(document.querySelectorAll('h1,h2,[role=heading]')).filter(e=>visible(e)&&!e.closest(selector)).slice(0,12).map(e=>clean(e.innerText,120))};
 })(__ARGS__)"""
 
@@ -316,16 +321,16 @@ class BrowserComposerGoal:
                 literal=exact_field_reference(self.reference,self.probe['fields']) if self.reference is not None else None
                 from control_affordance import field_function,functional_field_candidates
                 if literal is not None:
-                    self.row=literal;self.function_evidence=field_function(literal)
+                    self.row=literal;self.function_evidence=field_function(literal,self.probe)
                     self.semantic_status='EXACT_REFERENCE';self.stage='POSITION_COMPOSER'
                 elif self.concept is not None:
                     if self.reference is not None:
                         return self.finish('COMPOSER_UNCONFIRMED','Não confirmei o rótulo solicitado. Não substituí por outro campo.')
-                    candidates=functional_field_candidates(self.probe['fields'],self.concept)
+                    candidates=functional_field_candidates(self.probe['fields'],self.concept,self.probe)
                     if len(candidates)!=1:
                         self.semantic_status='FUNCTION_AMBIGUOUS' if candidates else 'FUNCTION_NOT_CONFIRMED'
                         return self.finish('COMPOSER_UNCONFIRMED','Identifiquei '+str(len(candidates))+' candidatos à função solicitada; não escolhi por aparência ou posição.')
-                    self.row=candidates[0];self.function_evidence=field_function(self.row)
+                    self.row=candidates[0];self.function_evidence=field_function(self.row,self.probe)
                     self.semantic_status='STRUCTURAL_FUNCTION';self.stage='POSITION_COMPOSER'
                 else:
                     if self.infer is None:return self.finish('COMPOSER_UNCONFIRMED','Avaliação semântica indisponível.')
@@ -348,7 +353,7 @@ class BrowserComposerGoal:
                 if self.semantic_status=='ABSTAINED':self.recovery_reason='AFFORDANCE_NOT_CONFIRMED'
                 return self.finish('COMPOSER_UNCONFIRMED','Função de composição não confirmada ('+self.semantic_status+').')
             from control_affordance import field_function
-            self.function_evidence=field_function(self.row)
+            self.function_evidence=field_function(self.row,self.probe)
             self.semantic_status='SELECTED';self.stage='POSITION_COMPOSER'
         if self.stage=='POSITION_COMPOSER':
             box=self.row['box'];w=self.probe.get('width');h=self.probe.get('height')

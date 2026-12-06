@@ -1948,3 +1948,8 @@ Usuário confirmou botões de escolha funcionais; prioridade é relacionar barra
 ### Ensaio de transferência funcional — 2026-12-06
 
 runtime_selftest inclui desafio diagnóstico adicional: três cenas inéditas (textarea, contenteditable sem rótulo, entrada de linha única), negativos de busca, ambiguidade e campo opaco. Usa métodos situados carregados e host isolado com alvo esperado independente, simula foco e inserção com readback, sem envio. Resultados diagnósticos não são contados como aprovação da regressão. Compara atenção ComposerAttention em RAM para mesma e outra origem; verifica que AbstractUnderstanding não consolida recibo de simulação. Não escreve no H-MEM, não altera classificação/atuação de produção, não testa DOM real. O teste mede limites atuais e não deve ser interpretado como prova de aquisição autônoma.
+
+
+### Percepção de interface vazia e finalidade — 2026-12-06
+
+Relato visual Gemini em chat inicial vazio: rótulo Digite @ para ver mais, controle Chat e microfone; a leitura antiga retornava só fragmentos e a pergunta sobre tela caía no perfil mínimo. Rota de observação distingue descrição funcional de transcrição e usa field_probe mais texto visível, revalidando a mesma aba antes/depois. Hipótese de interface conversacional por campo e relações; contexto de modo Chat + campo único + ferramenta de composição pode sustentar hipótese mesmo sem histórico e botão Enviar. Nenhum seletor por marca; IA somente hipótese se texto atual contém evidência lexical. Preservada abstenção diante de pesquisa/ambiguidade; nenhuma atuação na observação. Teste sintético adicionado. Não equivale a VLM, captura geral dos monitores ou aprendizagem H-MEM; validação DOM real pendente.

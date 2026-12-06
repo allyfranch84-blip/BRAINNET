@@ -35,7 +35,7 @@ def functional_words(value):
     value=unicodedata.normalize('NFKD',value.casefold())
     return set(''.join(ch if ch.isalnum() else ' ' for ch in value if not unicodedata.combining(ch)).split())
 
-def field_function(row):
+def field_function(row,scene=None):
     """Project structural observations to a conservative functional hypothesis.
     The result is not proof of transmission, identity or permission to act.
     """
@@ -69,11 +69,45 @@ def field_function(row):
     if assist:evidence.append('composition_tools')
     if log:evidence.append('conversation_log')
     if row.get('multiline') is True:evidence.append('multiline')
+    chat_surface=chat_mode_evidence(scene)
+    if chat_surface:evidence.append('chat_interface_context')
     # Generic send alone is insufficient; contact forms also send messages.
-    if (send and (conversation or log)) or (conversation and assist and row.get('multiline') is True) or (log and assist and row.get('multiline') is True):
+    if (send and (conversation or log)) or (conversation and assist and row.get('multiline') is True) or (log and assist and row.get('multiline') is True) or (chat_surface and assist):
         return {'concept':'message_composer','evidence':evidence}
     return {'concept':'text_entry','evidence':evidence}
 
-def functional_field_candidates(fields,concept):
+def functional_field_candidates(fields,concept,scene=None):
     if concept not in ('message_composer','search_query','document_editor','form_field') or not isinstance(fields,list) or len(fields)>32:return []
-    return [row for row in fields if field_function(row)['concept']==concept]
+    return [row for row in fields if field_function(row,scene)['concept']==concept]
+
+
+def chat_mode_evidence(scene):
+    """A visible conversation-mode control plus one editable field is contextual
+    evidence, never proof of a service's identity or actual message delivery."""
+    if not isinstance(scene,dict) or scene.get('ok') is not True or scene.get('status')!='OBSERVED':return False
+    fields=scene.get('fields')
+    if not isinstance(fields,list) or len(fields)!=1:return False
+    controls=scene.get('mode_controls')
+    if not isinstance(controls,list):return False
+    for control in controls[:80]:
+        if not isinstance(control,dict):continue
+        words=functional_words(control.get('label'))
+        if words in ({'chat'},{'conversa'},{'conversation'},{'mensagens'},{'messages'}):
+            if control.get('selected') is True or control.get('role') in ('button','tab'):return True
+    return False
+
+def interface_hypothesis(probe):
+    """Transient UI scene: separate functional object, whole interface and action."""
+    if not isinstance(probe,dict) or probe.get('ok') is not True or probe.get('status')!='OBSERVED':
+        return {'status':'UNAVAILABLE','kind':'unknown','fields':[],'action_authorized':False}
+    rows=probe.get('fields')
+    if not isinstance(rows,list) or len(rows)>32:return {'status':'PARTIAL','kind':'unknown','fields':[],'action_authorized':False}
+    fields=[]
+    for row in rows:
+        if not isinstance(row,dict):continue
+        hypothesis=field_function(row,probe)
+        fields.append({'id':row.get('id'),'concept':hypothesis['concept'],'evidence':hypothesis['evidence'],
+                       'label':str(row.get('label') or row.get('placeholder') or '')[:100]})
+    composers=[f for f in fields if f['concept']=='message_composer']
+    return {'status':'OBSERVED','kind':'conversation_interface' if composers else 'interface_unclassified',
+            'fields':fields,'action_authorized':False,'function_verified':False}

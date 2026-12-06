@@ -13,6 +13,38 @@ def visible_read_intent(text):
     return bool(re.fullmatch(r'(?:o que (?:esta|tem|ha) (?:no navegador(?: interno)?|na pagina|nesta aba)|(?:o que (?:esta escrito|esta aparecendo|voce (?:esta vendo|ve)|estou vendo)|oque esta escrito|leia (?:a tela|a pagina|o texto)|(?:me )?diga o que esta escrito)(?: (?:aqui|na tela|na pagina|nesta pagina|nesta aba|no navegador))?)',normalized))
 
 
+def interface_read_intent(text):
+    if not isinstance(text,str) or len(text)>200:return False
+    normalized=' '.join(''.join(c for c in unicodedata.normalize('NFKD',text.casefold())
+        if not unicodedata.combining(c)).split()).rstrip('?.!')
+    return bool(re.fullmatch(r'o que (?:esta|tem|ha) (?:na tela|na pagina|nesta aba|no navegador(?: interno)?)|(?:descreva|explique) (?:a tela|a interface|a pagina|o navegador(?: interno)?)|o que (?:voce (?:esta vendo|ve)|estou vendo)(?: (?:aqui|na tela|na pagina))?',normalized))
+
+def describe_interface(probe,blocks=()):
+    from control_affordance import interface_hypothesis,functional_words
+    scene=interface_hypothesis(probe)
+    if scene['status']!='OBSERVED':return scene,'Não confirmei a estrutura da interface nesta observação.'
+    lines=[]
+    if scene['kind']=='conversation_interface':
+        # AI association is a hypothesis from current visible text, not a domain dictionary.
+        words=set()
+        for value in [probe.get('title'),*probe.get('headings',[])[:12],*[b.get('text') for b in blocks if isinstance(b,dict)]]:
+            words|=functional_words(value)
+        ai=('ia' in words or 'ai' in words or {'inteligencia','artificial'}<=words or {'artificial','intelligence'}<=words)
+        scene['ai_context_hypothesis']=ai
+        lines.append('A página parece ser uma interface de conversa'+(' com uma IA' if ai else '')+'.')
+    else:
+        lines.append('Observei uma interface, mas sua finalidade geral ainda não foi confirmada.')
+    names={'message_composer':'campo de composição de mensagens (permite preparar texto para uma conversa)',
+           'search_query':'campo de pesquisa','document_editor':'editor de documento',
+           'form_field':'campo de formulário','text_entry':'campo editável de função ainda incerta'}
+    for row in scene['fields'][:8]:
+        lines.append('- '+names.get(row['concept'],'controle de função desconhecida')+(' — “'+row['label']+'”' if row['label'] else '')+'.')
+    if not scene['fields']:lines.append('Não confirmei campos editáveis nesta amostra.')
+    if scene['kind']=='conversation_interface':
+        lines.append('A função de envio é uma hipótese; não cliquei, digitei nem enviei nada.')
+    return scene,'\n'.join(lines)
+
+
 def _blocks(rows,source):
     blocks=[];seen=set();total=0
     for row in rows:
