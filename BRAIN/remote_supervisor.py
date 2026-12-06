@@ -16,7 +16,7 @@ from chat_chat_transport import publish_pending, list_bounded_comments
 
 
 READ_ONLY = frozenset({'status', 'capabilities', 'observe', 'get_plan',
-                       'get_task', 'get_failure', 'metrics', 'observe_monitors'})
+                       'get_task', 'get_failure', 'metrics', 'observe_monitors','runtime_selftest'})
 LIFECYCLE_READ = frozenset({'lifecycle_status', 'check_update'})
 LIFECYCLE_EFFECTS = frozenset({'restart', 'apply_reviewed', 'move_owned_cursor'})
 API = 'https://api.github.com'

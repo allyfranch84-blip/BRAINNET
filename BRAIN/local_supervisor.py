@@ -18,7 +18,7 @@ TOOL_FIELDS = {'status': {}, 'capabilities': {}, 'get_task': {},
                'eval_batch_submit': {'batch_id':{'type':'string'},'dialogue_id':{'type':'string'},
                                      'shared_context':{'type':'boolean'},'items':{'type':'array'}},
                'eval_batch_result': {'batch_id':{'type':'string'}},
-               'observe_monitors': {},
+               'observe_monitors': {}, 'runtime_selftest': {},
                'chat_chat_poll': {},
                'chat_chat_published': {'message_id': {'type':'string','maxLength':32}},
                'chat_chat_reply': {'message_id': {'type':'string','maxLength':32},
@@ -136,6 +136,19 @@ def start(bridge):
                                 task['status'] = 'RUNNING'
                                 threading.Thread(target=run,args=(text,),daemon=True).start()
                             response = dict(task)
+                elif name == 'runtime_selftest':
+                    kernel=getattr(bridge,'_kernel',None)
+                    task_lock=getattr(kernel,'_runtime_task_lock',None)
+                    if task_lock is None:
+                        response={'status':'UNAVAILABLE'}
+                    else:
+                        with task_lock:
+                            if kernel._runtime_tasks or evaluation.active() or task.get('status')=='RUNNING':
+                                response={'status':'KERNEL_BUSY'}
+                            else:
+                                from runtime_selftest import run as run_selftest
+                                response=run_selftest(type(bridge))
+                                response['pid']=os.getpid()
                 elif name == 'observe_monitors':
                     from supervisor_monitor_observation import observe_monitors
                     response = observe_monitors()
