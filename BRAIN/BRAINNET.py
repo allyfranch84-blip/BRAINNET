@@ -697,7 +697,11 @@ class BrainnetBridge:
         from adaptive_resource_controller import ExecutionLimits, SharedTaskBudget, BudgetExhausted, current_task_budget
         # A new human instruction supersedes any pending narrow web sequence.
         sequence=getattr(self,'_browser_goal_sequence',None)
-        if sequence is not None:sequence.cancel('NEW_USER_COMMAND')
+        from browser_task_plan import resume_request,candidate_request
+        resuming=resume_request(text)
+        if not resuming:
+            self._browser_task_plan=None
+            if sequence is not None:sequence.cancel('NEW_USER_COMMAND')
         configured = self.get_effort_mode()['mode']
         effective = _effective_effort(configured, text)
         limits = _EFFORT_LIMITS[effective]
@@ -759,6 +763,7 @@ class BrainnetBridge:
         owned_sequence=compile_sequence(text)
         if owned_sequence and owned_sequence['status']=='READY':
             task_deadline=max(task_deadline,6*len(owned_sequence['steps'])+5)
+        if resuming or candidate_request(text):task_deadline=max(task_deadline,45)
         from conversation_policy import task_token_limit
         task_budget = SharedTaskBudget(uuid.uuid4().hex, effective, time.monotonic() + task_deadline,
                                        current_authorization(), ExecutionLimits(8, 8, limits['visual_steps'],
@@ -1312,6 +1317,16 @@ class BrainnetBridge:
         from situated_web_intent import message_submission_intent
         if not physical_lab and message_submission_intent(prompt_raw) is not None:
             return self._situated_web_request(prompt_raw) or {'status':'TARGET_REQUIRED','reply':'Não confirmei uma aba interna e um rascunho. Não enviei.','logs':[],'dispatched':False}
+        if not physical_lab:
+            from browser_task_plan import resume_request,candidate_request,propose,resume
+            from adaptive_resource_controller import current_task_budget
+            if resume_request(prompt_raw):
+                from situated_web_intent import situation
+                context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),
+                    getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
+                return resume(self,context,current_task_budget.get())
+            if candidate_request(prompt_raw):
+                return propose(self,prompt_raw,current_task_budget.get()) or {'status':'CLARIFICATION_REQUIRED','reply':'Planejamento indisponível; nenhuma ação executada.','logs':[],'dispatched':False}
         p_low = prompt_raw.lower()
         p_norm = re.sub(r"\s+", " ", p_low).strip()
         if p_norm in ('/supervisor-cursor-test','/supervisor-cursor-test 1','/supervisor-cursor-test 2'):
@@ -3067,8 +3082,8 @@ class BrainnetBridge:
             observed=observe_dialogue(host,context,budget)
             if observed is None:return reply('PERCEPTION_INCOMPLETE','Não confirmei uma observação atual da conversa externa. Não inventei a resposta.')
             episode=getattr(self,'_browser_dialogue_episode',None)
-            if episode and (episode['context']!=context or episode['chat']!=getattr(self,'_active_workspace_chat',None)
-                    or time.monotonic()>=episode['expires']):
+            from browser_dialogue_context import episode_context_matches
+            if episode and not episode_context_matches(episode,context,getattr(self,'_active_workspace_chat',None),observed):
                 self._browser_dialogue_episode=None
                 episode=None
             status,answer=dialogue_answer(dialogue_intent,context,observed,episode)
