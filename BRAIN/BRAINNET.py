@@ -2980,7 +2980,7 @@ class BrainnetBridge:
             if observed.get('reference_identity')!=ref['identity']:
                 self._browser_selection_reference=None
                 return reply('TARGET_CHANGED','O objeto anterior mudou ou não está mais confirmado. Não cliquei.')
-            return reply('TARGET_REQUIRED','Entendi que “nele” se refere ao link anterior. '+observed['reply'],
+            return reply('TARGET_REQUIRED','Reconheci sua solicitação de clique no mesmo link e confirmei sua identidade. '+observed['reply'],
                 selection_abstraction=observed['selection_abstraction'],link_rejection=observed.get('link_rejection'),
                 action_authorized=False)
         payload=explicit_composition(text)

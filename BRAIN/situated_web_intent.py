@@ -128,8 +128,15 @@ def direct_relation_intent(request):
 
 def anaphoric_click(request):
     """A new explicit action on a previously grounded object, not new authority."""
-    if not isinstance(request,str) or observation_only(request):return False
-    return normalized_words(request) in ([verb,ref] for verb in ('clique','clica','aperte','click') for ref in ('nele','nela'))
+    if not isinstance(request,str) or '?' in request or len(request)>120 or any(ord(c)<32 for c in request):return False
+    words=normalized_words(request)
+    if observation_only(request) and words[:2]!=['voce','pode']:return False
+    if words[:1]==['pode']:
+        words=words[1:]
+    elif words[:2]==['voce','pode']:
+        words=words[2:]
+    return (len(words)==2 and words[0] in ('clique','clica','clicar','aperte','apertar','click')
+            and words[1] in ('nele','nela'))
 
 
 def internal_browser_compound_scope(request):

@@ -46,3 +46,23 @@ def test_unresolved_multiple_searches_not_one_query():
 def test_engine_prerequisite_with_ordinal():
     result=internal_browser_sequence('abra o navegador interno e pesquise google no google pesquise gemini clique no primeiro link')
     assert result['query']=='gemini' and result['ordinal']['rank']==1
+
+
+def test_modal_permission_preserves_referent_not_extra_authority():
+    for text in ('pode clicar nele','pode apertar nela','você pode clicar nele','clique nele'):
+        assert anaphoric_click(text)
+    for text in ('não pode clicar nele','pode clicar nele?','pode clicar nele e enviar dados','ele pode clicar nele','pode clicar neles'):
+        assert not anaphoric_click(text)
+
+
+def test_blocked_link_explains_authority_and_remaining_space():
+    from browser_link_grounding import blocked_link_continuation
+    probe={'ok':True,'status':'OBSERVED','links':[{'label':'Publicidade','url':'https://example.org/','box':[10,10,100,40],'sponsored':True}],'can_scroll_down':True}
+    result=blocked_link_continuation(probe,1)
+    assert result['link_rejection']=='sponsored'
+    assert result['action_authorized'] is False
+    assert result['selection_abstraction']['can_scroll_down'] is True
+    assert 'mesmo com sua autorização' in result['reply']
+    assert 'role para baixo no navegador interno' in result['reply']
+    probe['can_scroll_down']=False
+    assert 'role para baixo no navegador interno' not in blocked_link_continuation(probe,1)['reply']

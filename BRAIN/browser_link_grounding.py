@@ -145,16 +145,24 @@ def blocked_link_continuation(probe,ordinal):
     alternatives=[r for r in rows if r['eligibility']=='CANDIDATE' and not r['order_ambiguous']][:3]
     message='O link '+str(ordinal)+' (“'+selected['label']+'”) '
     if selected['sponsored_marker']:
-        message+='está sinalizado como publicidade e a política atual impede que eu o abra.'
+        message+='está sinalizado como publicidade. A política atual bloqueia o clique automatizado, mesmo com sua autorização; não é uma dúvida sobre qual link você quer.'
     else:message+='não é elegível para navegação pela política atual.'
     if alternatives:
         message+=' Observei também '+', '.join(str(r['ordinal'])+'. '+r['label'] for r in alternatives)+'. Posso abrir um deles?'
-    else:message+=' Não confirmei outro candidato elegível nesta região.'
+    else:
+        message+=' Não confirmei outro candidato elegível nesta região; isso não significa que não existam outros resultados.'
+        if probe.get('can_scroll_down') is True:
+            message+=' Posso investigar a próxima região: peça “role para baixo no navegador interno” e depois “quais são os resultados visíveis?”.'
+        elif probe.get('can_scroll_down') is False:
+            message+=' Não observei espaço para rolar abaixo nesta página.'
+    if selected['reason']=='sponsored':
+        message+=' Você pode abrir o anúncio manualmente ou indicar o endereço direto do site para eu navegar sem clicar na publicidade.'
     return {'status':'TARGET_REQUIRED','reply':message+' Não cliquei nem substituí o alvo.',
             'link_rejection':selected['reason'],'action_authorized':False,
             'selection_abstraction':{'scope':'VISIBLE_VIEWPORT','selected':selected,
                 'alternatives':alternatives,'verification':'REVALIDATED_STRUCTURAL_OBSERVATION',
                 'page_total_known':False,'action_authorized':False,
+                'can_scroll_down':probe.get('can_scroll_down') if type(probe.get('can_scroll_down')) is bool else None,
                 'generalization':'POSITION_IS_NOT_ELIGIBILITY'}}
 
 
