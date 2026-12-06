@@ -1,9 +1,8 @@
 # BRAINNET — coordenação R01
-
-Estado: OPEN. Base comum imutável: `8ad04257c322e3694f958f66afafa64598f7371a` (review/moac-integracao-cotidiana). Branches: round/R01/chat-1, round/R01/chat-2, round/R01/chat-3, criadas a partir dessa base. Consultar este arquivo na branch round/R01/chat-1; durante R01 ainda não está na operacional.
-
-- Chat 1: Kernel, supervisor, ciclo cognitivo, recursos e coordenação; inventário e diagnóstico operacional, ativação seletiva segura. Log docs/coordination/R01/CHAT1.md.
-- Chat 2: memória e MOAC textual; validar/integrar memória existente, sem editar Kernel; fornecer pontos de ligação. Log docs/coordination/R01/CHAT2.md na própria branch.
-- Chat 3: percepção, audiovisual, navegador, editor e GUI; integrar sensores existentes, sem editar Kernel; fornecer pontos de ligação. Log docs/coordination/R01/CHAT3.md na própria branch.
-
-Cada entrega fixa seu HEAD, registra testes reais/simulados/não executados, limitações e solicitações de integração. Não sobrescrever arquivos de outro chat. Não editar a operacional nem iniciar R02 antes do corte conjunto. Chat 1 verifica os três HEADs, aplica ligações necessárias, integra e publica por fast-forward; isola regressões críticas, preserva dados locais, não faz force push/main. Confirmar aplicação Windows somente mediante recibo. Nenhum chat deve aguardar indefinidamente: ao terminar seu incremento, registrar READY/PARTIAL/BLOCKED. Sem novas ampliações de escopo durante o fechamento.
+Estado: R01_INTEGRATED_CANDIDATE; publicação operacional por fast-forward após conferência do HEAD; RUNTIME_VERIFIED pendente. Base comum 8ad04257c322e3694f958f66afafa64598f7371a.
+- Chat 1: c6c20b5d5eded2bc314a4ccc9173fb37538afbe7
+- Chat 2: ed551c4f0fd851c07a2ff0d522117de008152577 (PARTIAL, incremento encerrado)
+- Chat 3: b292b96c96bad72544c7908c5b8dfdaa3f7bedf2
+- Candidato round/R01/integration: merges PR36 e PR37; ligação diagnóstica 01a599b.
+- Logs: R01/CHAT1.md, R01/CHAT2.md, R01/CHAT3.md, R01/INTEGRATION.md.
+- Próxima rodada usa exclusivamente o SHA publicado na operacional, após confirmação da coordenação. Não reusar branches antigas. Nenhuma autorização nova de execução, captura ou escrita de memória. Sem main/force push. Verificação local e regressão integral ainda pendentes; não alegar funcionamento Windows.
