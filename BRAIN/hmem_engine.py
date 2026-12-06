@@ -84,6 +84,12 @@ class HMemEngine:
             self._conceptual_index = ConceptualIndex(self.db_path)
         return self._conceptual_index
 
+    def recall_concept(self, scope, value, *, role, limit=16, source_kind=None):
+        """Read attributed proposals from this H-MEM's existing conceptual index."""
+        from moac_conceptual_memory import ConceptualIndex
+        return ConceptualIndex(self.db_path, read_only=True).recall_evidenced(
+            scope, value, role=role, limit=limit, source_kind=source_kind)
+
     def record_episodic_node(
         self,
         concept: str,
