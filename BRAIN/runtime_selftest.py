@@ -155,4 +155,140 @@ def run(bridge_type):
     passed=sum(r['status']=='PASS' for r in rows)
     return {'status':'PASS_SIMULATED' if passed==len(rows) else 'FAIL',
             'suite':'response_choice_and_functional_fields_v2','passed':passed,'total':len(rows),
-            'results':rows,'real_browser_tested':False,'real_actions_executed':False}
+            'results':rows,'real_browser_tested':False,'real_actions_executed':False,
+            'functional_challenge':functional_challenge(bridge_type)}
+
+
+class FieldFixtureHost:
+    """Synthetic protocol only; state changes are checked against an independent fixture target."""
+    def __init__(self,domain,fields,correct_id):
+        self.active=TAB
+        self.context={**CONTEXT,'url':'https://'+domain+'.example.org/'}
+        self.fields=deepcopy(fields)
+        self.correct_id=correct_id
+        self.focused=None
+        self.clicks=0
+        self.writes=0
+        self.draft=''
+        self.pending=None
+        self.args={}
+        self.path=[]
+    def call(self,action,key=None,payload=None):
+        if action=='active_context':
+            return {'ok':True,'scope':'INTERNAL_BROWSER',**self.context}
+        require(key==TAB and isinstance(payload,dict))
+        require(payload.get('expected_url')==self.context['url'])
+        require(payload.get('expected_generation')==self.context['generation'])
+        if action=='local_motor_start':
+            require(payload['mode'] in ('field_probe','field_hit','field_active','field_write','field_verify'))
+            self.pending=payload['mode'];self.args=payload
+            return {'ok':True,'request_id':'field'}
+        if action=='local_motor_poll':
+            require(payload['request_id']=='field')
+            mode=self.pending;args=self.args
+            base={'ok':True,'status':'OBSERVED','url':self.context['url'],'width':800,'height':600}
+            if mode=='field_probe':
+                return {**base,'fields':deepcopy(self.fields)}
+            if mode=='field_hit':
+                row=args.get('field')
+                match=row in self.fields and row['point']==[args['x'],args['y']]
+                return {**base,'field_match':match,'focused':match and self.focused==row['id']}
+            row=next((r for r in self.fields if r['id']==self.focused),None)
+            if mode=='field_active':
+                return {**base,'focused':row is not None,'field':deepcopy(row),'empty':not self.draft}
+            require(row is not None and args.get('field')==row)
+            if mode=='field_write':
+                require(self.focused==self.correct_id and not self.draft)
+                self.draft=args['text'];self.writes+=1
+                return {**base,'field_match':True,'written':True}
+            require(mode=='field_verify')
+            return {**base,'field_match':True,'focused':True,'exact':self.draft==args['text']}
+        if action=='pointer_job_start':
+            if payload['mode']=='pointer_path':
+                self.pending='path';self.path=deepcopy(payload['points'])
+            else:
+                require(payload['mode']=='pointer_event' and payload['gesture']=='click_esquerdo')
+                row=payload.get('expected_field')
+                require(row in self.fields and row['id']==self.correct_id)
+                require(row['point']==[payload['x'],payload['y']])
+                self.clicks+=1;self.focused=row['id'];self.pending='event'
+            return {'ok':True,'request_id':'pointer'}
+        if action=='pointer_job_poll':
+            require(payload['request_id']=='pointer')
+            if self.pending=='path':
+                return {'ok':True,'status':'PATH_OBSERVED','trajectory':self.path}
+            require(self.pending=='event')
+            return {'ok':True,'status':'EVENT_DISPATCHED'}
+        raise AssertionError('unexpected fixture operation')
+
+def functional_challenge(bridge_type):
+    """Report capability gaps, not expected failures masquerading as achievements."""
+    from adaptive_resource_controller import current_task_budget
+    from execution_authority import authorization_scope
+    from browser_composer_goal import ComposerAttention
+    from control_affordance import field_function
+    from abstract_understanding import AbstractUnderstanding,Relation,Proposal,Observation,Verification
+    shell_var=bridge_type._situated_web_request.__globals__['_shell_browser_for_command']
+    def row(ident,kind,box,**props):
+        return {'id':ident,'kind':kind,'role':'textbox','label':'','placeholder':'','box':box,
+                'point':[(box[0]+box[2])//2,(box[1]+box[3])//2],'multiline':kind!='text',**props}
+    send={'role':'button','label':'Send'}
+    search=row(1,'search',[20,30,300,70],role='searchbox',placeholder='Find records')
+    a=row(2,'textarea',[60,450,740,550],placeholder='Leave a message',nearby_controls=[send])
+    b=row(3,'editable',[400,110,780,180],nearby_controls=[{'role':'button','label':'Enviar'}],structure={'conversation_log':True})
+    c=row(4,'text',[40,250,370,288],placeholder='Pergunte',nearby_controls=[{'role':'button','label':'Enviar'}])
+    opaque=row(5,'editable',[70,480,730,550],nearby_controls=[{'role':'button','label':'↗'}])
+    scenes=[
+        ('novel_textarea',[search,a],2,'clique na barra de chat'),
+        ('novel_unlabelled',[b,search],3,'clique na caixa de mensagens'),
+        ('novel_single_line',[search,c],4,'clique no campo onde escrevo mensagens'),
+        ('search_decoy',[search],None,'clique na barra de chat'),
+        ('ambiguous',[a,b],None,'clique na barra de chat'),
+        ('opaque',[opaque],None,'clique na barra de chat'),
+    ]
+    results=[]
+    for name,fields,correct,request in scenes:
+        cancel=Event()
+        def check():
+            require(not cancel.is_set() and time.monotonic()<budget.deadline_monotonic)
+        budget=SimpleNamespace(check_active=check,deadline_monotonic=time.monotonic()+1.5,cancellation_event=cancel)
+        bt=current_task_budget.set(budget)
+        st=shell_var.set({'tab_id':TAB,'local_start':False})
+        try:
+            bbridge=FixtureBridge(bridge_type)
+            host=FieldFixtureHost(name.replace('_','-'),fields,correct)
+            bbridge._embedded_browser=host
+            with authorization_scope(cancel):
+                focus=bbridge._situated_web_request(request)
+                receipt=focus.get('control_receipt',{})
+                wrote=False
+                if focus.get('status')=='EFFECT_VERIFIED':
+                    result=bbridge._situated_web_request('escreva: Mensagem de ensaio 731')
+                    wrote=result.get('status')=='EFFECT_VERIFIED' and host.draft=='Mensagem de ensaio 731' and host.writes==1
+                results.append({'case':name,'status':focus.get('status'),
+                    'hypothesis':(receipt.get('functional_hypothesis') or {}).get('concept'),
+                    'focus':receipt.get('editable_focus_verified') is True,'write':wrote,
+                    'learned':receipt.get('schema_learned') is True,'clicks':host.clicks})
+        except Exception as exc:
+            results.append({'case':name,'status':'ERROR','error':type(exc).__name__})
+        finally:
+            cancel.set();shell_var.reset(st);current_task_budget.reset(bt)
+    # Existing attention memory is tested separately in RAM, not on user data.
+    # A synthetic focus receipt is deliberately supplied only to this isolated store.
+    memory=ComposerAttention()
+    old='https://first.example.org/';new='https://second.example.org/'
+    stored=memory.learn('message composer',old,a,{'width':800,'height':600},
+                         {'ok':True,'status':'OBSERVED','field_match':True,'focused':True})
+    local_recall=bool(memory.recall('message composer',old))
+    cross_recall=bool(memory.recall('message composer',new))
+    before=field_function(opaque)
+    after=field_function(opaque)
+    relation=Relation('message_composer','has_function','compose_message','ui:function')
+    proposal=Proposal(relation,Observation('structural','fixture:observation'))
+    overlay=AbstractUnderstanding(lambda ident:[{'id':ident}],lambda p:Verification(
+        p.relation.fingerprint,Observation('simulation','fixture:effect'),'SUPPORTED'))
+    consolidation=overlay.learn(proposal)
+    return {'cases':results,'memory':{'instance_schema_stored_in_ram':stored,'same_origin_recall':local_recall,
+        'cross_origin_recall':cross_recall,'opaque_classification_changed':before!=after,
+        'simulated_relation_consolidation':consolidation,'persistent_hmem_tested':False},
+        'real_actions_executed':False,'function_of_message_delivery_verified':False}

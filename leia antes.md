@@ -1943,3 +1943,8 @@ Adicionada ferramenta fixa runtime_selftest, sem argumentos livres, reutilizando
 ### Abstração funcional de campos — 2026-12-06
 
 Usuário confirmou botões de escolha funcionais; prioridade é relacionar barra de chat e função. Extensão de control_affordance projeta evidências estruturais (editabilidade, semântica de mensagem, envio, anexos/voz, região de conversa) e sinais contrários (pesquisa, formulário, documento). FIELD_SCRIPT coleta metadados estruturais adicionais, nunca valor do campo. Pedido de função explícita sem rótulo seleciona candidato único, sem depender de marca/posição; com rótulo mantém restrição literal. Foco continua verificado por hit-test e observação posterior, não prova função de envio. Recibo diferencia hipótese funcional e efeito observado. Transferência sintética incluída no runtime_selftest; não há consolidação autônoma permanente ou treino de modelo. Home e política de atuação preservadas. Validação DOM real pendente.
+
+
+### Ensaio de transferência funcional — 2026-12-06
+
+runtime_selftest inclui desafio diagnóstico adicional: três cenas inéditas (textarea, contenteditable sem rótulo, entrada de linha única), negativos de busca, ambiguidade e campo opaco. Usa métodos situados carregados e host isolado com alvo esperado independente, simula foco e inserção com readback, sem envio. Resultados diagnósticos não são contados como aprovação da regressão. Compara atenção ComposerAttention em RAM para mesma e outra origem; verifica que AbstractUnderstanding não consolida recibo de simulação. Não escreve no H-MEM, não altera classificação/atuação de produção, não testa DOM real. O teste mede limites atuais e não deve ser interpretado como prova de aquisição autônoma.
