@@ -1938,3 +1938,8 @@ Pedido explícito do usuário altera política apenas para clique ordinal patroc
 ### Verificação operacional pelo supervisor — primeira etapa (2026-12-06)
 
 Adicionada ferramenta fixa runtime_selftest, sem argumentos livres, reutilizando autenticação, limite de recibo e canal existente. Executa dez cenários sintéticos sobre os métodos carregados da classe real do bridge (interpretação situada, resolução de decisão e fluxo motor) com host de protocolo falso e ContextVars exclusivos; não acessa o navegador real, conversa do usuário, arquivos, modelo, shell ou atuadores físicos. Recibo identifica PID, casos, duração e PASS_SIMULATED/FAIL; kernel ocupado recusa. Não confundir resultado com clique real ou validação GUI. Próxima etapa: prova de renderização/decisão da MasterShell em fixture isolada, sem anúncios reais. Testes ainda não executados no momento da publicação.
+
+
+### Abstração funcional de campos — 2026-12-06
+
+Usuário confirmou botões de escolha funcionais; prioridade é relacionar barra de chat e função. Extensão de control_affordance projeta evidências estruturais (editabilidade, semântica de mensagem, envio, anexos/voz, região de conversa) e sinais contrários (pesquisa, formulário, documento). FIELD_SCRIPT coleta metadados estruturais adicionais, nunca valor do campo. Pedido de função explícita sem rótulo seleciona candidato único, sem depender de marca/posição; com rótulo mantém restrição literal. Foco continua verificado por hit-test e observação posterior, não prova função de envio. Recibo diferencia hipótese funcional e efeito observado. Transferência sintética incluída no runtime_selftest; não há consolidação autônoma permanente ou treino de modelo. Home e política de atuação preservadas. Validação DOM real pendente.

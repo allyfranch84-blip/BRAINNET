@@ -142,7 +142,17 @@ def run(bridge_type):
             shell_var.reset(st)
             current_task_budget.reset(bt)
         rows.append({'case':case,'status':status,'elapsed_ms':round((time.perf_counter()-started)*1000,2)})
+    from test_functional_field import test_field_functions,test_reference_separates_function_and_label
+    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label)):
+        started=time.perf_counter()
+        try:
+            fn()
+            row={'case':case,'status':'PASS'}
+        except Exception as exc:
+            row={'case':case,'status':'FAIL','error':type(exc).__name__}
+        row['elapsed_ms']=round((time.perf_counter()-started)*1000,2)
+        rows.append(row)
     passed=sum(r['status']=='PASS' for r in rows)
     return {'status':'PASS_SIMULATED' if passed==len(rows) else 'FAIL',
-            'suite':'response_choice_integration_v1','passed':passed,'total':len(rows),
+            'suite':'response_choice_and_functional_fields_v2','passed':passed,'total':len(rows),
             'results':rows,'real_browser_tested':False,'real_actions_executed':False}

@@ -1538,7 +1538,7 @@ class BrainnetBridge:
                     'logs':[],'dispatched':False}
         from internal_browser import natural_internal_navigation,explicit_external_navigation,contextual_search_intent,compound_search_intent,scoped_search_goal
         if not physical_lab:
-            from situated_web_intent import internal_browser_sequence,internal_browser_compound_scope,described_field_reference
+            from situated_web_intent import internal_browser_sequence,internal_browser_compound_scope,described_field_reference,functional_field_request
             plan=internal_browser_sequence(prompt_raw)
             if plan is not None:
                 self._browser_scope_hint=None
@@ -1557,7 +1557,7 @@ class BrainnetBridge:
                 return result
             if internal_browser_compound_scope(prompt_raw) is not None:
                 return {'status':'CLARIFICATION_REQUIRED','code':'BROWSER_COMPOSITION_UNRESOLVED','reply':'Identifiquei um pedido composto para o navegador interno, mas não consegui separar as operações e seus objetos de forma inequívoca. Não enviei o comando inteiro como pesquisa.','logs':[],'dispatched':False}
-            if described_field_reference(prompt_raw) is not None:
+            if functional_field_request(prompt_raw) is not None or described_field_reference(prompt_raw) is not None:
                 return self._situated_web_request(prompt_raw) or {'status':'TARGET_REQUIRED','reply':'Não confirmei uma página interna para localizar o campo descrito.','logs':[],'dispatched':False}
             if anaphoric_click(prompt_raw):
                 return self._situated_web_request(prompt_raw) or {'status':'TARGET_REQUIRED','reply':'Não confirmei uma página interna para recuperar essa referência.','logs':[],'dispatched':False}
@@ -3026,8 +3026,16 @@ class BrainnetBridge:
             result=write_text_to_focused_field(host,context,payload,budget=budget)
             result['situated_intent']={'action':'compose_text','source':'LITERAL_PAYLOAD','surface':context['kind']}
             return result
-        from situated_web_intent import described_field_reference
+        from situated_web_intent import described_field_reference,functional_field_request
+        function= functional_field_request(text)
         field_label=described_field_reference(text)
+        if function is not None:
+            if budget is None or context['kind']!='NATIVE_TAB' or context.get('status')!='LOADED':
+                return reply('TARGET_REQUIRED','Entendi a função do campo solicitado, mas a página ainda não está confirmada. Não cliquei.')
+            from browser_composer_goal import focus_referenced_field
+            result=focus_referenced_field(host,context,function['label'],budget=budget,infer=None,concept=function['concept'])
+            result['situated_intent']={'action':'activate_control','source':'FUNCTIONAL_RELATION','surface':context['kind'],'target_concept':function['concept']}
+            return result
         if field_label is not None:
             if budget is None or context['kind']!='NATIVE_TAB' or context.get('status')!='LOADED':
                 return reply('TARGET_REQUIRED','Entendi que você indicou o campo “'+field_label+'”, mas a página ainda não está confirmada. Não cliquei.')

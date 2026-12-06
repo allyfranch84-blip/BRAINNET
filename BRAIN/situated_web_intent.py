@@ -215,6 +215,30 @@ def described_field_reference(request):
     return label
 
 
+def functional_field_request(request):
+    """Bind a user-requested function to the editable-object concept.
+    Literal labels are separate constraints, never service-specific aliases.
+    """
+    import re
+    if not isinstance(request,str) or len(request)>300 or observation_only(request) or '?' in request:return None
+    raw=request.strip().rstrip('.!')
+    m=re.fullmatch(r'(?:clique|clica|clicar|aperte|click|foque)\s+(?:no|na|em)\s+(.+)',raw,re.I)
+    if not m:return None
+    label=described_field_reference(request)
+    obj=m[1]
+    if label is not None:
+        obj=re.split(r'\s+(?:onde\s+(?:est[aá]\s+escrito|aparece|se\s+l[eê])|com\s+(?:o\s+)?(?:texto|r[oó]tulo|placeholder))',obj,maxsplit=1,flags=re.I)[0]
+    obj=' '.join(normalized_words(obj))
+    patterns={
+       'message_composer':r'(?:campo|caixa|barra|area|entrada)(?: de| do| da| para)? (?:chat|conversa|mensagem|mensagens|composicao de mensagens|escrever mensagens|digitar mensagens|enviar mensagens)|compositor de mensagens|(?:campo|caixa|barra|area) onde (?:se )?(?:escreve|escrevo|digita|digito) (?:a |as )?mensagens?',
+       'search_query':r'(?:campo|caixa|barra|area|entrada) (?:de|para) (?:pesquisa|busca|pesquisar|buscar)',
+       'document_editor':r'(?:campo|area|editor) (?:de|do|para) (?:documento|documentos|edicao de documento)',
+    }
+    for concept,pattern in patterns.items():
+        if re.fullmatch(pattern,obj):return {'concept':concept,'label':label}
+    return None
+
+
 def explicit_click_reference(request):
     """Recognize a single literal click reference, not the identity of its object.
 

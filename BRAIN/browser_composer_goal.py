@@ -161,7 +161,15 @@ FIELD_SCRIPT=r"""((args)=>{
      if(point)break;
    }
    if(!point)return null;
-   return {kind,role:e.getAttribute('role')||'',...metadata(e),box,point,
+   const form=e.closest('form,[role=form],[role=search],search');
+   let region=e.parentElement,log=false;
+   for(let depth=0;region&&region!==document.body&&depth<5;depth++,region=region.parentElement){
+     if(region.querySelectorAll(selector).length>8)break;
+     if(Array.from(region.querySelectorAll('[role=log]')).some(visible)){log=true;break;}
+   }
+   const structure={form_role:form?(form.matches('[role=search],search')?'search':'form'):'',
+     editable_count:form?Math.min(33,form.querySelectorAll(selector).length):null,conversation_log:log};
+   return {kind,role:e.getAttribute('role')||'',...metadata(e),box,point,structure,
      multiline:kind==='textarea'||e.getAttribute('aria-multiline')==='true'||kind==='editable',
      nearby_controls:nearby(e)};
  }
@@ -260,9 +268,9 @@ def field_reference_prompt(reference,probe):
             'fields':probe.get('fields')},ensure_ascii=False))
 
 class BrowserComposerGoal:
-    def __init__(self,target,ctx,*,memory,infer,launch,deadline,cancelled,clock,reference=None):
+    def __init__(self,target,ctx,*,memory,infer,launch,deadline,cancelled,clock,reference=None,concept=None):
         self.target=target;self.context=ctx;self.memory=memory if reference is None else None;self.infer=infer;self.launch=launch
-        self.reference=reference
+        self.reference=reference;self.concept=concept;self.function_evidence=None
         self.deadline=deadline;self.cancelled=cancelled;self.clock=clock
         self.stage='OBSERVE_COMPOSER';self.detail='Investigando a função dos campos na página de destino.'
         self.future=None;self.probe=None;self.row=None;self.point=None;self.job=None
@@ -275,7 +283,7 @@ class BrowserComposerGoal:
                 'attention_mode':self.attention,'schema_learned':self.learned,'recovery_reason':self.recovery_reason,
                 'field_observation_status':self.observation_status,'field_count':self.field_count,
                 'field_semantic_status':self.semantic_status,'identified_concept':'message_composer' if self.focused and self.reference is None else None,
-                'editable_focus_verified':self.focused}
+                'editable_focus_verified':self.focused,'functional_hypothesis':self.function_evidence,'function_verified':False}
     def finish(self,stage,detail):
         self.stage=stage;self.detail=detail;return self.summary()
     def active(self):
@@ -306,8 +314,19 @@ class BrowserComposerGoal:
                     if self.observed_empty==3:self.recovery_reason='NO_EXPECTED_AFFORDANCE'
                     return self.finish('COMPOSER_UNCONFIRMED','Nenhum campo de composição fundamentado ('+str(self.observation_status)+', '+str(self.field_count)+' campos).')
                 literal=exact_field_reference(self.reference,self.probe['fields']) if self.reference is not None else None
+                from control_affordance import field_function,functional_field_candidates
                 if literal is not None:
-                    self.row=literal;self.semantic_status='EXACT_REFERENCE';self.stage='POSITION_COMPOSER'
+                    self.row=literal;self.function_evidence=field_function(literal)
+                    self.semantic_status='EXACT_REFERENCE';self.stage='POSITION_COMPOSER'
+                elif self.concept is not None:
+                    if self.reference is not None:
+                        return self.finish('COMPOSER_UNCONFIRMED','Não confirmei o rótulo solicitado. Não substituí por outro campo.')
+                    candidates=functional_field_candidates(self.probe['fields'],self.concept)
+                    if len(candidates)!=1:
+                        self.semantic_status='FUNCTION_AMBIGUOUS' if candidates else 'FUNCTION_NOT_CONFIRMED'
+                        return self.finish('COMPOSER_UNCONFIRMED','Identifiquei '+str(len(candidates))+' candidatos à função solicitada; não escolhi por aparência ou posição.')
+                    self.row=candidates[0];self.function_evidence=field_function(self.row)
+                    self.semantic_status='STRUCTURAL_FUNCTION';self.stage='POSITION_COMPOSER'
                 else:
                     if self.infer is None:return self.finish('COMPOSER_UNCONFIRMED','Avaliação semântica indisponível.')
                     prompt=field_reference_prompt(self.reference,self.probe) if self.reference is not None else composer_prompt(self.target,self.probe)
@@ -328,6 +347,8 @@ class BrowserComposerGoal:
                 self.semantic_status='ABSTAINED' if type(ident) is int and ident==0 else 'INVALID_RESPONSE'
                 if self.semantic_status=='ABSTAINED':self.recovery_reason='AFFORDANCE_NOT_CONFIRMED'
                 return self.finish('COMPOSER_UNCONFIRMED','Função de composição não confirmada ('+self.semantic_status+').')
+            from control_affordance import field_function
+            self.function_evidence=field_function(self.row)
             self.semantic_status='SELECTED';self.stage='POSITION_COMPOSER'
         if self.stage=='POSITION_COMPOSER':
             box=self.row['box'];w=self.probe.get('width');h=self.probe.get('height')
@@ -372,12 +393,16 @@ class BrowserComposerGoal:
                 return self.finish('COMPOSER_UNCONFIRMED','Campo não confirmado em foco.')
             self.focused=True
             if self.memory:self.learned=self.memory.learn(self.target,ctx['url'],self.row,self.probe,receipt)
+            if self.concept is not None:
+                name={'message_composer':'compositor de mensagens','search_query':'campo de pesquisa','document_editor':'editor de documento','form_field':'campo de formulário'}.get(self.concept,'campo editável')
+                supported=self.function_evidence and self.function_evidence['concept']==self.concept
+                return self.finish('COMPOSER_FOCUSED',('Campo identificado como provável '+name+' e foco verificado.' if supported else 'Campo referenciado em foco; função ainda não confirmada.')+' Nenhum texto inserido ou enviado.')
             if self.reference is not None:return self.finish('COMPOSER_FOCUSED','Campo editável referenciado em foco; nenhum texto inserido.')
             return self.finish('COMPOSER_FOCUSED','Campo de composição em foco; experiência funcional registrada.' if self.learned else 'Campo de composição em foco.')
         return self.summary()
 
 
-def focus_referenced_field(host,context,reference,*,budget,infer,operation=run_local_operation):
+def focus_referenced_field(host,context,reference,*,budget,infer,operation=run_local_operation,concept=None):
     """Explicit command adapter over the same observation/act/verify primitive."""
     import time
     from browser_goal_sequence import launch_selection
@@ -386,7 +411,7 @@ def focus_referenced_field(host,context,reference,*,budget,infer,operation=run_l
     if budget is None or context.get('status')!='LOADED':
         return {'status':'TARGET_REQUIRED','reply':'Campo não investigado: contexto ou orçamento indisponível.','dispatched':False,'logs':[]}
     goal=BrowserComposerGoal('',context,memory=None,infer=infer,launch=launch_selection,
-        deadline=budget.deadline_monotonic,cancelled=budget.cancellation_event,clock=time.monotonic,reference=reference)
+        deadline=budget.deadline_monotonic,cancelled=budget.cancellation_event,clock=time.monotonic,reference=reference,concept=concept)
     def bounded_operation(h,ctx,mode,**kwargs):
         return operation(h,ctx,mode,budget=budget,**kwargs)
     while goal.active():
