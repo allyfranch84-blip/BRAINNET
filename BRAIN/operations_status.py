@@ -214,3 +214,54 @@ def panic_stop(bridge):
     except Exception as ex:
         errors.append(str(ex))
     return {"ok": not errors, "stopped": True, "cleared_actions": cleared, "terminated_processes": count, "errors": errors}
+
+
+def integration_inventory(kernel, bridge):
+    """Report initialized objects, not availability, authorization or goal success.
+
+    Read instance dictionaries only: no property, lazy factory, I/O or sensor probe.
+    The list covers known consumers of the current Kernel, not every source file.
+    """
+    k = vars(kernel)
+    b = vars(bridge)
+    rows = (
+        ('context', k, 'context_engine', False),
+        ('fhrr', k, 'vsa', False),
+        ('uia', k, 'eye', False),
+        ('actuator', k, 'bridge', False),
+        ('perceptual_present', k, 'perceptual_present', False),
+        ('adaptive_observer', k, '_adaptive_observer', False),
+        ('vision', k, 'vision', True),
+        ('visual_attention', k, 'visual_attention', True),
+        ('spatial_concepts', k, 'spatial_concept_memory', True),
+        ('situation_memory', k, 'situation_memory', False),
+        ('situation_index', k, 'situation_index', False),
+        ('hmem', k, '_kiwix_hmem', True),
+        ('router', k, 'router', False),
+        ('pdag', k, 'pdag', False),
+        ('world_model', k, 'world_model', False),
+        ('shadow', k, 'shadow', False),
+        ('trajectory', k, 'trajectory_engine', False),
+        ('verifier', k, 'verifier', False),
+        ('metacognition', k, 'metacognition', False),
+        ('concept_cortex', k, 'concept_cortex', False),
+        ('rem', k, 'rem_engine', False),
+        ('harvester', k, 'harvester', False),
+        ('telemetry_sampler', k, '_runtime_telemetry', False),
+        ('cognitive_context', b, '_cognitive_context', False),
+        ('moac_focus', b, '_moac_focus', False),
+        ('reflection_journal', b, '_reflection_journal', False),
+        ('browser_host', b, '_embedded_browser', True),
+        ('microphone', b, '_ear', False),
+    )
+    return {
+        'schema_version': 1,
+        'profile': 'MINIMAL' if k.get('minimal_mode') is True else 'FULL' if k.get('minimal_mode') is False else 'UNKNOWN',
+        'scope': 'INSTANCE_INVENTORY_ONLY',
+        'runtime_verified': False,
+        'rem_maintenance_enabled': k.get('rem_maintenance_enabled') is True,
+        'subsystems': {
+            name: 'INITIALIZED' if owner.get(attr) is not None else 'LAZY_NOT_INITIALIZED' if lazy else 'NOT_INITIALIZED'
+            for name, owner, attr, lazy in rows
+        },
+    }
