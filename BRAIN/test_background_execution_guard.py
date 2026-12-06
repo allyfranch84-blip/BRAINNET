@@ -131,12 +131,14 @@ def test_executor_rechecks_revoked_authority_before_hardware_call():
     hardware.assert_not_called()
 
 
-def test_dom_bridge_skips_expired_commands_before_extension_poll():
-    commands = queue.Queue()
-    commands.put({"id": "expired", "action": "OPEN_TAB_AND_WAIT"})
-    commands.put({"id": "current", "action": "CLOSE_TABS"})
-    browser = SimpleNamespace(_cmd_queue=commands, _pending_results={"current": queue.Queue()})
-    assert BrowserDeepBridge._next_active_command(browser, timeout=1)["id"] == "current"
+def test_quarantined_dom_bridge_never_dispatches_pending_commands():
+    browser = object.__new__(BrowserDeepBridge)
+    browser._cmd_queue = queue.Queue()
+    browser._cmd_queue.put({"id": "current", "action": "CLOSE_TABS"})
+    browser._pending_results = {"current": queue.Queue()}
+    with pytest.raises(queue.Empty):
+        browser._next_active_command(timeout=1)
+    assert browser._cmd_queue.qsize() == 1
 
 
 @pytest.mark.parametrize("name", ["_continuous_context_logger"])
@@ -268,16 +270,12 @@ def test_actuator_rejects_background_priority_before_enqueuing():
     assert bridge._queue.empty()
 
 
-@pytest.mark.parametrize("ack,success", [({"ok": True, "closed_count": 2}, True), ({"ok": True}, False)])
-def test_tab_feedback_closes_only_recorded_research_ids(ack, success):
-    browser = SimpleNamespace(_research_tab_ids={17, 23}, extension_connected=True,
-                              send_command=MagicMock(return_value=ack))
-    result = BrowserDeepBridge.close_research_tabs(browser)
-    browser.send_command.assert_called_once_with("CLOSE_TABS", tab_ids=[17, 23], timeout=5.0)
-    assert result["ok"] is success
-
-
-def test_tab_feedback_without_research_ids_does_not_close_anything():
-    browser = SimpleNamespace(_research_tab_ids=set(), extension_connected=True, send_command=MagicMock())
-    assert BrowserDeepBridge.close_research_tabs(browser)["ok"] is False
+@pytest.mark.parametrize("ids", [{17, 23}, set()])
+def test_quarantined_tab_feedback_never_closes_research_tabs(ids):
+    browser = object.__new__(BrowserDeepBridge)
+    browser._research_tab_ids = ids
+    browser.send_command = MagicMock(return_value={"ok": True, "closed_count": 2})
+    result = browser.close_research_tabs()
+    assert result["ok"] is False
+    assert result["status"] == "LEGACY_BRIDGE_DISABLED"
     browser.send_command.assert_not_called()
