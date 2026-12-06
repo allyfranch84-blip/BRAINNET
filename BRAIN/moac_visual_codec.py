@@ -362,3 +362,52 @@ def abstract_drawing(graph, size, scale=1):
         paint = draw.ellipse if part['fill_band']=='oval' else draw.rectangle
         paint((x,y,r-1,b-1), **{'outline' if i in parents else 'fill':tuple(part['rgb'])})
     return image
+
+
+def observed_layout_graph(layout):
+    """Project validated DOM layout into a transient, content-free spatial graph.
+    Geometry is observed, semantic role is structural, pixel appearance unknown.
+    No page text, values, URL, screenshots, model or persistence.
+    """
+    from math import isfinite
+    w,h=layout['viewport']
+    if not all(type(v) in (int,float) and isfinite(v) and 24<=v<=8192 for v in (w,h)):
+        raise ValueError('viewport')
+    parts=[]
+    sources=(('controls',40),('visual_regions',12),('text',32))
+    total=sum(len(layout.get(k,[])) for k,_ in sources)
+    for channel,limit in sources:
+        count=0
+        for row in layout.get(channel,[]):
+            if len(parts)>=63 or count>=limit:break
+            if channel=='controls' and row.get('center_hit') is not True:continue
+            a,b,c,d=row['rect']
+            if not all(type(v) in (int,float) and isfinite(v) for v in (a,b,c,d)) or not 0<=a<c<=w+.1 or not 0<=b<d<=h+.1:continue
+            role=row.get('role') if channel=='controls' else 'visual_region' if channel=='visual_regions' else 'text_region'
+            if role not in ('button','link','textbox','searchbox','combobox','tab','menuitem','checkbox','radio','slider','visual_region','text_region'):continue
+            box=[a,b,min(w,c),min(h,d)]
+            if box[2]<=a or box[3]<=b:continue
+            if any(p['role']==role and p['bounds']==box for p in parts):continue
+            parts.append({'id':len(parts)+1,'role':role,'bounds':box,'evidence':'DOM_LAYOUT'})
+            count+=1
+    return {'format':'observed-layout-1','size':[w,h],'parts':parts,'truncated':layout.get('truncated') is True or total>len(parts),
+            'source':'DOM_LAYOUT','pixels_observed':False,'function_verified':False}
+
+
+def render_observed_layout(graph):
+    """Use the existing declarative scene ABI, with uniform scale and role colors."""
+    from visual_scene import validate_scene,W,H
+    if graph.get('format')!='observed-layout-1' or not graph.get('parts'):raise ValueError('empty layout')
+    w,h=graph['size']
+    scale=min((W-20)/w,(H-20)/h)
+    ox=(W-w*scale)/2;oy=(H-h*scale)/2
+    shapes=[]
+    ordered=sorted(graph['parts'],key=lambda p:0 if p['role']=='visual_region' else 1 if p['role']=='text_region' else 2)
+    for part in ordered:
+        a,b,c,d=part['bounds'];x=ox+a*scale;y=oy+b*scale
+        width=(c-a)*scale;height=(d-b)*scale
+        if min(width,height)<1:continue
+        role=part['role']
+        color='gray' if role=='text_region' else 'orange' if role=='visual_region' else 'teal' if role in ('textbox','searchbox') else 'blue'
+        shapes.append(['rect',x,y,width,height,color])
+    return validate_scene({'version':1,'type':'scene','title':'Estrutura observada do navegador','shapes':shapes})
