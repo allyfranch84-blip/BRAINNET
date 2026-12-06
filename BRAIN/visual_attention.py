@@ -193,6 +193,31 @@ class VisualAttentionManager:
                 'remembered_region_count':len(self._region_memory)}
             return dict(self._last_summary)
     def observe(self, *, roi=None): return self._scan_peripheral(roi=roi)
+    def observe_temporal_roi(self, *, app, roi, authorized=False, process_started=None):
+        """Explicit task sampling only; no new background thread or full-screen fallback."""
+        from visual_temporal import TemporalRegion
+        with self._lock:
+            tracker = getattr(self, '_temporal_roi', None)
+            if tracker is None:
+                tracker = self._temporal_roi = TemporalRegion(clock=self.clock)
+            if process_started is None:
+                def process_started(pid):
+                    import psutil
+                    return psutil.Process(pid).create_time()
+            vision = getattr(self.kernel, 'vision', None)
+            return tracker.sample(
+                app=app, roi=roi, context=self.kernel.context_engine.capture_foreground_context,
+                capture=getattr(vision, 'capture_screen_region', None),
+                process_started=process_started,
+                authorized=authorized is True and self.allow_capture is True)
+
+    def clear_temporal_roi(self):
+        """Caller must clear on task end or revocation; no capture."""
+        with self._lock:
+            tracker = getattr(self, '_temporal_roi', None)
+            if tracker is not None:
+                tracker.clear()
+
     def clear_ocr_cache(self):
         """Forget active-search results without altering spatial memory."""
         with self._lock:
