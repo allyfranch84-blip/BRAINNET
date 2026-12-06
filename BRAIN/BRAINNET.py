@@ -2105,7 +2105,7 @@ class BrainnetBridge:
                     )
                     from conversation_router import add_reply_context
                     prompt=add_reply_context(prompt,settings=self.get_conversation_status(),notes=note_context(self))
-                    reply = self._budgeted_conversation(prompt)
+                    reply = self._budgeted_conversation(prompt, specialist_question=prompt_raw)
                 except InferenceError as exc:
                     return {
                         'status': 'UNAVAILABLE',
@@ -4483,7 +4483,8 @@ class BrainnetBridge:
             # Use the actual planner model for fallback if it was observed.
             direct=self._budgeted_conversation(prompt,return_result=True,
                        vehicle_stage='chat_quality' if mode=='auto' and meta['path']=='LLM_FALLBACK' else 'chat_direct',
-                       vehicle_model=meta.get('model') if mode!='auto' else None)
+                       vehicle_model=meta.get('model') if mode!='auto' else None,
+                       specialist_question=question if mode=='auto' else None)
             meta['model']=direct.model
             status='INCOMPLETE' if direct.finish_reason in ('length','max_tokens','timeout_partial') else 'CONVERSATION'
             reply=direct.text
@@ -4637,7 +4638,7 @@ class BrainnetBridge:
                             moac_diagnostic=True)
         return response('VEHICLE_STATUS',summary_metrics(record,record.get('after')),moac_diagnostic=True)
 
-    def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False, structured_intent=False, visual_kind=None, vehicle_stage=None, vehicle_model=None, vehicle_progress=None, benchmark_limit=None):
+    def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False, structured_intent=False, visual_kind=None, vehicle_stage=None, vehicle_model=None, vehicle_progress=None, benchmark_limit=None, specialist_question=None):
         """Main conversational inference; no retry or implicit backend fallback."""
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from inference_backend import HTTPInferenceBackend, InferenceRequest, InferenceResult, InvalidResponse, ConfigurationError
@@ -4677,6 +4678,8 @@ class BrainnetBridge:
             budget.cancellation_event.set()
             budget.finish_inference(operation_id)
             raise BudgetExhausted('Prazo ou cancelamento antes da inferência')
+        specialist_role='GENERAL'
+        residency_before=None
         if getattr(self._kernel,'minimal_mode',False) and settings.get('automatic') and not vehicle_model:
             from conversation_policy import choose_model
             try:
@@ -4685,6 +4688,24 @@ class BrainnetBridge:
                     catalog=json.loads(response.read(1024*1024))
                 models=[row['name'] for row in catalog.get('models',[]) if isinstance(row,dict) and isinstance(row.get('name'),str)]
                 model=choose_model(models,'BALANCED' if (visual_generation or structured_intent or vehicle_stage in ('plan','chat_quality','public_study','chat_discourse')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
+                # Only read-only conversation supplies the original question. Never
+                # route a structured motor proposal or a cold comparison by this hint.
+                if not visual_generation and not structured_intent and vehicle_stage in (None,'chat_direct','chat_quality'):
+                    from neural_specialist import coding_hint, resident_inventory, choose_coder
+                    if coding_hint(specialist_question):
+                        residents={}
+                        try:
+                            remaining=budget.deadline_monotonic-time.monotonic()
+                            if remaining>0 and not budget.cancellation_event.is_set():
+                                with urllib.request.urlopen(OLLAMA_GENERATE_URL.removesuffix('/api/generate')+'/api/ps',timeout=min(.35,remaining)) as response:
+                                    residents=resident_inventory(json.loads(response.read(1024*1024)))
+                        except (OSError,ValueError,TypeError):
+                            pass
+                        selected=choose_coder(models,budget.reasoning_mode,residents,limits['num_ctx'])
+                        if selected:
+                            model=selected
+                            specialist_role='CODING'
+                            residency_before=residents.get(selected)
             except Exception:
                 logger.warning('[CONVERSATION] Catálogo indisponível; modelo configurado mantido.')
         if settings['profile'] == 'LIVRE':
@@ -4692,7 +4713,8 @@ class BrainnetBridge:
         budget.record_inference('ollama', model, 'INFERENCE_RUNNING')
         self._push_event('aios:reasoning', {'task_id': budget.task_id, 'source': 'BrainnetBridge._budgeted_conversation',
                          'timestamp': time.time(), 'state': 'INFERENCE_RUNNING', 'kind': 'model_selected',
-                         'model': model, 'backend': 'ollama', 'native_thinking': 'UNKNOWN'})
+                         'model': model, 'backend': 'ollama', 'native_thinking': 'UNKNOWN',
+                         'specialist_role':specialist_role,'residency_before':residency_before})
         backend = HTTPInferenceBackend(OLLAMA_GENERATE_URL.removesuffix('/api/generate'), model, 'ollama')
         inference_started = time.perf_counter()
         message_id = None
