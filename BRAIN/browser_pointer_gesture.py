@@ -6,6 +6,7 @@ import time
 import threading
 import unicodedata
 from browser_local_motor import valid_point, next_point, script_for, marker_matches
+from native_browser_authority import native_authority_live
 
 SHAPES=('circulo','quadrado','triangulo')
 
@@ -90,7 +91,10 @@ def event_plan(gesture,x,y):
 
 class PointerJob:
     """One GUI-thread timer, limited path/event queue, no blocking GUI waits."""
-    def __init__(self,host,key,row,core,url,generation,args):
+    def __init__(self,host,key,row,core,url,generation,args,*,command_authority=None):
+        if not native_authority_live(command_authority):
+            raise PermissionError('Autoridade de efeito nativo ausente ou revogada.')
+        self.command_authority=command_authority
         from System.Windows.Forms import Timer
         self.host,self.key,self.row,self.core=host,key,row,core
         self.url,self.generation=url,generation
@@ -137,7 +141,7 @@ class PointerJob:
                      'trajectory':self.observed,'events_dispatched':self.dispatched}
 
     def current(self):
-        return (not self.cancel.is_set() and time.monotonic()-self.started<7
+        return (native_authority_live(self.command_authority) and not self.cancel.is_set() and time.monotonic()-self.started<7
             and self.host.active==self.key and self.host.tabs.get(self.key) is self.row
             and self.row.get('status')=='LOADED' and self.row['generation']==self.generation
             and self.row['control'].Visible and str(self.core.Source)==self.url
@@ -179,11 +183,14 @@ class PointerJob:
                 # Refresh the visual marker when acting at a remembered position.
                 # The independent hit-test above remains the authority for the event.
                 x,y=self.points[0]
+                if not self.current():self.finish('TARGET_CHANGED_OR_CANCELLED');return
                 self.core.ExecuteScriptAsync(script_for('marker',self.url,{'x':x,'y':y,'width':self.width,'height':self.height}))
+                if not self.current():self.finish('TARGET_CHANGED_OR_CANCELLED');return
                 # Authorize only the exact, currently hit link, for this click.
                 if self.allow_expected_popup:
                     self.row['expected_popup']={'href':self.expected_link,'generation':self.generation,
-                        'source':self.url,'deadline':time.monotonic()+2,'cancel':self.cancel}
+                        'source':self.url,'deadline':time.monotonic()+2,'cancel':self.cancel,
+                        'command_authority':self.command_authority}
                 # Both button transitions are queued together, never held across turns.
                 for event in self.events:
                     self.tasks.append(self.core.CallDevToolsProtocolMethodAsync('Input.dispatchMouseEvent',json.dumps(event)))
@@ -191,10 +198,12 @@ class PointerJob:
                 return
             if self.index>=len(self.points):self.finish('PATH_OBSERVED');return
             x,y=self.points[self.index];self.index+=1
+            if not self.current():self.finish('TARGET_CHANGED_OR_CANCELLED');return
             if self.index>1:
                 self.tasks.append(self.core.CallDevToolsProtocolMethodAsync('Input.dispatchMouseEvent',
                     json.dumps({'type':'mouseMoved','x':x,'y':y,'button':'none','buttons':0})))
                 self.dispatched+=1
+            if not self.current():self.finish('TARGET_CHANGED_OR_CANCELLED');return
             self.tasks.append(self.core.ExecuteScriptAsync(script_for('marker',self.url,
                 {'x':x,'y':y,'width':self.width,'height':self.height})))
         except Exception:self.finish('UNAVAILABLE')

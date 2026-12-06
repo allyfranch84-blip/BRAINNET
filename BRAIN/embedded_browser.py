@@ -12,6 +12,8 @@ from browser_visual_capture import (validate_dimensions, prepare_capture, captur
 from internal_browser import public_initial_url
 from browser_dom_adapter import READ_SCRIPT, parse_observation, observation_summary, observation_page, document_evidence, VERSION
 from uuid import uuid4
+from native_browser_authority import (capture_native_authority, native_authority_live,
+    needs_native_authority)
 
 MAX_TABS=3
 AUTO_PERCEPTION_INTERVAL=30
@@ -68,6 +70,12 @@ class EmbeddedBrowser:
         self._chat_overlay_status='HIDDEN'
 
     def call(self, action, key=None, payload=None):
+        # Capture only the existing internal command authority, before crossing threads.
+        if isinstance(payload,dict):payload=dict(payload)
+        try:
+            command_authority=capture_native_authority() if needs_native_authority(action,payload) else None
+        except PermissionError:
+            return {'ok':False,'status':'AUTHORIZATION_REQUIRED'}
         # All WinForms/WebView2 operations run on the owning GUI thread.
         try:
             form=getattr(self.window,'native',None)
@@ -80,7 +88,7 @@ class EmbeddedBrowser:
             result={}
             def work():
                 try:
-                    result.update(self._on_ui(form,action,key,payload))
+                    result.update(self._on_ui(form,action,key,payload,command_authority=command_authority))
                 except Exception as exc:
                     if action in ('show','hide'):self._hide()
                     result.update(ok=False,error=f'{type(exc).__name__}: {str(exc)[:180]}')
@@ -439,10 +447,13 @@ class EmbeddedBrowser:
                     # click, route only the exact requested public destination here.
                     e.Handled=True
                     pending=row.pop('expected_popup',None)
+                    if not isinstance(pending,dict) or not native_authority_live(pending.get('command_authority')):
+                        return
                     if not popup_matches(pending,str(e.Uri),str(core.Source),row['generation'],
                             active=self.active==key and row['control'].Visible,
                             user_initiated=bool(e.IsUserInitiated)):
                         return
+                    if not native_authority_live(pending.get('command_authority')):return
                     core.Navigate(str(e.Uri))
                 def permission(_,e):
                     e.State=CoreWebView2PermissionState.Deny
@@ -485,7 +496,9 @@ class EmbeddedBrowser:
             raise
         return row
 
-    def _on_ui(self,form,action,key,payload):
+    def _on_ui(self,form,action,key,payload,*,command_authority=None):
+        if needs_native_authority(action,payload) and not native_authority_live(command_authority):
+            return {'ok':False,'status':'AUTHORIZATION_REQUIRED'}
         from System.Drawing import Rectangle
         if action=='status_all':
             return {'ok':True,'tabs':[{'id':k,'status':v['status'],'url':v['url']} for k,v in self.tabs.items()]}
@@ -516,7 +529,8 @@ class EmbeddedBrowser:
             old=row.get('pointer_job')
             if action=='pointer_job_start':
                 if old and old['job'].result is None:return {'ok':False,'status':'BUSY'}
-                job=PointerJob(self,key,row,core,url,generation,args)
+                if not native_authority_live(command_authority):return {'ok':False,'status':'AUTHORIZATION_REQUIRED'}
+                job=PointerJob(self,key,row,core,url,generation,args,command_authority=command_authority)
                 request_id=uuid4().hex
                 row['pointer_job']={'id':request_id,'job':job}
                 return {'ok':True,'status':'PENDING','request_id':request_id}
@@ -543,10 +557,14 @@ class EmbeddedBrowser:
                     return {'ok':False,'status':'BUSY'}
                 if mode=='cursor_move':
                     if not valid_point(args):return {'ok':False,'status':'INVALID_POINT'}
+                    if not native_authority_live(command_authority):return {'ok':False,'status':'AUTHORIZATION_REQUIRED'}
                     task=core.CallDevToolsProtocolMethodAsync('Input.dispatchMouseEvent',
                         json.dumps({'type':'mouseMoved','x':args['x'],'y':args['y'],'button':'none','buttons':0}))
                 else:
-                    task=core.ExecuteScriptAsync(script_for(mode,url,args))
+                    script=script_for(mode,url,args)
+                    if needs_native_authority(action,args) and not native_authority_live(command_authority):
+                        return {'ok':False,'status':'AUTHORIZATION_REQUIRED'}
+                    task=core.ExecuteScriptAsync(script)
                 request_id=uuid4().hex
                 row['local_motor_job']={'id':request_id,'url':url,'generation':generation,
                     'mode':mode,'started':time.monotonic(),'task':task,
