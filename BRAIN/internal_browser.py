@@ -162,6 +162,13 @@ def natural_internal_navigation(text):
         return None
     if browser_open_intent(text)=='internal':return '/navegador'
     raw=text.strip()
+    # Resolve a destination after the browser reference as a named web goal.
+    match=re.fullmatch(r'(?:abra|abrir|acesse|acessar)\s+(?:o\s+)?navegador(?:\s+interno)?\s+(?:no|na|em|para)\s+(.+?)[.!]?',raw,re.I)
+    if match:
+        from situated_web_intent import valid_composed_query
+        target=match[1].strip()
+        if len(target)<=160 and valid_composed_query(target) and not re.search(r'\b(?:mensagem|resposta|escreva|continuar|depois|envie)\b',target,re.I):
+            return '/navegador abrir '+target
     # Explicit scope: stay in the visible tab; no implicit page selection.
     match=re.fullmatch(r'(?:navegue para|acesse|abra|v[aá] para)\s+(?:(?:o|a)\s+)?(.+?)\s+(?:nesta|na atual)\s+aba[.!]?',raw,re.I)
     if match and not re.search(r'[;]|\b(?:depois|em seguida|e (?:clique|digite|envie|abra|acesse))\b',match[1],re.I):
