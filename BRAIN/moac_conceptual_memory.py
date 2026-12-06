@@ -261,6 +261,37 @@ class ConceptualIndex:
                  "reference":r[8],"label":r[9],"digest":r[10],"status":"PROPOSED",
                  "facts_verified":False} for r in rows]
 
+    def query_relations_by_subjects(self,scope,subjects,*,source_kind,reference,limit=32):
+        """Indexed, bounded lookup of source-attributed relation proposals.
+
+        Planning reads must not initialize or migrate a store. Match candidate
+        mentions by exact normalized subject role, never infer sense identity.
+        """
+        scope=_scope(scope)
+        if not self.read_only:
+            raise ValueError("READ_ONLY_REQUIRED")
+        if not isinstance(subjects,(list,tuple)) or len(subjects)>640:
+            raise ValueError("INVALID_SUBJECTS")
+        if source_kind not in SOURCE_KINDS:
+            raise ValueError("INVALID_SOURCE_KIND")
+        reference=_string(reference,2048)
+        if type(limit) is not int or not 1<=limit<=32:
+            raise ValueError("INVALID_LIMIT")
+        keys=tuple(dict.fromkeys(normalized(_string(v,256)) for v in subjects))
+        if not keys:
+            return []
+        sql=("SELECT u.unit_id,u.roles,s.reference,s.source_id FROM hmem_concept_roles r "
+             "JOIN hmem_concept_units u ON r.scope=u.scope AND r.unit_id=u.unit_id "
+             "JOIN hmem_concept_sources s ON u.scope=s.scope AND u.source_id=s.source_id "
+             "WHERE r.scope=? AND r.role='subject' AND u.kind='relation' "
+             "AND s.kind=? AND s.reference=? AND r.value IN ("+
+             ",".join("?" for _ in keys)+") "
+             "ORDER BY length(r.value) DESC,s.created DESC,u.ordinal,u.unit_id LIMIT ?")
+        with closing(self._connect()) as con:
+            rows=con.execute(sql,(scope,source_kind,reference,*keys,limit)).fetchall()
+        return [{"unit_id":r[0],"roles":json.loads(r[1]),"reference":r[2],
+                 "source_id":r[3],"facts_verified":False} for r in rows]
+
     def graph(self,scope,limit=160):
         """Read-only projection of stored abstractions, never proof of facts."""
         scope=_scope(scope)
