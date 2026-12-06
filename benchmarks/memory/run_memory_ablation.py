@@ -34,9 +34,9 @@ def local_api(port, path, payload=None):
                   headers={'Content-Type': 'application/json'})
     with build_opener(ProxyHandler({}), NoRedirect()).open(req, timeout=120) as response:
         data = response.read(1024 * 1024 + 1)
-        if len(data) > 1024 * 1024:
-            raise ValueError('RESPONSE_LIMIT')
-        return json.loads(data)
+    if len(data) > 1024 * 1024:
+        raise ValueError('RESPONSE_LIMIT')
+    return json.loads(data)
 
 
 def model_digest(port, model):
