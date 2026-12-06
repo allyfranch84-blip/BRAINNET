@@ -269,37 +269,32 @@ def planning_relations(index, request, check=lambda: None, *, reference, limit=8
         folded = unicodedata.normalize("NFC", value.casefold())
         return tuple("".join(c if c.isalnum() else " " for c in folded).split())
     tokens = words(request)
-    if not tokens or len(tokens) > 150:
+    if not tokens or len(tokens) > 80:
         return ()
     check()
-    graph = index.graph(SCOPE, limit=160)
-    nodes = {node["id"]: node["label"] for node in graph["nodes"]
-             if node["kind"] == "concept"}
-    matches = []
-    for edge in graph["edges"]:
-        if (edge.get("reference") != reference or edge.get("origin") != "document"
-                or edge.get("label") not in HEADINGS):
-            continue
-        subject, obj = nodes.get(edge["source"]), nodes.get(edge["target"])
-        if not subject or not obj:
-            continue
-        term = words(subject)
-        if not term or len(term) > len(tokens):
-            continue
-        if any(tokens[i:i+len(term)] == term for i in range(len(tokens)-len(term)+1)):
-            matches.append((len(term), subject, edge, obj))
-    matches.sort(key=lambda row: -row[0])
+    # At most 612 exact candidate spans. No scan of unrelated lessons.
+    subjects = tuple(dict.fromkeys(" ".join(tokens[i:i+n])
+        for n in range(1, min(8, len(tokens)) + 1)
+        for i in range(len(tokens)-n+1)
+        if len(" ".join(tokens[i:i+n])) <= 90))
+    rows = index.query_relations_by_subjects(SCOPE, subjects,
+        source_kind="document", reference=reference, limit=32)
     result, seen = [], set()
-    for _, subject, edge, obj in matches:
+    for row in rows:
         check()
-        key = (subject, edge["label"], obj)
+        roles = row["roles"]
+        if (roles.get("origin") != "teacher_relation_v1"
+                or roles.get("predicate") not in HEADINGS):
+            continue
+        subject, predicate, obj = roles["subject"], roles["predicate"], roles["object"]
+        key = (subject, predicate, obj)
         if key in seen:
             continue
-        if not index.evidence(SCOPE, edge["evidence_id"]):
+        if not index.evidence(SCOPE, row["unit_id"]):
             continue
         seen.add(key)
-        result.append({"subject": subject, "predicate": edge["label"],
-                       "object": obj, "evidence_id": edge["evidence_id"],
+        result.append({"subject": subject, "predicate": predicate,
+                       "object": obj, "evidence_id": row["unit_id"],
                        "origin": "TAUGHT_PROPOSAL", "facts_verified": False})
         if len(result) == limit:
             break
