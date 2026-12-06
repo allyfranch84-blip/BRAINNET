@@ -1,7 +1,7 @@
 """Transport-neutral, bounded runtime control; no Git or native input."""
 from local_supervisor import mcp_request
 
-RUNTIME_READ=frozenset(('status','capabilities','observe_monitors','get_task','get_plan','get_failure','metrics','runtime_selftest'))
+RUNTIME_READ=frozenset(('status','capabilities','observe_monitors','observe_browser_structure','get_task','get_plan','get_failure','metrics','runtime_selftest'))
 RUNTIME_EFFECT=frozenset(('move_owned_cursor',))
 
 def dispatch_runtime(request,lifecycle,call=mcp_request):
