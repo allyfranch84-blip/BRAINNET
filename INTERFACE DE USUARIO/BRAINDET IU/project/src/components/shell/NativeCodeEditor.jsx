@@ -13,6 +13,7 @@ export default function NativeCodeEditor({kernel,onClose}){
  const [instruction,setInstruction]=useState(""),[audit,setAudit]=useState(null),[preview,setPreview]=useState(null),[saved,setSaved]=useState("");
  const [tabs,setTabs]=useState([]),[terminalOpen,setTerminalOpen]=useState(true);
  const drafts=useRef(new Map()),locked=useRef(false);
+ const [agentDraft,setAgentDraft]=useState(null),[agentFile,setAgentFile]=useState(0),[createdFiles,setCreatedFiles]=useState([]);
  const [auditOpen,setAuditOpen]=useState(false),[controlsOpen,setControlsOpen]=useState(false);
  const [reference,setReference]=useState(null),[jump,setJump]=useState(""),[focusLine,setFocusLine]=useState(null),[loadedFirst,setLoadedFirst]=useState(1),[loadedLast,setLoadedLast]=useState(1),[original,setOriginal]=useState("");
  const changedRange=+first!==loadedFirst||+last!==loadedLast;
@@ -25,7 +26,7 @@ export default function NativeCodeEditor({kernel,onClose}){
    finally{locked.current=false;setBusy(false);}
  }
  function refresh(){call("list",{},r=>{setEntries(Array.isArray(r.entries)?r.entries:[]);setRoot(r.root||"");setReady(r.native_ready===true);setRevision(x=>x+1);});}
- useEffect(()=>{refresh();},[kernel.call,kernel.bridge]);
+ useEffect(()=>{refresh();let live=true;kernel.call("code_editor","agent_draft",{}).then(r=>{if(live&&r?.ok){setAgentDraft(r.draft||null);setAgentFile(0);}}).catch(()=>{});return()=>{live=false;};},[kernel.call,kernel.bridge]);
  function chooseRange(d,a,z){
    const all=d.text.split("\n");if(all.at(-1)==="")all.pop();
    const value=all.slice(a-1,z).map((x,i)=>x.replace(/\r$/,"")+((z<all.length||i<z-a||d.text.endsWith("\n"))?"\n":"")).join("");
@@ -55,6 +56,8 @@ export default function NativeCodeEditor({kernel,onClose}){
  <header style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}><strong>Editor BRAINNET · Rust</strong><div style={{display:"flex",gap:6}}><button style={btn} onClick={()=>setTerminalOpen(x=>!x)}>{terminalOpen?"Ocultar terminal":"Mostrar terminal"}</button><button style={btn} onClick={onClose}>Voltar ao chat</button></div></header>
  <small>{ready?"Motor nativo disponível":"Compile o motor Rust para habilitar prévia e rascunhos."} · Fontes da instalação local · Propostas salvas como rascunhos.</small>
  {error&&<p role="alert">{error} <button style={btn} disabled={busy} onClick={refresh}>Tentar novamente</button></p>}
+ {agentDraft&&<section aria-label="Projeto proposto pela BRAINNET" style={{display:"flex",flexDirection:"column",gap:5,minHeight:0,maxHeight:"55%",border:"1px solid var(--edge)",borderRadius:8,padding:8}}><strong>Projeto proposto pela BRAINNET</strong><small>{agentDraft.model||"Modelo local"} · sintaxe Python válida · testes não executados. Revise os dois arquivos antes de criar.</small><nav style={{display:"flex",gap:5}}>{agentDraft.files.map((file,i)=><button key={file.path} style={{...btn,borderColor:agentFile===i?"var(--cyan)":"var(--edge)"}} onClick={()=>setAgentFile(i)}>{file.path}</button>)}</nav><pre style={{flex:1,minHeight:0,overflow:"auto",whiteSpace:"pre",margin:0,fontSize:12}}>{agentDraft.files[agentFile]?.text}</pre><div style={{display:"flex",gap:6,flexWrap:"wrap"}}><button style={btn} disabled={busy} onClick={()=>{if(window.confirm("Criar os dois arquivos novos na raiz do projeto, em BRAINNET_GENERATED/"+agentDraft.id+"? A árvore Git ficará com arquivos novos. Nenhum código será executado."))call("agent_create",{id:agentDraft.id},r=>{setCreatedFiles(r.paths);setAgentDraft(null);});}}>Criar arquivos após revisão</button><button style={btn} disabled={busy} onClick={()=>{if(window.confirm("Descartar este rascunho em RAM?"))call("agent_discard",{id:agentDraft.id},()=>setAgentDraft(null));}}>Descartar rascunho</button></div></section>}
+ {createdFiles.length>0&&<div role="status"><strong>Arquivos criados · testes ainda não executados</strong><div style={{display:"flex",flexWrap:"wrap",gap:5}}>{createdFiles.map(path=><button key={path} style={btn} disabled={busy} onClick={()=>open(path)}>{path.split("/").at(-1)}</button>)}<button style={btn} onClick={refresh} disabled={busy}>Atualizar explorador</button></div></div>}
  <div style={{display:"grid",gridTemplateColumns:"minmax(145px,19%) minmax(0,1fr)",gap:8,flex:1,minHeight:0}}>
  <aside style={{display:"flex",flexDirection:"column",minHeight:0,minWidth:0,overflow:"hidden",borderRight:"1px solid var(--edge)",paddingRight:6}}>
  <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}><strong>EXPLORADOR</strong><button type="button" style={btn} disabled={busy} onClick={refresh}>↻</button></div>
