@@ -22,6 +22,7 @@ def main():
     parser.add_argument('--teach-constructions', action='store_true')
     parser.add_argument('--authorize-test-toggle', action='store_true',
         help='Enable activation of the isolated fixture control with explicit authorization')
+    parser.add_argument('--reconstruct-scene', action='store_true', help='Controlled grounding canvas only')
     args = parser.parse_args()
     if args.scenario in ('foundations','categories','grounding'):
         memory=Path(args.memory).resolve() if args.memory else None
@@ -148,6 +149,28 @@ def main():
             records.append({'pixel_experiment':{'descriptors':measures,'before':before,'after':after,
                 'category':category,'heldout':classify(features[4],active) if active else 'ABSTAIN'}})
             from moac_visual_codec import measure_codec
+            if args.reconstruct_scene:
+                # Detached canvas only. No screenshot or access to the user's DOM.
+                from moac_visual_codec import remember_scene, recall_scene
+                from hmem_engine import HMemEngine
+                from hyperdimensional import FHRRHyperdimensionalEngine
+                compound = window.evaluate_js("""(() => {
+                    const c=document.createElement('canvas'); c.width=160; c.height=120;
+                    const g=c.getContext('2d');
+                    g.fillStyle='white'; g.fillRect(0,0,160,120);
+                    g.fillStyle='teal'; g.fillRect(9,8,138,104);
+                    g.fillStyle='white'; g.fillRect(15,14,126,92);
+                    g.fillStyle='purple'; g.fillRect(48,32,35,54);
+                    return c.toDataURL('image/png');
+                })()""")
+                hm = HMemEngine(FHRRHyperdimensionalEngine(dimension=256), str(memory))
+                try:
+                    with Image.open(BytesIO(base64.b64decode(compound.split(',', 1)[1]))) as image:
+                        episode = remember_scene(hm, image, identity, 1)
+                    _, report = recall_scene(hm, episode, identity)
+                    records.append({'reconstruction': report, 'episode': episode})
+                finally:
+                    hm._conn.close()
             records.append({'codec_metrics':measure_codec(measures),
                 'composition_probe':{'intent':intention,'source':'controlled experiment input',
                     'pixel_descriptor':measures[-1],
