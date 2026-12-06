@@ -6,7 +6,12 @@ from browser_context_read import draw_observed_browser
 from moac_visual_codec import observed_layout_graph,render_observed_layout
 
 def test_structural_composer():
-    from situated_web_intent import internal_browser_sequence
+    from situated_web_intent import internal_browser_sequence,contextual_composition
+    assert contextual_composition('escreva oi.')=='oi.'
+    assert contextual_composition('digite Olá, Mundo!')=='Olá, Mundo!'
+    assert contextual_composition('não escreva oi') is None
+    assert contextual_composition('como escreva oi?') is None
+    assert contextual_composition('escreva oi e envie') is None
     from unittest.mock import Mock
     from threading import Event
     from execution_authority import authorization_scope
