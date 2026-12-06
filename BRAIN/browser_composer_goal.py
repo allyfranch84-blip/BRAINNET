@@ -101,7 +101,30 @@ class ComposerAttention:
                         except OSError:pass
         return True
 
+EDITOR_STATE_SCRIPT=r"""function editorState(e){
+  if(e.tagName==='INPUT'||e.tagName==='TEXTAREA'){
+    return typeof e.value==='string'?(e.value===''?'EMPTY':'DRAFT_PRESENT'):'UNCONFIRMED';
+  }
+  if(!e.isContentEditable)return 'UNCONFIRMED';
+  // A caret filler is not a draft. Never trim or compare against placeholder text.
+  if(e.textContent!=='')return 'DRAFT_PRESENT';
+  const descendants=e.querySelectorAll('*');
+  if(descendants.length>16)return 'UNCONFIRMED';
+  let breaks=0;
+  for(const n of descendants){
+    if(!['P','DIV','SPAN','BR'].includes(n.tagName)||!n.isContentEditable||
+       n.hasAttribute('role')||n.hasAttribute('tabindex')||n.hasAttribute('data-mention')||
+       n.hasAttribute('data-attachment')||n.hasAttribute('data-embed')||n.hasAttribute('contenteditable'))return 'UNCONFIRMED';
+    if(n.tagName==='BR'&&++breaks>1)return 'UNCONFIRMED';
+    if(n.childElementCount>1)return 'UNCONFIRMED';
+  }
+  if(e.childElementCount>1)return 'UNCONFIRMED';
+  const rendered=e.innerText;
+  return rendered===''||rendered==='\n'||rendered==='\r\n'?'EMPTY':'UNCONFIRMED';
+}"""
+
 FIELD_SCRIPT=r"""((args)=>{
+ """+EDITOR_STATE_SCRIPT+r"""
  const v=window.visualViewport;
  if(location.href!==args.url||(v&&(v.scale!==1||v.offsetLeft||v.offsetTop)))return {status:'TARGET_CHANGED'};
  const selector='textarea,input,[contenteditable=true],[contenteditable=""],[contenteditable=plaintext-only]';
@@ -200,14 +223,15 @@ FIELD_SCRIPT=r"""((args)=>{
    if(/password|passwd|senha|credential|credencial|username|usuario|e-mail|email|one.time.code|otp|credit.card|cart[aã]o|cvv|cvc|telefone|phone/i.test(sensitive))
      return {status:'FIELD_INELIGIBLE',url:location.href,focused:false};
    const read=()=>e.tagName==='INPUT'||e.tagName==='TEXTAREA'?e.value:(e.innerText||e.textContent||'');
-   if(args.mode==='field_active')return {...receipt,field:row,empty:read()===''};
+   const editor_state=editorState(e);
+   if(args.mode==='field_active')return {...receipt,field:row,empty:editor_state==='EMPTY',editor_state};
    // The editor can expand after insertion. Compare its stable metadata in
    // the verification pass; require the original hit geometry before writing.
    const matched=args.mode==='field_write'?same(row,args.field):
      args.field&&['kind','role','label'].every(k=>row[k]===args.field[k]);
    if(!matched)return {...receipt,field_match:false};
    if(args.mode==='field_verify')return {...receipt,field_match:true,exact:read()===args.text};
-   if(read()!=='')return {...receipt,field_match:true,written:false,reason:'DRAFT_PRESENT'};
+   if(editor_state!=='EMPTY')return {...receipt,field_match:true,written:false,reason:editor_state};
    if(e.tagName==='INPUT'&&/[\r\n]/.test(args.text))return {...receipt,field_match:true,written:false,reason:'MULTILINE_UNSUPPORTED'};
    // Native editing command; do not simulate success by assigning DOM text.
    let written=false;
@@ -461,8 +485,11 @@ def write_text_to_focused_field(host,context,text,*,budget,operation=run_local_o
                 or len(a)!=4 or len(b)!=4 or any(type(v) is not int for v in a+b)
                 or any(abs(x-y)>2 for x,y in zip(a,b))):
             return reply('TARGET_CHANGED','O campo em foco mudou após a localização. Não inseri texto.')
-    if active.get('empty') is not True:
-        return reply('TARGET_REQUIRED','O campo contém um rascunho ou seu estado não foi confirmado. Não o substituí.')
+    if active.get('empty') is not True or active.get('editor_state') not in (None,'EMPTY'):
+        state=active.get('editor_state')
+        if state=='DRAFT_PRESENT':
+            return reply('TARGET_REQUIRED','Detectei conteúdo no editor. Preservei o rascunho; não escrevi nem enviei.',editor_state='DRAFT_PRESENT')
+        return reply('TARGET_REQUIRED','Não confirmei que o editor está vazio. Preservei seu conteúdo; não escrevi nem enviei.',editor_state='UNCONFIRMED')
     data={'field':active['field'],'text':text}
     budget.check_active()
     write=operation(host,context,'field_write',budget=budget,data=data)
