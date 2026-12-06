@@ -339,8 +339,8 @@ class BrowserComposerGoal:
                 if not self.probe.get('ok') or self.probe.get('status')!='OBSERVED' or not self.probe.get('fields'):
                     if self.probe.get('ok') and self.probe.get('status')=='OBSERVED' and self.probe.get('fields')==[]:
                         self.observed_empty+=1
-                    if self.probe_attempts<3:return self.finish('OBSERVE_COMPOSER','Aguardando novas evidências do campo de composição.')
-                    if self.observed_empty==3:self.recovery_reason='NO_EXPECTED_AFFORDANCE'
+                    if self.probe_attempts<(8 if self.concept is not None else 3):return self.finish('OBSERVE_COMPOSER','Aguardando novas evidências do campo de composição.')
+                    if self.observed_empty==self.probe_attempts:self.recovery_reason='NO_EXPECTED_AFFORDANCE'
                     return self.finish('COMPOSER_UNCONFIRMED','Nenhum campo de composição fundamentado ('+str(self.observation_status)+', '+str(self.field_count)+' campos).')
                 literal=exact_field_reference(self.reference,self.probe['fields']) if self.reference is not None else None
                 from control_affordance import field_function,functional_field_candidates
@@ -351,7 +351,7 @@ class BrowserComposerGoal:
                     if self.reference is not None:
                         return self.finish('COMPOSER_UNCONFIRMED','Não confirmei o rótulo solicitado. Não substituí por outro campo.')
                     candidates=functional_field_candidates(self.probe['fields'],self.concept,self.probe)
-                    if not candidates and self.probe_attempts<3:
+                    if not candidates and self.probe_attempts<8:
                         self.semantic_status='FUNCTION_NOT_CONFIRMED'
                         return self.finish('OBSERVE_COMPOSER','Reobservando a função dos campos.')
                     if len(candidates)!=1:
@@ -456,7 +456,8 @@ def focus_referenced_field(host,context,reference,*,budget,infer,operation=run_l
             if goal.focused and on_verified is not None:on_verified(dict(goal.row))
             return {'status':'EFFECT_VERIFIED' if goal.focused else 'TARGET_REQUIRED','reply':receipt['detail'],
                 'control_receipt':receipt,'dispatched':False,'logs':[]}
-        budget.cancellation_event.wait(.08)
+        # Bounded fresh observation gives dynamic editors time to mount.
+        budget.cancellation_event.wait(.30 if goal.stage=='OBSERVE_COMPOSER' and concept is not None else .08)
     return {'status':'TARGET_REQUIRED','reply':'Prazo ou cancelamento durante investigação do campo; efeito não confirmado.',
         'control_receipt':goal.summary(),'dispatched':False,'logs':[]}
 
