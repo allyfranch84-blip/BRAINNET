@@ -223,7 +223,7 @@
 .bn-browser-toolbar :is(button,input):focus-visible,
 .bn-browser-start button:focus-visible,
 .bn-notes :is(button,input,textarea,select,summary):focus-visible,
-.bn-workspace-settings :is(button,input,select,summary):focus-visible {outline:2px solid var(--cyan);outline-offset:-2px;}
+.bn-workspace-settings :is(button,input,select,summary):focus-visible {outline:2px solid var(--text);outline-offset:-2px;}
 @media (forced-colors:active) {
  .bn-workspace-settings :focus-visible,.bn-chat-panel :focus-visible,.bn-browser-toolbar :focus-visible,.bn-browser-start :focus-visible,.bn-notes :focus-visible,.bn-native-editor :focus-visible {outline:2px solid Highlight;outline-offset:-2px;}
 }
