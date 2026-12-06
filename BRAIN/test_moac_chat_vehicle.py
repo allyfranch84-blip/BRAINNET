@@ -62,7 +62,7 @@ def test_minimal_bridge_persists_and_recalls_public_evidence_without_vsa(monkeyp
     bridge._kernel._kiwix_hmem=None
     db=tmp_path/'hmem_memory.db'
     index_class=moac_conceptual_memory.ConceptualIndex
-    monkeypatch.setattr(moac_conceptual_memory,'ConceptualIndex',lambda path:index_class(db))
+    monkeypatch.setattr(moac_conceptual_memory,'ConceptualIndex',lambda path,**kwargs:index_class(db,**kwargs))
     available={'v2-chat','other-chat'}
     monkeypatch.setattr(workspace_chat_archive,'concept_scope_available',lambda scope:scope in available)
     source={'title':'Sinapse','url':'https://pt.wikipedia.org/?oldid=71101754',
@@ -198,3 +198,20 @@ def test_chat_realizes_section_before_teacher_finishes(monkeypatch):
     assert result["task_budget"]["inference_calls_used"]==1
     assert "Prévia procedural em construção" not in result["reply"]
     backend.generate.assert_not_called()
+
+def test_public_recall_never_creates_or_initializes_memory(monkeypatch, tmp_path):
+    import sqlite3
+    import workspace_chat_archive
+    from types import SimpleNamespace
+    from moac_conceptual_memory import ConceptualIndex
+    bridge=setup_bridge(monkeypatch)
+    path=tmp_path/'legacy.db'
+    bridge._kernel._kiwix_hmem=SimpleNamespace(conceptual_index=ConceptualIndex(path))
+    monkeypatch.setattr(workspace_chat_archive,'concept_scope_available',lambda scope:True)
+    assert bridge._moac_durable_public('recall','v2-chat','sinapse','candidate:test') == ()
+    assert not path.exists()
+    with sqlite3.connect(path) as con:
+        con.execute('CREATE TABLE legacy_marker (value TEXT)')
+    before=path.read_bytes()
+    assert bridge._moac_durable_public('recall','v2-chat','sinapse','candidate:test') == ()
+    assert path.read_bytes()==before
