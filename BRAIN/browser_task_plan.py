@@ -72,8 +72,12 @@ def propose(bridge,text,budget):
         steps=parse_plan(result.text,text)
     except Exception:steps=None
     if not steps:return {'status':'CLARIFICATION_REQUIRED','reply':'Reconheci uma possível tarefa composta no navegador, mas não confirmei a decomposição. Nenhuma ação executada.','logs':[],'dispatched':False}
+    from situated_web_intent import situation
+    context=situation(None,getattr(bridge,'_embedded_browser',None),getattr(bridge,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
+    if steps[0]['op'] not in ('open_service','search') and (not context or context.get('kind')!='NATIVE_TAB' or context.get('status')!='LOADED'):
+        return {'status':'TARGET_REQUIRED','reply':'Interpretei a tarefa, mas não confirmei uma página carregada para a composição.','logs':[],'dispatched':False}
     bridge._browser_task_plan={'steps':steps,'index':0,'chat':getattr(bridge,'_active_workspace_chat',None),
-        'expires':time.monotonic()+240,'phase':'PROPOSED','tab':None,'context':None,'receipts':[]}
+        'expires':time.monotonic()+240,'phase':'PROPOSED','tab':None,'context':dict(context) if context and steps[0]['op'] not in ('open_service','search') else None,'receipts':[]}
     return {'status':'PLAN_PROPOSED','reply':'Interpretei seu objetivo e organizei as dependências:\n'+describe(steps)+
         '\nConfirme com “execute o plano”. Não vou gerar mensagens adicionais sem sua ordem.','logs':[],
         'dispatched':False,'task_plan':{'steps':steps,'phase':'PROPOSED','completed':0}}
