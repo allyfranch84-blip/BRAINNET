@@ -127,6 +127,23 @@ def _one_edit_word(value, target):
     return any(long[:i]+long[i+1:]==short for i in range(len(long)))
 
 
+# Surface descriptions resolve to a capability identity, not a new actuator.
+INTERNAL_BROWSER_DESCRIPTIONS=('interno','local','integrado','embutido')
+
+def browser_scope_identity(value,*,allow_internal_typo=False):
+    """Resolve a qualifier only within an explicit browser reference."""
+    if not isinstance(value,str):return None
+    value=value.casefold()
+    if value=='externo':return 'external'
+    if value in INTERNAL_BROWSER_DESCRIPTIONS:return 'internal'
+    if allow_internal_typo and len(value)>=4 and value.isalpha():
+        # An external-looking typo must never become an internal action.
+        if _one_edit_word(value,'externo'):return None
+        if any(_one_edit_word(value,alias) for alias in INTERNAL_BROWSER_DESCRIPTIONS):
+            return 'internal'
+    return None
+
+
 def browser_open_intent(text):
     """Recognize only simple browser-opening requests; preserve other targets."""
     if not isinstance(text,str) or len(text)>180 or any(ord(c)<32 for c in text):
@@ -136,13 +153,7 @@ def browser_open_intent(text):
         return None
     if not match[2]:
         return 'internal'
-    scopes=[scope for scope in ('interno','externo') if _one_edit_word(match[2],scope)]
-    if len(scopes)!=1:
-        return None
-    # Do not infer an external launch from a misspelled qualifier.
-    if scopes[0]=='externo' and match[2]!='externo':
-        return None
-    return 'internal' if scopes[0]=='interno' else 'external'
+    return browser_scope_identity(match[2],allow_internal_typo=True)
 
 
 def natural_internal_navigation(text):
@@ -155,19 +166,19 @@ def natural_internal_navigation(text):
     match=re.fullmatch(r'(?:navegue para|acesse|abra|v[aá] para)\s+(?:(?:o|a)\s+)?(.+?)\s+(?:nesta|na atual)\s+aba[.!]?',raw,re.I)
     if match and not re.search(r'[;]|\b(?:depois|em seguida|e (?:clique|digite|envie|abra|acesse))\b',match[1],re.I):
         return '/navegador ir '+match[1].strip()
-    match=re.fullmatch(r'(?:volte(?: uma p[aá]gina)?|avan[çc]e(?: uma p[aá]gina)?|recarregue(?: a p[aá]gina)?|pare(?: o carregamento)?)\s+(?:no navegador interno|nesta aba)[.!]?',raw,re.I)
+    match=re.fullmatch(r'(?:volte(?: uma p[aá]gina)?|avan[çc]e(?: uma p[aá]gina)?|recarregue(?: a p[aá]gina)?|pare(?: o carregamento)?)\s+(?:no navegador (?:interno|local|integrado|embutido)|nesta aba)[.!]?',raw,re.I)
     if match:
         verb=raw.split()[0].casefold()
         return '/navegador '+{'volte':'voltar','avance':'avançar','avançe':'avançar','recarregue':'recarregar','pare':'parar'}[verb]
     # Explicit terminal phrase establishes the destination as the internal browser.
-    match=re.fullmatch(r'(?:por favor,\s*)?(?:abra|abrir|acesse|acessar)\s+(?:(?:o|a)\s+)?(.+?)\s+(?:no|em seu|no seu|em seu pr[oó]prio|no pr[oó]prio)\s+navegador\s+interno[.!]?',raw,re.I)
+    match=re.fullmatch(r'(?:por favor,\s*)?(?:abra|abrir|acesse|acessar)\s+(?:(?:o|a)\s+)?(.+?)\s+(?:no|em seu|no seu|em seu pr[oó]prio|no pr[oó]prio)\s+navegador\s+(?:interno|local|integrado|embutido)[.!]?',raw,re.I)
     if match:
         value=match[1].strip()
         if re.search(r'[;]|\b(?:depois|em seguida|e (?:clique|digite|envie|abra|acesse|pesquise))\b',value,re.I):return None
         return '/navegador abrir '+value
     match=re.fullmatch(r'(?:abra|abrir)\s+(?:o\s+)?navegador\s+interno[.!]?',raw,re.I)
     if match:return '/navegador'
-    match=re.fullmatch(r'(?:pesquise|pesquisar|busque|buscar)\s+(.+?)\s+no navegador interno[.!]?',raw,re.I)
+    match=re.fullmatch(r'(?:pesquise|pesquisar|busque|buscar)\s+(.+?)\s+no navegador (?:interno|local|integrado|embutido)[.!]?',raw,re.I)
     if match and not re.search(r'[;]|\b(?:depois|em seguida|e (?:clique|digite|envie|abra|acesse))\b',match[1],re.I):
         return '/navegador '+match[1].strip()
     return None
@@ -256,13 +267,13 @@ def scoped_search_goal(text):
         return None
     raw=text.strip()
     scope=None
-    prefix=re.match(r"^no navegador (interno|externo)\s*[, :]?\s+",raw,re.I)
-    suffix=re.search(r"\s+no navegador (interno|externo)[.!]?$",raw,re.I)
+    prefix=re.match(r"^no navegador (interno|local|integrado|embutido|externo)\s*[, :]?\s+",raw,re.I)
+    suffix=re.search(r"\s+no navegador (interno|local|integrado|embutido|externo)[.!]?$",raw,re.I)
     if prefix:
-        scope=prefix[1].casefold();raw=raw[prefix.end():]
+        scope='externo' if browser_scope_identity(prefix[1])=='external' else 'interno';raw=raw[prefix.end():]
     elif suffix:
-        scope=suffix[1].casefold();raw=raw[:suffix.start()]
-    if re.search(r"\bnavegador (?:interno|externo)\b",raw,re.I):
+        scope='externo' if browser_scope_identity(suffix[1])=='external' else 'interno';raw=raw[:suffix.start()]
+    if re.search(r"\bnavegador (?:interno|local|integrado|embutido|externo)\b",raw,re.I):
         return None
     compound=compound_search_intent(raw)
     simple=contextual_search_intent(raw) if compound is None else None
