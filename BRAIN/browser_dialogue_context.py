@@ -108,7 +108,13 @@ def dialogue_answer(intent,context,observed,episode=None):
         context_label=' Há indícios de uma interface de conversa externa.' if episode or roles&{'assistant','user'} else ' A função conversacional ainda não foi confirmada.'
         return 'OBSERVED','Estou observando o navegador interno, no serviço '+host+((' (título: '+title+').') if title else '.')+context_label+' Meu modelo local é um recurso distinto desse interlocutor. Não confirmei qual modelo neural o serviço utiliza.'
     if episode is None:
-        return 'PERCEPTION_INCOMPLETE','Observei a página '+host+', mas não tenho uma mensagem enviada nesta conversa para vincular à resposta. Não vou atribuir trechos antigos ao último envio.'
+        # Independent reading of a visibly attributed dialogue, not proof of our send.
+        users=[i for i,r in enumerate(rows) if r['actor']=='user']
+        if users:
+            attributed=[r['text'] for r in rows[users[-1]+1:] if r['actor']=='assistant']
+            if attributed:
+                return 'OBSERVED','Última resposta identificada na página '+host+' (não vinculada ao nosso envio):\n\n'+'\n'.join(attributed)[:3200]
+        return 'PERCEPTION_INCOMPLETE','Observei a página '+host+', mas não confirmei uma resposta atribuível a um turno de conversa. Não inventei a resposta.'
     prompt=_norm(episode['prompt'])
     anchors=[i for i,r in enumerate(rows) if _norm(r['text'])==prompt and r['actor']!='assistant']
     if not anchors:
@@ -139,3 +145,17 @@ def dialogue_answer(intent,context,observed,episode=None):
     heading='Resposta observada em '+host+':' if explicit and before is not None else 'Trechos novos observados após sua mensagem em '+host+' (provável resposta, autoria não confirmada):'
     return 'OBSERVED',heading+'\n\n'+'\n'.join(snippets)+('\n\nAmostra limitada à região visível.' if observed['truncated'] else '')
 
+
+
+def episode_context_matches(episode,context,chat,observed):
+    """Read-only reconciliation of one same-origin navigation after a send."""
+    if episode['chat']!=chat or time.monotonic()>=episode['expires']:return False
+    old=episode['context']
+    if old==context:return True
+    if old.get('kind')!='NATIVE_TAB' or context.get('kind')!='NATIVE_TAB' or old.get('tab_id')!=context.get('tab_id'):return False
+    if context.get('generation')!=old.get('generation',-2)+1:return False
+    a,b=urlsplit(old['url']),urlsplit(context['url'])
+    if (a.scheme,a.netloc)!=(b.scheme,b.netloc) or episode.get('before') is None:return False
+    rows=observed['rows'];key=_hash(episode['prompt'])
+    anchors=[i for i,r in enumerate(rows) if r['actor']=='user' and _hash(r['text'])==key]
+    return bool(anchors and len(anchors)>episode['before'].count(key) and any(r['actor']=='assistant' for r in rows[anchors[-1]+1:]))
