@@ -1,16 +1,948 @@
-# BRAINNET V8 — Continuidade pública
+# BRAINNET V8 — arquitetura integral, continuidade e desenvolvimento
 
-Leia AGENTS.md. Preserve a Home, a memória operacional, os processos de terceiros e a main. Não execute o launcher legado automaticamente. A continuidade histórica integral é privada e permanece fora do Git. Esta edição resume o estado técnico sem publicar dados de operação. Não reintroduzir o histórico privado em commits futuros.
+> Documento de entrada do projeto. Leia também AGENTS.md antes de alterar código.
+> Esta edição é pública e deliberadamente não contém registros pessoais, credenciais, sessões de controle, conteúdo de conversas, dados de operação privados ou caminhos de backups privados.
+> Referência técnica: P62.2, commit 044444b7da9005216b5355a16eb3f6bf56e9b9e4.
+> A continuidade histórica integral permanece em arquivo local privado, conforme registro da P62.2; não foi reintroduzida no Git público.
 
-## Referências de desenvolvimento
+## 0. Como usar este documento
+
+Este arquivo não é um changelog isolado. É a descrição de identidade, arquitetura, contratos, estado demonstrado, decisões históricas e próximos experimentos da BRAINNET.
+Uma nova conversa de desenvolvimento deve compreender o projeto por inteiro antes de sugerir novos módulos.
+O código e os recibos de execução são fontes de verdade sobre comportamento; a arquitetura-alvo não é uma afirmação de implementação.
+Preservar as seções estruturais em revisões futuras. Atualizar o checkpoint e os capítulos afetados, sem substituir o documento inteiro por um resumo da última entrega.
+Separar registros públicos técnicos de registros privados de operação. Uma sanitização não deve eliminar conceitos, contratos, falhas, metodologia e decisões arquiteturais.
+Não inventar resultados de testes nem importar dados brutos de arquivos operacionais.
+
+### 0.1 Fontes de verdade
+
+- Repositório: allyfranch84-blip/BRAINNET.
+- Branch de desenvolvimento: review/moac-integracao-cotidiana.
+- main é preservada; não trabalhar nela sem autorização específica.
+- A raiz operacional é a raiz versionada ativa; cópias históricas aninhadas não representam a mesma instalação.
+- Kernel: BRAIN/BRAINNET.py.
+- GUI: INTERFACE DE USUARIO/BRAINDET IU/project/src/components/MasterShell_(1).jsx.
+- Contratos de alteração: AGENTS.md.
+- Supervisão: BRAIN/experimental_lifecycle.py, BRAIN/remote_supervisor.py, BRAIN/local_supervisor.py, BRAIN/control_dispatch.py.
+- Memória: H-MEM e seu índice conceitual; experiências usam bancos descartáveis separados da operação.
+
+### 0.2 Leitura inicial e checkpoint
+
+1. Ler AGENTS.md e este documento.
+2. Confirmar branch, HEAD, raiz ativa, origem Git e árvore local limpa.
+3. Consultar supervisor e comparar versão iniciada, versão do controlador, estado do Kernel e montagem da GUI.
+4. Identificar permissões e tarefas ativas; não ultrapassar controles locais.
+5. Ler os módulos diretamente envolvidos e reproduzir o primeiro defeito.
+6. Preservar dados locais e separar testes simulados de observação real.
+7. Aplicar incremento pequeno, verificar, publicar somente na branch autorizada e confirmar o efeito real.
+8. Registrar resultados, limitações, regressões e próximo passo aqui, mantendo toda a arquitetura.
+
+## 1. O que é a BRAINNET
+
+### 1.1 Identidade do projeto
+
+A BRAINNET pretende ser um ambiente cognitivo geral, adaptativo e local, e não apenas uma interface para conversar com modelos de linguagem.
+Seu conhecimento deve existir em estruturas próprias, reutilizáveis por percepção, deliberação, expressão e ação.
+Modelos neurais são ferramentas de interpretação, professores e especialistas de novidade; não devem constituir sozinhos a memória, a identidade ou a competência do sistema.
+O objetivo de longo prazo é uma arquitetura capaz de observar um ambiente, formular hipóteses, aprender relações, planejar, agir, verificar efeitos e modificar estratégias.
+A meta de autonomia não autoriza atuação ilimitada: objetivos, permissões, recursos e evidências delimitam a execução.
+
+### 1.2 A metáfora da porta
+
+Uma porta não é definida exclusivamente por sua imagem ou pela palavra porta. Pode ser compreendida como uma estrutura que separa espaços e modifica a possibilidade de passagem.
+Uma interface digital, uma tampa, um portão ou um mecanismo desconhecido podem compartilhar relações abstratas sem possuir a mesma identidade ou função completa.
+A BRAINNET deve distinguir a aparência observada, a organização espacial, o movimento, a consequência funcional e a hipótese de identidade.
+A semelhança não prova função. Uma observação estática pode ser insuficiente; é preciso admitir incerteza, procurar evidência e testar hipóteses quando autorizado.
+A mesma palavra pode significar fenômenos distintos: abrir uma porta e abrir a mente requerem conceitos, objetivos e métodos diferentes.
+
+### 1.3 Corpo descoberto e conhecimento independente do hardware
+
+O computador é um dos ambientes possíveis, não a definição do cérebro.
+O corpo é a composição de sensores, atuadores, recursos, permissões e capacidades verificadas em um dispositivo.
+Uma competência conceitual deve poder ser traduzida para métodos distintos em PC, celular ou outro equipamento, sem presumir que todos possuem as mesmas capacidades.
+O sistema deve descobrir o que está disponível, adaptar seu plano e distinguir intenção impossível no corpo atual de incapacidade conceitual.
+A distribuição entre nós e cérebros é direção futura, não competência geral demonstrada. Identidade, autorização, privacidade e continuidade devem permanecer explícitas.
+
+### 1.4 Privacidade por construção
+
+Conhecimento abstrato e competências transferíveis não são equivalentes a dados brutos de uma experiência.
+Não compartilhar automaticamente imagens, conversas, arquivos, histórico pessoal, credenciais ou estado privado.
+Um conceito pode ser compartilhável quando separado de sua origem sensível e validado; a transferência depende de autorização e política.
+O armazenamento local de uma experiência não autoriza publicação, envio a professor ou promoção para conhecimento compartilhado.
+As capacidades de supervisão existentes são delimitadas; não representam acesso arbitrário ao computador.
+
+## 2. Arquitetura-alvo V8
+
+### 2.1 Fluxo cognitivo
+
+```mermaid
+flowchart TD
+  A[Ambiente e objetivo humano] --> B[Percepção multimodal e contexto]
+  B --> C[Atenção e representações situadas]
+  C --> D[Espaço conceitual compartilhado]
+  D <--> E[H-MEM e índice conceitual]
+  D <--> F[Hipóteses e deliberação seletiva]
+  F --> G[Plano e competência]
+  G <--> H[P-DAG e habilidades verificadas]
+  G --> I[Veículos MOAC e atuadores]
+  I --> J[Efeito no ambiente ou expressão]
+  J --> K[Verificação e reflexão]
+  K --> D
+  K --> E
+  L[Professores LLM VLM e ferramentas] <--> F
+  M[Autoridade e orçamento] --> G
+  M --> I
+```
+
+Este é o contrato arquitetural desejado. A integração de cada ligação precisa ser demonstrada separadamente.
+O ciclo deve aceitar observação contínua, revisão de plano e trabalho concorrente sob controle de recursos, sem confundir um diagrama de arquitetura com implementação completa.
+
+### 2.2 Camadas e responsabilidades
+
+| Camada | Responsabilidade | Fundamentos existentes |
+|---|---|---|
+| Corpo e disponibilidade | Descobrir sensores, atuadores, janelas e capacidade | capability_lab, global_proprioception, app_identity |
+| Percepção | Observar, extrair, separar sinal e ruído | perception_eye, vision_eye, audio_ear, visual_attention |
+| Contexto situado | Resolver alvo, referência, estado da interface | cognitive_context, situated_web_intent, control_affordance |
+| Representação | Identidades, relações, propriedades e estados | abstract_understanding, semantic_concepts, fundamental_concepts |
+| Associação | Recuperar candidatos por similaridade e contexto | hyperdimensional, ghrr_core, ghrr_spatial, role_binding |
+| Memória | Episódios, relações, esquemas e recuperação | hmem_engine, moac_conceptual_memory, memory_recall |
+| Deliberação | Hipóteses, objetivos, plano e adaptação | cognitive_navigator, htn_planner, mission_manager |
+| Competência | Trajetórias e habilidades verificadas | pdag_engine, causal_trajectory, skill_loader |
+| Expressão | Linguagem, gráficos, código, interfaces | moac_vehicle, moac_visual_codec, visual_scene, editor_terminal |
+| Execução | Métodos de ação e contratos de entrada | effector, actuator_bridge, browser_local_motor |
+| Verificação | Resultado observado, efeito e objetivo | cybernetic_verifier, visual_goal_verifier, error_blackbox |
+| Autorregulação | Orçamentos, foco e recursos | adaptive_resource_controller, model_residency_manager |
+| Supervisão | Estado, avaliação e atualização limitada | local_supervisor, remote_supervisor, experimental_lifecycle |
+
+A presença de um arquivo não comprova que está conectado ao caminho cotidiano. Auditar chamadas e estados de inicialização antes de atribuir competência ao Kernel ativo.
+
+### 2.3 Representação compartilhada e tradutores bidirecionais
+
+Um conceito deve manter identidade através de texto, imagem, som, geometria, ação e simulação.
+Representações específicas de modalidades preservam evidências próprias, mas referenciam entidades e relações compartilhadas.
+FHRR/HDC e GHRR são mecanismos de associação e representação; não substituem a identidade explícita, a geometria exata ou o teste factual.
+Separar entidade, identidade, propriedade, parte, relação, papel, contexto, tempo, modalidade, origem e confiança.
+Uma ligação aproximada recupera candidatos; a confirmação deve considerar estrutura e evidência.
+A arquitetura deve suportar direção, incidência e composição de relações, não somente a presença de predicados.
+Não confundir equivalência, analogia, correlação, implicação, causalidade e identidade.
+
+## 3. Kernel, contexto e roteamento
+
+### 3.1 Kernel
+
+BRAINNET.py contém a integração da GUI, dos comandos, do navegador, da percepção e de rotas cognitivas. É um ponto de acoplamento relevante e deve ser alterado com cuidado.
+O perfil experimental mínimo pode omitir serviços de cognição, memória e observação que existem no perfil completo.
+Confirmar quais subsistemas são realmente inicializados; a mera importação de um módulo não equivale a funcionamento.
+Preferir ativação sob demanda e interfaces pequenas, sem construir um segundo Kernel.
+Manter rotas de conversa, interpretação situada, operações, artefatos visuais e ferramentas separadas por contrato, não por listas infinitas de frases.
+
+### 3.2 Intenção, objetivo e contexto
+
+O pedido humano deve ser interpretado à luz do ambiente e da conversa. Abrir, escrever, pesquisar, clicar e desenhar são objetivos que podem admitir métodos diferentes.
+Distinguir verbo, entidade referenciada, capacidade, meio, condições, efeito esperado e critério de sucesso.
+Não interpretar automaticamente nomes de páginas como aplicativos Windows.
+Não confundir nome de ferramenta com objeto que ela manipula.
+Objetivos compostos exigem continuidade: planejar etapas, observar o resultado de cada uma, recuperar de falhas e verificar o objetivo final.
+Quando um referente é ambíguo ou uma ação não está autorizada, interromper ou solicitar esclarecimento específico, sem declarar que o objeto não existe.
+Comandos diagnósticos não substituem a utilização automática pelo chat cotidiano.
+
+## 4. Percepção multimodal e atenção
+
+### 4.1 Olhos, ouvidos e sensores
+
+perception_eye e adaptadores UIA/Win32 fornecem estrutura quando disponível.
+vision_eye fornece caminhos de interpretação visual e OCR; visual_attention organiza atenção periférica e foveal.
+audio_ear e speech_voice são fundamentos de entrada e saída sonora.
+A preferência por UIA/DOM e sinais baratos antes do VLM é uma regra de economia, não uma proibição de visão neural.
+A captura passiva pode detectar mudanças e selecionar regiões; inferência semântica completa é uma operação distinta.
+Não presumir que 60 FPS de captura implica 60 FPS de compreensão. Medir aquisição, rastreamento, interpretação e deliberação separadamente.
+O sistema deve reduzir carga em situações de uso intenso e restaurar capacidades quando necessário.
+
+### 4.2 Percepção situada e contexto visual
+
+Observar superfície ativa, janela, identidade, geometria, estado, geração, foco e coordenadas.
+Associar evidências à situação que as produziu; revalidar antes de operar.
+A informação disponível por UIA, DOM, OCR, pixels e sensores físicos tem limites distintos.
+Amostra vazia, página inacessível, erro, conteúdo não observado e ausência factual são diferentes.
+Rastrear regiões e objetos por posição, aparência e relações; não assumir identidade só por cor ou proximidade.
+Separar observação de função presumida. Uma região conectada de mesma cor não é automaticamente um objeto físico.
+A oclusão deve gerar incerteza sobre a continuidade, não apagar imediatamente uma identidade nem inventar o objeto oculto.
+
+### 4.3 Percepção abstrata de interfaces
+
+control_affordance, ui_ontology, ui_scene_graph e browser_context_read são fundamentos relevantes.
+Campos devem ser tratados como objetos funcionais, usando papel, composição, vizinhança, contexto de conversa e controles associados.
+Campos de pesquisa, mensagem, documento e formulário precisam de discriminação e hipóteses explícitas.
+A interface pode ser um chat sem marca reconhecida e sem histórico de mensagens.
+A classificação de uma interface não concede autoridade de clique, escrita ou envio.
+A percepção funcional recente inclui testes simulados de campos inéditos, mas não comprova aprendizagem geral em páginas naturais.
+
+## 5. Memória, conceito e aprendizagem
+
+### 5.1 H-MEM
+
+H-MEM é a memória híbrida existente. Armazena episódios identificáveis, contexto, payload e âncoras, e possui índice conceitual associado.
+O índice de relações permite recuperação dirigida por papéis e escopos; não criar bancos de conhecimento concorrentes sem necessidade comprovada.
+Episódios preservam a experiência; esquemas devem referenciar as fontes, sem confundir compactação com descarte.
+Separar memória operacional de bancos de experimentação. Experimentos P62 utilizam hmem_test.db descartável.
+Recuperação associativa e consulta por identidade exata são operações diferentes.
+O novo identificador episódico inclui entropia de UUID, preservando o contrato numérico; a P62.2 reportou cem gravações concorrentes recuperadas sob relógio congelado.
+Não modificar bancos existentes, promover fixtures ou executar reparos destrutivos sem revisão específica.
+
+### 5.2 Memória Hierárquica Foveal Adaptativa (MFA)
+
+Diretriz: atenção e memória devem se expandir ao redor do objetivo atual, com granularidade adaptativa.
+O sistema não precisa manter todos os detalhes ativos simultaneamente. Recupera partes relevantes e aprofunda onde há incerteza.
+Preservar a fonte exata quando necessária; o resumo é índice e não substituto obrigatório da experiência.
+Uma associação recuperada pode orientar investigação; não é prova isolada.
+Medir cobertura, latência, falsos positivos, custo de expansão e recuperação de detalhes esquecidos.
+
+### 5.3 Memória Reconstrutiva Conceitual (MRC)
+
+Diretriz: armazenar entidades, partes, relações, propriedades, eventos e evidências, para reconstruir expressões posteriormente.
+A experiência episódica conserva detalhes particulares. A memória semântica conserva invariantes e conceitos. A memória procedural conserva métodos verificáveis.
+Descrever ou desenhar o que foi visto é reconstrução episódica; criar uma nova variante é composição semântica.
+Não preencher lacunas silenciosamente. Distinguir observado, lembrado, inferido, hipotético e imaginado.
+P62 demonstrou reconstrução de contornos exatos em ambiente limitado. P62.2 adicionou uma reconstrução abstrata experimental. Nenhuma demonstra recuperação visual geral em ambientes naturais.
+
+### 5.4 Representação hiperdimensional
+
+hyperdimensional, ghrr_core, ghrr_spatial, qfhrr_core, role_binding, resonator_network e concept_alchemy são fundamentos e experimentos de associação.
+FHRR pode representar vínculos papel-valor e favorecer recuperação aproximada. GHRR oferece estruturas de composição que precisam ser verificadas no uso efetivo.
+A representação espacial fracionária é uma ferramenta para posições contínuas; não substitui geometria observada ou contexto temporal.
+Hash lexical não equivale a semântica aprendida. Similaridade não implica causalidade ou sinonímia.
+Preservar direção, participantes e tipos de relações. Separar recuperação aproximada de confirmação simbólica.
+Avaliar colisões, sensibilidade a ruído, polissemia, ambiguidade e recuperação fora de distribuição.
+
+### 5.5 Abstração, analogia e polissemia
+
+abstract_understanding fornece contratos multimodais de observação, relação, proposta e verificação.
+fundamental_concepts possui experimentos de formação de categoria, revisão de invariantes e continuidade.
+Conceitos diferentes podem compartilhar subgrafos. Comparar a organização das relações, não apenas palavras ou predicados globais.
+Uma palavra possui significados situados. A identidade semântica deve depender de contexto, papéis e evidência, não apenas normalização lexical.
+Exemplo: abrir pode significar modificar uma barreira física, acessar um recurso digital, iniciar uma atividade ou mudar disposição mental.
+Preservar hipóteses concorrentes. Uma associação deve ser reavaliada se surgirem contraexemplos.
+Não promover declarações de um professor automaticamente a fatos.
+
+### 5.6 Aprendizagem, curiosidade e consolidação
+
+Professor LLM/VLM pode sugerir conceitos, relações, experiências e hipóteses; o sistema deve verificar e armazenar o que for apropriado.
+cognitive_apprenticeship, professor_mode, moac_controlled_teachers e curiosity_engine são fundamentos relevantes, não prova de aprendizagem autônoma integral.
+Uma falha deve produzir informação útil sobre objetivo, método, contexto, evidência ausente e alternativa.
+A curiosidade deve ser limitada por objetivos, tempo, permissões, custo e política de fontes.
+A consolidação de experiências e a reflexão offline são diretrizes associadas a memory_consolidator, rem_sleep_engine e outros experimentos.
+Não transformar cada falha em uma regra rígida de frase. Procurar invariantes reutilizáveis.
+Conhecimento de fontes públicas exige identidade do assunto, evidência, proveniência e tratamento de contradições.
+Aprendizagem só deve ser declarada quando houver retenção, transferência e melhoria mensurável em casos inéditos.
+
+## 6. P-DAG, ação e verificação causal
+
+### 6.1 Competência e trajetória
+
+P-DAG representa o caminho de habilidades e trajetórias verificadas, associado a causal_trajectory e adaptadores de execução.
+Uma habilidade deve conter objetivo, precondições, estado observado, parâmetros, método, efeito esperado e evidência.
+Não reduzir habilidade à repetição de coordenadas ou sequência de teclas.
+A mesma intenção pode exigir ações diferentes conforme o corpo e o estado.
+Uma competência transferida precisa de revalidação e pode falhar de maneira segura.
+A existência de um motor de clique ou arrasto não prova que um objetivo composto pode ser alcançado.
+Consolidação após UI-TARS, generalização e verificação completa continuam dependentes de integração e evidência.
+
+### 6.2 Três níveis de verificação
+
+1. Execução: houve despacho ou chamada efetiva?
+2. Efeito: o estado esperado mudou de modo observável?
+3. Objetivo: a intenção original foi satisfeita, independentemente do método escolhido?
+
+Separar sucesso do transporte, sucesso do adaptador, efeito observado e objetivo confirmado.
+Uma resposta textual afirmando execução não é evidência.
+O resultado de um mock, simulação, cursor virtual, DOM, UIA ou ação física deve ter modalidade explícita.
+cybernetic_verifier, visual_goal_verifier e error_blackbox são pontos de referência para contratos de verificação e diagnóstico.
+Preservar evidência de falha; não desabilitar verificadores para passar testes.
+
+### 6.3 Cursor próprio e motricidade
+
+O cursor próprio representa presença e ação do agente sem equivaler a um segundo ponteiro físico do Windows.
+A geometria dos monitores e o posicionamento do marcador podem ser observados separadamente do mouse humano.
+O navegador interno possui métodos próprios para movimentos, formas, rolagem e interação situada; sua autoridade é delimitada.
+Um marcador que se move não demonstra clique, foco ou edição bem-sucedida.
+Ações físicas exigem autorização, revalidação da superfície e verificação factual.
+O ensaio de cursor supervisionado de dezembro demonstrou deslocamento de 100 pixels no monitor experimental e objetivo verificado, sem entrada física. Esse resultado não prova motricidade geral.
+
+## 7. MOAC — Modelo Operacional Adaptativo Conceitual
+
+### 7.1 Pensamento não é texto
+
+O MOAC é a direção arquitetural para que a BRAINNET opere sobre conhecimento, objetivos, relações e estruturas, em vez de depender exclusivamente da produção token a token.
+O texto é uma das manifestações do pensamento. Imagens, código, diagramas, movimento e outras expressões devem referenciar o mesmo espaço conceitual.
+O veículo cognitivo deve percorrer as estradas da memória, recuperar conhecimento apropriado, compor estruturas e realizar a expressão.
+O professor pode ensinar ou corrigir, mas a competência adquirida deve permanecer fora do estado efêmero de um modelo.
+Não usar a expressão semântica como desculpa para respostas prontas, repetitivas ou rígidas.
+
+### 7.2 Veículos generalistas
+
+| Veículo | Entrada conceitual | Saída |
+|---|---|---|
+| Linguagem | Objetivo, relações, fatos, discurso | Texto estruturado e coerente |
+| Visual | Partes, geometria, relações e estilo | Desenho, cena, diagrama |
+| Código | Intenção operacional, contratos e dependências | Código revisável e testável |
+| Motor | Objetivo, estado e precondições | Ações e efeitos verificados |
+| Perceptivo | Imagens, sinais e contexto | Hipóteses, observações e conceitos |
+
+Os veículos devem compartilhar identidades e relações; não manter sistemas de significado isolados.
+A via perceptiva e a via visual são direções complementares: imagem para conhecimento e conhecimento para imagem.
+A via de código não deve executar automaticamente artefatos arbitrários. Separar expressão, revisão, autorização e execução.
+
+### 7.3 Escrita procedural e planejamento discursivo
+
+moac_vehicle, moac_discourse, moac_discourse_compact, moac_constructions e moac_taught_relations exploram planos e realização textual.
+O objetivo é reduzir inferências e tokens sem degradar correção, completude, fluência ou organização.
+Construções aprendidas podem organizar relações conhecidas, mas não substituem informação desconhecida.
+Uma resposta curta em zero tokens não significa competência quando omite fatos ou produz linguagem mecânica.
+Comparar baseline LLM direto, híbrido e memória automática, com prompts equivalentes, tempos completos e avaliador independente.
+O custo do professor e a recuperação precisam entrar na medição.
+Experimentos anteriores mostraram que certas rotas híbridas eram mais lentas ou verbosas, com aquisição real insuficiente; não declarar ganho geral sem novos resultados.
+
+### 7.4 Documentos extensos e Espaço de Simulação Cognitiva (ESC)
+
+Diretriz: escrever documentos longos por meio de modelo do assunto, objetivos, estrutura hierárquica, relações entre seções e recuperação focal, não apenas contexto textual acumulado.
+Preservar dependências, referências, conceitos, decisões, consistência e revisão global.
+ESC representa o espaço de hipóteses e simulação antes de agir; não confundir cenários imaginados com observações.
+Planejar, simular, testar e revisar sob orçamento.
+A meta de composição extensa e simultânea é prospectiva; medir trechos, coerência e custos antes de extrapolar para documentos enormes.
+
+### 7.5 MOAC visual e bidirecionalidade
+
+visual_scene, visual_composition, visual_layout, visual_representation e moac_visual_codec são fundamentos existentes.
+Separar formato de saída, fidelidade semântica, geometria, validação estrutural e renderização real.
+Um SVG, canvas ou diagrama válido pode representar o assunto errado.
+O codec inicial utilizava vocabulário controlado de formas; P62 acrescentou contornos e relações espaciais, P62.2 acrescentou grafos, temporalidade e reconstrução abstrata.
+A integração desejada é imagem para conceito, conceito para linguagem, conceito para desenho, linguagem para conceito para desenho e desenho para comparação com experiência.
+Reconstrução a partir de contornos é diferente de composição semântica sem acesso a contornos.
+O veículo deve evoluir para objetos hierárquicos, partes, relações e propriedades, sem regras específicas para cada classe de teste.
+
+## 8. Economia cognitiva, concorrência e modelos
+
+### 8.1 Metabolismo computacional
+
+adaptive_resource_controller, adaptive_model_policy, inference_backend, inference_supervisor e model_residency_manager são fundamentos de orçamento e seleção de recursos.
+Usar processamento barato e determinístico para tarefas bem conhecidas. Acionar professores maiores para novidade, ambiguidade e revisão.
+Modelos locais e provedores são substituíveis; a arquitetura conceitual deve persistir independentemente.
+Não exigir API paga externa para funções centrais.
+Medir tempo de carregamento, fila, geração, recuperação, pós-processamento e consumo real.
+Reduzir atividade de fundo sob carga intensa, sem prejudicar o uso humano do computador.
+Não criar concorrência que sature RAM, VRAM, CPU ou comprometa um teste ativo.
+
+### 8.2 Percepção e execução simultâneas
+
+A arquitetura-alvo contempla aquisição visual contínua, atenção seletiva, escrita, deliberação e ação concorrentes.
+Separar captura, rastreamento, observação semântica e ação. Nem todo quadro precisa de uma chamada ao VLM.
+Compartilhar uma representação coerente de mundo com versões, contexto e evidência.
+Evitar corrida entre comandos humanos e agente, mudança de alvo e atualização.
+Orçamentos, cancelamento, isolamento e prioridades precisam abranger toda a tarefa.
+A capacidade completa de observar, pensar, escrever e agir simultaneamente em tempo real permanece uma meta, não um resultado comprovado.
+
+## 9. Navegador, interface e workspace
+
+### 9.1 Navegador interno
+
+embedded_browser e internal_browser sustentam a superfície nativa interna; browser_dom_adapter e browser_context_read fornecem observações.
+A MasterShell apresenta o contexto e o backend revalida a aba nativa ativa.
+A navegação depende de URL, geração, estado carregado, escopo e alvo.
+browser_goal_planner e browser_goal_sequence tratam objetivos compostos, recuperação e continuidade.
+browser_link_grounding trata links observados e critérios de elegibilidade; publicidade ou ação sensível requer tratamento contextual.
+browser_composer_goal conecta sondagem, foco e escrita local verificada.
+Ler o conteúdo de uma página não equivale a compreender sua finalidade nem a possuir permissão de agir.
+Não interpretar uma aba inicial sem página nativa como página vazia.
+DOM, OCR e percepção visual devem ser distinguidos. Não enviar conteúdo pessoal ou pixels pelo supervisor existente.
+
+### 9.2 GUI e identidade visual
+
+MasterShell é a interface real. Preservar a Home e seus componentes, transições, curvas, partículas, iluminação, hover, foco e geometria conforme AGENTS.md.
+Organização de tabs, notas, mapa conceitual, chat, navegador, editor e logs deve ser compatível com a interface existente.
+O workspace de conhecimento deve permitir navegar por conceitos e relações, indicando origem e estado de verificação.
+Não apresentar mapas artificiais, dados mockados ou grades como conhecimento operacional real sem rotulagem.
+Testes de build e montagem não demonstram fidelidade visual completa; verificar renderização e fluxo correspondente.
+
+### 9.3 Editor e terminal
+
+O editor deve resolver a raiz ativa de forma relocável, explorar arquivos de modo limitado, preservar rascunhos e separar referências de arquivos editáveis.
+editor_terminal, native_editor_bridge, powershell_session e workspace_runtime são componentes pertinentes.
+O terminal humano é uma ferramenta local; não equivale a shell arbitrário disponível para o modelo ou supervisor.
+Separar edição, validação sintática, compilação, revisão, aprovação e execução.
+Não expor configurações, credenciais, caches, modelos, logs pessoais ou arquivos fora do escopo.
+A prévia de código e a inspeção estrutural são incrementos; não afirmar equivalência completa ao VS Code.
+
+## 10. Supervisão direta, atualização e avaliação
+
+### 10.1 Transporte e fronteira de autoridade
+
+O supervisor local fornece operações limitadas e autenticadas. O canal remoto privado transporta solicitações e recibos.
+Não publicar identificadores de sessão, credenciais, mensagens privadas ou detalhes operacionais de autenticação.
+remote_supervisor, local_supervisor, control_dispatch, experimental_lifecycle, managed_services e git_startup_sync são referências.
+Verificar privacidade do canal, permissões locais e escopo antes de qualquer efeito.
+Correlacionar o recibo ao pedido, distinguir claim de recibo final, não repetir efeitos incertos.
+O transporte não é um shell genérico e não possui, por si só, acesso a pixels, arquivos ou clique arbitrário.
+O modo Chat–Chat é uma ponte explícita, não monitoramento indiscriminado de conversas.
+
+### 10.2 Ciclo de atualização
+
+Confirmar raiz, branch autorizada, origem, HEAD remoto, árvore limpa, ausência de divergência e tarefas em execução.
+A atualização deve ser fast-forward e respeitar o consentimento local. Não forçar a main nem sobrescrever alterações não publicadas.
+Distinguir controller_sha de launch_sha. Um Kernel atualizado pode coexistir com um controlador de revisão anterior.
+Após atualizar, confirmar estado do Kernel, GUI, serviços, versão iniciada e efeito da alteração.
+Não encerrar serviços de terceiros nem usar o launcher legado automaticamente.
+Testes de documentos não exigem atuação física ou reinicialização por si mesmos.
+Não declarar sincronização de uma revisão que ainda não possui recibo.
+
+### 10.3 Percepção e diagnóstico remoto
+
+observe_monitors fornece geometria limitada, não pixels.
+observe_browser_structure consulta somente a aba interna carregada, usando sondagem funcional e revalidação; devolve categorias e evidências permitidas, não conteúdo bruto.
+O primeiro ensaio dessa operação retornou indisponibilidade. A revisão diagnóstica posterior distinguiu NO_BROWSER_HOST após reinicialização.
+A ausência do host não prova que a interface é vazia. O navegador é inicializado sob demanda.
+runtime_selftest testa contratos com host simulado; PASS_SIMULATED não prova sucesso em navegador real.
+O laboratório de avaliação remota admite perguntas sintéticas limitadas e rotas de interpretação, chat e MOAC. A resposta neural não é fato verificado nem ação executada.
+A avaliação real de percepção exige autorização de uma cena experimental e evidência do canal utilizado.
+
+### 10.4 Workflow de engenharia
+
+```text
+baseline -> hipótese -> alteração mínima -> teste focalizado -> regressão
+        -> revisão -> publicação autorizada -> atualização -> recibo
+        -> teste prático -> transferência inédita -> documentação -> novo ciclo
+```
+
+Codex e ChatGPT são professores e revisores. A BRAINNET deve adquirir competência própria, não depender indefinidamente do professor para realizar cada tarefa.
+Não iniciar loops ilimitados, ações físicas ou capturas privadas sem autorização e mecanismos reais.
+Cada ciclo precisa de critérios de parada por falha, regressão, segurança, indisponibilidade ou falta de progresso.
+Preservar histórico técnico e registrar o que foi realmente demonstrado, inclusive falhas.
+
+## 11. Evolução técnica e decisões históricas
+
+Esta seção reconstitui o histórico arquitetural relevante em linguagem pública. Não é a transcrição integral de logs privados.
+
+### 11.1 P59 / Cognitive.2.x — objetivos e percepção situada
+
+- Desenvolvimento incremental de descoberta web e navegação por objetivos.
+- Separação de identidade do aplicativo, nome da página e método de abertura.
+- Continuidade de objetivo até a leitura, referência e foco no compositor.
+- Discriminação de links, publicidade, ordinais, hipóteses e confirmação explícita.
+- Cursor próprio, exploração espacial e distinção entre movimento virtual e efeito físico.
+- Recuperação de obstáculos e diagnósticos de cancelamento; não encerrar objetivo por uma interpretação superficial.
+- Orçamentos de tarefa e isolamento de conversa.
+- Primeiras composições visuais, formas, gráficos, organização hierárquica e seleção de representação.
+- Separação entre entendimento visual, compilação de forma e contrato de renderização.
+- Regressões de expressão visual exigiram correção de roteamento, validação e fidelidade do assunto.
+
+### 11.2 P60 — cena e expressão visual
+
+Contratos de composição e desenho distinguem texto, diagrama, gráficos, geometria, roteamento e atuadores.
+A validação do formato de cena não equivale à validação semântica de uma representação.
+Uma solicitação de desenho não deve ser confundida automaticamente com pintura no desktop.
+O caminho simples de forma pode ser procedural, sem inferência neural. A P62.2 ajustou testes P60 que não correspondiam aos contratos vigentes; não houve mudança de roteamento nessa correção.
+A fidelidade do assunto e a generalização visual continuam critérios de avaliação separados.
+
+### 11.3 P61 — abstração multimodal
+
+Um conceito, múltiplas manifestações. Contratos independentes de modalidade para observações, relações, propostas e verificação.
+Deliberação seletiva, professores e retenção adaptativa. Não duplicar H-MEM, P-DAG ou mecanismos de associação.
+A promoção de uma proposta exige evidência de identidade e verificação apropriada.
+Fundamentos de entidade, identidade e propriedade foram estudados e relacionados em laboratório; propostas ensinadas não são fatos gerais comprovados.
+Avaliar retenção e transferência fora do corpus controlado.
+Não promover unidades experimentais apenas porque os testes do laboratório passaram.
+
+### 11.4 MOAC V1 a V3.4B — expressão e memória
+
+V1: ensaios de veículo híbrido e planejamento compacto; separação entre elaboração de plano e realização.
+V2: veículos generalistas e estrada mnemônica comum, tentativa de ativação automática no chat.
+V3: representação bidirecional, primeira estrada persistente de abstrações, recuperação de conceitos e ensino.
+V3.1: integração inicial e falhas de identidade e fallback.
+V3.2: realização procedural concorrente à transmissão do professor, como experiência.
+V3.3: recuperação conceitual no chat normal, proteção da identidade do assunto.
+V3.4: construções aprendidas, expressão contínua e planos compactos.
+Ensaios reais mostraram respostas de qualidade desigual, recuperação insuficiente e rotas híbridas por vezes mais lentas que LLM direto.
+A prioridade continua sendo melhorar competência e economia em uso cotidiano, não fabricar sucesso a partir de comandos isolados.
+
+### 11.5 Consolidação V8
+
+Houve auditoria de memória, reparo de integração e reindexação, estudo de fontes e associações, mapas conceituais, retenção e recuperação.
+Preservar fonte e identidade conceitual; impedir equivalência automática entre termos parecidos.
+Mapas e esquemas devem representar unidades persistentes ou propostas com estado explícito.
+A aquisição multifonte, a polissemia, analogias e vizinhança conceitual ainda exigem testes de transferência.
+O perfil mínimo e a arquitetura completa precisam de integração seletiva; módulos existentes não são automaticamente ativos.
+A estratégia é promover somente competências comprovadas, mantendo experiências isoladas.
+
+### 11.6 Supervisão e workspace — evolução recente
+
+Foram desenvolvidos supervisão local, transporte privado, atualização de branch, controle limitado do cursor próprio, laboratório de avaliação sintética e comunicação explícita Chat–Chat.
+Evoluíram workspace, mapa conceitual, editor local, terminal humano e notas, com proteção da Home.
+Foram adicionados testes de confirmação interativa, foco e escrita de campos funcionais, proteção contra mudança de alvo e transferência simulada.
+A observação estrutural remota foi integrada e diagnosticada; a validação de uma interface real carregada ainda requer novo ensaio.
+Não interpretar desenvolvimento de infraestrutura como aprendizagem autônoma.
+
+## 12. P62 — percepção, memória e reconstrução visual
+
+### 12.1 Primeiro incremento (8e997a0)
+
+observe_scene segmenta regiões de cor em cenas controladas, extrai contornos, propriedades e relações 2D. Componentes são regiões, não identidade física persistente.
+remember_scene grava o episódio em H-MEM experimental com âncoras e hipóteses de categoria; recall_scene reconstrói a imagem exclusivamente a partir do episódio.
+O experimento admite canvas de até 262.144 pixels, fundo branco, paleta limitada, até 32 regiões e 2.048 vértices.
+Quatro cenas controladas foram reconstruídas com igualdade RGB, imediatamente e em novo processo.
+A validação WebView2 ocorreu em canvas experimental isolado, não na percepção geral do chat cotidiano.
+O teste de transferência da categoria usou invariantes de predicados, sem estrutura de participantes.
+Os tempos locais reportados de reconstrução e verificação foram 2,50–3,29 ms, sem tokens neurais nessa rota.
+Essa evidência comprova reconstrução geométrica e persistência experimental; não comprova compreensão funcional geral.
+
+### 12.2 P62.2 — representação relacional
+
+scene_properties passou a preservar grafo relacional com entidades e direção; predicate_summary mantém o comportamento resumido para experiências anteriores.
+match_structure realiza confirmação de encaixe simbólico injetivo sob orçamento; recuperação aproximada FHRR ordena candidatos.
+Contato e separação são relações simétricas, enquanto ordem espacial possui direção.
+A recuperação precisa preservar incidência: os mesmos tipos de predicados podem corresponder a grafos distintos.
+Ausência de encaixe dentro do orçamento é inconclusiva, não prova de ausência.
+Temporalidade reutiliza assess_continuity e previsão de centro; associação não certifica identidade.
+
+### 12.3 P62.2 — temporalidade e recuperação
+
+temporal_observation, teach_transition e transfer_transition exploram associação entre quadros e analogias de transições.
+Quarenta sequências de três quadros foram avaliadas após correção de um defeito do gerador.
+O conjunto deixou de ser estritamente cego e tornou-se exploratório.
+Foram reportadas oito aberturas, 24 negativos, oito abstenções com incompletude sinalizada e 32 analogias recuperadas.
+A rota utiliza conectividade espacial já medida, portanto não prova previsão funcional nem causalidade.
+Não confundir conhecimento de que uma abertura aconteceu com capacidade de inferir que um mecanismo controla a abertura.
+O teste neural com Qwen3-VL 2B esgotou orçamento de geração e não produziu classificação utilizável; comparação neural/híbrida inconclusiva.
+
+### 12.4 P62.2 — memória e desenho
+
+abstract_drawing reconstrói por caixas, proporções e relações de contenção, sem contornos originais.
+simplify_canvas permite segmentação experimental sob condições ampliadas de fundo claro e antisserrilhamento; a aproximação perde informações e não substitui memória exata.
+A correção de colisão de IDs do H-MEM foi ensaiada com concorrência e relógio congelado.
+A reconstrução episódica e a abstrata devem coexistir e ser avaliadas por métricas distintas.
+A rota ainda não demonstra reconhecimento funcional autônomo, recuperação de oclusões, profundidade ou imagens naturais.
+
+### 12.5 Arquivos e experimentos relevantes
+
+- BRAIN/moac_visual_codec.py
+- BRAIN/fundamental_concepts.py
+- BRAIN/abstract_understanding.py
+- BRAIN/hmem_engine.py
+- BRAIN/moac_conceptual_memory.py
+- BRAIN/moac_experiment_runner.py
+- BRAIN/test_p62_visual_memory.py
+- BRAIN/test_p60_visual_scene.py
+
+### 12.6 Estado reportado e verificação independente
+
+A P62.2 reportou 68 testes aprovados, sete retestes P62 após reinicialização, árvore limpa e documentação sanitizada.
+Consulta posterior ao supervisor confirmou Kernel na revisão 044444b7, GUI montada e Git local/remoto sincronizados.
+O controlador ainda executava revisão anterior, sem evidência de defeito operacional decorrente disso.
+A execução de testes foi reportada pelo ambiente local; não houve nova execução independente pelo revisor remoto.
+Não copiar métricas de fixtures para o uso cotidiano sem teste real.
+
+## 13. Próximo programa — inferência funcional generalista
+
+### 13.1 Objetivo central
+
+Aprender a inferir funções desconhecidas por transformações observadas e relações conceituais, sem receber a classe funcional durante a avaliação.
+A porta é um exemplo de passagem controlável, não uma classe especial a codificar.
+Ensinar fundamentos de limite, interior, exterior, conectividade, passagem, suporte, contenção, liberação, movimento, reversibilidade, precondição e consequência.
+Relacionar propriedades espaciais a estados temporais; estados a possíveis mecanismos; mecanismos a hipóteses funcionais.
+Testar hipóteses concorrentes, evidência insuficiente e contraexemplos.
+A causalidade requer distinguir mudança correlacionada de efeito dependente do mecanismo.
+
+### 13.2 Continuidade e identidade
+
+Comparar trajetórias, aparência, geometria, contexto e papéis em múltiplos quadros.
+Distinguir transformação, deslocamento, desaparecimento, oclusão, reaparecimento e substituição.
+Medição independente de trocas de identidade e recuperação após oclusão.
+Não passar sinal de oclusão ao aprendiz quando o objetivo é verificar detecção autônoma.
+Preservar hipóteses de identidade concorrentes, admitir abstenção e separar evidência de previsão.
+Validar perspectiva e imagens naturais somente em cenas autorizadas.
+
+### 13.3 Educação conceitual e transferência
+
+Professor ensina exemplos contrastivos e relações gerais, não resultados reservados.
+Treino, seleção de parâmetros e avaliação cega devem ser separados.
+Se corrigir o gerador após ver casos reservados, reclassificar o conjunto como exploratório e gerar outro conjunto independente.
+Comparar subgrafos sem depender de IDs locais, posições absolutas, cores ou formato específico quando essas propriedades não definirem a função.
+Não permitir que o avaliador entregue o gabarito ao aprendiz.
+Comparar rota procedural, modelo direto, grafo relacional, grafo temporal e sistema híbrido; contabilizar custo do professor.
+
+### 13.4 Reconstrução e criação visual
+
+1. Desenhar o que viu: recuperar episódio e evidência.
+2. Desenhar o conceito: recuperar invariantes, partes, proporções e relações.
+3. Desenhar uma variante inédita: compor possibilidades com restrições explícitas.
+4. Desenhar o estado anterior ou possível: separar memória de simulação.
+5. Comparar desenho produzido com a experiência por medidas geométricas, relacionais e semânticas.
+
+Remover a imagem original e, nos testes de abstração, os contornos originais da entrada do reconstrutor.
+Medir sem acesso à resposta esperada.
+Avaliar persistência após intervalo, interferência e reinício.
+Uma reconstrução fiel não comprova compreensão causal; uma composição inédita não comprova que a cena existiu.
+Integrar ao chat cotidiano após demonstração controlada, sem atalhos exclusivos de frases.
+
+### 13.5 Critérios propostos
+
+| Métrica | Meta inicial, não resultado |
+|---|---|
+| Conjunto independente | Pelo menos 40 sequências novas |
+| Associação temporal | Pelo menos 90% no conjunto definido |
+| Precisão funcional entre decisões | Pelo menos 85% |
+| Cobertura em evidência suficiente | Pelo menos 80% |
+| Falsas associações funcionais | Até 5% |
+| Retenção de casos válidos após reinício | 100% |
+| Regressão do codec exato | Nenhuma nos testes anteriores |
+| Reconstrução sem contornos originais | Avaliação relacional independente |
+| Generalização natural e uso cotidiano | Evidência prática separada |
+
+As metas são critérios experimentais iniciais, não garantias. Registrar denominadores, abstenções, distribuição dos casos e incerteza; não otimizar somente uma métrica.
+
+## 14. Métricas, evidência e critérios de promoção
+
+### 14.1 Métricas de qualidade
+
+- Precisão, cobertura, abstenção, falsos positivos e erros de identidade.
+- Transferência para exemplos inéditos, mudanças de contexto e modalidade.
+- Fidelidade geométrica, relacional, funcional e semântica de reconstruções.
+- Retenção após reinício, interferência e recuperação por contexto.
+- Execução, efeito e objetivo verificados separadamente.
+- Correção e coerência de linguagem e código, em comparação com baseline.
+- Latência integral e por fase, chamadas de inferência, tokens, CPU, RAM e VRAM.
+- Tempo de ensino, consolidação e custo de recuperação.
+- Regressões, erros de ambiente e testes ignorados explicitamente.
+
+### 14.2 Escala de evidência
+
+| Estado | Interpretação |
+|---|---|
+| PROPOSED / hipótese | Relação candidata, não fato |
+| SIMULATED / PASS_SIMULATED | Resultado sob simulação |
+| OBSERVED | Evidência observada no canal declarado |
+| INCONCLUSIVE | Evidência insuficiente ou orçamento esgotado |
+| UNAVAILABLE | Capacidade/canal indisponível |
+| EFFECT_VERIFIED | Efeito esperado observado |
+| GOAL_VERIFIED | Critério do objetivo confirmado |
+| Aprendizagem demonstrada | Retenção e transferência verificadas, não apenas teste de regra |
+
+A nomenclatura acima é explicativa; consultar contratos reais dos módulos para valores exatos de status.
+
+### 14.3 Promoção de competência
+
+Uma experiência de laboratório pode ser promovida somente quando seu contrato é claro, o ganho é medido, os testes de regressão passam e existe transferência demonstrada.
+Evitar promover código de fixture, corpus controlado, classificadores específicos de testes ou conhecimento não verificado.
+Medir comportamento pelo chat comum e pela aplicação real. O uso de comandos experimentais é evidência limitada.
+Preservar reversibilidade e evidência original.
+Não substituir memória por banco paralelo, nem usar LLM maior como única solução arquitetural.
+
+## 15. Inventário de módulos Python — mapa de navegação
+
+Lista extraída dos nomes públicos de arquivos na pasta BRAIN na referência técnica desta edição. É um índice de inspeção, não uma declaração de que todos são ativos, estáveis ou integrados. Algumas ferramentas são históricas, de laboratório ou diagnóstico. Os grupos são organizacionais; módulos podem participar de mais de uma camada. Testes com prefixo test_ e subdiretórios não são enumerados individualmente aqui.
+
+### Núcleo, contexto, deliberação e missões
+
+- `BRAINNET.py`
+- `abstract_understanding.py`
+- `assistant_prompts.py`
+- `brainnet_kernel.py`
+- `cognitive_apprenticeship.py`
+- `cognitive_artifact_intent.py`
+- `cognitive_chat_lab.py`
+- `cognitive_context.py`
+- `cognitive_navigator.py`
+- `cognitive_reflection.py`
+- `command_catalog.py`
+- `context_capture.py`
+- `contextual_grounder.py`
+- `conversation_policy.py`
+- `conversation_router.py`
+- `epistemic_ontology.py`
+- `fundamental_concepts.py`
+- `htn_planner.py`
+- `intent_grounding.py`
+- `metacognition.py`
+- `mission.py`
+- `mission_executor.py`
+- `mission_manager.py`
+- `natural_comprehension.py`
+- `policy_network.py`
+- `portable_planner.py`
+- `router.py`
+- `semantic_concepts.py`
+- `situated_desktop_intent.py`
+- `situated_scene_context.py`
+- `strategy.py`
+- `system_intent.py`
+- `theory_of_mind.py`
+- `world_model.py`
+- `world_model_engine.py`
+- `world_state_compressor.py`
+
+### Memória, representação e aprendizagem
+
+- `autonomous_harvester.py`
+- `concept_alchemy.py`
+- `concept_cortex.py`
+- `curiosity_engine.py`
+- `distillation_preparation.py`
+- `experience_journal.py`
+- `ghrr_core.py`
+- `ghrr_spatial.py`
+- `hdc_distiller.py`
+- `hdc_projector.py`
+- `hmem_engine.py`
+- `hyperdimensional.py`
+- `imitation_learner.py`
+- `kiwix_knowledge.py`
+- `liquid_reservoir.py`
+- `local_distiller.py`
+- `long_context_engine.py`
+- `memory_consolidator.py`
+- `memory_readonly_audit.py`
+- `memory_recall.py`
+- `pdag_engine.py`
+- `pdag_ghrr_extension.py`
+- `polysemy_resolver.py`
+- `professor_mode.py`
+- `qfhrr_core.py`
+- `qualia_algebra.py`
+- `rem_sleep_engine.py`
+- `research_sources.py`
+- `resonator_network.py`
+- `role_binding.py`
+- `situation_fhrr_index.py`
+- `situation_memory.py`
+- `subconscious_engine.py`
+- `teacher_slots.py`
+
+### MOAC e expressão cognitiva
+
+- `architecture_indexer.py`
+- `architecture_reasoner.py`
+- `code_mapper.py`
+- `engineering_agent.py`
+- `long_workflows.py`
+- `moac_benchmark.py`
+- `moac_bidirectional_probe.py`
+- `moac_conceptual_memory.py`
+- `moac_constructions.py`
+- `moac_controlled_learning.py`
+- `moac_controlled_teachers.py`
+- `moac_discourse.py`
+- `moac_discourse_compact.py`
+- `moac_experiment_runner.py`
+- `moac_focus.py`
+- `moac_operator_probe.py`
+- `moac_public_study.py`
+- `moac_semantic.py`
+- `moac_taught_relations.py`
+- `moac_teacher_probe.py`
+- `moac_vehicle.py`
+- `moac_visual_codec.py`
+- `moac_writing_transfer_probe.py`
+- `visual_composition.py`
+- `visual_data_sources.py`
+- `visual_goal_verifier.py`
+- `visual_layout.py`
+- `visual_representation.py`
+- `visual_scene.py`
+- `visual_simulation.py`
+
+### Percepção e representação de interfaces
+
+- `adaptive_observer.py`
+- `app_identity.py`
+- `attention_anchor.py`
+- `audio_ear.py`
+- `control_affordance.py`
+- `desktop_facts.py`
+- `desktop_visual_grounding.py`
+- `focus_isolation.py`
+- `foveal_readout.py`
+- `paint_app_context.py`
+- `perception_eye.py`
+- `perceptual_present.py`
+- `speech_voice.py`
+- `ui_concept_schemas.py`
+- `ui_interface_learning.py`
+- `ui_knowledge_graph.py`
+- `ui_motor_context.py`
+- `ui_ocr_grounding.py`
+- `ui_ontology.py`
+- `ui_scene_graph.py`
+- `ui_semantic_memory.py`
+- `ui_site_profile.py`
+- `ui_tars_protocol.py`
+- `ui_vision_classifier.py`
+- `ui_world_model.py`
+- `uia_chat_readonly.py`
+- `uia_control_executor.py`
+- `vision_eye.py`
+- `visual_attention.py`
+
+### Navegador e leitura situada
+
+- `browser_attention_memory.py`
+- `browser_bridge.py`
+- `browser_chat_overlay.py`
+- `browser_composer_goal.py`
+- `browser_context_read.py`
+- `browser_diagnostic.py`
+- `browser_discovery.py`
+- `browser_dom_adapter.py`
+- `browser_goal_planner.py`
+- `browser_goal_sequence.py`
+- `browser_link_grounding.py`
+- `browser_local_motor.py`
+- `browser_perceptual_fusion.py`
+- `browser_pointer_gesture.py`
+- `browser_visual_capture.py`
+- `embedded_browser.py`
+- `internal_browser.py`
+- `response_choices.py`
+- `situated_web_intent.py`
+- `web_llm_bridge.py`
+
+### Motricidade, verificação e controle
+
+- `action_registry.py`
+- `actuator_bridge.py`
+- `capability_lab.py`
+- `causal_trajectory.py`
+- `cybernetic_verifier.py`
+- `desktop_own_cursor.py`
+- `display_motor_geometry.py`
+- `effector.py`
+- `error_blackbox.py`
+- `execution_authority.py`
+- `global_proprioception.py`
+- `governance.py`
+- `homeostasis_gate.py`
+- `monitor_navigation.py`
+- `motor_intent.py`
+- `motor_sequence.py`
+- `motor_simulation.py`
+- `own_cursor.py`
+- `owned_command_sequence.py`
+- `proprioception_gate.py`
+- `sandbox_mirror.py`
+- `shadow_simulator.py`
+- `thermodynamic_trajectory.py`
+- `virtual_cursor.py`
+
+### Inferência e economia de recursos
+
+- `adaptive_model_policy.py`
+- `adaptive_resource_controller.py`
+- `dual_tier_arbitration.py`
+- `inference_backend.py`
+- `inference_capability.py`
+- `inference_supervisor.py`
+- `model_residency_manager.py`
+- `ollama_watchdog.py`
+- `simulated_multibrain.py`
+
+### Supervisão, operações, transporte e avaliação
+
+- `autotest.py`
+- `bcp_protocol.py`
+- `bcp_server.py`
+- `chat_chat_outbox.py`
+- `chat_chat_transport.py`
+- `control_dispatch.py`
+- `control_gateway.py`
+- `evaluation_archive.py`
+- `experimental_lifecycle.py`
+- `field_tests.py`
+- `git_startup_sync.py`
+- `local_supervisor.py`
+- `managed_services.py`
+- `operations_status.py`
+- `owned_processes.py`
+- `p1_readonly_bridge.py`
+- `p1_uia_diagnostic.py`
+- `p25_supervised_once.py`
+- `regression_runner.py`
+- `remote_evaluation.py`
+- `remote_supervisor.py`
+- `runtime_selftest.py`
+- `supervisor_browser_observation.py`
+- `supervisor_monitor_observation.py`
+- `telemetry.py`
+- `telemetry_status.py`
+- `update_manager.py`
+- `update_policy.py`
+
+### Interface, workspace, editor e terminal
+
+- `editor_terminal.py`
+- `home_layout.py`
+- `main_hotbar.py`
+- `native_editor_bridge.py`
+- `powershell_session.py`
+- `project_conversation.py`
+- `shell_editing.py`
+- `shell_text_menu.py`
+- `user_profile_engine.py`
+- `workspace_chat_archive.py`
+- `workspace_concept_projection.py`
+- `workspace_geometry.py`
+- `workspace_intent.py`
+- `workspace_manager.py`
+- `workspace_note_chat.py`
+- `workspace_notes.py`
+- `workspace_runtime.py`
+
+### Ferramentas de pesquisa, preparação e diagnóstico
+
+- `_fix_bypass.py`
+- `_fix_router.py`
+- `_fix_ui_tars.py`
+- `_test_body.py`
+- `_test_brain.py`
+- `benchmark_document_assembly.py`
+- `cleanup_grounding_etl.py`
+- `dataset_io.py`
+- `distill_data_generator_72b.py`
+- `extract_heuristics.py`
+- `generate_contextual_dataset.py`
+- `parser_contract.py`
+- `probe_mastershell_workspace.py`
+- `probe_ollama_workspace.py`
+- `probe_real_motor_pipeline.py`
+- `report.py`
+- `run_p52_slice.py`
+- `seed_generator.py`
+- `self_inspector.py`
+- `skill_loader.py`
+- `testar_mundo_real.py`
+- `teste_cognitivo.py`
+- `teste_maos_isolado.py`
+- `train_contextual_colab_filtered.py`
+- `train_lora.py`
+
+### 15.1 Outros espaços do projeto
+
+- Interface de usuário: componentes, estilos, estado e integração com o Kernel.
+- Inicialização e supervisão: scripts de operação e atualização autorizada.
+- Experimentos e relatórios: resultados controlados e evidências de validação.
+- Testes: contratos unitários, integração, regressão, sondagens e provas experimentais.
+- Conhecimento e extensões: consultar inventário e contrato antes de utilizar; não tratar dados operacionais como documentação pública.
+
+## 16. Checkpoint de continuidade P62.2
+
+Este checkpoint preserva o conteúdo técnico sanitizado publicado na P62.2. As seções anteriores descrevem a arquitetura maior e não devem ser removidas a cada atualização.
+
+### Referências de desenvolvimento
 
 Kernel em BRAIN/BRAINNET.py. Supervisão experimental independente em experimental_lifecycle.py e remote_supervisor.py. Exigir controles locais, instância ociosa, branch revisada e árvore limpa. Distinguir versão do controlador, versão iniciada e montagem da GUI. Não interpretar recibo de transporte como sucesso de uma ação. H-MEM armazena episódios e índice conceitual. Manter experiências isoladas em hmem_test.db temporário. Nunca promover uma hipótese ou fixture como fato.
 
-## P62 — base 8e997a0
+### P62 — base 8e997a0
 
 Codec de contornos em moac_visual_codec.py. Quatro cenas controladas reconstruídas com igualdade RGB imediata e em processo independente. Canvas WebView2 isolado verificado. O runner admite --reconstruct-scene no cenário grounding. A apresentação completa no chat não foi demonstrada. A experiência de indução anterior usou assinatura de predicados como resumo sem participantes.
 
-## P62.2 — ciclos de diagnóstico e integração
+### P62.2 — ciclos de diagnóstico e integração
 
 P60 teve duas falhas reproduzidas na base. conversation_prompt pede texto com rota visual dedicada e simple_shape realiza primitivas sem modelo. Os testes agora conferem essas decisões, geometria, ausência de despacho e objetivo não verificado. Nenhuma alteração do roteamento.
 
@@ -25,3 +957,13 @@ H-MEM preserva o formato numérico dos IDs com entropia adicional. Cem escritas 
 Em BRAIN executar python -m pytest -q test_p62_visual_memory.py test_fundamental_categories.py test_p60_visual_scene.py test_p61_abstract_understanding.py test_v98k1_1_memory.py. Resultado em duas execuções, 62 e 6 aprovados.
 
 Próximo ciclo requer casos cegos independentes, medição de trocas de identidade e de relações reconstruídas, distinção entre reaparecimento e substituição, suporte, liberação, previsão, perspectiva, professor com resposta final utilizável e validação híbrida. Não há comprovação de aprendizagem funcional geral nem de uso cotidiano pela GUI.
+
+
+## 17. Regra permanente de manutenção
+
+Preservar os capítulos 1 a 15 como referência arquitetural viva, atualizando-os quando a arquitetura mudar.
+Acrescentar checkpoints datados ou por fase, com commit, módulos alterados, evidência, testes, métricas, limitações e próximo experimento.
+Manter registros privados em armazenamento local protegido, não em histórico público.
+Se houver risco de exposição, reescrever os trechos afetados em linguagem técnica pública; não reduzir a documentação inteira a um changelog.
+Não adicionar credenciais, identificadores de sessão, capturas, logs privados ou detalhes de autenticação.
+Não afirmar implementação ou validação que o código ou recibo não demonstram.
