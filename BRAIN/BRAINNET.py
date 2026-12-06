@@ -1291,6 +1291,9 @@ class BrainnetBridge:
         prompt_raw = text.strip()
         if prompt_raw.startswith('/'):
             prompt_raw='/'+prompt_raw[1:].lstrip()
+        from situated_web_intent import anaphoric_click
+        if not anaphoric_click(prompt_raw):
+            self._browser_selection_reference=None
         p_low = prompt_raw.lower()
         p_norm = re.sub(r"\s+", " ", p_low).strip()
         if p_norm in ('/supervisor-cursor-test','/supervisor-cursor-test 1','/supervisor-cursor-test 2'):
@@ -1528,6 +1531,24 @@ class BrainnetBridge:
                     'reply':'Ainda não tenho um atuador físico registrado e verificável para abrir uma geladeira. O motor de mouse e teclado não realiza essa ação. A existência de hardware externo não foi verificada. A lacuna será registrada para investigação.',
                     'logs':[],'dispatched':False}
         from internal_browser import natural_internal_navigation,explicit_external_navigation,contextual_search_intent,compound_search_intent,scoped_search_goal
+        if not physical_lab:
+            from situated_web_intent import internal_browser_sequence
+            plan=internal_browser_sequence(prompt_raw)
+            if plan is not None:
+                self._browser_scope_hint=None
+                from internal_browser import search_url
+                from browser_goal_planner import WebGoal
+                if plan['query'] is None:
+                    # An empty tab has no first link. Do not click an unrelated existing tab.
+                    result=self._internal_browser_command('/navegador')
+                    result['reply']+=' Ainda preciso de um endereço ou pesquisa para identificar o primeiro link solicitado.'
+                    return result
+                goal=WebGoal(search_url(plan['engine'],plan['query']),'search',plan['query'])
+                result=self._contextual_site_navigation(goal.url,goal=goal,ordinal_intent=plan['ordinal'])
+                result['composed_browser_plan']={'steps':['open_internal_browser','search']+(['observe_and_follow_ordinal'] if plan['ordinal'] else []),'goal_verified':False}
+                return result
+            if anaphoric_click(prompt_raw):
+                return self._situated_web_request(prompt_raw) or {'status':'TARGET_REQUIRED','reply':'Não confirmei uma página interna para recuperar essa referência.','logs':[],'dispatched':False}
         search_goal=scoped_search_goal(prompt_raw) if not physical_lab else None
         if search_goal is not None:
             return self._dispatch_registered_search(search_goal)
@@ -2940,6 +2961,22 @@ class BrainnetBridge:
         budget=current_task_budget.get()
         def reply(status,message,**extra):
             return {'status':status,'reply':message,'logs':[],'dispatched':False,**extra}
+        from situated_web_intent import anaphoric_click
+        if anaphoric_click(text):
+            from browser_link_grounding import resolve_visible_link
+            ref=getattr(self,'_browser_selection_reference',None)
+            if (not ref or ref['chat']!=getattr(self,'_active_workspace_chat',None)
+                    or time.monotonic()>=ref['expires'] or ref['context']!=context):
+                self._browser_selection_reference=None
+                return reply('TARGET_REQUIRED','Não confirmei a referência anterior nesta página e conversa. Indique o objeto novamente.')
+            observed=resolve_visible_link(host,context,ref['ordinal'],results_only=ref['results_only'],budget=budget)
+            # A blocked referent cannot silently change into a different target or become a click.
+            if observed.get('reference_identity')!=ref['identity']:
+                self._browser_selection_reference=None
+                return reply('TARGET_CHANGED','O objeto anterior mudou ou não está mais confirmado. Não cliquei.')
+            return reply('TARGET_REQUIRED','Entendi que “nele” se refere ao link anterior. '+observed['reply'],
+                selection_abstraction=observed['selection_abstraction'],link_rejection=observed.get('link_rejection'),
+                action_authorized=False)
         payload=explicit_composition(text)
         if payload is not None:
             from browser_composer_goal import write_text_to_focused_field
@@ -3027,6 +3064,11 @@ class BrainnetBridge:
             from browser_link_grounding import resolve_visible_link
             observed=resolve_visible_link(host,context,intent['rank'],results_only=action=='follow_result',budget=budget,**({'rank_scope':intent['rank_scope']} if 'rank_scope' in intent else {}))
             if observed['status']!='OBSERVED':
+                if observed.get('reference_identity'):
+                    self._browser_selection_reference={'identity':observed['reference_identity'],
+                        'context':dict(context),'chat':getattr(self,'_active_workspace_chat',None),
+                        'ordinal':observed['visible_ordinal'],'results_only':action=='follow_result',
+                        'expires':time.monotonic()+120}
                 return reply(observed['status'],observed['reply'],situated_intent={'action':action,'surface':context['kind']},**{key:observed[key] for key in ('selection_abstraction','link_rejection','action_authorized') if key in observed})
             target=observed['target']
             from browser_link_grounding import click_observed_link
@@ -3086,7 +3128,7 @@ class BrainnetBridge:
         finally:
             current_task_budget.reset(token)
 
-    def _contextual_site_navigation(self,url,*,goal=None,semantic_context=None,complete_discovery=False):
+    def _contextual_site_navigation(self,url,*,goal=None,semantic_context=None,complete_discovery=False,ordinal_intent=None):
         from adaptive_resource_controller import current_task_budget
         from internal_browser import public_initial_url
         from browser_goal_planner import WebGoal, choose_method, describe_plan, BrowserGoalTracker
@@ -3118,13 +3160,19 @@ class BrainnetBridge:
             if tracker is None:
                 self._browser_goal_tracker=tracker=BrowserGoalTracker()
             tracker.request(goal,method,tab_id=tab_id,previous_generation=generation)
-            if complete_discovery and goal.kind in ('discover','candidate') and budget is not None:
+            if ordinal_intent is not None and budget is not None:
+                from browser_goal_sequence import BrowserGoalSequence
+                self._browser_goal_sequence=BrowserGoalSequence(goal,tab_id=tab_id,previous_generation=generation,ordinal_intent=ordinal_intent,task_id=budget.task_id)
+                plan['sequence']='SEARCH_OBSERVE_ORDINAL_VERIFY'
+            elif complete_discovery and goal.kind in ('discover','candidate') and budget is not None:
                 from browser_goal_sequence import BrowserGoalSequence
                 self._browser_goal_sequence=BrowserGoalSequence(goal,tab_id=tab_id,previous_generation=generation,
                     infer=self._browser_candidate_inference,prepare_composer=True,
                     composer_memory=self._browser_composer_memory(),task_id=budget.task_id)
                 plan['sequence']='DISCOVER_OBSERVE_OPEN_VERIFY' if goal.kind=='discover' else 'OBSERVE_DESTINATION_AND_COMPOSER'
         def requested_message(prefix):
+            if plan.get('sequence')=='SEARCH_OBSERVE_ORDINAL_VERIFY':
+                return prefix+' Vou aguardar o carregamento, observar o link solicitado e verificar o efeito. Se o alvo estiver bloqueado ou ambíguo, não o substituirei.'
             if goal.kind=='discover':
                 if plan.get('sequence'):
                     return prefix+' Vou acompanhar a pesquisa, identificar um resultado correspondente e verificar o carregamento do destino candidato na mesma aba.'
@@ -3140,6 +3188,11 @@ class BrainnetBridge:
         if method=='CAPABILITY_UNCONFIRMED':
             return reply('Identifiquei um objetivo web. Não consegui confirmar a disponibilidade do host interno nem uma aba utilizável.','TARGET_REQUIRED',code='BROWSER_CONTEXT_UNCONFIRMED')
         if method=='ALREADY_LOADED':
+            if ordinal_intent is not None and budget is not None:
+                from execution_authority import require_action_allowed
+                require_action_allowed('BROWSER_NAVIGATE')
+                track(ctx['tab_id'])
+                return reply(requested_message('A pesquisa já está carregada.'),'BROWSER_REQUESTED')
             if complete_discovery and goal.kind in ('discover','candidate') and budget is not None:
                 from execution_authority import require_action_allowed
                 from browser_goal_sequence import BrowserGoalSequence

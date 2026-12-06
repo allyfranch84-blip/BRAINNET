@@ -132,8 +132,11 @@ def launch_selection(function):
 class BrowserGoalSequence:
     def __init__(self,goal,*,tab_id=None,previous_generation=None,clock=time.monotonic,
                  infer=None,launch=launch_selection,prepare_composer=False,composer_memory=None,
-                 task_id=None):
-        if goal.kind not in ('discover','candidate') or not goal.target_label:raise ValueError('named service goal required')
+                 task_id=None,ordinal_intent=None):
+        if goal.kind not in ('discover','candidate') and not (goal.kind=='search' and ordinal_intent):raise ValueError('named service or ordinal search goal required')
+        if not goal.target_label:raise ValueError('named goal required')
+        if ordinal_intent is not None and (ordinal_intent.get('action') not in ('follow_result','follow_link') or type(ordinal_intent.get('rank')) is not int or not 1<=ordinal_intent['rank']<=10 or ordinal_intent.get('rank_scope','all') not in ('all','unmarked')):raise ValueError('invalid ordinal goal')
+        self.ordinal_intent=ordinal_intent
         self.goal=goal;self.tab_id=tab_id;self.previous_generation=previous_generation
         self.task_id=task_id
         self.selection_receipts=[]
@@ -403,6 +406,21 @@ class BrowserGoalSequence:
                         return self.start_scroll(ctx,host,operation)
                     self.stage='TARGET_UNCONFIRMED';self.detail='Avaliação semântica inconclusiva ('+str(self.candidate_count)+' candidatos).';
                     return self.summary()
+            elif self.ordinal_intent is not None:
+                from browser_link_grounding import rank_candidate,blocked_link_continuation
+                self.results_only=self.ordinal_intent['action']=='follow_result'
+                self.first=operation(host,ctx,'link_probe',data={'results_only':self.results_only})
+                target,ordinal=rank_candidate(self.first,self.ordinal_intent['rank'],self.ordinal_intent.get('rank_scope','all'))
+                self.observation_status=self.first.get('status') if isinstance(self.first,dict) else 'UNAVAILABLE'
+                if target is None:
+                    self.stage='TARGET_UNCONFIRMED';self.detail='Não confirmei a posição solicitada na região visível.';return self.summary()
+                blocked=blocked_link_continuation(self.first,ordinal)
+                if blocked:
+                    second=operation(host,ctx,'link_probe',data={'results_only':self.results_only})
+                    if not isinstance(second,dict) or self.first.get('links')!=second.get('links') or self.first.get('scroll')!=second.get('scroll') or rank_candidate(second,self.ordinal_intent['rank'],self.ordinal_intent.get('rank_scope','all'))!=(target,ordinal):
+                        self.stage='CONTEXT_CHANGED';self.detail='Os resultados mudaram durante a observação.';return self.summary()
+                    self.stage='TARGET_UNCONFIRMED';self.detail=blocked['reply'];return self.summary()
+                self.selection_generation=generation
             else:
                 self.attempts+=1;target=None;self.route_region=None
                 hint=self.composer_memory.recall_route(self.goal.target_label,self.goal.url) if self.composer_memory and self.attempts==1 and not self.excluded_destinations else None
@@ -454,7 +472,7 @@ class BrowserGoalSequence:
             second=operation(host,ctx,'link_probe',data={'results_only':self.results_only,**({'region':self.route_region} if self.route_region is not None else {})})
             if (not isinstance(second,dict) or second.get('ok') is not True or second.get('status')!='OBSERVED'
                     or self.first.get('links')!=second.get('links') or self.first.get('scroll')!=second.get('scroll')
-                    or target not in self.eligible_candidates(second)):
+                    or (target not in self.eligible_candidates(second) if self.ordinal_intent is None else rank_candidate(second,self.ordinal_intent['rank'],self.ordinal_intent.get('rank_scope','all'))[0]!=target)):
                 if self.route_region is not None:
                     self.route_region=None;self.route_attention='EXPLORATION';self.stage='WAIT_SEARCH'
                     self.detail='A região prevista mudou; retornando à exploração.'

@@ -132,6 +132,11 @@ def rank_candidate(probe,rank,rank_scope='all'):
     return select_link(probe,ordinal),ordinal
 
 
+def link_reference_identity(target):
+    import hashlib
+    return hashlib.sha256((target['href']+'\0'+target['label']).encode('utf-8')).hexdigest()
+
+
 def blocked_link_continuation(probe,ordinal):
     rows=visible_link_relations(probe)
     if not 1<=ordinal<=len(rows):return None
@@ -164,7 +169,7 @@ def resolve_visible_link(host,context,rank,*,results_only,rank_scope='all',budge
     if not isinstance(second,dict) or first.get('links')!=second.get('links') or first.get('scroll')!=second.get('scroll') or rank_candidate(second,rank,rank_scope)!=(target,ordinal):
         return failure('TARGET_CHANGED','A lista de links mudou durante a verificação. Não naveguei.')
     blocked=blocked_link_continuation(second,ordinal)
-    if blocked:return blocked
+    if blocked:return {**blocked,'reference_identity':link_reference_identity(target),'visible_ordinal':ordinal}
     return {'status':'OBSERVED','target':target,'visible_ordinal':ordinal,'rank_scope':rank_scope,'action_authorized':False}
 
 

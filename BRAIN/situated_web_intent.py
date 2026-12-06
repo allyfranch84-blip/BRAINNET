@@ -119,12 +119,40 @@ def direct_relation_intent(request):
     vocabulary={'no','na','o','a','em','de','do','da','pesquisa','link','links','resultado','resultados',
                 'principal','visivel','por','favor','navegador','interno','nesta','aba'}
     ord_words={x for i,w in enumerate(ORDINALS,1) for x in (w,w[:-1]+'a',str(i))}
-    if (not observation_only(request) and len(ranks)==1 and tokens[0] in (CLICK_CUES | {'click'})
-            and tokens[0] in ('clique','clica','clicar','click')
+    if (not observation_only(request) and len(ranks)==1 and tokens[0] in (CLICK_CUES | {'click','aperte'})
+            and tokens[0] in ('clique','clica','clicar','click','aperte')
             and all(w in vocabulary or w in ord_words for w in tokens[1:])
             and not (set(tokens)&{'link','links'} and set(tokens)&{'resultado','resultados'})):
         return {'action':'follow_'+kind,'rank':next(iter(ranks)),'target':'','domain':'','engine':'',**({'rank_scope':scope} if scope!='all' else {})}
     return None
+
+def anaphoric_click(request):
+    """A new explicit action on a previously grounded object, not new authority."""
+    if not isinstance(request,str) or observation_only(request):return False
+    return normalized_words(request) in ([verb,ref] for verb in ('clique','clica','aperte','click') for ref in ('nele','nela'))
+
+
+def internal_browser_sequence(request):
+    """Bounded plan composition; no guessed query, target or further action."""
+    import re
+    from internal_browser import browser_open_intent, contextual_search_intent
+    if not isinstance(request,str) or len(request)>1200 or any(ord(c)<32 for c in request) or '?' in request:return None
+    match=re.fullmatch(r'(abra|abrir|abre|inicie)\s+(?:o\s+)?navegador\s+([a-z]+)\s*(?:,\s*|\s+e\s+|\s+depois\s+)(.+)',request.strip().rstrip('.!'),re.I)
+    if not match or browser_open_intent('abra o navegador '+match[2])!='internal':return None
+    rest=match[3].strip()
+    # Only explicit click boundaries. Never send the click clause as a search query.
+    direct=direct_relation_intent(rest)
+    if direct and direct['action'] in ('follow_link','follow_result'):return {'query':None,'ordinal':direct}
+    parts=re.split(r'\s*(?:,\s*|\s+(?:e depois|em seguida|depois|e)\s+|\s+)(?=(?:clique|clica|aperte|click)\s+)',rest,maxsplit=1,flags=re.I)
+    search=contextual_search_intent(parts[0])
+    if search is None:return None
+    engine,query=search
+    if engine not in (None,'google','duckduckgo','youtube') or not query or len(query)>300:return None
+    if re.search(r'[;?]|\b(?:clique|clica|aperte|click|digite|envie|execute|mova|abra|acesse|senha|password|token|navegador)\b',query,re.I):return None
+    ordinal=direct_relation_intent(parts[1]) if len(parts)==2 else None
+    if len(parts)==2 and (not ordinal or ordinal['action'] not in ('follow_link','follow_result')):return None
+    return {'engine':engine or 'google','query':query,'ordinal':ordinal}
+
 
 def explicit_click_reference(request):
     """Recognize a single literal click reference, not the identity of its object.
