@@ -4050,7 +4050,11 @@ class BrainnetBridge:
             foundation_path=Path(foundation_path) if foundation_path else Path(__file__).resolve().with_name('hmem_memory.db')
             if foundation_path.is_file():
                 timings={} if experiment else None
-                recalled=retrieve_explanation(ConceptualIndex(foundation_path),question,timings=timings)
+                import sqlite3
+                try:
+                    recalled=retrieve_explanation(ConceptualIndex(foundation_path, read_only=True),question,timings=timings)
+                except (OSError,sqlite3.Error):
+                    recalled=None
                 if recalled:
                     if timings is not None:
                         recalled['experiment_recall_ms']=timings
@@ -4221,15 +4225,6 @@ class BrainnetBridge:
                     meta['path']='VEHICLE_STUDY_MEMORY'
                     meta['study_proposals']=len(archived[0]['claims'])
                     return result('VEHICLE_READY',render_study(archived[0]))
-                if len(archived)==1 and not archived[0]['claims']:
-                    try:
-                        answer=study_source(archived[0])
-                        return result('VEHICLE_READY',answer)
-                    except (ValueError,InferenceError,OSError) as exc:
-                        meta['study_error']=type(exc).__name__
-                        # Do not re-fetch a source we already possess.
-                        from research_sources import format_research
-                        return result('INCOMPLETE','Fonte preservada; interpretação ainda não concluída.\n\n'+format_research(list(archived)))
         def local(plan,origin,urls=(),learned=None,body_only=False):
             budget.check_active()
             start=time.perf_counter()
@@ -4352,6 +4347,15 @@ class BrainnetBridge:
                 if memory_sequence:
                     # Do not mix a partially emitted answer with another route.
                     return result('INCOMPLETE','Realização de memória interrompida; conteúdo parcial não consolidado.')
+        # Study an existing raw source only after reusable relations are insufficient.
+        if len(archived)==1 and not archived[0]['claims']:
+            try:
+                answer=study_source(archived[0])
+                return result('VEHICLE_READY',answer)
+            except (ValueError,InferenceError,OSError) as exc:
+                meta['study_error']=type(exc).__name__
+                from research_sources import format_research
+                return result('INCOMPLETE','Fonte preservada; interpretação ainda não concluída.\n\n'+format_research(list(archived)))
         if mode=='auto' and not notes and _load_app_config().get('research_auto',True) is True and public_question(question):
             research=self._readonly_research(question,automatic=True)
             meta['path']='PUBLIC_SOURCE'
