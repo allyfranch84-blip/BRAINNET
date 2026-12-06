@@ -144,7 +144,7 @@ def run(bridge_type):
         rows.append({'case':case,'status':status,'elapsed_ms':round((time.perf_counter()-started)*1000,2)})
     from test_functional_field import test_field_functions,test_reference_separates_function_and_label,test_empty_conversation_interface
     from test_p623_situated_visual import test_structural_composer,test_observed_drawing
-    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing)):
+    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type))):
         started=time.perf_counter()
         try:
             fn()
@@ -264,7 +264,7 @@ def functional_challenge(bridge_type):
                 receipt=focus.get('control_receipt',{})
                 wrote=False
                 if focus.get('status')=='EFFECT_VERIFIED':
-                    result=focus if name=='novel_textarea' else bbridge._situated_web_request('escreva: Mensagem de ensaio 731')
+                    result=focus if name=='novel_textarea' else bbridge._situated_web_request('escreva Mensagem de ensaio 731')
                     wrote=result.get('status')=='EFFECT_VERIFIED' and host.draft=='Mensagem de ensaio 731' and host.writes==1
                 results.append({'case':name,'status':focus.get('status'),
                     'hypothesis':(receipt.get('functional_hypothesis') or {}).get('concept'),
@@ -293,3 +293,55 @@ def functional_challenge(bridge_type):
         'cross_origin_recall':cross_recall,'opaque_classification_changed':before!=after,
         'simulated_relation_consolidation':consolidation,'persistent_hmem_tested':False},
         'real_actions_executed':False,'function_of_message_delivery_verified':False}
+
+
+def test_contextual_focus(bridge_type):
+    """Same bridge routes as chat, synthetic host: late fields, stale refs, drafts."""
+    from adaptive_resource_controller import current_task_budget
+    from execution_authority import authorization_scope
+    shell_var=bridge_type._situated_web_request.__globals__['_shell_browser_for_command']
+    row={'id':2,'kind':'textarea','role':'textbox','label':'','placeholder':'Leave a message',
+         'box':[60,450,740,550],'point':[400,500],'multiline':True,
+         'nearby_controls':[{'role':'button','label':'Send'}]}
+    other={'id':3,'kind':'search','role':'searchbox','label':'Search','placeholder':'Find',
+           'box':[20,30,300,70],'point':[160,50],'multiline':False}
+    class LateHost(FieldFixtureHost):
+        def __init__(self):
+            super().__init__('late-field',[other,row],2);self.probes=0
+        def call(self,action,key=None,payload=None):
+            result=super().call(action,key,payload)
+            if action=='local_motor_poll' and self.pending=='field_probe':
+                self.probes+=1
+                if self.probes<4:result['fields']=[deepcopy(other)]
+            return result
+    for case in ('normal','changed_focus','changed_chat','expired','draft','late'):
+        cancel=Event()
+        budget=SimpleNamespace(check_active=lambda:require(not cancel.is_set()),
+            deadline_monotonic=time.monotonic()+6,cancellation_event=cancel)
+        bt=current_task_budget.set(budget)
+        st=shell_var.set({'tab_id':TAB,'local_start':False})
+        try:
+            bridge=FixtureBridge(bridge_type)
+            host=LateHost() if case=='late' else FieldFixtureHost('contextual-'+case,[other,row],2)
+            bridge._embedded_browser=host
+            with authorization_scope(cancel):
+                if case=='late':
+                    r=bridge._situated_web_request('no compositor de mensagem escreva oi.')
+                    require(r['status']=='EFFECT_VERIFIED' and host.draft=='oi.' and host.probes>=4)
+                    continue
+                r=bridge._situated_web_request('clique na barra de chat')
+                require(r['status']=='EFFECT_VERIFIED')
+                if case=='changed_focus':host.focused=3
+                if case=='changed_chat':bridge._active_workspace_chat='another-chat'
+                if case=='expired':bridge._browser_editable_reference['expires']=0
+                if case=='draft':host.draft='preserve me'
+                r=bridge._situated_web_request('escreva oi.')
+                if case=='normal':
+                    require(r['status']=='EFFECT_VERIFIED' and host.draft=='oi.' and host.writes==1)
+                    require(r['composition_receipt']['submit_requested'] is False)
+                else:
+                    require(r['status'] in ('TARGET_REQUIRED','TARGET_CHANGED') and host.writes==0)
+                    if case=='draft':require(host.draft=='preserve me')
+                require(bridge._browser_editable_reference is None)
+        finally:
+            cancel.set();shell_var.reset(st);current_task_budget.reset(bt)
