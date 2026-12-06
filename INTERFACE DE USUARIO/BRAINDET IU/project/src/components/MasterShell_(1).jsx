@@ -53,7 +53,7 @@ import StructuredVisual from "./shell/StructuredVisual";
 import BrowserPane from "./shell/BrowserPane";
 import {addRecentSite} from "./shell/browserNavigation.mjs";
 import {useChatArchive,MicControl} from "./shell/ChatWorkspace";
-import CognitiveActivity from "./shell/CognitiveActivity";
+import CognitiveActivity from "./shell/CognitiveActivity.jsx";
 import SemanticTrainer from "./SemanticTrainer";
 import VoiceToast from "./VoiceToast";
 import SendStopButton from "./SendStopButton";
