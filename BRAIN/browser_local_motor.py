@@ -171,6 +171,9 @@ MARKER_SCRIPT=r"""((args)=>{
 
 
 def script_for(mode,url,data):
+    if mode=='dialogue_probe':
+        from browser_dialogue_context import dialogue_script
+        return dialogue_script(url)
     if mode=='link_probe':
         from browser_link_grounding import LINK_SCRIPT
         region=data.get('region')
