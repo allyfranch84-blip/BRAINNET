@@ -12,12 +12,12 @@ def resume_request(text):
     return ' '.join(text.casefold().strip().rstrip('.!').split()) in ('execute o plano','continue o plano','continuar o plano')
 
 def candidate_request(text):
-    from situated_web_intent import normalized_words,observation_only,internal_browser_sequence
+    from situated_web_intent import normalized_words,observation_only,internal_browser_sequence,scoped_composition,contextual_composition,message_submission_intent,functional_field_request
     if not isinstance(text,str) or not 8<=len(text)<=800 or text.startswith('/') or observation_only(text):return False
     w=set(normalized_words(text))
     if w&{'nao','nunca','jamais','nem','externo','senha','password','token','apague','pague','compre'}:return False
     # Scope/goal gate, not an instruction grammar. The teacher resolves roles.
-    if internal_browser_sequence(text) is not None:return False
+    if any(f(text) is not None for f in (internal_browser_sequence,scoped_composition,contextual_composition,message_submission_intent,functional_field_request)):return False
     return bool(w&{'navegador','tela','site','pagina','aba','chat','conversa','mensagem','resposta'}
         and w&{'abra','abrir','quero','querer','gostaria','acesse','pesquise','escreva','mande','envie','continuar'}
         and w&{'mensagem','mensagens','resposta','respota','conversa','chat','responde','responder','leia','ler'})
