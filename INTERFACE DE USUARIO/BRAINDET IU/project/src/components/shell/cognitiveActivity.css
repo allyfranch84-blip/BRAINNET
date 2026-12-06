@@ -13,8 +13,18 @@
 .bn-cognitive-activity[data-state="blocked"] .bn-cognitive-orbit,.bn-cognitive-activity[data-state="blocked"] .bn-cognitive-current,.bn-cognitive-activity[data-state="idle"] .bn-cognitive-orbit{animation:none}
 .bn-cognitive-copy{display:flex;flex-direction:column;gap:2px;min-width:0;line-height:1.35;overflow-wrap:anywhere}
 .bn-cognitive-copy strong{font-size:12px;font-weight:500;color:var(--text)}
-.bn-cognitive-copy small{font-size:11px;color:var(--muted)}
+.bn-cognitive-copy small{font-size:11px;color:var(--text)}
 @keyframes bn-cognitive-breathe{0%,100%{transform:scale(.96);opacity:.75}50%{transform:scale(1.06);opacity:1}}
 @keyframes bn-cognitive-current{to{transform:rotate(360deg)}}
 .bn-cognitive-activity[data-lite="1"] .bn-cognitive-orb *,[data-shell-lite="1"] .bn-cognitive-orb *{animation:none!important;box-shadow:none!important}
 @media(prefers-reduced-motion:reduce){.bn-cognitive-orb *{animation:none!important;transition:none!important}}
+
+/* Same small silhouette; changes convey evidence, not fictional progress. */
+.bn-cognitive-activity[data-state="memory"]{--bn-orb-color:var(--cyan)}
+.bn-cognitive-activity[data-state="procedural"]{--bn-orb-color:var(--violet)}
+.bn-cognitive-activity[data-state="expression"]{--bn-orb-color:var(--cyan)}
+.bn-cognitive-activity[data-state="memory"] .bn-cognitive-current{border-radius:63% 37% 53% 47% / 41% 56% 44% 59%;animation-duration:10s}
+.bn-cognitive-activity[data-state="procedural"] .bn-cognitive-current{border-radius:38% 62% 45% 55% / 58% 39% 61% 42%;animation-duration:8s}
+.bn-cognitive-activity[data-state="expression"] .bn-cognitive-current{animation-duration:7s}
+.bn-cognitive-activity[data-state="waiting"] .bn-cognitive-orbit,.bn-cognitive-activity[data-state="waiting"] .bn-cognitive-current{animation-play-state:paused}
+.bn-cognitive-activity[data-state="blocked"] .bn-cognitive-membrane{animation:none}
