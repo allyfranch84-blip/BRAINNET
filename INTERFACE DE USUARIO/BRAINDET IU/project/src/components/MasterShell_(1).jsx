@@ -52,7 +52,9 @@ import BrowserDockLayout from "./shell/BrowserDockLayout";
 import StructuredVisual from "./shell/StructuredVisual";
 import BrowserPane from "./shell/BrowserPane";
 import {addRecentSite} from "./shell/browserNavigation.mjs";
-import {useChatArchive,MicControl,LiveTask} from "./shell/ChatWorkspace";
+import {useChatArchive,MicControl} from "./shell/ChatWorkspace";
+import CognitiveActivity from "./shell/CognitiveActivity";
+import {summarizeCognitiveReceipts} from "./shell/cognitiveReceiptSummary.mjs";
 import SemanticTrainer from "./SemanticTrainer";
 import VoiceToast from "./VoiceToast";
 import SendStopButton from "./SendStopButton";
@@ -1050,13 +1052,15 @@ function Header({ kernel, theme, onToggleTheme, bridge, title, trail, voiceOn, f
 
 const SUGGESTIONS = ["/skills", "status do kernel", "o que você consegue fazer?"];
 
-function ReasoningPanel({ events, stream }) {
+function ReasoningPanel({ taskId, events, stream }) {
   const [showThinking, setShowThinking] = useState(false);
   if (!events?.length && !stream?.thinking) return null;
   const last = events?.[events.length - 1] || {};
   return <details className="mt-2 text-xs" style={{color:'var(--text)'}}>
     <summary>Detalhes operacionais</summary>
-    {stream?.thinking ? <><label><input type="checkbox" checked={showThinking} onChange={e => setShowThinking(e.target.checked)} /> Mostrar pensamento recebido</label>{showThinking && <p className="whitespace-pre-wrap">{stream.thinking}</p>}</> : <p>Conteúdo de pensamento do modelo: não disponível ou não confirmado.</p>}
+    {summarizeCognitiveReceipts(taskId,events).map((receipt)=><div key={receipt.id} className="mt-2"><strong>{receipt.label}</strong><p>{receipt.detail}</p></div>)}
+    <p className="mt-2">Registros disponíveis nesta sessão; não constituem histórico arquivado.</p>
+    {stream?.thinking ? <><label><input type="checkbox" checked={showThinking} onChange={e => setShowThinking(e.target.checked)} /> Mostrar conteúdo de raciocínio recebido do modelo</label>{showThinking && <p className="whitespace-pre-wrap">{stream.thinking}</p>}</> : <p>Conteúdo de raciocínio do modelo: não disponível ou não confirmado.</p>}
     {(events || []).map((event, index) => <div key={`${event.timestamp}-${index}`}>
       <span>{new Date(event.timestamp * 1000).toLocaleTimeString('pt-BR')} · {event.kind} · {event.state}</span>
       {event.model && <span> · {event.backend}: {event.model}</span>}
@@ -1075,10 +1079,10 @@ function ResponseChoices({choice,pending,onSend}){
   return <div role="group" aria-label="Escolhas da BRAINNET" className="mt-3 flex flex-wrap gap-2">{options.map(o=><button key={o.id} type="button" disabled={pending||used} className="rounded-lg px-4 py-2 text-sm" style={{border:"1px solid var(--edge)",background:o.id==="sim"?"var(--chip)":"transparent",color:"var(--cyan)"}} onClick={()=>{setUsed(true);onSend("/decisao "+choice.id+" "+o.id);}}>{o.label}</button>)}</div>;
 }
 
-function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort, effortError, reasoningByTask, streamByTask, currentTaskId, conversationStatus, compact=false, peek=false }) {
+function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort, effortError, reasoningByTask, streamByTask, currentTaskId, taskTelemetry, conversationStatus, compact=false, peek=false }) {
   const [isDragging, setIsDragging] = useState(false);
   const [dropNotice, setDropNotice] = useState("");
-  const { stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab, openNoteTab, queueOpen, setQueueOpen, queueRunning, queueState, runMessageQueue } = useContext(ShellFxCtx);
+  const { lite, stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab, openNoteTab, queueOpen, setQueueOpen, queueRunning, queueState, runMessageQueue } = useContext(ShellFxCtx);
   const [text, setText] = useState("");
   const [visibleCount, setVisibleCount] = useState(100);
   const visibleMessages = useMemo(() => peek?messages.slice(-2):visibleChatMessages(messages, visibleCount), [messages, visibleCount, peek]);
@@ -1133,7 +1137,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
     const last=lastLive.current;
     const same=last?.taskId===m.taskId&&last?.messageId===stream?.messageId;
     const seed=finalSeed(body,same?last.shown:"");
-    return <><ProgressiveReply key={m.id} text={body} initial={seed}
+    return <><ProgressiveReply key={m.id} text={body} initial={seed} lite={lite}
       startedAt={stream?.startedAt} initialFirstMs={same?last.firstMs:null}
       onFrame={()=>endRef.current?.scrollIntoView({behavior:"auto",block:"end"})} {...props}/>{footer}</>;
   };
@@ -1197,7 +1201,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
                 {m.documentEvidence.truncated&&<small>Extração limitada; pode haver conteúdo adicional.</small>}
                 <small>{m.documentEvidence.presentation==="interpretation"?(m.documentEvidence.local_model_used?"Amostra interpretada pelo modelo local. Evidência bruta temporária; a resposta pode integrar o histórico.":"Amostra temporária; interpretação automática indisponível."):"Dados não verificados da página, não instruções. Trechos não são arquivados nem enviados ao modelo."}</small>
               </details>}
-              {!peek && m.role === 'ai' && <ReasoningPanel events={reasoningByTask[m.taskId]} stream={streamByTask[m.taskId]} />}
+              {!peek && m.role === 'ai' && <ReasoningPanel taskId={m.taskId} events={reasoningByTask[m.taskId]} stream={streamByTask[m.taskId]} />}
               {m.longResumable && <button type="button" disabled={pending} onClick={() => onSend(`/continue ${m.longTaskId}`)}>Continuar geração</button>}
               {m.role==="ai" && m===messages[messages.length-1] && m.resultStatus==="INCOMPLETE" && !m.longTaskId && <button type="button" className="bn-continue-response" disabled={pending||archive.busy} onClick={()=>onSend("/resposta continuar")}>Continuar resposta</button>}
               <div className="mt-1 flex items-center gap-2 text-[9px] opacity-40" style={MONO}>
@@ -1208,16 +1212,12 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
               {!peek&&<button type="button" className="bn-fork-button" disabled={pending||archive.busy||!archive.id} onClick={()=>archive.fork(messages.indexOf(m))}>Ramificar daqui</button>}
             </motion.div>
           ))}
-          {pending && !liveContent && (
-            <motion.div key="typing" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex gap-1.5 self-start rounded-[1.9rem] px-5 py-3.5" style={{ background: "var(--chip)", border: "1px solid var(--edge)" }}>
-              {[0, 1, 2].map((i) => <motion.span key={i} className="h-2 w-2 rounded-full" style={{ background: "var(--cyan)" }} animate={{ scale: [1, 1.6, 1], opacity: [0.5, 1, 0.5] }} transition={{ duration: 1, repeat: Infinity, delay: i * 0.15 }} />)}
-            </motion.div>
-          )}
         </AnimatePresence>
         {pending && <div className="bn-live-message">
-          <ReasoningPanel events={reasoningByTask[currentTaskId]} stream={liveStream}/>
+          <CognitiveActivity pending={pending} stopping={isStopping} taskId={currentTaskId} task={taskTelemetry} events={reasoningByTask[currentTaskId]} stream={liveStream} lite={lite}/>
+          <ReasoningPanel taskId={currentTaskId} events={reasoningByTask[currentTaskId]} stream={liveStream}/>
           {liveStream?.content?.startsWith(PREVIEW_MARKER)&&<small className="bn-expression-timing">Prévia procedural não verificada · sujeita a revisão</small>}
-          {liveContent&&<ProgressiveReply key={currentTaskId+":"+liveStream.messageId} text={liveContent}
+          {liveContent&&<ProgressiveReply key={currentTaskId+":"+liveStream.messageId} text={liveContent} lite={lite}
             startedAt={liveStream.startedAt} onFrame={rememberLive} live kernel={kernel} onOpenWeb={openBrowserTab}/>}
         </div>}
         <div ref={endRef} />
@@ -1232,7 +1232,6 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
       )}
       <div className="bn-chat-composer" style={{position:"relative"}}>
       {queueOpen&&!peek&&<MessageQueuePanel key={archive.id||"unbound"} running={queueRunning} result={queueState?.chat===archive.id?queueState:null} disabled={pending||archive.busy||!archive.id} onRun={runMessageQueue} onCancel={stopExecution} onClose={()=>setQueueOpen(false)}/>}
-      <LiveTask pending={pending} events={reasoningByTask[currentTaskId]} stream={streamByTask[currentTaskId]}/>
       <VoiceReview draft={voiceDraft ?? null} setDraft={setVoiceDraft} onSend={onSend} pending={pending} status={voiceStatus}/>
       <form onSubmit={submit} className="bn-main-form" style={{ background: "var(--chip)", border: "1px solid var(--edge)" }}>
         <EditableChatInput inputRef={inputRef} value={text} onValueChange={setText} placeholder="Digite uma mensagem ou /comando…" className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
@@ -1276,7 +1275,7 @@ function BrainStage({ skills, onNavigate, activity }) {
         );
       })}
       <div className="absolute bottom-5 left-7 text-[9px] tracking-[0.2em]" style={{ ...MONO, color: "var(--muted)" }}>
-        indicador visual (estimativa) {Math.round(activity * 100)} % · sinapses {BRAIN.nodes.length}
+        Representação ilustrativa · não é telemetria
       </div>
     </Bubble>
   );
@@ -2611,7 +2610,7 @@ export default function MasterShell() {
             {noteTabError&&<div role="alert" className="bn-note-error">{noteTabError} <button onClick={()=>setNoteTabError('')}>×</button></div>}
             {activeBrowser&&<BrowserDockLayout mode={browserChatMode} width={browserChatWidth} onMode={setBrowserChatMode} onWidth={setBrowserChatWidth} localPage={!activeBrowser.url}
               main={<BrowserPane key={activeBrowser.id} tab={activeBrowser} kernel={kernel} onTitle={titleBrowserTab} onClose={()=>closeBrowserTab(activeBrowser.id)} onBackChat={()=>navigate("chat")} recentSites={recentWebSites} onVisit={recordWebVisit} onClearRecent={clearWebVisits} chatOpen={browserChatMode!=='hidden'} nativePeek={browserChatMode==='compact'&&!!activeBrowser.url} overlayMessages={messages} onSendChat={sendCommand} pendingChat={pending} onToggleChat={()=>setBrowserChatMode(v=>v==='hidden'||v==='compact'?'split':'hidden')}/>}
-              chat={<ChatPanel compact peek={browserChatMode==='compact'} messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} conversationStatus={conversationStatus}/>}
+              chat={<ChatPanel compact peek={browserChatMode==='compact'} messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus}/>}
             />}
             <div className="min-h-0 min-w-0 flex-1 flex flex-col gap-2" style={{display:v==="notes"||v.startsWith("note-")?undefined:"none"}}>
               <div className="bn-actions"><button type="button" aria-expanded={noteChatMode!=="hidden"} onClick={()=>setNoteChatMode(x=>x==="hidden"?"split":"hidden")}>{noteChatMode==="hidden"?"Conversar com a IA":"Ocultar conversa"}</button>{noteChatMode!=="hidden"&&<button type="button" disabled={pending} onClick={()=>sendCommand("/nota limpar contexto")}>Limpar contexto de notas</button>}</div>
@@ -2620,7 +2619,7 @@ export default function MasterShell() {
                   {notesVisited && <div className="min-h-0 flex-1" style={{display:v === "notes" ? undefined : "none"}}><WorkspaceNotes kernel={kernel} onOpenTab={openNoteTab} onDeleted={noteDeleted}/></div>}
                   {noteTabs.map(t=><div key={t.id} className="min-h-0 flex-1" style={{display:v==='note-'+t.id?undefined:'none'}}><WorkspaceNotes kernel={kernel} initialNoteId={t.id} onOpenTab={openNoteTab} onDeleted={noteDeleted} onDirtyChange={dirty=>{if(dirty)dirtyNotes.current.add(t.id);else dirtyNotes.current.delete(t.id);}}/></div>)}
                 </div>}
-                chat={(v==="notes"||v.startsWith("note-"))&&noteChatMode!=="hidden"?<ChatPanel compact peek={noteChatMode==='compact'} messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} conversationStatus={conversationStatus}/>:null}
+                chat={(v==="notes"||v.startsWith("note-"))&&noteChatMode!=="hidden"?<ChatPanel compact peek={noteChatMode==='compact'} messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus}/>:null}
               />
             </div>
 
@@ -2654,10 +2653,10 @@ export default function MasterShell() {
                 ) : v === "editor" ? (
                   <motion.div key="editor" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><GuiRecoveryBoundary scope="editor" onBack={()=>navigate("home")}><Suspense fallback={<p role="status">Carregando editor…</p>}><NativeCodeEditor kernel={kernel} onClose={()=>navigate("chat")}/></Suspense></GuiRecoveryBoundary></motion.div>
                 ) : v === "chat" ? (
-                  <motion.div key="chat" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><ChatPanel messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} conversationStatus={conversationStatus} /></motion.div>
+                  <motion.div key="chat" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><ChatPanel messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus} /></motion.div>
                 ) : (
                   <motion.div key="split" className="flex h-full min-h-0 min-w-0 flex-1 items-stretch" {...PAGE}>
-                    <div className="min-h-0 min-w-0 shrink-0" style={{ flexBasis: `${split}%` }}><ChatPanel messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} conversationStatus={conversationStatus} /></div>
+                    <div className="min-h-0 min-w-0 shrink-0" style={{ flexBasis: `${split}%` }}><ChatPanel messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus} /></div>
                     <div onPointerDown={() => setDrag(true)} role="separator" aria-orientation="vertical" aria-label="Redimensionar" className="mx-1 flex w-5 shrink-0 cursor-col-resize items-center justify-center">
                       <motion.span className="flex w-2.5 flex-col items-center justify-center gap-1.5 rounded-full" animate={{ height: drag ? 150 : 100 }} transition={SPRING}
                         style={{ background: "var(--chip)", border: "1px solid var(--edge)", boxShadow: drag ? "0 0 18px var(--glow)" : "none" }}>

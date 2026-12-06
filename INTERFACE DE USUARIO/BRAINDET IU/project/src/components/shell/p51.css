@@ -193,3 +193,37 @@
 /* Notes compact chat overlays the bottom right without reserving workspace width. */
 .bn-notes-dock.bn-dock-local-overlay .bn-browser-chat-dock{position:absolute;right:0;bottom:0;top:auto;width:min(380px,90%);height:min(420px,85%);min-height:0;z-index:4}
 .bn-notes-dock.bn-dock-local-overlay .bn-dock-divider{right:min(380px,90%);top:auto;bottom:0;height:min(420px,85%);display:flex}
+
+/* GUI-004: Living Organism / working surfaces. No Home, global, native-slot,
+   dock geometry, overlay, z-index or animation changes. */
+.bn-workspace-settings {font-family:inherit;color:var(--text);}
+.bn-workspace-settings > header > button.bn-field,
+.bn-workspace-settings section button.bn-field {width:auto;max-width:100%;}
+.bn-workspace-settings select.bn-field {width:auto;max-width:100%;}
+.bn-workspace-settings :is(button,input,select) {accent-color:var(--cyan);}
+.bn-workspace-settings section button,
+.bn-workspace-settings > header > button {border:1px solid var(--edge);border-radius:10px;background:var(--chip);color:var(--text);padding:8px 12px;}
+.bn-workspace-settings button:disabled {opacity:.55;cursor:not-allowed;}
+.bn-workspace-settings section small {color:var(--text);}
+.bn-chat-panel .bn-chat-header-actions summary,
+.bn-chat-panel .bn-chat-tools :is(button,select),
+.bn-browser-toolbar :is(button,input),
+.bn-browser-start .bn-browser-shortcuts button,
+.bn-browser-start .bn-browser-recents header button,
+.bn-notes :is(button,input.bn-field,select.bn-field) {border-radius:10px;}
+.bn-chat-panel .bn-chat-pop {border-radius:16px;}
+.bn-browser-toolbar button {background:var(--chip);color:var(--text);}
+.bn-browser-toolbar input {color:var(--text);}
+.bn-chat-panel :is(.bn-chat-header-actions,.bn-chat-tools) :is(button,summary,select):not(:disabled):hover,
+.bn-browser-toolbar button:not(:disabled):hover,
+.bn-browser-start button:not(:disabled):hover,
+.bn-notes button:not(:disabled):hover,
+.bn-workspace-settings button:not(:disabled):hover {box-shadow:inset 0 0 0 1px var(--edge);}
+.bn-chat-panel :is(.bn-chat-header-actions,.bn-chat-tools,.bn-chat-composer) :is(button,summary,select,input):focus-visible,
+.bn-browser-toolbar :is(button,input):focus-visible,
+.bn-browser-start button:focus-visible,
+.bn-notes :is(button,input,textarea,select,summary):focus-visible,
+.bn-workspace-settings :is(button,input,select,summary):focus-visible {outline:2px solid var(--text);outline-offset:-2px;}
+@media (forced-colors:active) {
+ .bn-workspace-settings :focus-visible,.bn-chat-panel :focus-visible,.bn-browser-toolbar :focus-visible,.bn-browser-start :focus-visible,.bn-notes :focus-visible,.bn-native-editor :focus-visible {outline:2px solid Highlight;outline-offset:-2px;}
+}
