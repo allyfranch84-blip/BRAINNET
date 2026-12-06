@@ -144,7 +144,7 @@ def run(bridge_type):
         rows.append({'case':case,'status':status,'elapsed_ms':round((time.perf_counter()-started)*1000,2)})
     from test_functional_field import test_field_functions,test_reference_separates_function_and_label,test_empty_conversation_interface
     from test_p623_situated_visual import test_structural_composer,test_observed_drawing
-    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type)),('p623_submission',lambda:test_message_submission(bridge_type))):
+    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type)),('p623_submission',lambda:test_message_submission(bridge_type)),('p624_dialogue',lambda:test_dialogue_context(bridge_type))):
         started=time.perf_counter()
         try:
             fn()
@@ -396,3 +396,48 @@ def test_message_submission(bridge_type):
                 else:require(host.submits==0 and result['status'] in ('TARGET_REQUIRED','GOAL_UNVERIFIED'))
         finally:
             cancel.set();shell_var.reset(st);current_task_budget.reset(bt)
+
+
+def test_dialogue_context(bridge_type):
+    from browser_dialogue_context import dialogue_answer,dialogue_episode,read_dialogue_intent
+    from adaptive_resource_controller import current_task_budget
+    from situated_web_intent import situation
+    before={'title':'Synthetic Service','rows':[{'actor':'unknown','text':'Welcome'},{'actor':'unknown','text':'Terms'}],'truncated':False}
+    after={'title':'Synthetic Service','rows':[{'actor':'unknown','text':'Welcome'},{'actor':'user','text':'oi.'},
+            {'actor':'assistant','text':'Hello, how can I help?'},{'actor':'unknown','text':'Terms'}],'truncated':False}
+    class DialogueHost(FixtureHost):
+        def call(self,action,key=None,payload=None):
+            if action=='local_motor_start' and payload['mode']=='dialogue_probe':
+                require(payload['expected_url']==self.context['url'] and payload['expected_generation']==self.context['generation'])
+                return {'ok':True,'request_id':'dialogue'}
+            if action=='local_motor_poll' and payload['request_id']=='dialogue':
+                return {'ok':True,'status':'OBSERVED',**deepcopy(after)}
+            return super().call(action,key,payload)
+    bridge=FixtureBridge(bridge_type);host=DialogueHost();host.context['url']=TARGET;bridge._embedded_browser=host
+    shell={'tab_id':TAB,'local_start':False}
+    ctx=situation(shell,host,False)
+    episode=dialogue_episode(ctx,bridge._active_workspace_chat,{'text':'oi.'},before,{'submission_receipt':{'dispatch_confirmed':True}})
+    require(episode is not None and 'Welcome' not in str(episode['before']))
+    bridge._browser_dialogue_episode=episode
+    cancel=Event();budget=SimpleNamespace(check_active=lambda:require(not cancel.is_set()),
+        deadline_monotonic=time.monotonic()+4,cancellation_event=cancel)
+    shell_var=bridge_type._situated_web_request.__globals__['_shell_browser_for_command']
+    bt=current_task_budget.set(budget);st=shell_var.set(shell)
+    try:
+        for question in ('qual foi a resposta?','qual foi a resposta do service?','o que ele respondeu?'):
+            r=bridge._send_command_impl(question)
+            require(r['status']=='OBSERVED' and 'Hello, how can I help?' in r['reply'] and 'Terms' not in r['reply'])
+            require(r['dialogue_receipt']['model_calls']==0)
+        r=bridge._send_command_impl('qual foi a resposta do other?')
+        require(r['status']=='TARGET_REQUIRED')
+        r=bridge._send_command_impl('com quem estamos falando?')
+        require('service.example.org' in r['reply'] and 'modelo local' in r['reply'])
+        after['rows']=[{'actor':'unknown','text':'Welcome'},{'actor':'assistant','text':'Old reply'}]
+        require(bridge._send_command_impl('qual foi a resposta?')['status']=='PERCEPTION_INCOMPLETE')
+        after['rows']=[{'actor':'unknown','text':'oi.'},{'actor':'unknown','text':'New candidate'},{'actor':'unknown','text':'Terms'}]
+        r=bridge._send_command_impl('qual foi a resposta?')
+        require('New candidate' in r['reply'] and 'autoria não confirmada' in r['reply'] and 'Terms' not in r['reply'])
+        host.context['generation']+=1
+        require(bridge._send_command_impl('qual foi a resposta?')['status']=='PERCEPTION_INCOMPLETE')
+    finally:
+        cancel.set();shell_var.reset(st);current_task_budget.reset(bt)
