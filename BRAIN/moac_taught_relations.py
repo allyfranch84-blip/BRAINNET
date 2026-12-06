@@ -230,15 +230,8 @@ def question_topic(question):
     return (topic, False) if topic else None
 
 
-def recall_lesson(question, check, *, root=None):
-    """Use only the reviewed lesson in the supervised experimental profile.
-
-    An explicitly selected laboratory keeps its existing scope. No automatic
-    import into everyday memory or execution of a relation as an instruction.
-    """
-    path = os.getenv("BRAINNET_TEACHER_WRITING_LAB")
-    if path:
-        return chat_explanation(path, question, check)
+def reviewed_lesson_path(root=None):
+    """Resolve the reviewed local lesson, without creating any memory."""
     if not (os.getenv("BRAINNET_MINIMAL") == "1" and os.getenv("BRAINNET_CONTROL_SESSION")
             and len(os.getenv("BRAINNET_SUPERVISOR_TOKEN", "")) >= 32):
         return None
@@ -246,7 +239,82 @@ def recall_lesson(question, check, *, root=None):
     path = root / "DATA" / "teacher-writing" / "hmem_test.db"
     if not path.is_file() or path.resolve() != path:
         return None
+    return path
+
+
+def recall_lesson(question, check, *, root=None):
+    """Reuse the reviewed lesson; explicit lab selection remains chat-only."""
+    path = os.getenv("BRAINNET_TEACHER_WRITING_LAB")
+    if path:
+        return chat_explanation(path, question, check)
+    path = reviewed_lesson_path(root)
+    if path is None:
+        return None
     return chat_explanation(path, question, check, reference=PREFIX + "interface-actions-v1")
+
+
+def planning_relations(index, request, check=lambda: None, *, reference, limit=8):
+    """Bounded subject retrieval, not sense resolution or action selection.
+
+    Reuse persisted relations from the procedural writing path. Exact mention
+    matches nominate candidates; the interpreter must resolve their senses.
+    Return attributed relations, not raw lesson passages or instructions.
+    """
+    import unicodedata
+    if not isinstance(request, str) or not 1 <= len(request) <= 1800:
+        return ()
+    if type(limit) is not int or not 1 <= limit <= 12:
+        raise ValueError("INVALID_PLANNING_LIMIT")
+    def words(value):
+        folded = unicodedata.normalize("NFC", value.casefold())
+        return tuple("".join(c if c.isalnum() else " " for c in folded).split())
+    tokens = words(request)
+    if not tokens or len(tokens) > 150:
+        return ()
+    check()
+    graph = index.graph(SCOPE, limit=160)
+    nodes = {node["id"]: node["label"] for node in graph["nodes"]
+             if node["kind"] == "concept"}
+    matches = []
+    for edge in graph["edges"]:
+        if (edge.get("reference") != reference or edge.get("origin") != "document"
+                or edge.get("label") not in HEADINGS):
+            continue
+        subject, obj = nodes.get(edge["source"]), nodes.get(edge["target"])
+        if not subject or not obj:
+            continue
+        term = words(subject)
+        if not term or len(term) > len(tokens):
+            continue
+        if any(tokens[i:i+len(term)] == term for i in range(len(tokens)-len(term)+1)):
+            matches.append((len(term), subject, edge, obj))
+    matches.sort(key=lambda row: -row[0])
+    result, seen = [], set()
+    for _, subject, edge, obj in matches:
+        check()
+        key = (subject, edge["label"], obj)
+        if key in seen:
+            continue
+        if not index.evidence(SCOPE, edge["evidence_id"]):
+            continue
+        seen.add(key)
+        result.append({"subject": subject, "predicate": edge["label"],
+                       "object": obj, "evidence_id": edge["evidence_id"],
+                       "origin": "TAUGHT_PROPOSAL", "facts_verified": False})
+        if len(result) == limit:
+            break
+    return tuple(result)
+
+
+def reviewed_planning_relations(request, check=lambda: None, *, root=None):
+    path = reviewed_lesson_path(root)
+    if path is None:
+        return ()
+    try:
+        return planning_relations(lab_index(path, read_only=True), request, check,
+                                  reference=PREFIX + "interface-actions-v1")
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
+        return ()
 
 
 def chat_explanation(path, question, check=lambda: None, *, reference=None):
