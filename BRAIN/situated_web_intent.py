@@ -107,6 +107,13 @@ def direct_relation_intent(request):
             return {'action':'describe_'+kind,'rank':next(iter(ranks)),'target':'','domain':'','engine':''}
         if not ranks and tokens[0] in ('quanto','quantos','quanta','quantas'):
             return {'action':'inspect_'+kind+'s','target':'','domain':'','engine':''}
+    # Explicit property-filter composition: remove only the recognized modifier,
+    # never a negation of the action. Other modifiers still need interpretation.
+    scope='all'
+    if len(tokens)>=3 and tokens[-2:] in (['nao','patrocinado'],['nao','patrocinada']):
+        tokens=tokens[:-2];scope='unmarked'
+    elif len(tokens)>=2 and tokens[-1] in ('organico','organica'):
+        tokens=tokens[:-1];scope='unmarked'
     # Allow only one literal ordinal reference and a single explicit click.
     # Additional objects, negations, coordination or modifiers need cognition.
     vocabulary={'no','na','o','a','em','de','do','da','pesquisa','link','links','resultado','resultados',
@@ -116,7 +123,7 @@ def direct_relation_intent(request):
             and tokens[0] in ('clique','clica','clicar','click')
             and all(w in vocabulary or w in ord_words for w in tokens[1:])
             and not (set(tokens)&{'link','links'} and set(tokens)&{'resultado','resultados'})):
-        return {'action':'follow_'+kind,'rank':next(iter(ranks)),'target':'','domain':'','engine':''}
+        return {'action':'follow_'+kind,'rank':next(iter(ranks)),'target':'','domain':'','engine':'',**({'rank_scope':scope} if scope!='all' else {})}
     return None
 
 def explicit_click_reference(request):
@@ -248,6 +255,10 @@ def parse_intent(raw,request):
         words=normalized_words(target)
         if rank not in tuple(str(i) for i in range(1,11)):return None
         n=int(rank)
+        request_words=normalized_words(request)
+        if action in ('follow_link','follow_result') and ('patrocinado' in request_words or 'patrocinada' in request_words or 'organico' in request_words or 'organica' in request_words):
+            direct=direct_relation_intent(request)
+            return direct if direct and direct.get('rank')==n and direct.get('rank_scope')=='unmarked' else None
         matches=ordinal_values(words)
         if matches!={n}:return None
         return constrain_authority({'action':action,'target':target,'domain':'','engine':'','rank':n},request)

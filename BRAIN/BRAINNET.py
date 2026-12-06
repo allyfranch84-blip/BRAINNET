@@ -3025,13 +3025,13 @@ class BrainnetBridge:
             return reply('A aba interna está selecionada, mas a observação nativa ainda não foi confirmada. Não transferi o pedido para outra janela.','TARGET_REQUIRED',code='BROWSER_CONTEXT_UNCONFIRMED')
         if action in ('follow_link','follow_result'):
             from browser_link_grounding import resolve_visible_link
-            observed=resolve_visible_link(host,context,intent['rank'],results_only=action=='follow_result',budget=budget)
+            observed=resolve_visible_link(host,context,intent['rank'],results_only=action=='follow_result',budget=budget,**({'rank_scope':intent['rank_scope']} if 'rank_scope' in intent else {}))
             if observed['status']!='OBSERVED':
-                return reply(observed['status'],observed['reply'],situated_intent={'action':action,'surface':context['kind']})
+                return reply(observed['status'],observed['reply'],situated_intent={'action':action,'surface':context['kind']},**{key:observed[key] for key in ('selection_abstraction','link_rejection','action_authorized') if key in observed})
             target=observed['target']
             from browser_link_grounding import click_observed_link
             result=click_observed_link(host,context,target,budget=budget)
-            result['browser_link']={'rank':intent['rank'],'source':'REVALIDATED_VISIBLE_DOM_LINK',
+            result['browser_link']={'rank':intent['rank'],'visible_ordinal':observed.get('visible_ordinal',intent['rank']),'rank_scope':intent.get('rank_scope','all'),'source':'REVALIDATED_VISIBLE_DOM_LINK',
                                     'label':target['label'],'physical_input_dispatched':False,
                                     'official_identity_verified':False}
         elif action=='activate_control':

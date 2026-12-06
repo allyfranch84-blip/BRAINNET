@@ -90,17 +90,82 @@ def select_link(probe,rank):
             'point':item.get('point'),'sponsored':item.get('sponsored') is True,
             'new_tab':item.get('same_tab') is False}
 
-def resolve_visible_link(host,context,rank,*,results_only,budget=None,operation=run_local_operation):
+def visible_link_relations(probe):
+    """Structural abstraction of a current viewport, not a learned site rule.
+
+    Keep ordinal, affordance and policy independent. Never identify a site as
+    official or infer that absence of an ad marker proves an organic result.
+    This projection contains no URL; it grants no action authority.
+    """
+    rows=probe.get('links') if isinstance(probe,dict) else None
+    if not isinstance(rows,list) or len(rows)>80:return []
+    if probe.get('ok') is not True or probe.get('status')!='OBSERVED':return []
+    if any(not isinstance(r,dict) or not isinstance(r.get('label'),str) or
+           not isinstance(r.get('box'),list) or len(r['box'])!=4 or
+           any(type(v) is not int for v in r['box']) or
+           r['box'][0]>=r['box'][2] or r['box'][1]>=r['box'][3] for r in rows):return []
+    if rows!=sorted(rows,key=lambda r:(r['box'][1],r['box'][0])):return []
+    result=[]
+    for ordinal,row in enumerate(rows,1):
+        marked=row.get('sponsored') is True
+        url,reason=observed_link_policy(row.get('url'),sponsored=marked)
+        same_row=any(j!=ordinal and abs(other['box'][1]-row['box'][1])<4
+                     for j,other in enumerate(rows,1))
+        result.append({'ordinal':ordinal,'label':row['label'][:120],
+            'kind':'heading_link' if row.get('structural_role')=='heading_link' else 'content_link',
+            'affordance':'navigate','sponsored_marker':marked,
+            'eligibility':'BLOCKED' if reason or not url else 'CANDIDATE',
+            'reason':reason,'order_ambiguous':same_row})
+    return result
+
+
+def rank_candidate(probe,rank,rank_scope='all'):
+    if rank_scope=='all':
+        return select_link(probe,rank),rank
+    if rank_scope!='unmarked' or type(rank) is not int:return None,None
+    rows=visible_link_relations(probe)
+    # Filter by marker only, NOT by later URL eligibility. Do not silently
+    # skip an unsafe or ambiguous first member of the requested subset.
+    eligible=[r for r in rows if not r['sponsored_marker']]
+    if not 1<=rank<=len(eligible):return None,None
+    ordinal=eligible[rank-1]['ordinal']
+    return select_link(probe,ordinal),ordinal
+
+
+def blocked_link_continuation(probe,ordinal):
+    rows=visible_link_relations(probe)
+    if not 1<=ordinal<=len(rows):return None
+    selected=rows[ordinal-1]
+    if selected['eligibility']!='BLOCKED':return None
+    alternatives=[r for r in rows if r['eligibility']=='CANDIDATE' and not r['order_ambiguous']][:3]
+    message='O link '+str(ordinal)+' (“'+selected['label']+'”) '
+    if selected['sponsored_marker']:
+        message+='está sinalizado como publicidade e a política atual impede que eu o abra.'
+    else:message+='não é elegível para navegação pela política atual.'
+    if alternatives:
+        message+=' Observei também '+', '.join(str(r['ordinal'])+'. '+r['label'] for r in alternatives)+'. Posso abrir um deles?'
+    else:message+=' Não confirmei outro candidato elegível nesta região.'
+    return {'status':'TARGET_REQUIRED','reply':message+' Não cliquei nem substituí o alvo.',
+            'link_rejection':selected['reason'],'action_authorized':False,
+            'selection_abstraction':{'scope':'VISIBLE_VIEWPORT','selected':selected,
+                'alternatives':alternatives,'verification':'REVALIDATED_STRUCTURAL_OBSERVATION',
+                'page_total_known':False,'action_authorized':False,
+                'generalization':'POSITION_IS_NOT_ELIGIBILITY'}}
+
+
+def resolve_visible_link(host,context,rank,*,results_only,rank_scope='all',budget=None,operation=run_local_operation):
     def failure(status,reply):return {'status':status,'reply':reply,'action_authorized':False}
     if host is None or context.get('kind')!='NATIVE_TAB' or context.get('status')!='LOADED':
         return failure('TARGET_REQUIRED','Ainda não confirmei uma página interna carregada. Não procurei o link em outra janela.')
     first=operation(host,context,'link_probe',budget=budget,data={'results_only':results_only})
-    target=select_link(first,rank)
+    target,ordinal=rank_candidate(first,rank,rank_scope)
     if target is None:return failure('TARGET_REQUIRED','Não confirmei um link visível e inequívoco nessa ordem. Não naveguei.')
     second=operation(host,context,'link_probe',budget=budget,data={'results_only':results_only})
-    if not isinstance(second,dict) or first.get('links')!=second.get('links') or first.get('scroll')!=second.get('scroll') or select_link(second,rank)!=target:
+    if not isinstance(second,dict) or first.get('links')!=second.get('links') or first.get('scroll')!=second.get('scroll') or rank_candidate(second,rank,rank_scope)!=(target,ordinal):
         return failure('TARGET_CHANGED','A lista de links mudou durante a verificação. Não naveguei.')
-    return {'status':'OBSERVED','target':target,'action_authorized':False}
+    blocked=blocked_link_continuation(second,ordinal)
+    if blocked:return blocked
+    return {'status':'OBSERVED','target':target,'visible_ordinal':ordinal,'rank_scope':rank_scope,'action_authorized':False}
 
 
 def resolve_named_link(host,context,label,*,budget=None,operation=run_local_operation):
