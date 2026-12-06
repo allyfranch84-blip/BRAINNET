@@ -1301,6 +1301,14 @@ class BrainnetBridge:
         from situated_web_intent import anaphoric_click
         if not anaphoric_click(prompt_raw):
             self._browser_selection_reference=None
+        from browser_dialogue_context import read_dialogue_intent
+        dialogue_intent=read_dialogue_intent(prompt_raw) if not physical_lab else None
+        if dialogue_intent is not None:
+            from situated_web_intent import situation
+            dialogue_context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),
+                getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
+            if dialogue_context is not None or getattr(self,'_browser_dialogue_episode',None) is not None:
+                return self._situated_web_request(prompt_raw) or {'status':'TARGET_REQUIRED','reply':'Não confirmei a conversa externa nesta aba. Não atribuí uma resposta ao interlocutor.','logs':[],'dispatched':False}
         from situated_web_intent import message_submission_intent
         if not physical_lab and message_submission_intent(prompt_raw) is not None:
             return self._situated_web_request(prompt_raw) or {'status':'TARGET_REQUIRED','reply':'Não confirmei uma aba interna e um rascunho. Não enviei.','logs':[],'dispatched':False}
@@ -3053,6 +3061,19 @@ class BrainnetBridge:
             if isinstance(chat,str) and context.get('kind')=='NATIVE_TAB':
                 self._browser_draft_reference={'chat':chat,'context':dict(context),'field':dict(row),
                     'text':payload,'expires':time.monotonic()+180}
+        from browser_dialogue_context import read_dialogue_intent,observe_dialogue,dialogue_answer,dialogue_episode
+        dialogue_intent=read_dialogue_intent(text)
+        if dialogue_intent is not None:
+            observed=observe_dialogue(host,context,budget)
+            if observed is None:return reply('PERCEPTION_INCOMPLETE','Não confirmei uma observação atual da conversa externa. Não inventei a resposta.')
+            episode=getattr(self,'_browser_dialogue_episode',None)
+            if episode and (episode['context']!=context or episode['chat']!=getattr(self,'_active_workspace_chat',None)
+                    or time.monotonic()>=episode['expires']):
+                self._browser_dialogue_episode=None
+                episode=None
+            status,answer=dialogue_answer(dialogue_intent,context,observed,episode)
+            return reply(status,answer,dialogue_receipt={'source':'DOM_VISIBLE_DIALOGUE','external_interlocutor':True,
+                'related_dispatch':episode is not None,'model_calls':0,'action_executed':False,'delivery_verified':False})
         from situated_web_intent import message_submission_intent
         method=message_submission_intent(text)
         if method is not None:
@@ -3063,7 +3084,13 @@ class BrainnetBridge:
                     or not still_matches(context,shell,host.call('active_context'))):
                 return reply('TARGET_REQUIRED','Não confirmei um rascunho de mensagem inserido nesta página e conversa. Não enviei.')
             from browser_composer_goal import submit_verified_draft
-            return submit_verified_draft(host,context,draft,method,budget=budget)
+            self._browser_dialogue_episode=None
+            # Snapshot before the explicit send, local only. Do not retain page text.
+            try:before=observe_dialogue(host,context,budget)
+            except (RuntimeError,ValueError,TypeError,AssertionError):before=None
+            result=submit_verified_draft(host,context,draft,method,budget=budget)
+            self._browser_dialogue_episode=dialogue_episode(context,getattr(self,'_active_workspace_chat',None),draft,before,result)
+            return result
         from situated_web_intent import anaphoric_click
         if anaphoric_click(text):
             from browser_link_grounding import resolve_visible_link
