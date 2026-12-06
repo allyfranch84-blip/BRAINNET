@@ -2930,8 +2930,14 @@ class BrainnetBridge:
                 budget.check_active()
                 if getattr(output,'finish_reason',None) in ('length','max_tokens','timeout_partial'):return ''
                 return output.text
+            from cognitive_context import deliberation_context
+            from situated_web_intent import situation
+            shell=_shell_browser_for_command.get()
+            browser=situation(shell,getattr(self,'_embedded_browser',None),
+                              getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
+            shared=deliberation_context(self,text,browser,budget.check_active,snapshot=snapshot)
             raw=infer(prompt_goal(text,windows,monitors,getattr(self,'_chat_history',[]),
-                            _shell_browser_for_command.get()))
+                            shell,shared_context=shared))
             plan=parse_goal(raw,text,windows,monitors)
             repaired_control=None
             # One evidence-changing recovery, only when the current request
