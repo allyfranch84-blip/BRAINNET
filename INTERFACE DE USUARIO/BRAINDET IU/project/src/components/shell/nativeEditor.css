@@ -64,3 +64,44 @@
 .bn-native-editor .bn-ed-status{justify-content:space-between;gap:8px;font-size:10px;min-height:24px;padding:3px 10px;border-top:1px solid var(--edge);background:var(--glass)}
 .bn-native-editor .bn-ed-status span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(prefers-reduced-motion:reduce){.bn-native-editor .bn-ed-action{transition:none}}
+
+/* Resizable editor surfaces; all selectors scoped to the IDE. */
+.bn-ide .bn-ide-workspace{display:flex;flex:1 1 0;min-height:0;min-width:0;overflow:hidden}
+.bn-ide .bn-ed-explorer,.bn-ide .bn-ide-chat{flex-shrink:0;flex-grow:0;min-width:0;overflow:hidden}
+.bn-ide .bn-ide-codegroup{flex:1 1 0;min-width:0;min-height:0;display:flex;overflow:hidden}
+.bn-ide .bn-ide-strip{display:flex;flex:1 1 0;min-width:0;min-height:0;overflow:hidden}
+.bn-ide .bn-ide-strip[data-axis=y]{flex-direction:column}
+.bn-ide .bn-ide-strip-item{flex-basis:0;flex-shrink:1;min-width:0;min-height:0;display:flex;overflow:hidden}
+.bn-ide .bn-ide-handle{flex:0 0 7px;position:relative;touch-action:none;user-select:none;z-index:2;outline:none}
+.bn-ide .bn-ide-handle[data-axis=x]{cursor:col-resize}
+.bn-ide .bn-ide-handle[data-axis=y]{cursor:row-resize}
+.bn-ide .bn-ide-handle:after{content:"";position:absolute;inset:2px;background:var(--edge);border-radius:8px}
+.bn-ide .bn-ide-handle:is(:hover,:focus-visible):after{background:var(--cyan)}
+.bn-ide .bn-ide-code-slot,.bn-ide .bn-ide-document,.bn-ide .bn-ide-terminal-slot{display:flex;flex-direction:column;flex:1 1 0;min-width:0;min-height:0;overflow:hidden}
+.bn-ide .bn-ide-code-slot{position:relative}
+.bn-ide .bn-ide-slot-actions{position:absolute;top:2px;right:6px;z-index:3}
+.bn-ide .bn-ide-document{border:1px solid transparent;border-radius:8px}
+.bn-ide .bn-ide-document[data-active=true]{border-color:var(--cyan)}
+.bn-ide .bn-ide-document-head{display:flex;align-items:center;gap:5px;padding:2px 34px 2px 5px;background:var(--glass);flex-shrink:0;min-width:0}
+.bn-ide .bn-code-main{flex:1 1 0}
+.bn-ide .bn-ed-reference{flex:1 1 0;min-height:0}
+.bn-ide .bn-ed-code-surface{min-height:30px!important}
+.bn-ide .bn-ide-chat{display:flex;flex-direction:column;background:var(--glass)}
+.bn-ide .bn-ide-chat-inner{display:flex;flex-direction:column;gap:8px;flex:1 1 0;min-height:0;min-width:0;padding:10px;overflow:hidden}
+.bn-ide .bn-ide-chat-inner header{display:grid;gap:4px}
+.bn-ide .bn-ide-chat-inner header small,.bn-ide .bn-ide-chat-context{overflow-wrap:anywhere}
+.bn-ide .bn-ide-chat-log{flex:1 1 0;min-height:0;overflow:auto;scrollbar-width:thin}
+.bn-ide .bn-ide-chat-message,.bn-ide .bn-ide-change-receipt{padding:9px;margin:6px 0;border-radius:10px;background:var(--chip);overflow-wrap:anywhere}
+.bn-ide .bn-ide-chat-message[data-role=user]{background:var(--bubble-user)}
+.bn-ide .bn-ide-chat-message p{white-space:pre-wrap;margin:5px 0}
+.bn-ide .bn-ide-chat-message strong{font-size:11px}
+.bn-ide .bn-ide-change-receipt{display:grid;gap:6px;border-left:2px solid #64c79a}
+.bn-ide .bn-ide-chat-actions{display:grid;gap:6px;flex-shrink:0}
+.bn-ide .bn-ide-chat-actions textarea{width:100%;min-height:50px;resize:vertical;max-height:130px;padding:8px;border-radius:8px;background:var(--chip);color:var(--text);border:1px solid var(--edge);font:inherit}
+.bn-ide .bn-ide-diff{font:11px Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;background:#101820;color:#d4d4d4;padding:6px;border-radius:8px}
+.bn-ide .bn-ide-diff [data-kind=add]{background:#19412f;color:#a2ebbd}
+.bn-ide .bn-ide-diff [data-kind=remove]{background:#49282d;color:#ffb7bd}
+.bn-ide .bn-ide-terminals{display:flex;flex-direction:column;flex-shrink:0;flex-grow:0;min-height:0;overflow:hidden;padding:0 8px 5px}
+.bn-ide .bn-ide-terminal-slot>.bn-ed-filebar{padding:2px 5px}
+.bn-ide .bn-ide-terminal-slot .bn-ed-powershell{flex:1 1 0}
+.bn-ide .bn-ide-terminal-slot .bn-ed-powershell header{gap:4px!important}

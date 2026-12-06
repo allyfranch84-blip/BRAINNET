@@ -17,7 +17,8 @@ ROOT=Path(__file__).resolve().parent.parent
 MAX_OUTPUT=192000
 MAX_INPUT=16384
 SESSION_LOCK=threading.RLock()
-SESSION=None
+SESSIONS={}
+MAX_SESSIONS=3
 
 def executable():
     root=os.environ.get('SystemRoot',r'C:\Windows')
@@ -131,25 +132,26 @@ class PowerShellSession:
         except (OSError,ValueError):pass
 
 def open_session():
-    global SESSION
     with SESSION_LOCK:
-        if SESSION is not None and SESSION.alive():return {'ok':False,'error':'TERMINAL_ALREADY_OPEN'}
-        if SESSION is not None:SESSION.close()
-        SESSION=PowerShellSession(executable(),ROOT)
-        return {'ok':True,'session':SESSION.id,'root':SESSION.root,'mode':SESSION.mode}
+        if len(SESSIONS)>=MAX_SESSIONS:return {'ok':False,'error':'TERMINAL_LIMIT'}
+        session=PowerShellSession(executable(),ROOT)
+        SESSIONS[session.id]=session
+        return {'ok':True,'session':session.id,'root':session.root,'mode':session.mode}
 
 def get_session(session):
     with SESSION_LOCK:
-        if type(session) is not str or SESSION is None or session!=SESSION.id:raise ValueError('TERMINAL_SESSION_INVALID')
-        return SESSION
+        if type(session) is not str or session not in SESSIONS:raise ValueError('TERMINAL_SESSION_INVALID')
+        return SESSIONS[session]
 
 def close_session(session):
-    global SESSION
     with SESSION_LOCK:
-        current=get_session(session);current.close();SESSION=None
+        current=get_session(session)
+        current.close()
+        SESSIONS.pop(session,None)
     return {'ok':True}
 
 def close_all():
-    global SESSION
     with SESSION_LOCK:
-        if SESSION is not None:SESSION.close();SESSION=None
+        for current in list(SESSIONS.values()):
+            current.close()
+        SESSIONS.clear()

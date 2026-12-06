@@ -1,0 +1,11 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {changedSpan,resizePair} from "./editorLayout.mjs";
+test("identical",()=>assert.deepEqual((()=>changedSpan("a\nb","a\nb"))(),{"first":2,"last":1,"removed":0,"added":0}));
+test("replace",()=>assert.deepEqual((()=>changedSpan("a\nb\nc","a\nx\nc"))(),{"first":1,"last":1,"removed":1,"added":1}));
+test("insert",()=>assert.deepEqual((()=>changedSpan("a\nc","a\nb\nc"))(),{"first":1,"last":1,"removed":0,"added":1}));
+test("delete",()=>assert.deepEqual((()=>changedSpan("a\nb\nc","a\nc"))(),{"first":1,"last":0,"removed":1,"added":0}));
+test("resize",()=>assert.deepEqual((()=>resizePair([50,50],0,15))(),[65,35]));
+test("clamp positive",()=>assert.deepEqual((()=>resizePair([50,50],0,100))(),[88,12]));
+test("clamp negative",()=>assert.deepEqual((()=>resizePair([33,34,33],1,-100))(),[33,12,55]));
+test("bad index",()=>assert.deepEqual((()=>resizePair([100],0,10))(),[100]));
