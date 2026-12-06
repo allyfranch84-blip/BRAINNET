@@ -27,3 +27,18 @@ function fixtures(){
  ];
 }
 for(const [name,actual,expected] of fixtures())test(name,()=>assert.equal(actual,expected));
+
+const receipt=(kind,state,extra={})=>({task_id:"a",timestamp:10,source:"BrainnetBridge._vehicle_chat",evidence_version:1,kind,state,...extra});
+const project=(events,extra={})=>describeActivity({pending:true,taskId:"a",events,...extra});
+test("actual plan boundary",()=>assert.equal(project([receipt("expression_plan_started","PLAN_STARTED")]).id,"planning"));
+test("plan built not truth",()=>assert.match(project([receipt("expression_plan_built","PLAN_BUILT")]).detail,/não verificados/));
+test("failed plan",()=>assert.equal(project([receipt("expression_plan_failed","PLAN_FAILED")]).id,"waiting"));
+test("study not learning",()=>assert.equal(project([receipt("source_study_started","STUDY_STARTED")]).id,"study"));
+test("stored proposals",()=>assert.equal(project([receipt("study_proposals_stored","PROPOSALS_STORED",{units_added:2,facts_verified:false})]).id,"learning_receipt"));
+test("zero additions not learning",()=>assert.notEqual(project([receipt("study_proposals_stored","PROPOSALS_STORED",{units_added:0,facts_verified:false})]).id,"learning_receipt"));
+test("unverified provenance",()=>assert.notEqual(project([receipt("study_proposals_stored","PROPOSALS_STORED",{units_added:2,facts_verified:false,source:"external"})]).id,"learning_receipt"));
+test("wrong evidence version",()=>assert.notEqual(project([receipt("expression_plan_started","PLAN_STARTED",{evidence_version:2})]).id,"planning"));
+test("other task ignored",()=>assert.notEqual(project([receipt("expression_plan_started","PLAN_STARTED",{task_id:"b"})]).id,"planning"));
+test("terminal wins",()=>assert.equal(project([receipt("study_proposals_stored","PROPOSALS_STORED",{units_added:2,facts_verified:false})],{task:{budget:{task_id:"a"},phase:"FINISHED"}}).id,"returning"));
+test("truth claim rejected",()=>assert.notEqual(project([receipt("study_proposals_stored","PROPOSALS_STORED",{units_added:2,facts_verified:true})]).id,"learning_receipt"));
+test("cancel wins",()=>assert.equal(project([receipt("expression_plan_started","PLAN_STARTED")],{stopping:true}).id,"waiting"));

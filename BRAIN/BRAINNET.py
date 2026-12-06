@@ -4093,7 +4093,9 @@ class BrainnetBridge:
             try:return self._moac_durable_public("sources",scope,name,None) or ()
             except (ValueError,OSError,RuntimeError):
                 return ()
+        from cognitive_activity_receipts import publish as publish_cognitive_receipt
         def study_source(source):
+            publish_cognitive_receipt(self._push_event, budget.task_id, 'source_study_started')
             # Archive BEFORE any model call; never lose a source when study fails.
             self._moac_durable_public("store",scope,source,())
             learned=self._budgeted_conversation(study_prompt(source),return_result=True,vehicle_stage='public_study')
@@ -4102,6 +4104,7 @@ class BrainnetBridge:
             claims=parse_study(source,learned.text)
             stored=self._moac_durable_public("study",scope,source,claims)
             if not stored:raise ValueError("STUDY_STORE_UNAVAILABLE")
+            publish_cognitive_receipt(self._push_event, budget.task_id, 'study_proposals_stored', stored)
             meta['path']='PUBLIC_STUDY_TEACHER'
             meta['model']=learned.model
             meta['study_proposals']=len(claims)
@@ -4255,7 +4258,13 @@ class BrainnetBridge:
             return self._get_moac_focus().recall_candidates(canonical(name),scope,include_origin=True)
 
         def composed(name,rows):
-            plan,refs,urls,expansion=expand_memory_plan(name,rows,recall_concept,budget.check_active)
+            publish_cognitive_receipt(self._push_event, budget.task_id, 'expression_plan_started')
+            try:
+                plan,refs,urls,expansion=expand_memory_plan(name,rows,recall_concept,budget.check_active)
+            except Exception:
+                publish_cognitive_receipt(self._push_event, budget.task_id, 'expression_plan_failed')
+                raise
+            publish_cognitive_receipt(self._push_event, budget.task_id, 'expression_plan_built')
             from moac_constructions import learn_portuguese_plan
             training_refs=[]
             training_started=time.perf_counter()

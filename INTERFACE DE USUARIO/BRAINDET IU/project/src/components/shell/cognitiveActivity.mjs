@@ -20,6 +20,14 @@ export function describeActivity({pending,stopping,taskId,events,stream,task}={}
  }
  if(last?.kind==="inference_error"&&last.state==="INFERENCE_FAILED")return state("blocked","Falha de inferência","O modelo registrou um erro; resultado da tarefa ainda não confirmado.");
  if(last?.kind==="inference_completed"&&last.state==="INFERENCE_FINISHED")return state("returning","Inferência concluída","Aguardando resultado da tarefa.");
+ // A named producer boundary is evidence of an operation, not a claim of truth.
+ if(last?.source==="BrainnetBridge._vehicle_chat"&&last.evidence_version===1){
+  if(last.kind==="expression_plan_started"&&last.state==="PLAN_STARTED")return state("planning","Plano de expressão","Início registrado da construção do plano a partir da memória.");
+  if(last.kind==="expression_plan_built"&&last.state==="PLAN_BUILT")return state("planning","Plano de expressão construído","Construção retornou; conteúdo e objetivo não verificados.");
+  if(last.kind==="expression_plan_failed"&&last.state==="PLAN_FAILED")return state("waiting","Plano não concluído","A construção falhou; outra rota pode ser utilizada.");
+  if(last.kind==="source_study_started"&&last.state==="STUDY_STARTED")return state("study","Estudo de fonte","Início registrado do estudo; aprendizagem ainda não confirmada.");
+  if(last.kind==="study_proposals_stored"&&last.state==="PROPOSALS_STORED"&&last.facts_verified===false&&Number.isSafeInteger(last.units_added)&&last.units_added>0&&last.units_added<=1000000)return state("learning_receipt","Propostas registradas",last.units_added+" unidades novas armazenadas; fatos não verificados.");
+ }
  // stream is the existing reducer's accepted stream keyed by taskId at the caller.
  // No cross-channel time ordering, no conclusions about internal thought or recall.
  if(stream?.gap)return state("waiting","Fluxo parcial","Há uma lacuna na sequência de mensagens recebidas.");

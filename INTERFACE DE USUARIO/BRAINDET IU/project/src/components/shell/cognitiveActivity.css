@@ -28,3 +28,10 @@
 .bn-cognitive-activity[data-state="expression"] .bn-cognitive-current{animation-duration:7s}
 .bn-cognitive-activity[data-state="waiting"] .bn-cognitive-orbit,.bn-cognitive-activity[data-state="waiting"] .bn-cognitive-current{animation-play-state:paused}
 .bn-cognitive-activity[data-state="blocked"] .bn-cognitive-membrane{animation:none}
+
+/* Instrumented boundaries only: no simulated learning or staged progress. */
+.bn-cognitive-activity[data-state="planning"]{--bn-orb-color:var(--violet)}
+.bn-cognitive-activity[data-state="study"]{--bn-orb-color:var(--cyan)}
+.bn-cognitive-activity[data-state="learning_receipt"]{--bn-orb-color:var(--cyan)}
+.bn-cognitive-activity[data-state="learning_receipt"] .bn-cognitive-current,
+.bn-cognitive-activity[data-state="learning_receipt"] .bn-cognitive-orbit{animation-play-state:paused}
