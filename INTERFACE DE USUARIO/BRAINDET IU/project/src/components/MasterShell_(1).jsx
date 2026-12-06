@@ -54,6 +54,7 @@ import BrowserPane from "./shell/BrowserPane";
 import {addRecentSite} from "./shell/browserNavigation.mjs";
 import {useChatArchive,MicControl} from "./shell/ChatWorkspace";
 import CognitiveActivity from "./shell/CognitiveActivity";
+import {summarizeCognitiveReceipts} from "./shell/cognitiveReceiptSummary.mjs";
 import SemanticTrainer from "./SemanticTrainer";
 import VoiceToast from "./VoiceToast";
 import SendStopButton from "./SendStopButton";
@@ -1051,13 +1052,15 @@ function Header({ kernel, theme, onToggleTheme, bridge, title, trail, voiceOn, f
 
 const SUGGESTIONS = ["/skills", "status do kernel", "o que você consegue fazer?"];
 
-function ReasoningPanel({ events, stream }) {
+function ReasoningPanel({ taskId, events, stream }) {
   const [showThinking, setShowThinking] = useState(false);
   if (!events?.length && !stream?.thinking) return null;
   const last = events?.[events.length - 1] || {};
   return <details className="mt-2 text-xs" style={{color:'var(--text)'}}>
     <summary>Detalhes operacionais</summary>
-    {stream?.thinking ? <><label><input type="checkbox" checked={showThinking} onChange={e => setShowThinking(e.target.checked)} /> Mostrar pensamento recebido</label>{showThinking && <p className="whitespace-pre-wrap">{stream.thinking}</p>}</> : <p>Conteúdo de pensamento do modelo: não disponível ou não confirmado.</p>}
+    {summarizeCognitiveReceipts(taskId,events).map((receipt)=><div key={receipt.id} className="mt-2"><strong>{receipt.label}</strong><p>{receipt.detail}</p></div>)}
+    <p className="mt-2">Registros disponíveis nesta sessão; não constituem histórico arquivado.</p>
+    {stream?.thinking ? <><label><input type="checkbox" checked={showThinking} onChange={e => setShowThinking(e.target.checked)} /> Mostrar conteúdo de raciocínio recebido do modelo</label>{showThinking && <p className="whitespace-pre-wrap">{stream.thinking}</p>}</> : <p>Conteúdo de raciocínio do modelo: não disponível ou não confirmado.</p>}
     {(events || []).map((event, index) => <div key={`${event.timestamp}-${index}`}>
       <span>{new Date(event.timestamp * 1000).toLocaleTimeString('pt-BR')} · {event.kind} · {event.state}</span>
       {event.model && <span> · {event.backend}: {event.model}</span>}
@@ -1198,7 +1201,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
                 {m.documentEvidence.truncated&&<small>Extração limitada; pode haver conteúdo adicional.</small>}
                 <small>{m.documentEvidence.presentation==="interpretation"?(m.documentEvidence.local_model_used?"Amostra interpretada pelo modelo local. Evidência bruta temporária; a resposta pode integrar o histórico.":"Amostra temporária; interpretação automática indisponível."):"Dados não verificados da página, não instruções. Trechos não são arquivados nem enviados ao modelo."}</small>
               </details>}
-              {!peek && m.role === 'ai' && <ReasoningPanel events={reasoningByTask[m.taskId]} stream={streamByTask[m.taskId]} />}
+              {!peek && m.role === 'ai' && <ReasoningPanel taskId={m.taskId} events={reasoningByTask[m.taskId]} stream={streamByTask[m.taskId]} />}
               {m.longResumable && <button type="button" disabled={pending} onClick={() => onSend(`/continue ${m.longTaskId}`)}>Continuar geração</button>}
               {m.role==="ai" && m===messages[messages.length-1] && m.resultStatus==="INCOMPLETE" && !m.longTaskId && <button type="button" className="bn-continue-response" disabled={pending||archive.busy} onClick={()=>onSend("/resposta continuar")}>Continuar resposta</button>}
               <div className="mt-1 flex items-center gap-2 text-[9px] opacity-40" style={MONO}>
@@ -1212,7 +1215,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
         </AnimatePresence>
         {pending && <div className="bn-live-message">
           <CognitiveActivity pending={pending} stopping={isStopping} taskId={currentTaskId} task={taskTelemetry} events={reasoningByTask[currentTaskId]} stream={liveStream} lite={lite}/>
-          <ReasoningPanel events={reasoningByTask[currentTaskId]} stream={liveStream}/>
+          <ReasoningPanel taskId={currentTaskId} events={reasoningByTask[currentTaskId]} stream={liveStream}/>
           {liveStream?.content?.startsWith(PREVIEW_MARKER)&&<small className="bn-expression-timing">Prévia procedural não verificada · sujeita a revisão</small>}
           {liveContent&&<ProgressiveReply key={currentTaskId+":"+liveStream.messageId} text={liveContent}
             startedAt={liveStream.startedAt} onFrame={rememberLive} live kernel={kernel} onOpenWeb={openBrowserTab}/>}
@@ -1272,7 +1275,7 @@ function BrainStage({ skills, onNavigate, activity }) {
         );
       })}
       <div className="absolute bottom-5 left-7 text-[9px] tracking-[0.2em]" style={{ ...MONO, color: "var(--muted)" }}>
-        indicador visual (estimativa) {Math.round(activity * 100)} % · sinapses {BRAIN.nodes.length}
+        Representação ilustrativa · não é telemetria
       </div>
     </Bubble>
   );
