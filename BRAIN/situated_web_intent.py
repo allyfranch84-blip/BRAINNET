@@ -40,6 +40,7 @@ def contextual_composition(request):
 
 def message_submission_intent(request):
     """Explicit submission and literal Enter; never infer consent from a draft."""
+    import re
     if not isinstance(request,str) or len(request)>160 or observation_only(request):return None
     q=' '.join(normalized_words(request))
     if re.fullmatch(r'(?:envie|enviar|mande|mandar|submeta) (?:a )?mensagem(?: no navegador(?: interno)?)?',q):
