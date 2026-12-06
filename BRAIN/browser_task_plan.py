@@ -229,8 +229,15 @@ def _resume_locked(bridge,context,budget,p):
         else:
             if not receipt or receipt.get('status') not in ('DESTINATION_LOADED','SEARCH_LOADED'):
                 return finish('PLAN_WAITING','Aguardando verificação da pesquisa.')
-            if not same_search(context['url'],p['search_url']):
-                return finish('TARGET_CHANGED','A página mudou após a pesquisa confirmada.')
+            # A receipt confirms a particular document, not just a search URL.
+            if (not isinstance(receipt.get('tab_id'),str) or not receipt['tab_id']
+                    or type(receipt.get('generation')) is not int or receipt['generation']<0
+                    or type(context.get('generation')) is not int
+                    or receipt['tab_id']!=context.get('tab_id')
+                    or receipt['generation']!=context['generation']
+                    or receipt.get('url')!=context.get('url')
+                    or not same_search(context.get('url'),p['search_url'])):
+                return finish('TARGET_CHANGED','O documento mudou após a pesquisa confirmada.')
         p['index']+=p.pop('nav_count')
         p['receipts'].append({'op':'navigation','status':'DESTINATION_OBSERVED'})
         p['phase']='EXECUTING';p['context']=dict(context)

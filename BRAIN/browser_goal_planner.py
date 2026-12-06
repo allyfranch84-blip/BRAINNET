@@ -130,8 +130,8 @@ class BrowserGoalTracker:
                 status=state['status']
             elif state.get('status')!='LOADED':
                 return None
-            elif p['previous_generation'] is not None and (
-                    type(state.get('generation')) is not int or state['generation']<=p['previous_generation']):
+            elif (type(state.get('generation')) is not int or state['generation']<0
+                    or (p['previous_generation'] is not None and state['generation']<=p['previous_generation'])):
                 return None
             elif not same_destination(state.get('url'),p['url']):
                 status='DESTINATION_UNCONFIRMED'
@@ -141,6 +141,8 @@ class BrowserGoalTracker:
             self.last={'status':status,'method':p['method'],'goal':p['kind'],
                        'goal_verified':status=='DESTINATION_LOADED',
                        'content_verified':False}
+            if status in ('DESTINATION_LOADED','SEARCH_LOADED','CANDIDATE_LOADED'):
+                self.last.update(tab_id=key,generation=state['generation'],url=state['url'])
             return dict(self.last)
 
     def summary(self):
