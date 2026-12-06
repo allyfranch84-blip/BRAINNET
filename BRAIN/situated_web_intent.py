@@ -230,7 +230,7 @@ def functional_field_request(request):
         obj=re.split(r'\s+(?:onde\s+(?:est[aá]\s+escrito|aparece|se\s+l[eê])|com\s+(?:o\s+)?(?:texto|r[oó]tulo|placeholder))',obj,maxsplit=1,flags=re.I)[0]
     obj=' '.join(normalized_words(obj))
     patterns={
-       'message_composer':r'(?:campo|caixa|barra|area|entrada)(?: de| do| da| para)? (?:chat|conversa|mensagem|mensagens|composicao de mensagens|escrever mensagens|digitar mensagens|enviar mensagens)|compositor de mensagens?|(?:campo|caixa|barra|area) onde (?:se )?(?:escreve|escrevo|digita|digito) (?:a |as )?mensagens?',
+       'message_composer':r'(?:campo|caixa|barra|area|entrada)(?: de| do| da| para)? (?:chat|conversa|mensagem|mensagens|composicao de mensagens|escrever mensagens|digitar mensagens|enviar mensagens)|compositor de mensage(?:m|ns)|(?:campo|caixa|barra|area) onde (?:se )?(?:escreve|escrevo|digita|digito) (?:a |as )?mensage(?:m|ns)',
        'search_query':r'(?:campo|caixa|barra|area|entrada) (?:de|para) (?:pesquisa|busca|pesquisar|buscar)',
        'document_editor':r'(?:campo|area|editor) (?:de|do|para) (?:documento|documentos|edicao de documento)',
     }
