@@ -208,3 +208,58 @@ class CognitiveContext:
             return {'events':len(self._events),'contexts':len({r['window'] for r,_ in self._events}),
                     'dimensions':self.engine.dim,'leaf_bytes':sum(v.nbytes for _,v in self._events),
                     'capacity':self.capacity}
+
+
+def deliberation_context(bridge, request, browser, check=lambda: None, *, snapshot=None):
+    """Shared read-only evidence for existing planners, not a new world store.
+
+    Browser and desktop surfaces coexist. Foreground is evidence of attention,
+    not an inferred target. Stale channels never supply live windows.
+    """
+    from urllib.parse import urlsplit
+    from moac_taught_relations import reviewed_planning_relations
+    check()
+    if snapshot is None:
+        present = getattr(getattr(bridge, '_kernel', None), 'perceptual_present', None)
+        try:
+            snapshot = present.snapshot() if present is not None else {}
+        except (OSError, RuntimeError, ValueError):
+            snapshot = {}
+    snapshot = snapshot or {}
+    channels = snapshot.get('channels', {})
+    inventory = channels.get('windows', {})
+    spatial = channels.get('spatial', {})
+    windows = live_windows(snapshot)
+    focus = snapshot.get('foreground') if spatial.get('status') == 'OBSERVED' else None
+    desktop = []
+    for window in windows[:24]:
+        check()
+        desktop.append({'app': app_name(window)[:80],
+                        'foreground': window['hwnd'] == focus if focus else None,
+                        'minimized': window.get('minimized')})
+    browser = browser or {}
+    host = ''
+    if browser.get('kind') == 'NATIVE_TAB' and browser.get('status') == 'LOADED':
+        try:
+            host = urlsplit(browser.get('url', '')).hostname or ''
+        except ValueError:
+            pass
+    preference = 'UNKNOWN'
+    getter = getattr(bridge, 'get_browser_preference', None)
+    if callable(getter):
+        try:
+            mode = getter().get('mode')
+            if mode in ('ask', 'internal'):
+                preference = mode
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+    return {
+        'desktop': {'status': inventory.get('status', 'UNAVAILABLE'),
+                    'age_ms': inventory.get('age_ms'), 'windows': desktop,
+                    'truncated': len(windows) > len(desktop)},
+        'internal_browser': {'kind': browser.get('kind', 'UNCONFIRMED'),
+                             'status': browser.get('status', 'UNCONFIRMED'),
+                             'host': host, 'preference': preference},
+        'concept_candidates': reviewed_planning_relations(request, check),
+        'action_authorized': False,
+    }

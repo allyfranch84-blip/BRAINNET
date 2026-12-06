@@ -5,6 +5,28 @@ from moac_vehicle import chat_mode_command,chat_plan_eligible,definition_topic
 from inference_backend import InferenceResult
 from test_moac_vehicle import compact
 
+import pytest
+from pathlib import Path
+
+@pytest.fixture(autouse=True)
+def isolated_chat_storage(monkeypatch, tmp_path):
+    """Keep chat regression off the operational H-MEM and user archive."""
+    import moac_conceptual_memory as memory
+    import BRAINNET
+    import moac_taught_relations
+    index = memory.ConceptualIndex
+    operational = Path(BRAINNET.__file__).resolve().with_name('hmem_memory.db')
+    isolated = tmp_path / 'hmem_memory.db'
+    def factory(path, **kwargs):
+        target = isolated if Path(path).resolve() == operational else path
+        return index(target, **kwargs)
+    monkeypatch.setattr(memory, 'ConceptualIndex', factory)
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+    monkeypatch.setenv('APPDATA', str(tmp_path))
+    monkeypatch.delenv('BRAINNET_MOAC_EXPERIMENT', raising=False)
+    monkeypatch.delenv('BRAINNET_TEACHER_WRITING_LAB', raising=False)
+    monkeypatch.setattr(moac_taught_relations, 'recall_lesson', lambda *a, **k: None)
+
 def setup_bridge(monkeypatch):
     from test_v97r22_production import make_bridge
     b=make_bridge()
@@ -40,7 +62,7 @@ def test_minimal_bridge_persists_and_recalls_public_evidence_without_vsa(monkeyp
     bridge._kernel._kiwix_hmem=None
     db=tmp_path/'hmem_memory.db'
     index_class=moac_conceptual_memory.ConceptualIndex
-    monkeypatch.setattr(moac_conceptual_memory,'ConceptualIndex',lambda path:index_class(db))
+    monkeypatch.setattr(moac_conceptual_memory,'ConceptualIndex',lambda path,**kwargs:index_class(db,**kwargs))
     available={'v2-chat','other-chat'}
     monkeypatch.setattr(workspace_chat_archive,'concept_scope_available',lambda scope:scope in available)
     source={'title':'Sinapse','url':'https://pt.wikipedia.org/?oldid=71101754',
@@ -111,6 +133,13 @@ def test_auto_reuse_in_normal_chat(monkeypatch):
     rows,_=source_candidates([{"title":"Sinapse","url":"https://pt.wikipedia.org/?oldid=71101754",
         "extract":"Sinapses são zonas ativas de contato entre neurônios."}],"candidate:test")
     b._get_moac_focus().recall_candidates=Mock(return_value=rows)
+    # Reproduce a real archived-but-unstudied source without writing any DB.
+    source={'title':'Sinapse','url':'https://pt.wikipedia.org/?oldid=71101754',
+            'extract':'Sinapses são zonas ativas de contato entre neurônios.','claims':[]}
+    def durable(action, scope, first, second):
+        assert action == 'sources', 'unexpected durable mutation or retrieval'
+        return (source,)
+    b._moac_durable_public=Mock(side_effect=durable)
     b._readonly_research=Mock(side_effect=AssertionError("no new search"))
     b._budgeted_conversation=Mock(side_effect=AssertionError("no inference"))
     r=b.send_command("O que é uma sinapse?")
@@ -169,3 +198,20 @@ def test_chat_realizes_section_before_teacher_finishes(monkeypatch):
     assert result["task_budget"]["inference_calls_used"]==1
     assert "Prévia procedural em construção" not in result["reply"]
     backend.generate.assert_not_called()
+
+def test_public_recall_never_creates_or_initializes_memory(monkeypatch, tmp_path):
+    import sqlite3
+    import workspace_chat_archive
+    from types import SimpleNamespace
+    from moac_conceptual_memory import ConceptualIndex
+    bridge=setup_bridge(monkeypatch)
+    path=tmp_path/'legacy.db'
+    bridge._kernel._kiwix_hmem=SimpleNamespace(conceptual_index=ConceptualIndex(path))
+    monkeypatch.setattr(workspace_chat_archive,'concept_scope_available',lambda scope:True)
+    assert bridge._moac_durable_public('recall','v2-chat','sinapse','candidate:test') == ()
+    assert not path.exists()
+    with sqlite3.connect(path) as con:
+        con.execute('CREATE TABLE legacy_marker (value TEXT)')
+    before=path.read_bytes()
+    assert bridge._moac_durable_public('recall','v2-chat','sinapse','candidate:test') == ()
+    assert path.read_bytes()==before

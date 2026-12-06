@@ -808,7 +808,24 @@ class BrainnetBridge:
                     profile['setup_and_events_ms'] = (handler_started-command_started)*1000-profile['preparation_ms']
                 from browser_task_plan import candidate_request,grounded_fast_path,propose
                 result=None
-                if candidate_request(text) and not grounded_fast_path(text):
+                if candidate_request(text):
+                    # The same scoped choice and local skills as in the normal
+                    # router. A pending goal alone never authorizes a search.
+                    result=self._resume_browser_search_goal(text)
+                    if result is None and chat_mode=='auto':
+                        from conversation_router import local_conversation
+                        result=local_conversation(text)
+                    if (result is None and getattr(kernel,'minimal_mode',False)
+                            and isinstance(command_chat_scope,str)
+                            and not getattr(self,'_workspace_context_ids',())):
+                        from conversation_policy import independent_question
+                        from moac_vehicle import definition_topic, explanation_topic
+                        if (definition_topic(text) or explanation_topic(text)
+                                or discourse_request or (chat_mode!='auto' and independent_question(text))):
+                            # A literal request for an explanation is read-only,
+                            # even when its subject happens to name an action.
+                            result=self._vehicle_chat(text,())
+                if result is None and candidate_request(text) and not grounded_fast_path(text):
                     from situated_web_intent import situation
                     observed_context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),
                         getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
@@ -960,15 +977,28 @@ class BrainnetBridge:
             if not archive.concept_scope_available(scope):
                 return None
             memory=getattr(self._kernel,'_kiwix_hmem',None)
+            if action in ("recall","sources"):
+                # Ordinary recall must not create a database or migrate a schema.
+                # Use the current H-MEM location, but a read-only SQLite handle.
+                import sqlite3
+                path=(memory.conceptual_index.db_path if memory is not None else
+                      Path(__file__).resolve().with_name('hmem_memory.db'))
+                index=ConceptualIndex(path, read_only=True)
+                if not Path(index.db_path).is_file():
+                    return ()
+                if action=="sources":
+                    return index.public_sources(first)
+                try:
+                    return (index.recall_public(PUBLIC_SCOPE,first,second) or
+                            index.recall_public(scope,first,second))
+                except sqlite3.OperationalError as exc:
+                    if str(exc).startswith("no such table: hmem_concept_"):
+                        return ()
+                    raise
             index=(memory.conceptual_index if memory is not None else
                    ConceptualIndex(Path(__file__).resolve().with_name('hmem_memory.db')))
             if action=="store":
                 return index.ingest_public(PUBLIC_SCOPE,first,second,origin_scope=scope).get("added",0)
-            if action=="recall":
-                return (index.recall_public(PUBLIC_SCOPE,first,second) or
-                        index.recall_public(scope,first,second))
-            if action=="sources":
-                return index.public_sources(first)
             if action=="study":
                 return index.ingest_public_study(first,second,origin_scope=scope)
             raise ValueError("INVALID_CONCEPTUAL_OPERATION")
@@ -2907,8 +2937,14 @@ class BrainnetBridge:
                 budget.check_active()
                 if getattr(output,'finish_reason',None) in ('length','max_tokens','timeout_partial'):return ''
                 return output.text
+            from cognitive_context import deliberation_context
+            from situated_web_intent import situation
+            shell=_shell_browser_for_command.get()
+            browser=situation(shell,getattr(self,'_embedded_browser',None),
+                              getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
+            shared=deliberation_context(self,text,browser,budget.check_active,snapshot=snapshot)
             raw=infer(prompt_goal(text,windows,monitors,getattr(self,'_chat_history',[]),
-                            _shell_browser_for_command.get()))
+                            shell,shared_context=shared))
             plan=parse_goal(raw,text,windows,monitors)
             repaired_control=None
             # One evidence-changing recovery, only when the current request
@@ -4027,10 +4063,9 @@ class BrainnetBridge:
         discourse_request=mechanism_request(question) if mode=='auto' else None
         # Explicit laboratory opt-in; normal chat questions reuse taught
         # relations before the professor. Never write to operational H-MEM.
-        teacher_memory=os.getenv('BRAINNET_TEACHER_WRITING_LAB')
-        if mode=='auto' and not notes and teacher_memory:
-            from moac_taught_relations import chat_explanation
-            taught=chat_explanation(teacher_memory,question,budget.check_active)
+        if mode=='auto' and not notes:
+            from moac_taught_relations import recall_lesson
+            taught=recall_lesson(question,budget.check_active)
             if taught is not None:
                 return taught
         if mode=='auto' and not notes and not discourse_request and not explicit_depth(question):
@@ -4041,7 +4076,11 @@ class BrainnetBridge:
             foundation_path=Path(foundation_path) if foundation_path else Path(__file__).resolve().with_name('hmem_memory.db')
             if foundation_path.is_file():
                 timings={} if experiment else None
-                recalled=retrieve_explanation(ConceptualIndex(foundation_path),question,timings=timings)
+                import sqlite3
+                try:
+                    recalled=retrieve_explanation(ConceptualIndex(foundation_path, read_only=True),question,timings=timings)
+                except (OSError,sqlite3.Error):
+                    recalled=None
                 if recalled:
                     if timings is not None:
                         recalled['experiment_recall_ms']=timings
@@ -4212,15 +4251,6 @@ class BrainnetBridge:
                     meta['path']='VEHICLE_STUDY_MEMORY'
                     meta['study_proposals']=len(archived[0]['claims'])
                     return result('VEHICLE_READY',render_study(archived[0]))
-                if len(archived)==1 and not archived[0]['claims']:
-                    try:
-                        answer=study_source(archived[0])
-                        return result('VEHICLE_READY',answer)
-                    except (ValueError,InferenceError,OSError) as exc:
-                        meta['study_error']=type(exc).__name__
-                        # Do not re-fetch a source we already possess.
-                        from research_sources import format_research
-                        return result('INCOMPLETE','Fonte preservada; interpretação ainda não concluída.\n\n'+format_research(list(archived)))
         def local(plan,origin,urls=(),learned=None,body_only=False):
             budget.check_active()
             start=time.perf_counter()
@@ -4343,6 +4373,15 @@ class BrainnetBridge:
                 if memory_sequence:
                     # Do not mix a partially emitted answer with another route.
                     return result('INCOMPLETE','Realização de memória interrompida; conteúdo parcial não consolidado.')
+        # Study an existing raw source only after reusable relations are insufficient.
+        if len(archived)==1 and not archived[0]['claims']:
+            try:
+                answer=study_source(archived[0])
+                return result('VEHICLE_READY',answer)
+            except (ValueError,InferenceError,OSError) as exc:
+                meta['study_error']=type(exc).__name__
+                from research_sources import format_research
+                return result('INCOMPLETE','Fonte preservada; interpretação ainda não concluída.\n\n'+format_research(list(archived)))
         if mode=='auto' and not notes and _load_app_config().get('research_auto',True) is True and public_question(question):
             research=self._readonly_research(question,automatic=True)
             meta['path']='PUBLIC_SOURCE'

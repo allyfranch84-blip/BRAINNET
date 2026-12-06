@@ -100,6 +100,8 @@ class ExperimentalLifecycle:
         if self.evaluation_archive_path is not None:
             env['BRAINNET_EVALUATION_ARCHIVE']=str(self.evaluation_archive_path)
             env['BRAINNET_EDITOR_REVIEW_DIR']=str(self.evaluation_archive_path.parent/'EditorDrafts')
+        # Passive structural observation only. No new motor authorization.
+        env.setdefault('BRAINNET_PERCEPTUAL_PRESENT','1')
         env.pop('BRAINNET_CONTROL_TOKEN',None)
         env.pop('BRAINNET_SUPERVISOR_GOAL',None)
         if env.get('BRAINNET_CONTROL_ALLOW_CURSOR_TEST')=='1':
