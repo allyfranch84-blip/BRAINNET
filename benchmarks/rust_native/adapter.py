@@ -47,14 +47,44 @@ def candidates(matrix, query, eligible, *, mode="python"):
         native = importlib.import_module("brainnet_native_experiment")
     except (ImportError, OSError):
         return fallback("numpy_unavailable")
-    if getattr(native, "API_VERSION", None) != 1:
-        return fallback("numpy_version")
-    ids, scores, uncertain = native.masked_candidates(matrix, query, eligible)
-    if uncertain:
-        return fallback("numpy_uncertain")
-    ids, scores = np.asarray(ids, dtype=np.intp), np.asarray(scores, dtype=np.float32)
+    except MemoryError:
+        raise
+    except Exception:
+        return fallback("numpy_import_error")
+    try:
+        ids, scores, reason = _native_result(native, matrix, query, eligible)
+    except MemoryError:
+        raise
+    except Exception:
+        return fallback("numpy_native_error")
+    if reason:
+        return fallback(reason)
     if mode == "shadow":
         ref_ids, ref_scores = dense(matrix, query, eligible)
         match = np.array_equal(ids, ref_ids) and np.allclose(scores, ref_scores, rtol=1e-5, atol=1e-6)
         return ref_ids, ref_scores, "shadow_match" if match else "shadow_mismatch"
     return ids, scores, "rust"
+
+
+def _native_result(native, matrix, query, eligible):
+    if getattr(native, "API_VERSION", None) != 1:
+        return None, None, "numpy_version"
+    ids, scores, uncertain = native.masked_candidates(matrix, query, eligible)
+    if type(uncertain) is not bool:
+        return None, None, "numpy_invalid_receipt"
+    if uncertain:
+        return None, None, "numpy_uncertain"
+    ids, scores = np.asarray(ids), np.asarray(scores)
+    if (ids.ndim != 1 or scores.ndim != 1 or len(ids) != len(scores)
+            or len(ids) > len(eligible)
+            or (len(ids) and ids.dtype.kind not in "iu")
+            or scores.dtype.kind not in "fiu"
+            or np.any(ids < 0) or np.any(ids >= len(eligible))
+            or np.any(ids[1:] <= ids[:-1])
+            or not np.isfinite(scores).all()
+            or np.any(scores < np.float32(0.70))):
+        return None, None, "numpy_invalid_receipt"
+    ids, scores = ids.astype(np.intp, copy=False), scores.astype(np.float32, copy=False)
+    if not eligible[ids].all() or not np.isfinite(scores).all():
+        return None, None, "numpy_invalid_receipt"
+    return ids, scores, None
