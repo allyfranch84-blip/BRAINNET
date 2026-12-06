@@ -967,3 +967,8 @@ Manter registros privados em armazenamento local protegido, não em histórico p
 Se houver risco de exposição, reescrever os trechos afetados em linguagem técnica pública; não reduzir a documentação inteira a um changelog.
 Não adicionar credenciais, identificadores de sessão, capturas, logs privados ou detalhes de autenticação.
 Não afirmar implementação ou validação que o código ou recibo não demonstram.
+
+
+### P62.3 — integração cotidiana: primeiro incremento (2026-12-06)
+
+Observação real do navegador via supervisor confirmou um campo com semântica de mensagens, multiline e contexto de chat; classificador anterior retornou text_entry. Incremento associa essa combinação como hipótese de compositor, mantendo negativos de pesquisa/formulário/documento e ambiguidade. Recuperação reobserva quando não há candidatos. Composição explícita de referência funcional e conteúdo literal usa foco e escrita existentes, vincula a escrita ao campo confirmado e não envia mensagens nem substitui rascunhos. Trata origem observada separadamente do destino de desenho: solicitação de desenhar o que está na tela/navegador usa a aba interna ativa, se confirmada, DOM layout -> grafo geométrico transitório sem conteúdo -> renderer MOAC. Cores simbólicas, sem pixels, sem memória persistente, sem inferência neural; não é reconstrução completa da tela nem demonstra aprendizagem funcional. Novo diagnóstico remoto read-only devolve só contagens e estados, sem texto, URL ou pixels. Testes sintéticos adicionados; execução no Windows e verificação de interface real pendentes na publicação.
