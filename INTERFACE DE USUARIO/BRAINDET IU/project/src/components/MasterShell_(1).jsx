@@ -49,7 +49,6 @@ import RichText from "./shell/RichText";
 import ProgressiveReply from "./shell/ProgressiveReply";
 import {acceptStream,visibleStreamText,finalSeed,PREVIEW_MARKER} from "./shell/moacStream.mjs";
 import BrowserDockLayout from "./shell/BrowserDockLayout";
-import NotesChatDivider from "./shell/NotesChatDivider.jsx";
 import StructuredVisual from "./shell/StructuredVisual";
 import BrowserPane from "./shell/BrowserPane";
 import {addRecentSite} from "./shell/browserNavigation.mjs";
@@ -2045,7 +2044,7 @@ export default function MasterShell() {
   },[]);
   const titleBrowserTab=useCallback((id,title,url)=>{const next=browserTabsRef.current.map(t=>t.id===id?{...t,title,url}:t);browserTabsRef.current=next;setBrowserTabs(next);},[]);
   const [notesVisited, setNotesVisited] = useState(false);
-  const [noteChatOpen,setNoteChatOpen]=useState(true);
+  const [noteChatMode,setNoteChatMode]=useState("split");
   const [noteChatWidth,setNoteChatWidth]=useState(39);
   const [noteTabs,setNoteTabs]=useState([]);
   const [autoMemory,setAutoMemory]=useState(false);
@@ -2383,7 +2382,7 @@ export default function MasterShell() {
     const selectNote = e => {
       if (typeof e.detail?.title !== "string" || executionRef.current.processing || executionRef.current.stopping) return;
       const current=workspaceViewRef.current;
-      if(current==="notes"||current.startsWith("note-"))setNoteChatOpen(true);
+      if(current==="notes"||current.startsWith("note-"))setNoteChatMode(mode=>mode==="hidden"?"split":mode);
       else setView("chat");
       sendCommand('/nota contexto '+e.detail.title);
     };
@@ -2609,15 +2608,14 @@ export default function MasterShell() {
               chat={<ChatPanel compact peek={browserChatMode==='compact'} messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} conversationStatus={conversationStatus}/>}
             />}
             <div className="min-h-0 min-w-0 flex-1 flex flex-col gap-2" style={{display:v==="notes"||v.startsWith("note-")?undefined:"none"}}>
-              <div className="bn-actions"><button type="button" aria-expanded={noteChatOpen} onClick={()=>setNoteChatOpen(x=>!x)}>{noteChatOpen?"Ocultar conversa":"Conversar com a IA"}</button>{noteChatOpen&&<><button type="button" disabled={pending} onClick={()=>sendCommand("/nota limpar contexto")}>Limpar contexto de notas</button></>}</div>
-              <div className="flex min-h-0 min-w-0 flex-1 relative">
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <div className="bn-actions"><button type="button" aria-expanded={noteChatMode!=="hidden"} onClick={()=>setNoteChatMode(x=>x==="hidden"?"split":"hidden")}>{noteChatMode==="hidden"?"Conversar com a IA":"Ocultar conversa"}</button>{noteChatMode!=="hidden"&&<button type="button" disabled={pending} onClick={()=>sendCommand("/nota limpar contexto")}>Limpar contexto de notas</button>}</div>
+              <BrowserDockLayout mode={noteChatMode} width={noteChatWidth} onMode={setNoteChatMode} onWidth={setNoteChatWidth} localPage notes
+                main={<div className="flex min-h-0 min-w-0 flex-1 flex-col">
                   {notesVisited && <div className="min-h-0 flex-1" style={{display:v === "notes" ? undefined : "none"}}><WorkspaceNotes kernel={kernel} onOpenTab={openNoteTab} onDeleted={noteDeleted}/></div>}
                   {noteTabs.map(t=><div key={t.id} className="min-h-0 flex-1" style={{display:v==='note-'+t.id?undefined:'none'}}><WorkspaceNotes kernel={kernel} initialNoteId={t.id} onOpenTab={openNoteTab} onDeleted={noteDeleted} onDirtyChange={dirty=>{if(dirty)dirtyNotes.current.add(t.id);else dirtyNotes.current.delete(t.id);}}/></div>)}
-                </div>
-                {noteChatOpen&&(v==="notes"||v.startsWith("note-"))&&<NotesChatDivider width={noteChatWidth} onWidth={setNoteChatWidth}/>}
-                {noteChatOpen&&(v==="notes"||v.startsWith("note-"))&&<aside className="min-h-0 min-w-0 shrink-0" style={{flexBasis:noteChatWidth+"%"}}><ChatPanel compact messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} conversationStatus={conversationStatus}/></aside>}
-              </div>
+                </div>}
+                chat={(v==="notes"||v.startsWith("note-"))&&noteChatMode!=="hidden"?<ChatPanel compact peek={noteChatMode==='compact'} messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} conversationStatus={conversationStatus}/>:null}
+              />
             </div>
 
             <div ref={wrapRef} className="flex min-h-0 flex-1 items-stretch" style={{display:v === "notes" || v.startsWith("note-") || activeBrowser ? "none" : undefined}}>

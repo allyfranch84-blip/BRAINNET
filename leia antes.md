@@ -1893,3 +1893,8 @@ Após captura real da interface pelo usuário, barras visíveis são ocultadas v
 ### Notas — divisor de conversa central (2026-12-05)
 
 Removido slider de largura no topo das notas; divisor vertical no espaço entre notas e chat reutiliza o visual e a prévia de arraste do navegador. Preserva 28–60% de largura do chat, estado das notas montadas, botão de ocultar e limpeza de contexto. Captura de ponteiro, cancelamento e teclado; quatro verificações isoladas de geometria JS aprovadas. Build e validação visual Windows pendentes. Home e navegador inalterados.
+
+
+### Notas — recolhimento no canto inferior direito (2026-12-05)
+
+Notas reutilizam BrowserDockLayout e ChatPanel peek com estados split/compact/hidden separados do navegador. Arraste abaixo de 19% aciona compact, com sobreposição inferior direita restrita às notas; expandir restaura divisão, ocultar libera todo o espaço. Editores de notas permanecem montados, contexto e conversa compartilhada preservados. Reuso da geometria existente (limites de divisão 20–62%); sem alterações ao comportamento do navegador ou animações Home. Build e validação visual Windows pendentes. Divisor dedicado anterior deixa de ser usado.

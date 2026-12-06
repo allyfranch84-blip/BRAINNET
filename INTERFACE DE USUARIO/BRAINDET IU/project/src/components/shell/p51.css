@@ -189,3 +189,7 @@
 
 /* Notes use the same centered handle even on a narrow workspace. */
 .bn-dock-divider.bn-notes-divider{display:flex;flex:0 0 16px}
+
+/* Notes compact chat overlays the bottom right without reserving workspace width. */
+.bn-notes-dock.bn-dock-local-overlay .bn-browser-chat-dock{position:absolute;right:0;bottom:0;top:auto;width:min(380px,90%);height:min(420px,85%);min-height:0;z-index:4}
+.bn-notes-dock.bn-dock-local-overlay .bn-dock-divider{right:min(380px,90%);top:auto;bottom:0;height:min(420px,85%);display:flex}
