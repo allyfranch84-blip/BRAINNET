@@ -1532,7 +1532,7 @@ class BrainnetBridge:
                     'logs':[],'dispatched':False}
         from internal_browser import natural_internal_navigation,explicit_external_navigation,contextual_search_intent,compound_search_intent,scoped_search_goal
         if not physical_lab:
-            from situated_web_intent import internal_browser_sequence
+            from situated_web_intent import internal_browser_sequence,internal_browser_compound_scope
             plan=internal_browser_sequence(prompt_raw)
             if plan is not None:
                 self._browser_scope_hint=None
@@ -1545,8 +1545,12 @@ class BrainnetBridge:
                     return result
                 goal=WebGoal(search_url(plan['engine'],plan['query']),'search',plan['query'])
                 result=self._contextual_site_navigation(goal.url,goal=goal,ordinal_intent=plan['ordinal'])
-                result['composed_browser_plan']={'steps':['open_internal_browser','search']+(['observe_and_follow_ordinal'] if plan['ordinal'] else []),'goal_verified':False}
+                result['composed_browser_plan']={'steps':['open_internal_browser']+(['select_search_engine'] if plan.get('engine_prerequisite') else [])+['search']+(['observe_and_follow_ordinal'] if plan['ordinal'] else []),'engine':plan['engine'],'query':plan['query'],'goal_verified':False}
+                if result.get('status') in ('BROWSER_REQUESTED','TAB_REQUESTED','OBSERVED'):
+                    result['reply']+=' Pesquisa solicitada em '+plan['engine']+': “'+plan['query']+'”.'
                 return result
+            if internal_browser_compound_scope(prompt_raw) is not None:
+                return {'status':'CLARIFICATION_REQUIRED','code':'BROWSER_COMPOSITION_UNRESOLVED','reply':'Identifiquei um pedido composto para o navegador interno, mas não consegui separar as operações e seus objetos de forma inequívoca. Não enviei o comando inteiro como pesquisa.','logs':[],'dispatched':False}
             if anaphoric_click(prompt_raw):
                 return self._situated_web_request(prompt_raw) or {'status':'TARGET_REQUIRED','reply':'Não confirmei uma página interna para recuperar essa referência.','logs':[],'dispatched':False}
         search_goal=scoped_search_goal(prompt_raw) if not physical_lab else None

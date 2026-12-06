@@ -132,26 +132,63 @@ def anaphoric_click(request):
     return normalized_words(request) in ([verb,ref] for verb in ('clique','clica','aperte','click') for ref in ('nele','nela'))
 
 
-def internal_browser_sequence(request):
-    """Bounded plan composition; no guessed query, target or further action."""
+def internal_browser_compound_scope(request):
+    """Recognize a scoped compound even if its plan cannot be composed."""
     import re
-    from internal_browser import browser_open_intent, contextual_search_intent
-    if not isinstance(request,str) or len(request)>1200 or any(ord(c)<32 for c in request) or '?' in request:return None
+    from internal_browser import browser_open_intent
+    if not isinstance(request,str) or len(request)>1800 or any(ord(c)<32 for c in request):return None
     match=re.fullmatch(r'(abra|abrir|abre|inicie)\s+(?:o\s+)?navegador\s+([a-z]+)\s*(?:,\s*|\s+e\s+|\s+depois\s+)(.+)',request.strip().rstrip('.!'),re.I)
     if not match or browser_open_intent('abra o navegador '+match[2])!='internal':return None
-    rest=match[3].strip()
+    return match[3].strip()
+
+
+def explicit_engine_search(clause):
+    """Resolve a tool prerequisite and a subsequent scoped search."""
+    import re
+    from internal_browser import REGISTERED_SEARCH_ENGINES
+    verbs=r'(?:pesquise|pesquisar|busque|buscar|procure|procurar)'
+    names='|'.join(map(re.escape,REGISTERED_SEARCH_ENGINES))
+    sep=r'(?:\s*[,;]\s*|\s+(?:e depois|em seguida|depois|e)\s+|\s+)'
+    pattern=(rf'(?:{verbs}|abra|abrir|acesse|acessar)\s+(?:o\s+)?(?P<first>{names})'
+             +sep+rf'(?:no|na|em)\s+(?P<second>{names})\s+{verbs}\s+(?P<query>.+)')
+    m=re.fullmatch(pattern,clause,re.I)
+    if m is None:return None
+    if m['first'].casefold()!=m['second'].casefold():return None
+    return m['second'].casefold(),m['query'].strip()
+
+
+def valid_composed_query(query):
+    import re
+    return bool(query and len(query)<=300 and not re.search(
+        r'[;?]|\b(?:clique|clica|aperte|click|digite|envie|execute|mova|abra|acesse|senha|password|token|navegador|pesquise|pesquisar|busque|buscar|procure|procurar)\b',
+        query,re.I))
+
+
+def internal_browser_sequence(request):
+    """Compose a bounded plan, separating the tool from the query payload."""
+    import re
+    from internal_browser import contextual_search_intent, compound_search_intent, REGISTERED_SEARCH_ENGINES
+    rest=internal_browser_compound_scope(request)
+    if rest is None or len(request)>1200 or '?' in request:return None
     # Only explicit click boundaries. Never send the click clause as a search query.
     direct=direct_relation_intent(rest)
     if direct and direct['action'] in ('follow_link','follow_result'):return {'query':None,'ordinal':direct}
     parts=re.split(r'\s*(?:,\s*|\s+(?:e depois|em seguida|depois|e)\s+|\s+)(?=(?:clique|clica|aperte|click)\s+)',rest,maxsplit=1,flags=re.I)
-    search=contextual_search_intent(parts[0])
+    search=explicit_engine_search(parts[0])
+    engine_prerequisite=search is not None
+    if search is None:
+        compound=compound_search_intent(parts[0])
+        if compound is not None:
+            search=compound[:2]
+            engine_prerequisite=True
+    if search is None:search=contextual_search_intent(parts[0])
     if search is None:return None
     engine,query=search
-    if engine not in (None,'google','duckduckgo','youtube') or not query or len(query)>300:return None
-    if re.search(r'[;?]|\b(?:clique|clica|aperte|click|digite|envie|execute|mova|abra|acesse|senha|password|token|navegador)\b',query,re.I):return None
+    if engine is not None and engine not in REGISTERED_SEARCH_ENGINES:return None
+    if not valid_composed_query(query):return None
     ordinal=direct_relation_intent(parts[1]) if len(parts)==2 else None
     if len(parts)==2 and (not ordinal or ordinal['action'] not in ('follow_link','follow_result')):return None
-    return {'engine':engine or 'google','query':query,'ordinal':ordinal}
+    return {'engine':engine or 'google','query':query,'ordinal':ordinal,'engine_prerequisite':engine_prerequisite}
 
 
 def explicit_click_reference(request):

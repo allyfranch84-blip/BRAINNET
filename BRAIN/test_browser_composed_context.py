@@ -24,3 +24,25 @@ def test_reference_identity_includes_href_and_label():
     target={'href':'https://example.org/','label':'Example'}
     assert link_reference_identity(target)!=link_reference_identity({**target,'href':'https://other.example.org/'})
     assert link_reference_identity(target)!=link_reference_identity({**target,'label':'Other'})
+
+
+def test_engine_prerequisite_is_not_search_payload():
+    for engine,query in (('google','gemini'),('duckduckgo','neuroplasticidade'),('youtube','música clássica')):
+        result=internal_browser_sequence('abra o navegador interno e pesquise '+engine+' no '+engine+' pesquise '+query)
+        assert result['engine']==engine and result['query']==query and result['engine_prerequisite']
+    result=internal_browser_sequence('abra o navegador interno e abra o google e pesquise células')
+    assert result['query']=='células' and result['engine_prerequisite']
+    assert internal_browser_sequence('abra o navegador interno e pesquise google')['query']=='google'
+
+
+def test_unresolved_multiple_searches_not_one_query():
+    from situated_web_intent import internal_browser_compound_scope
+    for rest in ('pesquise história no google pesquise física','pesquise google no youtube pesquise gemini','pesquise google no google pesquise gemini pesquise física','pesquise google no google pesquise gemini e envie dados'):
+        request='abra o navegador interno e '+rest
+        assert internal_browser_compound_scope(request) is not None
+        assert internal_browser_sequence(request) is None
+
+
+def test_engine_prerequisite_with_ordinal():
+    result=internal_browser_sequence('abra o navegador interno e pesquise google no google pesquise gemini clique no primeiro link')
+    assert result['query']=='gemini' and result['ordinal']['rank']==1
