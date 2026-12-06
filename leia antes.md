@@ -982,3 +982,8 @@ O teste cotidiano avançou até a verificação de rascunho. A guarda anterior c
 ### P62.3 — continuidade do foco no chat cotidiano
 
 O teste real posterior confirmou navegação composta, foco funcional e desenho estrutural renderizado. Escrita sem delimitador ainda chegava ao interpretador neural. Este incremento usa a referência de foco verificada em RAM, por até 90 segundos, vinculada à conversa, aba, URL, geração, metadados e geometria; consumo único e revalidação de foco antes de escrever, preservando rascunhos e sem envio. O comando composto usa a mesma investigação funcional, com até oito amostras espaçadas sob o orçamento existente para montagem tardia. Não reduz a exigência de candidato único. Autoteste ampliado com montagem tardia, troca de foco/conversa, expiração e rascunho. Validação local e real do Gemini pendentes na publicação.
+
+
+### P62.3 — envio explícito e verificação de efeito
+
+Teste cotidiano confirmou inserção real no compositor. Comandos de envio e Enter antes caíam em interpretação inválida ou resposta textual sem ação. Incremento encaminha imperativos explícitos ao navegador antes do LLM; rascunho próprio verificado em RAM por até 180 segundos, ligado à conversa/página/campo/texto, consumo único. Envio por controle semântico único e visível, com conferência do rascunho; Enter por evento DOM no editor confirmado, não tecla física/nativa, podendo ser ignorado pelo site. Sem fallback automático, sem formulários ou pesquisa. Verificação independente do esvaziamento, que não comprova entrega. Testes de contrato simulados; validação no Gemini pendente.
