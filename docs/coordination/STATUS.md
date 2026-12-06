@@ -1,6 +1,7 @@
 # BRAINNET — coordenação R02
-Estado: OPEN. R01 publicada (runtime Windows pendente). Base comum imutável R02: b211b60ec1063443150ff593cdfc932a46e96706. Branches round/R02/chat-1, round/R02/chat-2, round/R02/chat-3 criadas dessa base. Consultar STATUS.md em round/R02/chat-1.
-- Chat 1: ciclo cognitivo comum, contexto deliberativo compartilhado, consumo de contratos autorizados; proprietário BRAINNET.py, cognitive_context.py, execução e supervisor.
-- Chat 2: identidade contextual e vínculo episódico com proveniência; memória/H-MEM/MOAC textual, não editar Kernel/cognitive_context.py.
-- Chat 3: percepção->conceito com proveniência; sensores/veículos/GUI, não editar Kernel/cognitive_context.py ou módulos de memória.
-- Logs exclusivos docs/coordination/R02/CHAT1.md, CHAT2.md, CHAT3.md nas respectivas branches. Registrar SHA, testes executados/não executados e contratos para outros chats. Encerrar incremento READY/PARTIAL/BLOCKED, sem iniciar R03. Chat 1 integra após as três entregas, verifica compatibilidade e publica corte único na operacional por fast-forward. Não alterar main, dados reais ou permissões. Não presumir funcionamento Windows.
+Estado: R02_INTEGRATED_CANDIDATE; se este arquivo estiver na operacional, o corte está publicado. RUNTIME_VERIFIED pendente. Base comum b211b60ec1063443150ff593cdfc932a46e96706.
+- Chat 1: 4c0752f28752a7b44e8a5a7d0eb62dabe4db662f
+- Chat 2: ef737d7713bfe7b1f6c59cece0bef3c15aeceef6 (PARTIAL, incremento encerrado)
+- Chat 3: f5282c197edc732322a59e6d1085a98c0c1763f3
+- PR38/39 mescladas na round/R02/integration. Logs: R02/CHAT1.md, CHAT2.md, CHAT3.md, INTEGRATION.md. R01 permanece no histórico.
+- Próxima rodada: R03 somente após confirmação do usuário; base comum é HEAD operacional após publicação R02, não a base anterior. Chat1 planejamento generalista; Chat2 abstração e associação hiperdimensional; Chat3 percepção visual contínua leve. Validar contratos e não duplicar módulos. Sem novos efeitos, main/force push, dados reais, permissões ou reinício não confirmado.
