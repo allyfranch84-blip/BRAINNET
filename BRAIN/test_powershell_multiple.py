@@ -17,10 +17,9 @@ class MultipleTerminalTests(unittest.TestCase):
         self.exe.start();self.session.start()
     def tearDown(self):
         shell.close_all();self.session.stop();self.exe.stop()
-    def test_three_independent_sessions(self):
-        ids=[shell.open_session()['session'] for _ in range(3)]
-        self.assertEqual(len(set(ids)),3)
-        self.assertEqual(shell.open_session()['error'],'TERMINAL_LIMIT')
+    def test_more_than_three_independent_sessions(self):
+        ids=[shell.open_session()['session'] for _ in range(8)]
+        self.assertEqual(len(set(ids)),8)
         first=shell.get_session(ids[0]);other=shell.get_session(ids[1])
         shell.close_session(ids[0]);self.assertTrue(first.closed);self.assertFalse(other.closed)
         with self.assertRaises(ValueError):shell.get_session(ids[0])

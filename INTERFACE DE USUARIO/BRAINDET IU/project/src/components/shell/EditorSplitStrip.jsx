@@ -11,12 +11,13 @@ export function ResizeHandle({axis="x",label,onStart,onDelta}){
 }
 export function SplitStrip({items,axis="x",label="Redimensionar painel"}){
  const host=useRef(null),[saved,setSaved]=useState({key:"",weights:[]});
- const key=items.map(item=>item.id).join("|");
- const weights=saved.key===key?saved.weights:items.map(()=>100/items.length);
+ const visible=items.filter(item=>item.visible!==false);
+ const key=visible.map(item=>item.id).join("|");
+ const weights=saved.key===key?saved.weights:visible.map(()=>100/visible.length);
  const size=()=>Math.max(1,axis==="x"?host.current?.clientWidth||1:host.current?.clientHeight||1);
  function move(i,base,span,delta){setSaved({key,weights:resizePair(base,i,100*delta/span)});}
- return <div className="bn-ide-strip" data-axis={axis} ref={host}>{items.map((item,i)=><React.Fragment key={item.id}>
+ return <div className="bn-ide-strip" data-axis={axis} ref={host}>{items.map(item=>{const i=visible.findIndex(v=>v.id===item.id);return <React.Fragment key={item.id}>
  {i>0&&<ResizeHandle axis={axis} label={label+" "+i} onStart={()=>{const base=weights.slice(),span=size();return delta=>move(i-1,base,span,delta);}} onDelta={delta=>move(i-1,weights,size(),delta)}/>}
- <div className="bn-ide-strip-item" style={{flexGrow:weights[i]}}>{item.content}</div>
- </React.Fragment>)}</div>;
+ <div className="bn-ide-strip-item" hidden={i<0} style={{flexGrow:weights[i]??0}}>{item.content}</div>
+ </React.Fragment>;})}</div>;
 }

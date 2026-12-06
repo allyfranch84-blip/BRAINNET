@@ -18,7 +18,6 @@ MAX_OUTPUT=192000
 MAX_INPUT=16384
 SESSION_LOCK=threading.RLock()
 SESSIONS={}
-MAX_SESSIONS=3
 
 def executable():
     root=os.environ.get('SystemRoot',r'C:\Windows')
@@ -133,7 +132,6 @@ class PowerShellSession:
 
 def open_session():
     with SESSION_LOCK:
-        if len(SESSIONS)>=MAX_SESSIONS:return {'ok':False,'error':'TERMINAL_LIMIT'}
         session=PowerShellSession(executable(),ROOT)
         SESSIONS[session.id]=session
         return {'ok':True,'session':session.id,'root':session.root,'mode':session.mode}

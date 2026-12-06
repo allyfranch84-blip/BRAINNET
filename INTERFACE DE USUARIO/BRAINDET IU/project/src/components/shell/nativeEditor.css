@@ -105,3 +105,20 @@
 .bn-ide .bn-ide-terminal-slot>.bn-ed-filebar{padding:2px 5px}
 .bn-ide .bn-ide-terminal-slot .bn-ed-powershell{flex:1 1 0}
 .bn-ide .bn-ide-terminal-slot .bn-ed-powershell header{gap:4px!important}
+
+/* Session registry, tab drag and unobtrusive workspace scrollbars. */
+.bn-ide .bn-ide-tree-scroll{scrollbar-width:none;-ms-overflow-style:none}
+.bn-ide .bn-ide-tree-scroll::-webkit-scrollbar{display:none;width:0;height:0}
+.bn-ide .bn-ide-tree-scroll *{scrollbar-color:var(--edge) transparent}
+.bn-ide .bn-ide-terminal-workspace{display:flex;flex:1 1 0;min-height:0;min-width:0;overflow:hidden;gap:5px}
+.bn-ide .bn-ide-terminal-content{display:flex;flex:1 1 0;min-width:0;min-height:0;overflow:hidden}
+.bn-ide .bn-ide-terminal-list{flex:0 0 174px;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--edge) transparent;border-left:1px solid var(--edge);padding:4px}
+.bn-ide .bn-ide-terminal-list>small{display:block;padding:4px;font-size:10px;color:var(--text)}
+.bn-ide .bn-ide-session-row{display:flex;align-items:center;border:1px solid transparent;border-radius:6px;min-width:0}
+.bn-ide .bn-ide-session-row[data-active=true]{background:var(--chip);border-color:var(--edge)}
+.bn-ide .bn-ide-session-select{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;background:none;border:0;color:var(--text);font:inherit;font-size:11px;padding:4px}
+.bn-ide .bn-ide-session-row>.bn-ed-action{padding:2px 4px;min-height:24px;flex-shrink:0}
+.bn-ide .bn-ed-tab[draggable=true]{cursor:grab}
+.bn-ide .bn-ide-code-slot[data-dragging=true]{outline:1px dashed var(--edge);outline-offset:-2px}
+.bn-ide .bn-ide-new-split{flex:0 0 54px;display:flex;align-items:center;justify-content:center;text-align:center;font-size:11px;border:1px dashed var(--cyan);border-radius:8px;color:var(--text);background:var(--chip)}
+.bn-ide .bn-ide-strip-item[hidden]{display:none!important}

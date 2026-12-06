@@ -7,7 +7,7 @@ import {changedSpan} from "./editorLayout.mjs";
 import {SplitStrip} from "./EditorSplitStrip.jsx";
 const btn={border:"1px solid var(--edge)",borderRadius:7,padding:"6px 10px",background:"var(--chip)",color:"var(--text)"};
 const input={...btn,width:"100%"};
-export default forwardRef(function EditorDocumentPane({kernel,id,active,onActivate,onFocusExplorer,onShowChat,showChat,chatHost,onPathChange},ref){
+export default forwardRef(function EditorDocumentPane({kernel,id,active,onActivate,onFocusExplorer,onShowChat,showChat,chatHost,onPathChange,onTabDragStart,onTabDragEnd},ref){
  const [doc,setDoc]=useState(null),[ready,setReady]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const [first,setFirst]=useState(1),[last,setLast]=useState(1),[replacement,setReplacement]=useState("");
  const [instruction,setInstruction]=useState(""),[preview,setPreview]=useState(null),[saved,setSaved]=useState("");
@@ -22,7 +22,7 @@ export default forwardRef(function EditorDocumentPane({kernel,id,active,onActiva
  const canReview=!!doc&&rangeFits&&replacementFits&&!changedRange;
  const canSuggest=!!doc&&editorRangeFits(doc.text,loadedFirst,loadedLast,5000)&&!changedRange;
  const span=aiCandidate!==null&&aiCandidate===replacement?changedSpan(original,replacement):null;
- const snapshot=()=>({sha:doc.sha,first,last,loadedFirst,loadedLast,original,replacement,instruction,preview,saved,aiCandidate,turns});
+ const snapshot=()=>({doc,sha:doc.sha,first,last,loadedFirst,loadedLast,original,replacement,instruction,preview,saved,aiCandidate,turns});
  async function call(op,args={},apply=()=>{}){
   if(locked.current)return false;
   locked.current=true;setBusy(true);setError("");setOperation(op);
@@ -59,7 +59,11 @@ export default forwardRef(function EditorDocumentPane({kernel,id,active,onActiva
   if(doc?.path===path){drafts.current.set(path,snapshot());const next=tabs.filter(x=>x!==path).at(-1);if(next)open(next);else setDoc(null);}
   setTabs(old=>old.filter(x=>x!==path));
  }
- useImperativeHandle(ref,()=>({open,busy:()=>locked.current,hasDraft:()=>dirty||[...drafts.current.entries()].some(([path,d])=>path!==doc?.path&&d.replacement!==d.original),path:()=>doc?.path}));
+ function exportTab(path){if(locked.current||!tabs.includes(path))return null;return doc?.path===path?snapshot():drafts.current.get(path)||null;}
+ function restoreTab(bundle){setDoc(bundle.doc);setReady(bundle.doc.native_ready);setFirst(bundle.first);setLast(bundle.last);setLoadedFirst(bundle.loadedFirst);setLoadedLast(bundle.loadedLast);setOriginal(bundle.original);setReplacement(bundle.replacement);setInstruction(bundle.instruction);setPreview(bundle.preview);setSaved(bundle.saved);setAiCandidate(bundle.aiCandidate);setTurns(bundle.turns);setFocusLine(null);setReference(null);setError("");}
+ function acceptTab(path,bundle){if(locked.current||tabs.includes(path)||!bundle?.doc||bundle.doc.path!==path)return false;const cached=drafts.current.get(path);if(cached&&cached.replacement!==cached.original)return false;if(doc)drafts.current.set(doc.path,snapshot());drafts.current.set(path,bundle);setTabs(old=>[...old,path]);restoreTab(bundle);return true;}
+ function detachTab(path){if(locked.current)return false;drafts.current.delete(path);const remaining=tabs.filter(x=>x!==path);setTabs(remaining);if(doc?.path===path){const next=remaining.at(-1),cached=drafts.current.get(next);if(cached?.doc)restoreTab(cached);else{setDoc(null);setReference(null);}}return true;}
+ useImperativeHandle(ref,()=>({open,exportTab,acceptTab,detachTab,busy:()=>locked.current,hasDraft:()=>dirty||[...drafts.current.entries()].some(([path,d])=>path!==doc?.path&&d.replacement!==d.original),path:()=>doc?.path}));
  useEffect(()=>{onPathChange(id,doc?.path||"");},[id,doc?.path,onPathChange]);
  const args=()=>({name:doc.path,sha:doc.sha,first:loadedFirst,last:loadedLast});
  async function model(mode){
@@ -101,7 +105,7 @@ export default forwardRef(function EditorDocumentPane({kernel,id,active,onActiva
  <div className="bn-ide-document-head"><button type="button" className="bn-ed-action" aria-pressed={active} onClick={onActivate}>Painel {id}{active?" · ativo":""}</button>{dirty&&<small>● Rascunho em RAM</small>}</div>
  {error&&!(active&&showChat)&&<small role="alert">{error}</small>}
  <SplitStrip items={[{id:"code",content:<section className="bn-code-main">
-  <nav className="bn-ed-tabs" aria-label="Abas de código">{tabs.map(path=>{const cached=drafts.current.get(path);const modified=doc?.path===path?dirty:cached&&cached.replacement!==cached.original;return <div key={path} className="bn-ed-tab" data-active={doc?.path===path}><button type="button" disabled={busy} title={path} aria-current={doc?.path===path?"page":undefined} onClick={()=>open(path)}><span className="bn-ed-file-icon">{path.split(".").at(-1).slice(0,4)}</span>{path.split("/").at(-1)}{modified&&<span className="bn-ed-dirty" title="Alteração em RAM">●</span>}</button><button type="button" disabled={busy} aria-label={"Fechar "+path} onClick={()=>closeTab(path)}>×</button></div>})}</nav>
+  <nav className="bn-ed-tabs" aria-label="Abas de código">{tabs.map(path=>{const cached=drafts.current.get(path);const modified=doc?.path===path?dirty:cached&&cached.replacement!==cached.original;return <div key={path} className="bn-ed-tab" data-active={doc?.path===path} draggable={!busy} onDragStart={e=>onTabDragStart(e,id,path)} onDragEnd={onTabDragEnd} title="Arraste para mover a aba a outro painel"><button type="button" disabled={busy} title={path} aria-current={doc?.path===path?"page":undefined} onClick={()=>open(path)}><span className="bn-ed-file-icon">{path.split(".").at(-1).slice(0,4)}</span>{path.split("/").at(-1)}{modified&&<span className="bn-ed-dirty" title="Alteração em RAM">●</span>}</button><button type="button" disabled={busy} aria-label={"Fechar "+path} onClick={()=>closeTab(path)}>×</button></div>})}</nav>
  {!doc?<div className="bn-ed-empty"><span className="bn-ed-empty-icon">&lt;/&gt;</span><h3>Abra um arquivo</h3><p>Escolha um módulo para ler ou editar um trecho.</p><button className="bn-ed-action" onClick={onFocusExplorer}>Explorar arquivos</button><small>Selecione um arquivo no explorador</small></div>:<>
  <div className="bn-ed-filebar"><div className="bn-ed-breadcrumb" title={doc.path}>{doc.path.split("/").map((part,i,all)=><React.Fragment key={i}>{i>0&&<span aria-hidden="true">›</span>}{i===all.length-1?<strong>{part}</strong>:<span>{part}</span>}</React.Fragment>)}</div><div className="bn-ed-tools"><button type="button" className="bn-ed-action" aria-pressed={!!reference} onClick={()=>setReference(reference?null:doc)}>Referência</button><button type="button" className="bn-ed-action" aria-expanded={controlsOpen} onClick={()=>setControlsOpen(x=>!x)}>Símbolos</button><button type="button" className="bn-ed-action" aria-expanded={showChat&&active} onClick={()=>{onActivate();onShowChat();}}>BRAINNET</button></div></div>
  <div className="bn-ed-navigation"><button type="button" className="bn-ed-action" aria-label="Trecho anterior" disabled={busy||loadedFirst<=1} onClick={()=>pageStep(-1)}>‹</button><span>{doc.lines?loadedFirst+"–"+loadedLast+" / "+doc.lines:"Arquivo vazio"}</span><button type="button" className="bn-ed-action" aria-label="Próximo trecho" disabled={busy||loadedLast>=doc.lines} onClick={()=>pageStep(1)}>›</button><form onSubmit={e=>{e.preventDefault();jumpTo(doc,jump);}}><input ref={jumpRef} className="bn-ed-line" aria-label="Ir à linha" disabled={busy} type="number" min="1" max={doc.lines} value={jump} onChange={e=>setJump(e.target.value)} placeholder="Linha…"/><button className="bn-ed-action" disabled={busy||!doc.lines}>Ir</button></form><span className="bn-ed-draft-label">{dirty?"Alteração em RAM":"Fonte original"}</span></div>

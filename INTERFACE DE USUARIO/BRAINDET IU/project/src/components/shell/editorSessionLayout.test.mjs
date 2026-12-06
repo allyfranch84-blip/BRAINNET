@@ -1,0 +1,11 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {selectTerminal,closeTerminal} from "./editorSessionLayout.mjs";
+test("select first",()=>assert.deepEqual((()=>selectTerminal([],1,null))(),[1]));
+test("switch visible",()=>assert.deepEqual((()=>selectTerminal([1,2],4,1))(),[4,2]));
+test("split",()=>assert.deepEqual((()=>selectTerminal([1,2],4,1,true))(),[1,2,4]));
+test("fourth not visible",()=>assert.deepEqual((()=>selectTerminal([1,2,3],4,1,true))(),[1,2,3]));
+test("select existing",()=>assert.deepEqual((()=>selectTerminal([1,2],2,1))(),[1,2]));
+test("close hidden",()=>assert.deepEqual((()=>closeTerminal([1,2],3,[1,2]))(),[1,2]));
+test("close last visible",()=>assert.deepEqual((()=>closeTerminal([1],1,[5,6]))(),[5]));
+test("close all",()=>assert.deepEqual((()=>closeTerminal([1],1,[]))(),[]));

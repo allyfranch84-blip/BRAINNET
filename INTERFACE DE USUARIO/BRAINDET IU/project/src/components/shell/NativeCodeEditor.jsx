@@ -3,6 +3,7 @@ import EditorTerminal from "./EditorTerminal.jsx";
 import ProjectExplorer from "./ProjectExplorer.jsx";
 import EditorDocumentPane from "./EditorDocumentPane.jsx";
 import {ResizeHandle,SplitStrip} from "./EditorSplitStrip.jsx";
+import {selectTerminal,closeTerminal} from "./editorSessionLayout.mjs";
 import "./nativeEditor.css";
 const btn={border:"1px solid var(--edge)",borderRadius:7,padding:"6px 10px",background:"var(--chip)",color:"var(--text)"};
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
@@ -11,10 +12,14 @@ export default function NativeCodeEditor({kernel,onClose}){
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const [agentDraft,setAgentDraft]=useState(null),[agentFile,setAgentFile]=useState(0),[createdFiles,setCreatedFiles]=useState([]),[proposalOpen,setProposalOpen]=useState(false);
  const [panes,setPanes]=useState([1]),[active,setActive]=useState(1),[codeAxis,setCodeAxis]=useState("x"),[panePaths,setPanePaths]=useState({});
- const [terminals,setTerminals]=useState([1]),[terminalOpen,setTerminalOpen]=useState(false),[terminalAxis,setTerminalAxis]=useState("x");
+ const [terminals,setTerminals]=useState([]),[visibleTerminals,setVisibleTerminals]=useState([]),[activeTerminal,setActiveTerminal]=useState(null),[terminalOpen,setTerminalOpen]=useState(false),[terminalAxis,setTerminalAxis]=useState("x");
+ const [terminalStarting,setTerminalStarting]=useState(false),[terminalStates,setTerminalStates]=useState({}),[dragging,setDragging]=useState(false);
+ const terminalInitial=useRef(new Map()),terminalStartLock=useRef(false),editorAlive=useRef(true),draggedTab=useRef(null),pendingDrop=useRef(null);
+ useEffect(()=>{editorAlive.current=true;return()=>{editorAlive.current=false;};},[]);
+ const onTerminalState=useCallback((id,status)=>setTerminalStates(old=>old[id]===status?old:{...old,[id]:status}),[]);
  const [explorerOpen,setExplorerOpen]=useState(true),[chatOpen,setChatOpen]=useState(true),[chatHost,setChatHost]=useState(null);
  const [explorerWidth,setExplorerWidth]=useState(19),[chatWidth,setChatWidth]=useState(30),[terminalHeight,setTerminalHeight]=useState(30);
- const rootRef=useRef(null),workspaceRef=useRef(null),filterRef=useRef(null),paneRefs=useRef({}),locked=useRef(false),nextPane=useRef(2),nextTerminal=useRef(2);
+ const rootRef=useRef(null),workspaceRef=useRef(null),filterRef=useRef(null),paneRefs=useRef({}),locked=useRef(false),nextPane=useRef(2),nextTerminal=useRef(1);
  const onPathChange=useCallback((id,path)=>setPanePaths(old=>old[id]===path?old:{...old,[id]:path}),[]);
  async function call(op,args={},apply=()=>{}){
   if(locked.current)return;locked.current=true;setBusy(true);setError("");
@@ -28,9 +33,28 @@ export default function NativeCodeEditor({kernel,onClose}){
  function addPane(){if(panes.length>=3)return;const id=nextPane.current++;setPanes(old=>[...old,id]);setActive(id);}
  function removePane(id){if(panes.length<=1||paneRefs.current[id]?.busy())return;if(paneRefs.current[id]?.hasDraft()&&!window.confirm("Fechar painel e descartar seus rascunhos em RAM?"))return;const remaining=panes.filter(x=>x!==id);setPanes(remaining);if(active===id)setActive(remaining[0]);}
  function leave(){if(panes.some(id=>paneRefs.current[id]?.busy()))return;if(panes.some(id=>paneRefs.current[id]?.hasDraft())&&!window.confirm("Sair do editor e descartar rascunhos em RAM?"))return;onClose();}
- function addTerminal(){if(terminals.length>=3)return;const id=nextTerminal.current++;setTerminals(old=>[...old,id]);setTerminalOpen(true);}
- function removeTerminal(id){if(!window.confirm("Fechar este painel e encerrar sua sessão PowerShell, se aberta?"))return;setTerminals(old=>old.filter(x=>x!==id));}
- function toggleTerminal(){if(terminals.length===0)addTerminal();else setTerminalOpen(x=>!x);}
+ async function addTerminal(e){
+  if(!e?.nativeEvent?.isTrusted||terminalStartLock.current||kernel.bridge!=="pywebview")return;
+  terminalStartLock.current=true;setTerminalStarting(true);setError("");
+  try{
+   const result=await kernel.call("editor_powershell","open",{});
+   if(!result?.ok)throw Error(result?.error||"PowerShell indisponível");
+   if(!editorAlive.current){await kernel.call("editor_powershell","close",{session:result.session});return;}
+   const id=nextTerminal.current++;terminalInitial.current.set(id,result);
+   setTerminals(old=>[...old,id]);setVisibleTerminals(old=>selectTerminal(old,id,activeTerminal));setActiveTerminal(id);setTerminalOpen(true);
+  }catch(e){if(editorAlive.current)setError(String(e.message||e));}
+  finally{terminalStartLock.current=false;if(editorAlive.current)setTerminalStarting(false);}
+ }
+ function chooseTerminal(id,split=false){if(split&&visibleTerminals.length>=3&&!visibleTerminals.includes(id))return;setVisibleTerminals(old=>selectTerminal(old,id,activeTerminal,split));setActiveTerminal(id);setTerminalOpen(true);}
+ function hideTerminal(id){if(visibleTerminals.length<=1)return;const next=visibleTerminals.filter(x=>x!==id);setVisibleTerminals(next);if(activeTerminal===id)setActiveTerminal(next[0]);}
+ function removeTerminal(id){if(!window.confirm("Encerrar esta sessão PowerShell?"))return;const remaining=terminals.filter(x=>x!==id),next=closeTerminal(visibleTerminals,id,remaining);setTerminals(remaining);setVisibleTerminals(next);if(activeTerminal===id)setActiveTerminal(next[0]??null);terminalInitial.current.delete(id);setTerminalStates(old=>{const copy={...old};delete copy[id];return copy;});}
+ function toggleTerminal(){setTerminalOpen(x=>!x);}
+ function beginTabDrag(e,id,path){if(paneRefs.current[id]?.busy()){e.preventDefault();return;}draggedTab.current={id,path};e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("application/x-brainnet-tab","internal");setDragging(true);}
+ function endTabDrag(){draggedTab.current=null;setDragging(false);}
+ function moveTab(move,target){const source=paneRefs.current[move.id],dest=paneRefs.current[target];if(!source||!dest||source===dest||source.busy()||dest.busy())return false;const bundle=source.exportTab(move.path);if(!bundle||!dest.acceptTab(move.path,bundle))return false;source.detachTab(move.path);setActive(target);return true;}
+ function dropTab(e,target){if(!draggedTab.current)return;e.preventDefault();e.stopPropagation();const move=draggedTab.current;endTabDrag();if(!moveTab(move,target)&&move.id!==target)setError("Não foi possível mover a aba. O destino pode já ter este arquivo ou estar ocupado.");}
+ function dropNewPane(e){if(!draggedTab.current||panes.length>=3)return;e.preventDefault();e.stopPropagation();const move=draggedTab.current;endTabDrag();const id=nextPane.current++;pendingDrop.current={move,id};setPanes(old=>[...old,id]);}
+ useEffect(()=>{const pending=pendingDrop.current;if(pending&&panes.includes(pending.id)){pendingDrop.current=null;if(!moveTab(pending.move,pending.id)){setPanes(old=>old.filter(x=>x!==pending.id));setError("A aba não foi movida; o original foi preservado.");}}},[panes]);
  function sizing(axis,value,set,lo,hi,sign=1){
   const size=()=>Math.max(1,axis==="x"?workspaceRef.current?.clientWidth||1:rootRef.current?.clientHeight||1);
   return {onStart:()=>{const total=size();return delta=>set(clamp(value+sign*100*delta/total,lo,hi));},onDelta:delta=>set(clamp(value+sign*100*delta/size(),lo,hi))};
@@ -52,16 +76,21 @@ export default function NativeCodeEditor({kernel,onClose}){
  <aside className="bn-ed-explorer" hidden={!explorerOpen} style={{flexBasis:explorerWidth+"%"}}>
  <div className="bn-ed-filebar"><strong>Explorador</strong><button type="button" className="bn-ed-action" disabled={busy} onClick={refresh}>↻</button></div>
  <input ref={filterRef} className="bn-ed-search" placeholder="Filtrar arquivos…" aria-label="Filtrar arquivos carregados" value={filter} onChange={e=>setFilter(e.target.value)}/>
- <div style={{flex:1,minHeight:0,overflow:"auto"}}><ProjectExplorer key={revision} kernel={kernel} root={root} entries={entries} filter={filter} onOpen={open} disabled={busy} activePath={panePaths[active]}/></div></aside>
+ <div className="bn-ide-tree-scroll" style={{flex:1,minHeight:0,overflow:"auto"}}><ProjectExplorer key={revision} kernel={kernel} root={root} entries={entries} filter={filter} onOpen={open} disabled={busy} activePath={panePaths[active]}/></div></aside>
  {explorerOpen&&<ResizeHandle axis="x" label="Largura do explorador" {...sizing("x",explorerWidth,setExplorerWidth,12,34)}/>}
- <div className="bn-ide-codegroup"><SplitStrip axis={codeAxis} items={panes.map(id=>({id,content:<div className="bn-ide-code-slot"><div className="bn-ide-slot-actions">{panes.length>1&&<button type="button" className="bn-ed-action" aria-label={"Fechar painel "+id} onClick={()=>removePane(id)}>×</button>}</div><EditorDocumentPane ref={el=>{if(el)paneRefs.current[id]=el;else delete paneRefs.current[id];}} kernel={kernel} id={id} active={active===id} onActivate={()=>setActive(id)} onFocusExplorer={focusExplorer} onShowChat={()=>setChatOpen(true)} showChat={chatOpen} chatHost={chatHost} onPathChange={onPathChange}/></div>}))}/></div>
+ <div className="bn-ide-codegroup"><SplitStrip axis={codeAxis} items={panes.map(id=>({id,content:<div className="bn-ide-code-slot" data-dragging={dragging} onDragOver={e=>{if(draggedTab.current){e.preventDefault();e.dataTransfer.dropEffect="move";}}} onDrop={e=>dropTab(e,id)}><div className="bn-ide-slot-actions">{panes.length>1&&<button type="button" className="bn-ed-action" aria-label={"Fechar painel "+id} onClick={()=>removePane(id)}>×</button>}</div><EditorDocumentPane ref={el=>{if(el)paneRefs.current[id]=el;else delete paneRefs.current[id];}} kernel={kernel} id={id} active={active===id} onActivate={()=>setActive(id)} onFocusExplorer={focusExplorer} onShowChat={()=>setChatOpen(true)} showChat={chatOpen} chatHost={chatHost} onPathChange={onPathChange} onTabDragStart={beginTabDrag} onTabDragEnd={endTabDrag}/></div>}))}/>{dragging&&panes.length<3&&<div className="bn-ide-new-split" role="region" aria-label="Solte para criar uma divisão" onDragOver={e=>{if(draggedTab.current){e.preventDefault();e.dataTransfer.dropEffect="move";}}} onDrop={dropNewPane}>Solte para dividir</div>}</div>
  {chatOpen&&<ResizeHandle axis="x" label="Largura do chat" {...sizing("x",chatWidth,setChatWidth,20,42,-1)}/>}
  <aside className="bn-ide-chat" hidden={!chatOpen} style={{flexBasis:chatWidth+"%"}} ref={setChatHost}/>
  </div>
- {terminalOpen&&terminals.length>0&&<ResizeHandle axis="y" label="Altura dos terminais" {...sizing("y",terminalHeight,setTerminalHeight,18,60,-1)}/>}
- <div className="bn-ide-terminals" hidden={!terminalOpen||terminals.length===0} style={{flexBasis:terminalHeight+"%"}}>
- <div className="bn-ed-filebar"><strong>Terminais PowerShell</strong><div className="bn-ed-tools"><button type="button" className="bn-ed-action" disabled={terminals.length>=3} onClick={addTerminal}>＋ Terminal ({terminals.length}/3)</button><button type="button" className="bn-ed-action" onClick={()=>setTerminalAxis(x=>x==="x"?"y":"x")}>{terminalAxis==="x"?"Colunas":"Linhas"}</button><button type="button" className="bn-ed-action" onClick={()=>setTerminalOpen(false)}>Ocultar</button></div></div>
- <SplitStrip axis={terminalAxis} items={terminals.map(id=>({id,content:<div className="bn-ide-terminal-slot"><div className="bn-ed-filebar"><small>PowerShell {id}</small><button type="button" className="bn-ed-action" aria-label={"Fechar terminal "+id} onClick={()=>removeTerminal(id)}>×</button></div><EditorTerminal kernel={kernel} onRefresh={refresh} root={root} onJump={open}/></div>}))}/>
+ {terminalOpen&&<ResizeHandle axis="y" label="Altura dos terminais" {...sizing("y",terminalHeight,setTerminalHeight,18,60,-1)}/>}
+ <div className="bn-ide-terminals" hidden={!terminalOpen} style={{flexBasis:terminalHeight+"%"}}>
+ <div className="bn-ed-filebar"><strong>Terminal</strong><div className="bn-ed-tools"><button type="button" className="bn-ed-action" title="Novo PowerShell" aria-label="Novo PowerShell" disabled={terminalStarting||kernel.bridge!=="pywebview"} onClick={addTerminal}>＋</button><button type="button" className="bn-ed-action" onClick={()=>setTerminalAxis(x=>x==="x"?"y":"x")}>{terminalAxis==="x"?"Colunas":"Linhas"}</button><button type="button" className="bn-ed-action" onClick={()=>setTerminalOpen(false)}>×</button></div></div>
+ <div className="bn-ide-terminal-workspace">
+ <div className="bn-ide-terminal-content">{terminals.length===0&&<div className="bn-ed-empty"><button type="button" className="bn-ed-action" disabled={terminalStarting||kernel.bridge!=="pywebview"} onClick={addTerminal}>{terminalStarting?"Abrindo…":"＋ Novo PowerShell"}</button></div>}
+ <SplitStrip axis={terminalAxis} items={terminals.map(id=>({id,visible:visibleTerminals.includes(id),content:<div className="bn-ide-terminal-slot" onPointerDown={()=>setActiveTerminal(id)} onFocus={()=>setActiveTerminal(id)}><EditorTerminal kernel={kernel} onRefresh={refresh} root={root} onJump={open} initialSession={terminalInitial.current.get(id)} visible={terminalOpen&&visibleTerminals.includes(id)} onStatus={status=>onTerminalState(id,status)}/></div>}))}/></div>
+ <aside className="bn-ide-terminal-list" aria-label="Sessões PowerShell"><small>{visibleTerminals.length}/3 visíveis · {terminals.length} sessões</small>
+ {terminals.map(id=><div key={id} className="bn-ide-session-row" data-active={activeTerminal===id}><button type="button" className="bn-ide-session-select" title={"PowerShell "+id+" · "+(terminalStates[id]||"abrindo")} onClick={()=>chooseTerminal(id)}>›_ PowerShell {id}{terminalStates[id]==="encerrado"?" · fim":""}</button><button type="button" className="bn-ed-action" title={visibleTerminals.includes(id)?"Ocultar divisão":"Exibir em divisão"} aria-label={(visibleTerminals.includes(id)?"Ocultar":"Dividir")+" terminal "+id} disabled={visibleTerminals.includes(id)?visibleTerminals.length<=1:visibleTerminals.length>=3} onClick={()=>visibleTerminals.includes(id)?hideTerminal(id):chooseTerminal(id,true)}>▥</button><button type="button" className="bn-ed-action" aria-label={"Encerrar terminal "+id} onClick={()=>removeTerminal(id)}>×</button></div>)}
+ </aside></div>
  </div>
  <footer className="bn-ed-status"><span>{root||"Projeto local"}</span><span>Painel {active} · {panes.length} código(s)</span><span>{ready?"Revisão nativa disponível":"Revisão nativa indisponível"}</span></footer>
  </div>;
