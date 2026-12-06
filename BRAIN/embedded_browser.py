@@ -590,7 +590,7 @@ class EmbeddedBrowser:
                 from browser_perceptual_fusion import LAYOUT_SCRIPT
                 request_id=uuid4().hex
                 row['visible_read_job']={'id':request_id,'url':url,'generation':generation,
-                    'started':time.monotonic(),'task':core.ExecuteScriptAsync(LAYOUT_SCRIPT)}
+                    'started':time.monotonic(),'structure_only':args.get('structure_only') is True,'task':core.ExecuteScriptAsync(LAYOUT_SCRIPT)}
                 return {'ok':True,'status':'PENDING','request_id':request_id}
             job=row.get('visible_read_job')
             if (not job or job['id']!=args.get('request_id') or job['url']!=url
@@ -608,6 +608,9 @@ class EmbeddedBrowser:
             from browser_perceptual_fusion import parse_layout
             from browser_context_read import viewport_evidence
             layout=parse_layout(str(task.Result),url)
+            if job.get('structure_only'):
+                from moac_visual_codec import observed_layout_graph
+                return {'ok':True,'status':'OBSERVED','graph':observed_layout_graph(layout)}
             return {'ok':True,**viewport_evidence(layout,url)}
         if action=='document_list':
             return self._document_list()
