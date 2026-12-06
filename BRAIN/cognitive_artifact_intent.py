@@ -14,6 +14,7 @@ class ArtifactIntent:
     evidence_required:str
 
 CAPABILITIES={
+    'observed_visual':ArtifactIntent('observed_visual','OBSERVED_STRUCTURE_RENDERER','fresh situated observation'),
     'conceptual_visual':ArtifactIntent('conceptual_visual','DECLARATIVE_RENDERER','validated scene or diagram'),
     'factual_chart':ArtifactIntent('factual_chart','DATA_SOURCE_RESOLUTION','validated series, units, period and provenance'),
     'image':ArtifactIntent('image','IMAGE_PROVIDER_REQUIRED','actual rendered image'),
@@ -33,10 +34,20 @@ def normalize_creation_verb(text):
     a,b=match.span(1)
     return q[:a]+next(iter(candidates))+q[b:]
 
+def observed_visual_source(text):
+    """Resolve a deictic source, not an external drawing destination."""
+    if not isinstance(text,str) or len(text)>240:return None
+    q=normalize_creation_verb(text).strip().rstrip('.!')
+    m=re.fullmatch(r'(?:por favor[, ]+)?(?:desenhe|desenhar|ilustre|represente)\s+(?:o que (?:esta|tem|ha|voce ve|voce esta vendo)|aquilo que (?:esta|voce ve|voce esta vendo))\s+(na tela|no navegador(?: interno)?|na pagina|nesta pagina|nesta aba|aqui)',q)
+    if not m:return None
+    return 'screen' if m[1] in ('na tela','aqui') else 'browser'
+
+
 def artifact_intent(text):
     if not isinstance(text,str) or not text.strip() or len(text)>12000:return None
     from visual_scene import is_explanatory_visual
     from visual_data_sources import is_chart_request
+    if observed_visual_source(text):return CAPABILITIES['observed_visual']
     q=normalize_creation_verb(text)
     # Explicit external authoring still belongs to a situated app plan.
     if re.search(r'\b(?:no|na|usando o|usando a|pelo|pela)\s+(?:paint|krita|gimp|inkscape|blender|photoshop|powerpoint|canva|mouse|desktop|tela)\b',q):
