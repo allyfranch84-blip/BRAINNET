@@ -1,0 +1,16 @@
+/* Isolated laboratory styles; no global or Home selectors. */
+.bn-autonomy-prototype{color:var(--text,#f1f2ff);background:var(--glass,#20202b);border:1px solid var(--edge,#595969);border-radius:16px;padding:18px;display:grid;gap:14px;min-width:0;overflow-wrap:anywhere;font:inherit}
+.bn-autonomy-prototype h2{font-size:20px;font-weight:500;margin:0}
+.bn-autonomy-prototype p,.bn-autonomy-prototype small{font-size:13px;line-height:1.5;margin:0;color:var(--text,#f1f2ff)}
+.bn-autonomy-prototype .bn-autonomy-lab{font-size:12px;letter-spacing:.025em}
+.bn-autonomy-prototype fieldset{border:1px solid var(--edge,#595969);border-radius:12px;padding:10px;display:grid;gap:8px;min-width:0}
+.bn-autonomy-prototype legend{padding:0 6px}
+.bn-autonomy-prototype .bn-autonomy-mode{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid transparent;border-radius:12px;background:var(--chip,#252530);cursor:pointer}
+.bn-autonomy-prototype .bn-autonomy-mode[data-selected=true]{border-color:var(--cyan,#7ff0e0)}
+.bn-autonomy-prototype .bn-autonomy-mode span,.bn-autonomy-prototype .bn-autonomy-field{display:grid;gap:4px;min-width:0}
+.bn-autonomy-prototype .bn-autonomy-receipt{display:grid;gap:4px;padding:12px;border-radius:12px;border:1px solid var(--edge,#595969)}
+.bn-autonomy-prototype .bn-autonomy-actions{display:flex;gap:8px;flex-wrap:wrap}
+.bn-autonomy-prototype .bn-autonomy-field input,.bn-autonomy-prototype button{font:inherit;min-width:0;color:inherit;background:var(--chip,#252530);border:1px solid var(--edge,#595969);border-radius:8px;padding:8px}
+.bn-autonomy-prototype button:disabled{opacity:.65;cursor:not-allowed}
+.bn-autonomy-prototype :focus-visible{outline:2px solid var(--cyan,#7ff0e0);outline-offset:3px}
+.bn-autonomy-prototype dd{margin:0 0 8px}
