@@ -2408,7 +2408,15 @@ class BrainnetBridge:
         return {'status': 'ACTION_BLOCKED', 'reason': 'Cena indisponível, alterada, alvo ausente ou ambíguo após reobservação.'}
 
     def browser_tab(self, action, key=None, payload=None):
-        """Trusted shell only; remote native WebView2 has no application API."""
+        """Shell-facing subset; internal cognitive adapters call the native host."""
+        # A GUI request cannot select internal motor jobs or their result channels.
+        # This is a capability boundary, NOT native authentication of the sender.
+        if type(action) is not str or action not in (
+                'show','hide','status','close','navigate','back','forward','reload','stop',
+                'observe','observe_off','read_page','capture_viewport','capture_preview',
+                'capture_clear','fuse_viewport','perception_auto_on','perception_auto_off',
+                'hit_test_sample'):
+            return {'ok':False,'status':'ACTION_BLOCKED','error':'Operação fora da interface pública do navegador.'}
         from embedded_browser import EmbeddedBrowser
         if self._window is None:
             return {'ok':False,'error':'Interface nativa indisponível.'}
@@ -2445,7 +2453,8 @@ class BrainnetBridge:
                     requested_url=payload.get('url') if isinstance(payload,dict) else None)
                 if receipt:
                     logger.info('[BROWSER_GOAL] %s · %s',receipt['method'],receipt['status'])
-                    result={**result,'browser_goal_verification':receipt}
+                    from browser_goal_planner import public_navigation_receipt
+                    result={**result,'browser_goal_verification':public_navigation_receipt(receipt)}
             except Exception:
                 logger.warning('[BROWSER_GOAL] Verificação indisponível.')
         return result
@@ -2470,9 +2479,10 @@ class BrainnetBridge:
         matching=ctx.get('scope')=='INTERNAL_BROWSER' and (not shell or shell['tab_id']==ctx.get('tab_id'))
         tracker=getattr(self,'_browser_goal_tracker',None)
         sequence=getattr(self,'_browser_goal_sequence',None)
+        from browser_goal_planner import public_navigation_receipt
         return {'internal_browser_implemented':True,'native_shell_available':getattr(self,'_window',None) is not None,
                 'can_request_new_tab':getattr(self,'_window',None) is not None,
-                'last_browser_goal':tracker.summary() if tracker is not None else None,
+                'last_browser_goal':public_navigation_receipt(tracker.summary()) if tracker is not None else None,
                 'browser_sequence':sequence.summary() if sequence is not None else None,
                 'selected_local_start':bool(shell and shell['local_start']),
                 'active_native_status':ctx.get('status','UNKNOWN') if matching else 'NOT_CONFIRMED',
@@ -3838,7 +3848,8 @@ class BrainnetBridge:
             host=getattr(self,'_embedded_browser',None)
             state=host.call('status_all') if host is not None else {'ok':True,'tabs':[]}
             tracker=getattr(self,'_browser_goal_tracker',None)
-            verification=tracker.summary() if tracker is not None else None
+            from browser_goal_planner import public_navigation_receipt
+            verification=public_navigation_receipt(tracker.summary()) if tracker is not None else None
             return {'reply':'Abas do navegador: '+str(state)+'. LOADED indica conclusão da navegação, não leitura do conteúdo.'
                     + (' Último objetivo: '+str(verification) if verification else ''),
                     'status':'OBSERVED' if state.get('ok') else 'UNAVAILABLE','logs':[],'dispatched':False,
@@ -6521,7 +6532,8 @@ class BrainnetBridge:
         """Read current navigation receipts, never dispatch browser operations."""
         tracker=getattr(self,'_browser_goal_tracker',None)
         sequence=getattr(self,'_browser_goal_sequence',None)
-        r=tracker.summary() if tracker is not None else None
+        from browser_goal_planner import public_navigation_receipt
+        r=public_navigation_receipt(tracker.summary()) if tracker is not None else None
         s=sequence.summary() if sequence is not None else None
         keys=('task_id','stage','observation_status','candidate_count','semantic_status','destination_observed',
               'goal_verified','official_identity_verified','route_learned','scroll_steps','recoveries','motor_status')

@@ -91,6 +91,18 @@ def describe_plan(goal,method):
             'expected_effect':'native_loaded_requested_https_destination'}
 
 
+def public_navigation_receipt(receipt):
+    """Expose only navigation status, never the private document identity.
+
+    The full receipt remains session-local in BrowserGoalTracker for
+    exact document revalidation by the plan consumer.
+    """
+    if not isinstance(receipt, dict):
+        return None
+    fields = ('status', 'method', 'goal', 'goal_verified', 'content_verified')
+    return {key: receipt[key] for key in fields if key in receipt}
+
+
 class BrowserGoalTracker:
     """Session-only pending receipts, reconciled by trusted shell observations.
 
