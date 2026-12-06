@@ -144,7 +144,7 @@ def run(bridge_type):
         rows.append({'case':case,'status':status,'elapsed_ms':round((time.perf_counter()-started)*1000,2)})
     from test_functional_field import test_field_functions,test_reference_separates_function_and_label,test_empty_conversation_interface
     from test_p623_situated_visual import test_structural_composer,test_observed_drawing
-    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type)),('p623_submission',lambda:test_message_submission(bridge_type)),('p624_dialogue',lambda:test_dialogue_context(bridge_type))):
+    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type)),('p623_submission',lambda:test_message_submission(bridge_type)),('p624_dialogue',lambda:test_dialogue_context(bridge_type)),('p625_plan_contract',test_pragmatic_plan_contract)):
         started=time.perf_counter()
         try:
             fn()
@@ -441,3 +441,30 @@ def test_dialogue_context(bridge_type):
         require(bridge._send_command_impl('qual foi a resposta?')['status']=='PERCEPTION_INCOMPLETE')
     finally:
         cancel.set();shell_var.reset(st);current_task_budget.reset(bt)
+
+
+def test_pragmatic_plan_contract():
+    import json
+    from browser_task_plan import parse_plan,candidate_request,resume_request
+    from situated_web_intent import internal_browser_sequence,message_submission_intent
+    from internal_browser import natural_internal_navigation
+    from browser_dialogue_context import dialogue_answer,episode_context_matches,dialogue_episode
+    req='mim querer Atlas na tela mensagem oi respota ler e continuar conversa'
+    steps=[{'op':'open_service','value':'Atlas'},{'op':'write','value':'oi'},{'op':'send'},{'op':'read_reply'}]
+    require(candidate_request(req) and parse_plan(json.dumps({'steps':steps}),req)==steps)
+    require(not candidate_request('no compositor de mensagem escreva oi.'))
+    require(not candidate_request('qual foi a resposta?'))
+    require(parse_plan(json.dumps({'steps':[{'op':'open_service','value':'invented'},{'op':'write','value':'oi'}]}),req) is None)
+    require(parse_plan(json.dumps({'steps':[{'op':'open_service','value':'Atlas'},{'op':'send'}]}),req) is None)
+    require(resume_request('continue o plano'))
+    require(internal_browser_sequence('abra o navegador pesquise Atlas e clique no primeiro link')['ordinal']['rank']==1)
+    require(natural_internal_navigation('abra o navegador no Atlas')=='/navegador abrir Atlas')
+    require(message_submission_intent('nvie a mensagem.')=='send')
+    before={'title':'Atlas','rows':[],'truncated':False}
+    after={'title':'Atlas','rows':[{'actor':'user','text':'oi'},{'actor':'assistant','text':'Olá'}],'truncated':False}
+    ctx={**CONTEXT,'url':TARGET}
+    ep=dialogue_episode(ctx,'chat',{'text':'oi'},before,{'submission_receipt':{'dispatch_confirmed':True}})
+    nextctx={**ctx,'url':TARGET+'conversation/1','generation':2}
+    require(episode_context_matches(ep,nextctx,'chat',after))
+    require(not episode_context_matches(ep,{**nextctx,'url':SOURCE},'chat',after))
+    require(dialogue_answer({'kind':'reply','name':''},ctx,after,None)[0]=='OBSERVED')
