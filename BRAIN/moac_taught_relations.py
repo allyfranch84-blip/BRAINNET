@@ -25,6 +25,53 @@ HEADINGS = {"is_a": "Identidade", "has_part": "Estrutura", "part_of": "Estrutura
             "uses": "Mecanismo", "depends_on": "Condições", "occurs_in": "Contexto",
             "contributes_to": "Mecanismo"}
 
+INTERFACE_LESSON = (
+    ("interface gráfica", "has_part", "janela", "Uma interface gráfica contém janelas. A relação é uma proposta ensinada."),
+    ("interface gráfica", "has_part", "controle", "Uma interface gráfica contém controles. A relação é uma proposta ensinada."),
+    ("controle", "has_function", "receber uma ação", "Um controle pode receber uma ação. A função é uma proposta ensinada."),
+    ("ver", "has_function", "observar o estado visível", "Ver uma interface coleta observações do estado visível sem alterar a interface."),
+    ("abrir", "causes", "item ficar disponível", "Abrir uma janela tenta torná-la disponível. A conclusão exige observação."),
+    ("fechar", "causes", "item deixar de estar disponível", "Fechar tenta encerrar uma janela ou dispensar uma superfície."),
+    ("passar sobre", "enables", "um destaque temporário", "Passar o ponteiro sobre um controle pode mostrar um destaque ou uma dica sem ativá-lo."),
+    ("clicar", "causes", "ativação solicitada", "Clicar solicita a ativação de um controle identificado."),
+    ("pressionar", "causes", "entrada solicitada", "Pressionar envia uma entrada de tecla ao alvo identificado."),
+    ("copiar", "causes", "a transferência da seleção para a área de transferência", "Copiar envia o conteúdo selecionado à área de transferência."),
+    ("mandar", "causes", "mensagem ser submetida", "Mandar ou enviar submete uma mensagem ao destino selecionado."),
+    ("subir", "enables", "o aumento de posição ou valor", "Subir pode mudar posição, rolagem ou valor conforme o contexto observado."),
+    ("descer", "enables", "a redução de posição ou valor", "Descer pode mudar posição, rolagem ou valor conforme o contexto observado."),
+    ("ação", "depends_on", "alvo identificado", "Uma ação requer alvo identificado; a observação deve confirmar alvo e contexto."),
+    ("ação", "depends_on", "permissão compatível", "Uma ação requer permissão compatível com seu efeito."),
+    ("ação", "depends_on", "verificação posterior", "Uma tentativa de ação só tem resultado verificado após observar seu efeito."),
+)
+
+GENERAL_LESSON = (
+    ("código", "is_a", "uma representação de instruções e dados", "Código representa instruções e dados segundo as regras de uma linguagem."),
+    ("função", "is_a", "uma unidade reutilizável de código", "Uma função agrupa um comportamento que pode receber entradas e produzir um resultado."),
+    ("if", "enables", "a seleção de um ramo conforme uma condição", "If seleciona um ramo com base na avaliação da condição."),
+    ("else", "enables", "um ramo alternativo quando a condição é falsa", "Else pode definir o ramo alternativo de uma estrutura condicional."),
+    ("loop", "enables", "a repetição de um bloco", "Um loop repete um bloco segundo uma regra de iteração."),
+    ("while", "enables", "a repetição enquanto uma condição é verdadeira", "While testa a condição antes de cada iteração e pode executar zero vezes."),
+    ("porta", "is_a", "uma abertura controlável no sentido físico", "Porta física permite ou impede passagem."),
+    ("porta de rede", "is_a", "um identificador lógico de transporte", "Uma porta de rede ajuda a distinguir serviços ou pontos de comunicação no mesmo endereço."),
+    ("conversa", "is_a", "uma troca de mensagens entre participantes", "Uma conversa organiza mensagens com sequência e contexto."),
+    ("chat", "enables", "uma conversa", "Uma interface de chat oferece meios para compor e trocar mensagens."),
+    ("comunicação", "depends_on", "um canal entre os participantes", "Comunicação envolve transmissão de informação. Submissão e recebimento são estados distintos."),
+    ("abstração", "has_function", "preservar aspectos relevantes para uma finalidade", "Uma abstração seleciona aspectos de interesse e deixa outros detalhes de fora."),
+    ("conceito", "is_a", "uma representação geral de uma categoria ou relação", "Conceitos permitem representar aspectos compartilhados por instâncias diferentes."),
+    ("ideia", "is_a", "uma representação mental de uma possibilidade", "Uma ideia pode orientar uma proposta, hipótese ou criação."),
+    ("ideal", "is_a", "um padrão ou objetivo desejado", "Um ideal serve de referência para avaliar escolhas ou resultados."),
+    ("conexão", "is_a", "um vínculo entre entidades", "Uma conexão pode ser física, lógica ou comunicativa conforme o contexto."),
+)
+
+def teach_general_interface(index):
+    """Reusable, teacher-attributed general interface lesson with explicit limits."""
+    relations = [
+        dict(subject=s, subject_surface=s, number="singular", predicate=p,
+             object_surface=o, link=o if o == "controle" else None, evidence=e)
+        for s, p, o, e in INTERFACE_LESSON + GENERAL_LESSON
+    ]
+    return teach(index, "interface-actions-v1", relations)
+
 
 def lab_index(path, *, create=False):
     path = Path(path).resolve()
