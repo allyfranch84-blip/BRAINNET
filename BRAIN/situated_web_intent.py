@@ -45,6 +45,9 @@ def message_submission_intent(request):
     q=' '.join(normalized_words(request))
     if re.fullmatch(r'(?:envie|enviar|mande|mandar|submeta) (?:a )?mensagem(?: no navegador(?: interno)?)?',q):
         return 'send'
+    m=re.fullmatch(r'([a-z]+) (?:a )?mensagem(?: no navegador(?: interno)?)?',q)
+    from internal_browser import _one_edit_word
+    if m and len(m[1])>=4 and _one_edit_word(m[1],'envie'):return 'send'
     if re.fullmatch(r'(?:pressione|aperte|tecle) (?:a tecla )?enter(?: no navegador(?: interno)?)?',q):
         return 'enter'
     return None
@@ -172,6 +175,8 @@ def internal_browser_compound_scope(request):
     if not isinstance(request,str) or len(request)>1800 or any(ord(c)<32 for c in request):return None
     # Resolve the opening clause with the same browser identity contract.
     match=re.fullmatch(r'(.+?)\s*(?:,\s*|\s+(?:e depois|em seguida|depois|e)\s+)(.+)',request.strip().rstrip('.!'),re.I)
+    if not match or browser_open_intent(match[1].strip())!='internal':
+        match=re.fullmatch(r'(.+?)\s+((?:pesquise|pesquisar|busque|buscar|procure|procurar)\s+.+)',request.strip().rstrip('.!'),re.I)
     if not match or browser_open_intent(match[1].strip())!='internal':return None
     return match[2].strip()
 
