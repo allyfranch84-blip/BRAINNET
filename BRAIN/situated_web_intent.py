@@ -230,13 +230,29 @@ def functional_field_request(request):
         obj=re.split(r'\s+(?:onde\s+(?:est[aá]\s+escrito|aparece|se\s+l[eê])|com\s+(?:o\s+)?(?:texto|r[oó]tulo|placeholder))',obj,maxsplit=1,flags=re.I)[0]
     obj=' '.join(normalized_words(obj))
     patterns={
-       'message_composer':r'(?:campo|caixa|barra|area|entrada)(?: de| do| da| para)? (?:chat|conversa|mensagem|mensagens|composicao de mensagens|escrever mensagens|digitar mensagens|enviar mensagens)|compositor de mensagens|(?:campo|caixa|barra|area) onde (?:se )?(?:escreve|escrevo|digita|digito) (?:a |as )?mensagens?',
+       'message_composer':r'(?:campo|caixa|barra|area|entrada)(?: de| do| da| para)? (?:chat|conversa|mensagem|mensagens|composicao de mensagens|escrever mensagens|digitar mensagens|enviar mensagens)|compositor de mensagens?|(?:campo|caixa|barra|area) onde (?:se )?(?:escreve|escrevo|digita|digito) (?:a |as )?mensagens?',
        'search_query':r'(?:campo|caixa|barra|area|entrada) (?:de|para) (?:pesquisa|busca|pesquisar|buscar)',
        'document_editor':r'(?:campo|area|editor) (?:de|do|para) (?:documento|documentos|edicao de documento)',
     }
     for concept,pattern in patterns.items():
         if re.fullmatch(pattern,obj):return {'concept':concept,'label':label}
     return None
+
+
+def scoped_composition(request):
+    """Bounded composition of an explicit functional field and literal payload.
+    No submission, implicit navigation or interpretation of the payload.
+    """
+    import re
+    if not isinstance(request,str) or len(request)>8300:return None
+    m=re.fullmatch(r'(?:por favor[,]?\s+)?(?P<scope>no|na|em)\s+(?P<field>[^\n\r:;?]{1,180}?)\s+(?P<verb>escreva|digite|insira|preencha)\s*[:：]?\s+(?P<payload>[\s\S]+)',request.strip(),re.I)
+    if not m:return None
+    reference=functional_field_request('clique '+m['scope']+' '+m['field'])
+    if reference is None:return None
+    from browser_composer_goal import valid_composition_text
+    payload=m['payload']
+    if not valid_composition_text(payload):return None
+    return {**reference,'text':payload}
 
 
 def explicit_click_reference(request):
