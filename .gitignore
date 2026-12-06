@@ -175,3 +175,6 @@ __pycache__/
 # Registros locais de sincronização e cópias de recuperação.
 /.sync_logs/
 /.sync_backups/
+
+# Projetos locais gerados no editor, não promovidos ao Kernel automaticamente.
+/BRAINNET_GENERATED/
