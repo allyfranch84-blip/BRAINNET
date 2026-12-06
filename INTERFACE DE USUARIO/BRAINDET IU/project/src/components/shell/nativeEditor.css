@@ -1,13 +1,66 @@
-/* Scoped to the native editor; the rest of MasterShell is unchanged. */
-.bn-native-editor, .bn-native-editor * {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-.bn-native-editor::-webkit-scrollbar,
-.bn-native-editor *::-webkit-scrollbar { display: none; width: 0; height: 0; }
-.bn-native-editor .bn-code-path { min-width: 0; flex: 1 1 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bn-native-editor .bn-code-main > div:not(.bn-editor-audit):not(.bn-editor-controls) { min-width: 0; }
-.bn-native-editor .bn-editor-controls { flex: 0 0 auto; max-height: 28%; overflow: auto; border: 1px solid var(--edge); padding: 5px; }
-.bn-native-editor .bn-editor-audit { flex: 0 1 auto; max-height: 38%; overflow: auto; border-top: 1px solid var(--edge); padding: 6px 0; }
-.bn-native-editor select { background: var(--surface, #161b25); color: var(--text, #dbe6ef); }
-.bn-native-editor select option { background: var(--surface, #161b25); color: var(--text, #dbe6ef); }
+/* Living Organism: scoped editor chrome. */
+.bn-native-editor{height:100%;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden;color:var(--text);background:var(--cell);border:1px solid var(--edge);border-radius:15px;box-shadow:0 12px 36px -24px var(--shadow);font-size:13px}
+.bn-native-editor *{box-sizing:border-box}
+.bn-native-editor [hidden]{display:none!important}
+.bn-native-editor button{cursor:pointer}
+.bn-native-editor button:disabled{cursor:not-allowed;opacity:.48}
+.bn-native-editor :is(button,input,select,textarea,summary):focus-visible{outline:2px solid var(--cyan);outline-offset:-2px}
+.bn-native-editor :is(.bn-ed-header,.bn-ed-filebar,.bn-ed-navigation,.bn-ed-status){display:flex;align-items:center;gap:8px;min-width:0;flex-shrink:0}
+.bn-native-editor .bn-ed-header{justify-content:space-between;min-height:44px;padding:7px 12px;border-bottom:1px solid var(--edge);background:var(--glass);flex-wrap:wrap}
+.bn-native-editor .bn-ed-header strong{font-size:16px;font-weight:600}
+.bn-native-editor .bn-ed-tools{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.bn-native-editor .bn-ed-action{border:1px solid transparent;background:transparent;color:var(--text);padding:5px 8px;border-radius:8px;font:inherit;white-space:nowrap;min-height:28px;transition:background .18s,border-color .18s}
+.bn-native-editor .bn-ed-action:hover:not(:disabled),.bn-native-editor .bn-ed-action[aria-pressed=true],.bn-native-editor .bn-ed-action[aria-expanded=true]{background:var(--chip);border-color:var(--edge)}
+.bn-native-editor .bn-ed-workspace{display:grid;grid-template-columns:minmax(155px,20%) minmax(0,1fr);flex:1;min-height:0;min-width:0}
+.bn-native-editor .bn-ed-workspace[data-explorer=false]{grid-template-columns:minmax(0,1fr)}
+.bn-native-editor .bn-ed-explorer{display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden;border-right:1px solid var(--edge);padding:8px;gap:5px;background:var(--glass)}
+.bn-native-editor :is(.bn-ed-search,.bn-ed-line){border:1px solid var(--edge);border-radius:8px;background:var(--chip);color:var(--text);padding:6px 8px;font:inherit;min-width:0}
+.bn-native-editor .bn-ed-search{width:100%}
+.bn-native-editor .bn-ed-root{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:5px 8px;color:var(--muted)}
+.bn-native-editor .bn-ed-tree-row{display:flex;align-items:center;gap:5px;width:100%;text-align:left;padding:5px 6px;border:1px solid transparent;background:transparent;color:var(--text);font:inherit;font-size:12px;border-radius:7px;min-height:26px}
+.bn-native-editor .bn-ed-tree-row:hover{background:var(--chip)}
+.bn-native-editor .bn-ed-tree-row[data-active=true]{background:var(--bubble-user);border-color:var(--edge);box-shadow:inset 2px 0 var(--cyan)}
+.bn-native-editor .bn-ed-tree-arrow{width:10px;flex-shrink:0;color:var(--muted)}
+.bn-native-editor .bn-ed-tree-icon{width:24px;flex-shrink:0;font:10px Consolas,monospace;color:var(--cyan);text-align:center}
+.bn-native-editor .bn-ed-tree-icon[data-folder=true]{color:var(--warm)}
+.bn-native-editor .bn-ed-tree-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bn-native-editor .bn-ed-filter-hint{display:block;padding:8px;font-size:11px}
+.bn-native-editor .bn-ed-panes{display:grid;grid-template-columns:minmax(0,1fr);min-height:0;min-width:0}
+.bn-native-editor .bn-ed-panes[data-reference=true]{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.bn-native-editor .bn-code-main{display:flex;flex-direction:column;overflow:hidden;min-height:0;min-width:0;padding:0 8px 8px;gap:4px}
+.bn-native-editor .bn-ed-tabs{display:flex;min-height:36px;flex-shrink:0;overflow:auto;scrollbar-width:thin;border-bottom:1px solid var(--edge);align-items:stretch}
+.bn-native-editor .bn-ed-tab{display:flex;align-items:center;flex-shrink:0;border-bottom:2px solid transparent;padding:0 3px}
+.bn-native-editor .bn-ed-tab[data-active=true]{border-bottom-color:var(--cyan);background:var(--chip)}
+.bn-native-editor .bn-ed-tab button{display:flex;align-items:center;gap:6px;font:inherit;color:var(--text);background:none;border:0;padding:6px 7px;white-space:nowrap}
+.bn-native-editor .bn-ed-tab button:hover{background:var(--chip);border-radius:6px}
+.bn-native-editor .bn-ed-file-icon{font:10px Consolas,monospace;color:var(--violet)}
+.bn-native-editor .bn-ed-dirty{color:var(--warm);font-size:9px}
+.bn-native-editor .bn-ed-filebar{justify-content:space-between;min-height:31px;flex-wrap:wrap}
+.bn-native-editor .bn-ed-breadcrumb{display:flex;gap:6px;align-items:center;min-width:0;flex:1;white-space:nowrap;overflow:hidden;font-size:12px}
+.bn-native-editor .bn-ed-breadcrumb span{color:var(--muted);flex-shrink:0}
+.bn-native-editor .bn-ed-breadcrumb strong{font-weight:500;overflow:hidden;text-overflow:ellipsis}
+.bn-native-editor .bn-ed-navigation{gap:5px;flex-wrap:wrap;padding-bottom:3px;font-size:11px}
+.bn-native-editor .bn-ed-navigation form{display:flex;gap:4px;align-items:center;margin:0}
+.bn-native-editor .bn-ed-line{width:76px;padding:4px 6px}
+.bn-native-editor .bn-ed-draft-label{margin-left:auto;font-size:11px}
+.bn-native-editor .bn-ed-empty{flex:1;display:flex;min-height:0;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:14px;text-align:center}
+.bn-native-editor .bn-ed-empty h3,.bn-native-editor .bn-ed-empty p{margin:0}
+.bn-native-editor .bn-ed-empty-icon{font:32px Consolas,monospace;color:var(--cyan)}
+.bn-native-editor :is(.bn-editor-controls,.bn-editor-audit){flex:0 1 auto;min-height:0;max-height:38%;overflow:auto;scrollbar-width:thin;border:1px solid var(--edge);border-radius:8px;padding:8px;background:var(--glass)}
+.bn-native-editor .bn-editor-controls{max-height:28%}
+.bn-native-editor .bn-editor-controls select,.bn-native-editor .bn-editor-audit textarea{margin-top:6px}
+.bn-native-editor select,.bn-native-editor select option{background:var(--bg-a);color:var(--text)}
+.bn-native-editor .bn-ed-alert{padding:5px 8px;background:var(--chip);border-left:2px solid var(--warm)}
+.bn-native-editor .bn-ed-reference{border-radius:8px;margin:4px 8px 8px 0;scrollbar-width:thin}
+.bn-native-editor :is(.bn-ed-reference button,.bn-ed-reference input,.bn-ed-powershell button,.bn-ed-powershell select){font:inherit;color:#dbe6ef;background:#1c2730;border:1px solid #34404b;border-radius:6px;padding:4px 7px}
+.bn-native-editor .bn-ed-code-surface textarea{scrollbar-width:thin;scrollbar-color:#496071 transparent}
+.bn-native-editor .bn-ed-terminal{display:flex;flex-direction:column;flex:0 0 28%;min-height:145px;max-height:300px;margin:0 8px 6px;overflow:hidden}
+.bn-native-editor .bn-ed-terminal[data-large=true]{flex-basis:48%;max-height:none}
+.bn-native-editor .bn-ed-terminal-bar{display:flex;justify-content:flex-end;gap:4px;border-top:1px solid var(--edge)}
+.bn-native-editor .bn-ed-powershell{border-radius:8px;overflow:hidden}
+.bn-native-editor .bn-ed-powershell select option{color:#dbe6ef;background:#1c2730}
+.bn-native-editor .bn-ed-terminal-filters{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.bn-native-editor :is(.bn-ed-powershell,.bn-ed-reference,.bn-ed-code-surface) :focus-visible{outline-color:#8ec9ff}
+.bn-native-editor .bn-ed-status{justify-content:space-between;gap:8px;font-size:10px;min-height:24px;padding:3px 10px;border-top:1px solid var(--edge);background:var(--glass)}
+.bn-native-editor .bn-ed-status span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(prefers-reduced-motion:reduce){.bn-native-editor .bn-ed-action{transition:none}}

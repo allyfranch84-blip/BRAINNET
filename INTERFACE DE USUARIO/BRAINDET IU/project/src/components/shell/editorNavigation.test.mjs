@@ -1,0 +1,17 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {byteCount,editorPage,editorRangeFits} from "./editorNavigation.mjs";
+test("small file",()=>assert.equal((()=>editorPage("a\nb\nc",1).last)(),3));
+test("empty",()=>assert.equal((()=>editorPage("",1))(),null));
+test("invalid",()=>assert.equal((()=>editorPage("x",0))(),null));
+test("120 lines",()=>assert.equal((()=>editorPage("x\n".repeat(250),1).last)(),120));
+test("next",()=>assert.equal((()=>editorPage("x\n".repeat(250),121).last)(),240));
+test("previous",()=>assert.equal((()=>editorPage("x\n".repeat(250),240,-1).first)(),121));
+test("tail",()=>assert.equal((()=>editorPage("x\n".repeat(250),241).last)(),250));
+test("UTF8 limit",()=>assert.equal((()=>editorPage("á\n".repeat(10),1,1,120,7).last)(),2));
+test("CRLF",()=>assert.equal((()=>editorPage("a\r\nb\r\n",1).bytes)(),6));
+test("oversize",()=>assert.equal((()=>editorPage("x".repeat(12001),1).oversize)(),true));
+test("oversize selection",()=>assert.equal((()=>editorRangeFits("x".repeat(12001),1,1))(),false));
+test("valid",()=>assert.equal((()=>editorRangeFits("a\r\nb",1,2))(),true));
+test("invalid range",()=>assert.equal((()=>editorRangeFits("a",1,2))(),false));
+test("unicode",()=>assert.equal((()=>byteCount("aá🧠"))(),7));

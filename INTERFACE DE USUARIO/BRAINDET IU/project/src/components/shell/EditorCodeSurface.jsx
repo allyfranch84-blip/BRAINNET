@@ -8,7 +8,7 @@ export function CodeSurface({path,value,first,onChange,disabled,focusLine}){
  const rows=useMemo(()=>value.replace(/\r\n/g,"\n").split("\n"),[value]);
  function scroll(){const a=area.current;if(!a)return;if(layer.current){layer.current.scrollTop=a.scrollTop;layer.current.scrollLeft=a.scrollLeft;}if(gutter.current)gutter.current.scrollTop=a.scrollTop;}
  useEffect(()=>{if(!area.current||!focusLine)return;const a=area.current,idx=focusLine.line-first;if(idx<0||idx>=rows.length)return;const pos=rows.slice(0,idx).reduce((n,l)=>n+l.length+1,0);a.focus();a.setSelectionRange(pos,pos);a.scrollTop=Math.max(0,(idx-3)*21);scroll();},[focusLine,first,path]);
- return <div style={{display:"flex",flex:"1 1 0",minHeight:90,border:"1px solid #34404b",background:"#101820",borderRadius:4,overflow:"hidden"}}>
+ return <div className="bn-ed-code-surface" style={{display:"flex",flex:"1 1 0",minHeight:90,border:"1px solid #34404b",background:"#101820",borderRadius:8,overflow:"hidden"}}>
  <div ref={gutter} aria-hidden="true" style={{...mono,overflow:"hidden",flex:"0 0 55px",textAlign:"right",padding:"8px 10px 8px 0",color:"#8194a6",background:"#16212b",boxSizing:"border-box"}}>{rows.map((_,i)=><div key={i} style={{color:focusLine?.line===first+i?"#fff":undefined}}>{first+i}</div>)}</div>
  <div style={{flex:1,minWidth:0,position:"relative"}}>
  <pre ref={layer} aria-hidden="true" style={{...mono,position:"absolute",inset:0,margin:0,padding:8,overflow:"hidden",boxSizing:"border-box",pointerEvents:"none"}}>{rows.map((s,i)=><div key={i} style={{height:21,background:focusLine?.line===first+i?"#24394b":undefined}}>{renderLine(s,path)}{"\u200b"}</div>)}</pre>
@@ -17,7 +17,7 @@ export function CodeSurface({path,value,first,onChange,disabled,focusLine}){
 }
 export function ReferencePane({doc,onClose}){
  const [start,setStart]=useState(1),[jump,setJump]=useState("");const rows=useMemo(()=>sourceLines(doc.text),[doc.text]);const last=Math.min(rows.length,start+159);
- return <section aria-label="Painel de referência" style={{minWidth:0,overflow:"auto",border:"1px solid #34404b",background:"#101820",color:"#d4d4d4",padding:8}}>
+ return <section className="bn-ed-reference" aria-label="Painel de referência" style={{minWidth:0,overflow:"auto",border:"1px solid #34404b",background:"#101820",color:"#d4d4d4",padding:8}}>
  <header style={{display:"flex",alignItems:"center",gap:5}}><strong style={{overflowWrap:"anywhere",flex:1}}>{doc.path.split("/").at(-1)}</strong><button onClick={onClose}>×</button></header>
  <small>Referência original · somente leitura · {start}–{last} / {rows.length}</small>
  <form onSubmit={e=>{e.preventDefault();const n=boundedLine(jump,rows.length);if(n)setStart(n);}} style={{display:"flex",gap:4,margin:"8px 0"}}><input aria-label="Linha da referência" type="number" min="1" max={rows.length} value={jump} onChange={e=>setJump(e.target.value)} style={{width:75}}/><button>Ir</button><button type="button" disabled={start===1} onClick={()=>setStart(s=>Math.max(1,s-160))}>←</button><button type="button" disabled={last===rows.length} onClick={()=>setStart(last+1)}>→</button></form>
