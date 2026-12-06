@@ -1888,3 +1888,8 @@ Editor interno mantém Rust para prévia, rascunhos inertes e modelo local confi
 ### Editor — foco visual e rolagem discreta (2026-12-05)
 
 Após captura real da interface pelo usuário, barras visíveis são ocultadas via CSS restrito ao editor, preservando overflow, rolagem por mouse/teclado e sincronização de linhas. Área de código passa a preencher a altura disponível; abas permanecem no topo, controles de intervalo/símbolos e auditoria são recolhíveis, terminal e explorador mais compactos. Tema de selects corrigido. Sem alteração dos contratos de Rust, LLM, PowerShell ou Home. Validação visual e build Windows pendentes; próximo ensaio: auditoria do modelo local sobre trecho rastreado, sem alterar fonte.
+
+
+### Notas — divisor de conversa central (2026-12-05)
+
+Removido slider de largura no topo das notas; divisor vertical no espaço entre notas e chat reutiliza o visual e a prévia de arraste do navegador. Preserva 28–60% de largura do chat, estado das notas montadas, botão de ocultar e limpeza de contexto. Captura de ponteiro, cancelamento e teclado; quatro verificações isoladas de geometria JS aprovadas. Build e validação visual Windows pendentes. Home e navegador inalterados.

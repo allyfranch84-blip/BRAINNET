@@ -49,6 +49,7 @@ import RichText from "./shell/RichText";
 import ProgressiveReply from "./shell/ProgressiveReply";
 import {acceptStream,visibleStreamText,finalSeed,PREVIEW_MARKER} from "./shell/moacStream.mjs";
 import BrowserDockLayout from "./shell/BrowserDockLayout";
+import NotesChatDivider from "./shell/NotesChatDivider.jsx";
 import StructuredVisual from "./shell/StructuredVisual";
 import BrowserPane from "./shell/BrowserPane";
 import {addRecentSite} from "./shell/browserNavigation.mjs";
@@ -2608,12 +2609,13 @@ export default function MasterShell() {
               chat={<ChatPanel compact peek={browserChatMode==='compact'} messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} conversationStatus={conversationStatus}/>}
             />}
             <div className="min-h-0 min-w-0 flex-1 flex flex-col gap-2" style={{display:v==="notes"||v.startsWith("note-")?undefined:"none"}}>
-              <div className="bn-actions"><button type="button" aria-expanded={noteChatOpen} onClick={()=>setNoteChatOpen(x=>!x)}>{noteChatOpen?"Ocultar conversa":"Conversar com a IA"}</button>{noteChatOpen&&<><label>Espaço do chat <input aria-label="Largura do chat de notas" type="range" min="28" max="60" value={noteChatWidth} onChange={e=>setNoteChatWidth(Number(e.target.value))}/></label><button type="button" disabled={pending} onClick={()=>sendCommand("/nota limpar contexto")}>Limpar contexto de notas</button></>}</div>
-              <div className="flex min-h-0 min-w-0 flex-1 gap-3">
+              <div className="bn-actions"><button type="button" aria-expanded={noteChatOpen} onClick={()=>setNoteChatOpen(x=>!x)}>{noteChatOpen?"Ocultar conversa":"Conversar com a IA"}</button>{noteChatOpen&&<><button type="button" disabled={pending} onClick={()=>sendCommand("/nota limpar contexto")}>Limpar contexto de notas</button></>}</div>
+              <div className="flex min-h-0 min-w-0 flex-1 relative">
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                   {notesVisited && <div className="min-h-0 flex-1" style={{display:v === "notes" ? undefined : "none"}}><WorkspaceNotes kernel={kernel} onOpenTab={openNoteTab} onDeleted={noteDeleted}/></div>}
                   {noteTabs.map(t=><div key={t.id} className="min-h-0 flex-1" style={{display:v==='note-'+t.id?undefined:'none'}}><WorkspaceNotes kernel={kernel} initialNoteId={t.id} onOpenTab={openNoteTab} onDeleted={noteDeleted} onDirtyChange={dirty=>{if(dirty)dirtyNotes.current.add(t.id);else dirtyNotes.current.delete(t.id);}}/></div>)}
                 </div>
+                {noteChatOpen&&(v==="notes"||v.startsWith("note-"))&&<NotesChatDivider width={noteChatWidth} onWidth={setNoteChatWidth}/>}
                 {noteChatOpen&&(v==="notes"||v.startsWith("note-"))&&<aside className="min-h-0 min-w-0 shrink-0" style={{flexBasis:noteChatWidth+"%"}}><ChatPanel compact messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} conversationStatus={conversationStatus}/></aside>}
               </div>
             </div>

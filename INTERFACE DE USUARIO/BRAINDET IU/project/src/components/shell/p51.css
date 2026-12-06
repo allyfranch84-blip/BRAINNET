@@ -186,3 +186,6 @@
 .bn-native-peek-composer input{flex:1;min-width:0;background:transparent;border:0;color:var(--text);outline:none;font-size:13px}
 .bn-native-peek-composer button{width:30px;height:30px;border:1px solid var(--edge);border-radius:50%;color:var(--text);background:var(--chip);font-size:19px;line-height:1}
 .bn-native-peek-composer button:disabled{opacity:.4}
+
+/* Notes use the same centered handle even on a narrow workspace. */
+.bn-dock-divider.bn-notes-divider{display:flex;flex:0 0 16px}
