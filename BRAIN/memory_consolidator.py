@@ -31,24 +31,11 @@ class MemoryConsolidator:
         return deleted
 
     def consolidate_long_term_memory(self, ttl_days: int = 60) -> int:
-        """Aplica o Ebbinghaus nas memórias episódicas, protegendo as permanentes."""
-        cutoff = time.time() - (ttl_days * 86400)
-        deleted = 0
-        try:
-            with closing(sqlite3.connect(self.hmem_db_path)) as conn, conn:
-                columns = {row[1] for row in conn.execute("PRAGMA table_info(hmem_nodes)")}
-                if "is_permanent" not in columns:
-                    conn.execute("ALTER TABLE hmem_nodes ADD COLUMN is_permanent INTEGER DEFAULT 0")
-                
-                cur = conn.execute(
-                    "DELETE FROM hmem_nodes WHERE timestamp < ? AND is_permanent = 0", 
-                    (cutoff,)
-                )
-                deleted += cur.rowcount
-                conn.commit()
-        except Exception as e:
-            logger.error(f"[MEMORY]: Falha ao consolidar longo prazo: {e}")
-        return deleted
+        """Age alone must not delete episodes; maintenance is deferred."""
+        import warnings
+        warnings.warn("Automatic episodic TTL deletion disabled; no episodes removed.",
+                      RuntimeWarning, stacklevel=2)
+        return 0
 
     def promote_to_permanent(self, min_access_count: int = 3) -> int:
         """Promove para permanente as memórias com alta frequência de acesso."""
