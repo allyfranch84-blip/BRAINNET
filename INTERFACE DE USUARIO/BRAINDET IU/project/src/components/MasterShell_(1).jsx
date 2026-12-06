@@ -2280,6 +2280,7 @@ export default function MasterShell() {
         }else pushMessage({role:"ai",text:"O contexto da aba inicial mudou; navegação não aplicada."});
       }
       if(res?.browser_tab&&typeof res.browser_tab.url==="string"&&!openBrowserTab(res.browser_tab.url))pushMessage({role:"ai",text:"Limite de três abas de navegador. Feche uma para continuar."});
+      if(res?.status==="EDITOR_PROJECT_DRAFT"&&res.editor_draft_id)setView("editor");
       res?.logs?.forEach(pushLog);
       const incoming = extractSchema(res);
       if (incoming) { setDynamicSchema(incoming); setView("schema"); }
