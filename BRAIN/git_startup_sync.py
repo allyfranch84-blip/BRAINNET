@@ -14,7 +14,7 @@ ORIGIN = 'https://github.com/allyfranch84-blip/BRAINNET'
 LOG = logging.getLogger('BRAINNET.Git')
 
 
-def inspect_update(*, reviewed_sha=None):
+def inspect_update(*, reviewed_sha=None, restore_startup_document=False):
     env = {**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never'}
 
     def git(*args):
@@ -25,13 +25,21 @@ def inspect_update(*, reviewed_sha=None):
     try:
         branch = git('branch', '--show-current')
         local = git('rev-parse', 'HEAD')
-        dirty = bool(git('status', '--porcelain'))
         if git('remote', 'get-url', 'origin').removesuffix('.git') != ORIGIN:
             return {'status':'UNEXPECTED_ORIGIN','branch':branch,'local':local}
         git('fetch', '--no-tags', 'origin', f'refs/heads/{BRANCH}:{REMOTE_REF}')
         remote = git('rev-parse',REMOTE_REF)
         ahead,behind = map(int,git('rev-list','--left-right','--count',f'HEAD...{REMOTE_REF}').split())
         status = 'DIVERGED' if ahead and behind else 'UPDATE_AVAILABLE' if behind else 'CURRENT_OR_AHEAD'
+        # Startup may discard only unstaged edits to this documented exception.
+        # Never touch the index, another branch, or the periodic read-only observer.
+        if restore_startup_document and branch == BRANCH and ahead == 0:
+            document = 'leia antes.md'
+            if (not git('diff', '--cached', '--name-only', '--', document)
+                    and git('diff', '--name-only', '--', document)):
+                git('restore', '--', document)
+                LOG.info('[GIT_SYNC] Restored startup document: %s', document)
+        dirty = bool(git('status', '--porcelain'))
         if (branch == BRANCH and not dirty and behind and not ahead and reviewed_sha == remote
                 and re.fullmatch('[a-f0-9]{40}',reviewed_sha or '')):
             git('merge','--ff-only',remote)
