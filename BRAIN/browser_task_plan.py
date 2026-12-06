@@ -147,6 +147,20 @@ def propose(bridge,text,budget,context=None):
             'task_plan':{'steps':steps,'phase':'PROPOSED','completed':0}}
     return resume(bridge,context,budget)
 
+def draft_readback_verified(result):
+    """Trust only the existing adapter's explicit readback, not a status alone.
+
+    This is evidence of a bounded insertion, not proof of semantic identity,
+    message delivery, authorization, or a completed global objective.
+    """
+    if not isinstance(result,dict) or result.get('status')!='EFFECT_VERIFIED':
+        return False
+    receipt=result.get('composition_receipt')
+    return (isinstance(receipt,dict) and receipt.get('insert_requested') is True
+            and receipt.get('exact') is True and receipt.get('focused') is True
+            and receipt.get('submit_requested') is False)
+
+
 def resume(bridge,context,budget):
     """Single consumer of one plan. An interrupted attempt is never replayed."""
     p=getattr(bridge,'_browser_task_plan',None)
@@ -283,10 +297,13 @@ def _resume_locked(bridge,context,budget,p):
         submission=dict(submission) if isinstance(submission,dict) else {}
         dispatched=op=='send' and submission.get('dispatch_confirmed') is True
         effect=(status=='EFFECT_VERIFIED' and dispatched and submission.get('editor_cleared') is True
-                if op=='send' else status=='EFFECT_VERIFIED' if op in ('write','focus') else False)
+                if op=='send' else draft_readback_verified(r) if op=='write'
+                else status=='EFFECT_VERIFIED' if op=='focus' else False)
         accepted=effect if op in ('write','focus','send') else status=='OBSERVED'
         receipt={'op':op,'status':status,'expected':list(frame.postconditions),
                  'effect_verified':effect,'goal_verified':False}
+        if op=='write':
+            receipt['draft_readback_verified']=effect
         if op=='send':
             receipt.update(dispatch_confirmed=dispatched,delivery_verified=False)
             submission['delivery_verified']=False
