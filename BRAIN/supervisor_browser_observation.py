@@ -53,3 +53,18 @@ def observe_browser_structure(bridge, operation=None, classify=None):
                 'pixels_observed': False, 'action_executed': False}
     except Exception:
         return unavailable(phase)
+
+
+def observe_browser_drawing(bridge):
+    """Invoke the same read-only drawing path; only aggregate receipt leaves host."""
+    from browser_context_read import draw_observed_browser
+    from situated_web_intent import situation
+    host=getattr(bridge,'_embedded_browser',None)
+    try:
+        ctx=situation(None,host,getattr(bridge,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
+        budget=SimpleNamespace(deadline_monotonic=time.monotonic()+5,cancellation_event=threading.Event(),check_active=lambda:None)
+        r=draw_observed_browser(host,ctx,budget=budget)
+        return {'status':r['status'],'receipt':r.get('observation_receipt',{}),'action_executed':False,
+                'gui_render_verified':False,'pixels_observed':False}
+    except Exception:
+        return {'status':'UNAVAILABLE','action_executed':False,'pixels_observed':False}
