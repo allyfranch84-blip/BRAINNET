@@ -27,6 +27,30 @@ class InterfaceLessonTests(unittest.TestCase):
             self.assertEqual(interface["chat_vehicle"]["concepts"], 2)
             self.assertIn("receber uma ação", interface["reply"])
 
+    def test_same_persisted_relations_feed_writing_and_planning(self):
+        from moac_taught_relations import PREFIX, planning_relations, teach, compose
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "teacher-writing" / "hmem_test.db"
+            index = lab_index(path, create=True)
+            teach_general_interface(index)
+            # An unrelated lesson with the same lexical subject must not leak.
+            teach(index, "unreviewed", [dict(subject="abrir", subject_surface="abrir",
+                number="singular", predicate="has_function", object_surface="um marcador de teste",
+                link=None, evidence="Relação artificial destinada exclusivamente ao teste.")])
+            before = path.read_bytes()
+            reader = lab_index(path, read_only=True)
+            reference = PREFIX + "interface-actions-v1"
+            candidates = planning_relations(reader, "Abra: abrir uma porta de rede", reference=reference)
+            self.assertTrue(any(r["subject"] == "abrir" for r in candidates))
+            self.assertTrue(any(r["subject"] == "porta de rede" for r in candidates))
+            self.assertFalse(any("marcador de teste" in r["object"] for r in candidates))
+            self.assertTrue(all(not r["facts_verified"] for r in candidates))
+            writing = compose(reader, "abrir", reference=reference)
+            self.assertTrue({r["evidence_id"] for r in candidates if r["subject"] == "abrir"} <=
+                            {r["unit_id"] for r in writing["references"]})
+            self.assertEqual(planning_relations(reader, "inexistente", reference=reference), ())
+            self.assertEqual(path.read_bytes(), before)
+
     def test_lesson_marks_actions_as_descriptions_and_not_authorization(self):
         relations = {(s, p, o) for s, p, o, _ in INTERFACE_LESSON}
         self.assertIn(("ver", "has_function", "observar o estado visível"), relations)
