@@ -52,15 +52,17 @@ class ShellBrowserBoundaryTests(unittest.TestCase):
         BrainnetBridge.browser_tab(bridge,'navigate','web-fixture',{'url':'https://example.org/'})
         sequence.cancel.assert_called_once_with('BROWSER_NAVIGATE')
 
-    def test_status_preserves_observation_path(self):
+    def test_status_cancels_sequence_without_advancing_it(self):
         bridge=self.fixture()
         sequence=Mock()
-        sequence.observe.return_value=None
         bridge._browser_goal_sequence=sequence
         response={'ok':True,'status':'LOADED'}
         bridge._embedded_browser.call.return_value=response
-        self.assertIs(BrainnetBridge.browser_tab(bridge,'status','web-fixture',{}),response)
-        sequence.observe.assert_called_once_with('status','web-fixture',response,bridge._embedded_browser,requested_url=None)
+        result=BrainnetBridge.browser_tab(bridge,'status','web-fixture',{})
+        self.assertEqual(result['status'],'LOADED')
+        self.assertEqual(result['browser_goal_sequence']['stage'],'CANCELLED')
+        sequence.cancel.assert_called_once_with('AUTHORITY_REQUIRED')
+        sequence.observe.assert_not_called()
 
     def test_unavailable_window_still_reports_unavailable(self):
         bridge=SimpleNamespace(_window=None)

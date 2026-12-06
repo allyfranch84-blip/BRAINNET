@@ -2429,23 +2429,17 @@ class BrainnetBridge:
                 self._embedded_browser.ocr_provider=local_ocr
             host=self._embedded_browser
         sequence=getattr(self,'_browser_goal_sequence',None)
-        if sequence is not None and action in ('navigate','back','forward','reload','stop','close'):
-            if sequence.tab_id==key:sequence.cancel('BROWSER_'+action.upper())
+        # Minimum release: no authority is conferred by shell polling.
+        # Cancel residual work before forwarding any permitted manual action.
+        if sequence is not None:
+            reason=('BROWSER_'+action.upper() if action in ('navigate','back','forward','reload','stop','close')
+                    and sequence.tab_id==key else 'AUTHORITY_REQUIRED')
+            sequence.cancel(reason)
         result=host.call(action,key,payload)
         if sequence is not None and action in ('show','status','close','hide') and not result.get('stale'):
-            observed=sequence.observe(action,key,result,host,requested_url=payload.get('url') if isinstance(payload,dict) else None)
-            if observed is not None:
-                # If a continuation just requested navigation, return current
-                # native state rather than the pre-navigation snapshot.
-                if observed['stage']=='WAIT_DESTINATION':
-                    result=host.call('status',key,payload)
-                result={**result,'browser_goal_sequence':observed}
-                signature=(observed.get('stage'),observed.get('cancel_reason'),observed.get('selected_host'),observed.get('motor_status'),
-                    observed.get('field_observation_status'),observed.get('field_count'),observed.get('field_semantic_status'),
-                    observed.get('recovery_reason'),observed.get('detail'))
-                if signature!=getattr(sequence,'_last_log_signature',None):
-                    sequence._last_log_signature=signature
-                    logger.info('[BROWSER_SEQUENCE] stage=%s cancel=%s host=%s motor=%s field_observation=%s fields=%s field_semantic=%s recovery=%s detail=%s',*signature)
+            result={**result,'browser_goal_sequence':{'stage':'CANCELLED','cancel_reason':reason,
+                'detail':'Continuação automática indisponível neste perfil; use etapas supervisionadas.',
+                'goal_verified':False,'physical_input_dispatched':False}}
         tracker=getattr(self,'_browser_goal_tracker',None)
         if tracker is not None and action in ('show','status','close'):
             try:
@@ -3385,6 +3379,11 @@ class BrainnetBridge:
         budget=current_task_budget.get()
         if budget is not None:budget.check_active()
         goal=goal or WebGoal(public_initial_url(url))
+        # No centrally valid asynchronous grant exists in the minimum cut.
+        if ordinal_intent is not None or (complete_discovery and goal.kind in ('discover','candidate')):
+            return {'reply':'Continuação automática indisponível neste perfil. Abra o destino ou selecione o resultado em etapas supervisionadas.',
+                    'status':'TARGET_REQUIRED','code':'ASYNC_AUTHORITY_REQUIRED','logs':[],
+                    'dispatched':False,'goal_verified':False}
         shell=_shell_browser_for_command.get()
         host=getattr(self,'_embedded_browser',None)
         external=getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED'
@@ -3410,26 +3409,11 @@ class BrainnetBridge:
             if tracker is None:
                 self._browser_goal_tracker=tracker=BrowserGoalTracker()
             tracker.request(goal,method,tab_id=tab_id,previous_generation=generation)
-            if ordinal_intent is not None and budget is not None:
-                from browser_goal_sequence import BrowserGoalSequence
-                self._browser_goal_sequence=BrowserGoalSequence(goal,tab_id=tab_id,previous_generation=generation,ordinal_intent=ordinal_intent,task_id=budget.task_id)
-                plan['sequence']='SEARCH_OBSERVE_ORDINAL_VERIFY'
-            elif complete_discovery and goal.kind in ('discover','candidate') and budget is not None:
-                from browser_goal_sequence import BrowserGoalSequence
-                self._browser_goal_sequence=BrowserGoalSequence(goal,tab_id=tab_id,previous_generation=generation,
-                    infer=self._browser_candidate_inference,prepare_composer=True,
-                    composer_memory=self._browser_composer_memory(),task_id=budget.task_id)
-                plan['sequence']='DISCOVER_OBSERVE_OPEN_VERIFY' if goal.kind=='discover' else 'OBSERVE_DESTINATION_AND_COMPOSER'
         def requested_message(prefix):
-            if plan.get('sequence')=='SEARCH_OBSERVE_ORDINAL_VERIFY':
-                return prefix+' Vou aguardar o carregamento, observar o link solicitado e verificar o efeito. Se o alvo estiver bloqueado ou ambíguo, não o substituirei.'
             if goal.kind=='discover':
-                if plan.get('sequence'):
-                    return prefix+' Vou acompanhar a pesquisa, identificar um resultado correspondente e verificar o carregamento do destino candidato na mesma aba.'
                 return prefix+' Iniciei a descoberta do site pela pesquisa; o endereço oficial ainda não foi confirmado.'
             if goal.kind=='candidate':
-                return prefix+' Endereço candidato: '+goal.url+'; ainda não confirmei a identidade oficial nem o carregamento.'+(
-                    ' Vou observar a função da interface e procurar o campo de conversa.' if plan.get('sequence') else '')+' Não realizei login.'
+                return prefix+' Endereço candidato: '+goal.url+'; ainda não confirmei a identidade oficial nem o carregamento. Não realizei login.'
             return prefix+' Carregamento ainda não confirmado.'
         if method=='EXTERNAL_SCOPE':
             return reply('O último destino solicitado foi externo. A navegação externa contextual ainda não está integrada. Indique explicitamente o navegador interno para mudar de ambiente.','TARGET_REQUIRED')
@@ -3438,19 +3422,6 @@ class BrainnetBridge:
         if method=='CAPABILITY_UNCONFIRMED':
             return reply('Identifiquei um objetivo web. Não consegui confirmar a disponibilidade do host interno nem uma aba utilizável.','TARGET_REQUIRED',code='BROWSER_CONTEXT_UNCONFIRMED')
         if method=='ALREADY_LOADED':
-            if ordinal_intent is not None and budget is not None:
-                from execution_authority import require_action_allowed
-                require_action_allowed('BROWSER_NAVIGATE')
-                track(ctx['tab_id'])
-                return reply(requested_message('A pesquisa já está carregada.'),'BROWSER_REQUESTED')
-            if complete_discovery and goal.kind in ('discover','candidate') and budget is not None:
-                from execution_authority import require_action_allowed
-                from browser_goal_sequence import BrowserGoalSequence
-                require_action_allowed('BROWSER_NAVIGATE')
-                self._browser_goal_sequence=BrowserGoalSequence(goal,tab_id=ctx['tab_id'],infer=self._browser_candidate_inference,prepare_composer=True,composer_memory=self._browser_composer_memory())
-                plan['sequence']='DISCOVER_OBSERVE_OPEN_VERIFY' if goal.kind=='discover' else 'OBSERVE_DESTINATION_AND_COMPOSER'
-                return reply('A pesquisa já está carregada. Vou investigar os resultados visíveis e verificar o destino candidato.' if goal.kind=='discover'
-                    else 'O endereço candidato já está carregado. Vou investigar a função da interface e verificar o campo de conversa.','BROWSER_REQUESTED')
             plan['verification']='DESTINATION_LOADED'
             plan['goal_verified']=goal.kind=='open'
             return reply('A pesquisa já está aberta; o site de destino ainda precisa ser localizado.' if goal.kind=='discover'
