@@ -977,3 +977,8 @@ Observação real do navegador via supervisor confirmou um campo com semântica 
 ### P62.3 — estado do editor e plano composto
 
 O teste cotidiano avançou até a verificação de rascunho. A guarda anterior confundia estruturas HTML vazias de caret com conteúdo. EDITOR_STATE_SCRIPT distingue EMPTY, DRAFT_PRESENT e UNCONFIRMED sem descartar texto, espaços ou objetos. A mesma guarda precede a inserção, mantendo a verificação posterior e proibindo envio automático. Reprodução anterior em Chromium: 16 classificações e sete inserções aprovadas em fixtures; não no Gemini real. O plano composto reutiliza browser_open_intent para navegador genérico e interno. Regressões de interpretação e preservação de rascunho acrescentadas ao autoteste. Validação Windows e reteste do Gemini ainda pendentes no momento desta publicação.
+
+
+### P62.3 — continuidade do foco no chat cotidiano
+
+O teste real posterior confirmou navegação composta, foco funcional e desenho estrutural renderizado. Escrita sem delimitador ainda chegava ao interpretador neural. Este incremento usa a referência de foco verificada em RAM, por até 90 segundos, vinculada à conversa, aba, URL, geração, metadados e geometria; consumo único e revalidação de foco antes de escrever, preservando rascunhos e sem envio. O comando composto usa a mesma investigação funcional, com até oito amostras espaçadas sob o orçamento existente para montagem tardia. Não reduz a exigência de candidato único. Autoteste ampliado com montagem tardia, troca de foco/conversa, expiração e rascunho. Validação local e real do Gemini pendentes na publicação.
