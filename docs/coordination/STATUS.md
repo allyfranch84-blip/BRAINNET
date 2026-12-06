@@ -1,8 +1,6 @@
-# BRAINNET — coordenação R01
-Estado: R01_INTEGRATED_CANDIDATE; publicação operacional por fast-forward após conferência do HEAD; RUNTIME_VERIFIED pendente. Base comum 8ad04257c322e3694f958f66afafa64598f7371a.
-- Chat 1: c6c20b5d5eded2bc314a4ccc9173fb37538afbe7
-- Chat 2: ed551c4f0fd851c07a2ff0d522117de008152577 (PARTIAL, incremento encerrado)
-- Chat 3: b292b96c96bad72544c7908c5b8dfdaa3f7bedf2
-- Candidato round/R01/integration: merges PR36 e PR37; ligação diagnóstica 01a599b.
-- Logs: R01/CHAT1.md, R01/CHAT2.md, R01/CHAT3.md, R01/INTEGRATION.md.
-- Próxima rodada usa exclusivamente o SHA publicado na operacional, após confirmação da coordenação. Não reusar branches antigas. Nenhuma autorização nova de execução, captura ou escrita de memória. Sem main/force push. Verificação local e regressão integral ainda pendentes; não alegar funcionamento Windows.
+# BRAINNET — coordenação R02
+Estado: OPEN. R01 publicada (runtime Windows pendente). Base comum imutável R02: b211b60ec1063443150ff593cdfc932a46e96706. Branches round/R02/chat-1, round/R02/chat-2, round/R02/chat-3 criadas dessa base. Consultar STATUS.md em round/R02/chat-1.
+- Chat 1: ciclo cognitivo comum, contexto deliberativo compartilhado, consumo de contratos autorizados; proprietário BRAINNET.py, cognitive_context.py, execução e supervisor.
+- Chat 2: identidade contextual e vínculo episódico com proveniência; memória/H-MEM/MOAC textual, não editar Kernel/cognitive_context.py.
+- Chat 3: percepção->conceito com proveniência; sensores/veículos/GUI, não editar Kernel/cognitive_context.py ou módulos de memória.
+- Logs exclusivos docs/coordination/R02/CHAT1.md, CHAT2.md, CHAT3.md nas respectivas branches. Registrar SHA, testes executados/não executados e contratos para outros chats. Encerrar incremento READY/PARTIAL/BLOCKED, sem iniciar R03. Chat 1 integra após as três entregas, verifica compatibilidade e publica corte único na operacional por fast-forward. Não alterar main, dados reais ou permissões. Não presumir funcionamento Windows.
