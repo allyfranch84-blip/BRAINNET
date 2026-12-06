@@ -1301,6 +1301,9 @@ class BrainnetBridge:
         from situated_web_intent import anaphoric_click
         if not anaphoric_click(prompt_raw):
             self._browser_selection_reference=None
+        from situated_web_intent import message_submission_intent
+        if not physical_lab and message_submission_intent(prompt_raw) is not None:
+            return self._situated_web_request(prompt_raw) or {'status':'TARGET_REQUIRED','reply':'Não confirmei uma aba interna e um rascunho. Não enviei.','logs':[],'dispatched':False}
         p_low = prompt_raw.lower()
         p_norm = re.sub(r"\s+", " ", p_low).strip()
         if p_norm in ('/supervisor-cursor-test','/supervisor-cursor-test 1','/supervisor-cursor-test 2'):
@@ -3040,11 +3043,27 @@ class BrainnetBridge:
         budget=current_task_budget.get()
         def reply(status,message,**extra):
             return {'status':status,'reply':message,'logs':[],'dispatched':False,**extra}
-        def remember_focus(row):
+        def remember_focus(row,concept=None):
             chat=getattr(self,'_active_workspace_chat',None)
             if isinstance(chat,str) and context.get('kind')=='NATIVE_TAB':
                 self._browser_editable_reference={'chat':chat,'context':dict(context),
-                    'field':dict(row),'expires':time.monotonic()+90}
+                    'field':dict(row),'concept':concept,'expires':time.monotonic()+90}
+        def remember_draft(row,payload):
+            chat=getattr(self,'_active_workspace_chat',None)
+            if isinstance(chat,str) and context.get('kind')=='NATIVE_TAB':
+                self._browser_draft_reference={'chat':chat,'context':dict(context),'field':dict(row),
+                    'text':payload,'expires':time.monotonic()+180}
+        from situated_web_intent import message_submission_intent
+        method=message_submission_intent(text)
+        if method is not None:
+            draft=getattr(self,'_browser_draft_reference',None)
+            self._browser_draft_reference=None
+            if (not draft or draft['chat']!=getattr(self,'_active_workspace_chat',None) or draft['context']!=context
+                    or time.monotonic()>=draft['expires'] or host is None or budget is None
+                    or not still_matches(context,shell,host.call('active_context'))):
+                return reply('TARGET_REQUIRED','Não confirmei um rascunho de mensagem inserido nesta página e conversa. Não enviei.')
+            from browser_composer_goal import submit_verified_draft
+            return submit_verified_draft(host,context,draft,method,budget=budget)
         from situated_web_intent import anaphoric_click
         if anaphoric_click(text):
             from browser_link_grounding import resolve_visible_link
@@ -3067,7 +3086,9 @@ class BrainnetBridge:
             if budget is None or context['kind']!='NATIVE_TAB' or context.get('status')!='LOADED':
                 return reply('TARGET_REQUIRED','Entendi o campo e o texto, mas não confirmei uma aba carregada. Não escrevi.')
             from browser_composer_goal import compose_in_functional_field
-            result=compose_in_functional_field(host,context,composed,budget=budget)
+            self._browser_draft_reference=None
+            result=compose_in_functional_field(host,context,composed,budget=budget,
+                on_composed=remember_draft if composed['concept']=='message_composer' else None)
             result['situated_intent']={'action':'compose_in_field','source':'FUNCTIONAL_RELATION','surface':context['kind'],'target_concept':composed['concept']}
             return result
         payload=explicit_composition(text)
@@ -3079,8 +3100,10 @@ class BrainnetBridge:
                         or time.monotonic()>=ref['expires'] or host is None
                         or not still_matches(context,shell,host.call('active_context'))):
                     return reply('TARGET_CHANGED','A referência anterior expirou ou mudou de página/conversa. Confirme o campo novamente; não escrevi.')
+            self._browser_draft_reference=None
             result=write_text_to_focused_field(host,context,payload if payload is not None else bare,
-                budget=budget,expected_field=ref['field'] if ref is not None else None)
+                budget=budget,expected_field=ref['field'] if ref is not None else None,
+                on_composed=remember_draft if ref is not None and ref.get('concept')=='message_composer' else None)
             result['situated_intent']={'action':'compose_text','source':'REVALIDATED_FOCUS_REFERENCE' if ref is not None else 'LITERAL_PAYLOAD','surface':context['kind']}
             return result
         from situated_web_intent import described_field_reference,functional_field_request
@@ -3090,7 +3113,7 @@ class BrainnetBridge:
             if budget is None or context['kind']!='NATIVE_TAB' or context.get('status')!='LOADED':
                 return reply('TARGET_REQUIRED','Entendi a função do campo solicitado, mas a página ainda não está confirmada. Não cliquei.')
             from browser_composer_goal import focus_referenced_field
-            result=focus_referenced_field(host,context,function['label'],budget=budget,infer=None,concept=function['concept'],on_verified=remember_focus)
+            result=focus_referenced_field(host,context,function['label'],budget=budget,infer=None,concept=function['concept'],on_verified=lambda row:remember_focus(row,function['concept']))
             result['situated_intent']={'action':'activate_control','source':'FUNCTIONAL_RELATION','surface':context['kind'],'target_concept':function['concept']}
             return result
         if field_label is not None:
