@@ -28,7 +28,11 @@ def grounded_fast_path(text):
     from situated_web_intent import internal_browser_sequence,scoped_composition,message_submission_intent,functional_field_request,direct_relation_intent
     from browser_dialogue_context import read_dialogue_intent
     from browser_discovery import generic_browser_request
-    return any(f(text) is not None and f(text) is not False for f in (internal_browser_sequence,scoped_composition,message_submission_intent,functional_field_request,direct_relation_intent,read_dialogue_intent,generic_browser_request))
+    from internal_browser import browser_open_intent
+    for f in (internal_browser_sequence,scoped_composition,message_submission_intent,functional_field_request,direct_relation_intent,read_dialogue_intent,generic_browser_request,browser_open_intent):
+        value=f(text)
+        if value is not None and value is not False:return True
+    return False
 
 def service_matches(context,name):
     if not context or context.get('kind')!='NATIVE_TAB' or context.get('status')!='LOADED' or not name:return False
@@ -131,7 +135,7 @@ def propose(bridge,text,budget,context=None):
     bridge._browser_task_plan={'steps':steps,'frames':frames,'recipient':recipient,'index':0,'chat':getattr(bridge,'_active_workspace_chat',None),
         'expires':time.monotonic()+240,'phase':'PROPOSED','tab':None,'context':dict(context) if context else None,'receipts':[]}
     if any(s['op'] in ('write','send','focus','follow_result') for s in steps):
-        return {'status':'PLAN_PROPOSED','reply':'Entendi o objetivo'+(' para '+recipient if recipient else '')+':\n'+describe(steps)+
+        return {'status':'PLAN_PROPOSED','reply':'Entendi o objetivo'+(' para '+recipient if recipient else ' na aba '+state_summary(bridge,context)['observed_host'])+':\n'+describe(steps)+
             '\nConfirme com “execute o plano”.','logs':[],'dispatched':False,
             'task_plan':{'steps':steps,'phase':'PROPOSED','completed':0}}
     return resume(bridge,context,budget)
@@ -211,10 +215,10 @@ def resume(bridge,context,budget):
             end=min(budget.deadline_monotonic,time.monotonic()+5)
             while time.monotonic()<end:
                 budget.check_active()
-                r=bridge._situated_web_request('',typed={'op':'read_reply','recipient':p.get('recipient','')})
+                r=bridge._situated_web_request('',typed={'op':'read_reply','recipient':p.get('recipient',''),'expected_context':dict(context)})
                 if r and r.get('status')=='OBSERVED':break
                 budget.cancellation_event.wait(.3)
-        else:r=bridge._situated_web_request('',typed={**step,'recipient':p.get('recipient','')})
+        else:r=bridge._situated_web_request('',typed={**step,'recipient':p.get('recipient',''),'expected_context':dict(context)})
         r=r or {};status=r.get('status','UNCONFIRMED')
         accepted=(status=='EFFECT_VERIFIED' if op in ('write','focus') else
             r.get('submission_receipt',{}).get('dispatch_confirmed') is True if op=='send' else status=='OBSERVED')
@@ -229,7 +233,7 @@ def resume(bridge,context,budget):
         if op=='send':
             from situated_web_intent import situation
             current=situation(None,getattr(bridge,'_embedded_browser',None),False)
-            if current and current.get('tab_id')==context['tab_id'] and urlsplit(current['url']).netloc==urlsplit(context['url']).netloc:
+            if current and current.get('tab_id')==context['tab_id'] and (urlsplit(current['url']).scheme,urlsplit(current['url']).netloc)==(urlsplit(context['url']).scheme,urlsplit(context['url']).netloc):
                 context=current;p['context']=dict(current)
             if p['index']==len(p['steps']):return finish('PLAN_COMPLETED',r['reply'],submission_receipt=r.get('submission_receipt'))
     return finish('PLAN_COMPLETED','Etapas solicitadas executadas; consulte os recibos. Entrega não é presumida.')
