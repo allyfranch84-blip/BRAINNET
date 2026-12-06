@@ -15,7 +15,7 @@ class BrowserTaskLifecycleTests(TestCase):
            'phase':phase,'context':ctx,'receipts':[],'sequence':None,'nav_count':1,
            'search_url':'https://example.org/'}
         b=NS(_active_workspace_chat='chat',_browser_task_plan=p,_browser_goal_sequence=None,
-             _situated_web_request=Mock(return_value={'status':'EFFECT_VERIFIED'}))
+             _situated_web_request=Mock(return_value={'status':'EFFECT_VERIFIED','composition_receipt':{'insert_requested':True,'exact':True,'focused':True,'submit_requested':False}}))
         return b,p,ctx,NS(check_active=Mock())
 
     @patch('execution_authority.require_action_allowed')
@@ -25,7 +25,7 @@ class BrowserTaskLifecycleTests(TestCase):
         def adapter(*args,**kwargs):
             entered.set()
             if not release.wait(2):raise AssertionError('fixture timeout')
-            return {'status':'EFFECT_VERIFIED'}
+            return {'status':'EFFECT_VERIFIED','composition_receipt':{'insert_requested':True,'exact':True,'focused':True,'submit_requested':False}}
         b._situated_web_request.side_effect=adapter
         result=[]
         t=threading.Thread(target=lambda:result.append(resume(b,ctx,budget)))
@@ -72,7 +72,7 @@ class BrowserTaskLifecycleTests(TestCase):
         replacement={'phase':'PROPOSED'}
         def adapter(*args,**kwargs):
             b._browser_task_plan=replacement
-            return {'status':'EFFECT_VERIFIED'}
+            return {'status':'EFFECT_VERIFIED','composition_receipt':{'insert_requested':True,'exact':True,'focused':True,'submit_requested':False}}
         b._situated_web_request.side_effect=adapter
         self.assertEqual(resume(b,ctx,budget)['status'],'TARGET_CHANGED')
         self.assertIs(b._browser_task_plan,replacement)

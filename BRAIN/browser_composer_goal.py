@@ -552,8 +552,11 @@ def compose_in_functional_field(host,context,request,*,budget,operation=run_loca
     selected=[]
     focus=focus_referenced_field(host,context,request['label'],budget=budget,infer=None,
         operation=operation,concept=request['concept'],on_verified=selected.append)
-    if focus.get('status')!='EFFECT_VERIFIED' or len(selected)!=1:
+    if focus.get('status')!='EFFECT_VERIFIED':
         return focus
+    if len(selected)!=1:
+        return {'status':'TARGET_REQUIRED','reply':'O foco foi observado, mas não confirmei um único campo para inserir texto. Não escrevi nem enviei.',
+                'dispatched':False,'logs':[]}
     from situated_web_intent import still_matches
     live=host.call('active_context')
     if not still_matches(context,None,live):
