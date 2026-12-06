@@ -1,0 +1,74 @@
+# DRAFT FOR P63 REVIEW ONLY. Kept outside .github/workflows; not active.
+# If accepted, coordinator may authorize moving to a dedicated workflow path.
+# Pin action versions to verified immutable SHAs and review dependency lock
+# before activation. No production data, self-hosted runner or deployment.
+name: RUST-001 isolated native validation
+on:
+  push:
+    branches: [review/rust-native-performance]
+    paths:
+      - 'benchmarks/rust_native/**'
+      - '.github/workflows/rust-native-isolated.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.12', '3.13']
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      CARGO_TERM_COLOR: never
+    defaults:
+      run:
+        shell: bash
+        working-directory: benchmarks/rust_native
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Record environment
+        run: |
+          python --version
+          rustc --version
+          cargo --version
+      - name: Install test tools in hosted runner
+        run: |
+          python -m pip install "numpy>=1.26,<3" pytest psutil "maturin>=1.9,<2"
+          python -m pip freeze
+      - name: Baseline without extension
+        run: |
+          python -c "import importlib.util; assert importlib.util.find_spec('brainnet_native_experiment') is None"
+          python -m pytest -q -rs
+      - name: Compile extension and install wheel
+        run: |
+          maturin build --release --interpreter python --out dist
+          python -c "import glob, subprocess, sys; w=glob.glob('dist/*.whl'); assert len(w)==1; subprocess.check_call([sys.executable,'-m','pip','install','--no-deps',w[0]])"
+          python -c "import brainnet_native_experiment as n; assert n.API_VERSION == 1"
+      - name: Differential and concurrency tests
+        run: |
+          python -m pytest -q -rs
+          python -m pytest -q test_experiment.py::test_native_if_available
+      - name: Compare native and NumPy with backend receipts
+        run: |
+          for fraction in .05 .2 .8; do
+            python compare.py --fraction "$fraction" > "comparison-${fraction}.json"
+            cat "comparison-${fraction}.json"
+            python -c "import json,sys; d=json.load(open(sys.argv[1],encoding='utf-8')); b=d['measurements']['native']['backends']; assert b.get('rust',0)>0, b" "comparison-${fraction}.json"
+          done
+      - name: Experimental selectors and resource studies
+        run: |
+          python bench_adaptive.py
+          python bench_paged.py
+          python cache_study.py
+# Any failure blocks native promotion. Hosted runner timing is a diagnostic,
+# not a benchmark of the user's Windows hardware. No release step.
