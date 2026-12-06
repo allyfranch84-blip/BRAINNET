@@ -143,7 +143,8 @@ def run(bridge_type):
             current_task_budget.reset(bt)
         rows.append({'case':case,'status':status,'elapsed_ms':round((time.perf_counter()-started)*1000,2)})
     from test_functional_field import test_field_functions,test_reference_separates_function_and_label,test_empty_conversation_interface
-    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface)):
+    from test_p623_situated_visual import test_structural_composer,test_observed_drawing
+    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing)):
         started=time.perf_counter()
         try:
             fn()
@@ -239,7 +240,7 @@ def functional_challenge(bridge_type):
     c=row(4,'text',[40,250,370,288],placeholder='Pergunte',nearby_controls=[{'role':'button','label':'Enviar'}])
     opaque=row(5,'editable',[70,480,730,550],nearby_controls=[{'role':'button','label':'↗'}])
     scenes=[
-        ('novel_textarea',[search,a],2,'clique na barra de chat'),
+        ('novel_textarea',[search,a],2,'na caixa de mensagens escreva Mensagem de ensaio 731'),
         ('novel_unlabelled',[b,search],3,'clique na caixa de mensagens'),
         ('novel_single_line',[search,c],4,'clique no campo onde escrevo mensagens'),
         ('search_decoy',[search],None,'clique na barra de chat'),
@@ -263,7 +264,7 @@ def functional_challenge(bridge_type):
                 receipt=focus.get('control_receipt',{})
                 wrote=False
                 if focus.get('status')=='EFFECT_VERIFIED':
-                    result=bbridge._situated_web_request('escreva: Mensagem de ensaio 731')
+                    result=focus if name=='novel_textarea' else bbridge._situated_web_request('escreva: Mensagem de ensaio 731')
                     wrote=result.get('status')=='EFFECT_VERIFIED' and host.draft=='Mensagem de ensaio 731' and host.writes==1
                 results.append({'case':name,'status':focus.get('status'),
                     'hypothesis':(receipt.get('functional_hypothesis') or {}).get('concept'),
