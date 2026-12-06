@@ -24,6 +24,20 @@ def explicit_composition(request):
     payload=payload[1:] if payload.startswith(' ') else payload
     return payload if valid_composition_text(payload) else None
 
+def contextual_composition(request):
+    """Bare imperative payload, usable only with a separately verified focus.
+    Questions and compound side effects require explicit literal delimitation.
+    """
+    import re
+    if not isinstance(request,str) or len(request)>8100 or observation_only(request):return None
+    m=re.fullmatch(r'(?:escreva|digite|insira)\s+(.+)',request.strip(),re.I|re.S)
+    if not m:return None
+    payload=m[1]
+    if re.search(r'[;]|\b(?:e|depois|em seguida)\s+(?:envie|enviar|clique|aperte|execute|abra|acesse|apague|pesquise|digite|escreva|insira|pressione)\b',payload,re.I):return None
+    from browser_composer_goal import valid_composition_text
+    return payload if valid_composition_text(payload) else None
+
+
 def observation_only(request):
     """Conservative authority boundary, not a grammar for executing tasks.
 
