@@ -1542,7 +1542,7 @@ class BrainnetBridge:
                     'logs':[],'dispatched':False}
         from internal_browser import natural_internal_navigation,explicit_external_navigation,contextual_search_intent,compound_search_intent,scoped_search_goal
         if not physical_lab:
-            from situated_web_intent import internal_browser_sequence,internal_browser_compound_scope,described_field_reference,functional_field_request,scoped_composition
+            from situated_web_intent import internal_browser_sequence,internal_browser_compound_scope,described_field_reference,functional_field_request,scoped_composition,contextual_composition
             plan=internal_browser_sequence(prompt_raw)
             if plan is not None:
                 self._browser_scope_hint=None
@@ -1561,6 +1561,8 @@ class BrainnetBridge:
                 return result
             if internal_browser_compound_scope(prompt_raw) is not None:
                 return {'status':'CLARIFICATION_REQUIRED','code':'BROWSER_COMPOSITION_UNRESOLVED','reply':'Identifiquei um pedido composto para o navegador interno, mas não consegui separar as operações e seus objetos de forma inequívoca. Não enviei o comando inteiro como pesquisa.','logs':[],'dispatched':False}
+            if (getattr(self,'_browser_editable_reference',None) is not None and contextual_composition(prompt_raw) is not None):
+                return self._situated_web_request(prompt_raw) or {'status':'TARGET_REQUIRED','reply':'A referência do campo não está mais disponível. Confirme o foco novamente.','logs':[],'dispatched':False}
             if scoped_composition(prompt_raw) is not None or functional_field_request(prompt_raw) is not None or described_field_reference(prompt_raw) is not None:
                 return self._situated_web_request(prompt_raw) or {'status':'TARGET_REQUIRED','reply':'Não confirmei uma página interna para localizar o campo descrito.','logs':[],'dispatched':False}
             if anaphoric_click(prompt_raw):
@@ -3025,16 +3027,24 @@ class BrainnetBridge:
         return result
 
     def _situated_web_request(self,text):
-        from situated_web_intent import situation,intent_prompt,parse_intent,resolve_web_goal,still_matches,observation_fallback,observation_only,direct_relation_intent,explicit_click_reference,explicit_composition
+        from situated_web_intent import situation,intent_prompt,parse_intent,resolve_web_goal,still_matches,observation_fallback,observation_only,direct_relation_intent,explicit_click_reference,explicit_composition,contextual_composition
         from inference_backend import InferenceError
         from adaptive_resource_controller import current_task_budget,BudgetExhausted
         shell=_shell_browser_for_command.get()
         host=getattr(self,'_embedded_browser',None)
         context=situation(shell,host,getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
+        # A prior focus is a transient referent, never authorization to write.
+        ref=getattr(self,'_browser_editable_reference',None)
+        self._browser_editable_reference=None
         if context is None:return None
         budget=current_task_budget.get()
         def reply(status,message,**extra):
             return {'status':status,'reply':message,'logs':[],'dispatched':False,**extra}
+        def remember_focus(row):
+            chat=getattr(self,'_active_workspace_chat',None)
+            if isinstance(chat,str) and context.get('kind')=='NATIVE_TAB':
+                self._browser_editable_reference={'chat':chat,'context':dict(context),
+                    'field':dict(row),'expires':time.monotonic()+90}
         from situated_web_intent import anaphoric_click
         if anaphoric_click(text):
             from browser_link_grounding import resolve_visible_link
@@ -3061,10 +3071,17 @@ class BrainnetBridge:
             result['situated_intent']={'action':'compose_in_field','source':'FUNCTIONAL_RELATION','surface':context['kind'],'target_concept':composed['concept']}
             return result
         payload=explicit_composition(text)
-        if payload is not None:
+        bare=contextual_composition(text) if payload is None and ref is not None else None
+        if payload is not None or bare is not None:
             from browser_composer_goal import write_text_to_focused_field
-            result=write_text_to_focused_field(host,context,payload,budget=budget)
-            result['situated_intent']={'action':'compose_text','source':'LITERAL_PAYLOAD','surface':context['kind']}
+            if ref is not None:
+                if (ref['chat']!=getattr(self,'_active_workspace_chat',None) or ref['context']!=context
+                        or time.monotonic()>=ref['expires'] or host is None
+                        or not still_matches(context,shell,host.call('active_context'))):
+                    return reply('TARGET_CHANGED','A referência anterior expirou ou mudou de página/conversa. Confirme o campo novamente; não escrevi.')
+            result=write_text_to_focused_field(host,context,payload if payload is not None else bare,
+                budget=budget,expected_field=ref['field'] if ref is not None else None)
+            result['situated_intent']={'action':'compose_text','source':'REVALIDATED_FOCUS_REFERENCE' if ref is not None else 'LITERAL_PAYLOAD','surface':context['kind']}
             return result
         from situated_web_intent import described_field_reference,functional_field_request
         function= functional_field_request(text)
@@ -3073,14 +3090,14 @@ class BrainnetBridge:
             if budget is None or context['kind']!='NATIVE_TAB' or context.get('status')!='LOADED':
                 return reply('TARGET_REQUIRED','Entendi a função do campo solicitado, mas a página ainda não está confirmada. Não cliquei.')
             from browser_composer_goal import focus_referenced_field
-            result=focus_referenced_field(host,context,function['label'],budget=budget,infer=None,concept=function['concept'])
+            result=focus_referenced_field(host,context,function['label'],budget=budget,infer=None,concept=function['concept'],on_verified=remember_focus)
             result['situated_intent']={'action':'activate_control','source':'FUNCTIONAL_RELATION','surface':context['kind'],'target_concept':function['concept']}
             return result
         if field_label is not None:
             if budget is None or context['kind']!='NATIVE_TAB' or context.get('status')!='LOADED':
                 return reply('TARGET_REQUIRED','Entendi que você indicou o campo “'+field_label+'”, mas a página ainda não está confirmada. Não cliquei.')
             from browser_composer_goal import focus_referenced_field
-            result=focus_referenced_field(host,context,field_label,budget=budget,infer=None)
+            result=focus_referenced_field(host,context,field_label,budget=budget,infer=None,on_verified=remember_focus)
             result['situated_intent']={'action':'activate_control','source':'DESCRIBED_EDITABLE_LITERAL_REFERENCE','surface':context['kind']}
             if result.get('status')!='EFFECT_VERIFIED':
                 result['reply']='Entendi que o campo solicitado é “'+field_label+'”. '+result['reply']
@@ -3096,7 +3113,7 @@ class BrainnetBridge:
             from browser_local_motor import run_local_operation
             probe=run_local_operation(host,context,'field_probe',budget=budget)
             if probe.get('ok') and probe.get('status')=='OBSERVED' and exact_field_reference(literal,probe.get('fields')):
-                result=focus_referenced_field(host,context,literal,budget=budget,infer=None)
+                result=focus_referenced_field(host,context,literal,budget=budget,infer=None,on_verified=remember_focus)
                 result['situated_intent']={'action':'activate_control','source':'OBSERVED_LITERAL_REFERENCE','surface':context['kind']}
                 return result
             from browser_link_grounding import resolve_named_link,click_observed_link
@@ -3195,7 +3212,7 @@ class BrainnetBridge:
                     out=self._budgeted_conversation(prompt,return_result=True,structured_intent=True)
                     return '' if getattr(out,'finish_reason',None) in ('length','max_tokens','timeout_partial') else out.text
                 finally:current_task_budget.reset(token)
-            result=focus_referenced_field(host,context,intent['target'],budget=budget,infer=infer)
+            result=focus_referenced_field(host,context,intent['target'],budget=budget,infer=infer,on_verified=remember_focus)
         elif action=='compose_text':
             from browser_composer_goal import write_text_to_focused_field
             result=write_text_to_focused_field(host,context,intent['target'],budget=budget)
