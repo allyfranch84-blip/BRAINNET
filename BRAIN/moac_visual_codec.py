@@ -115,7 +115,7 @@ def observe_scene(image):
                 source='controlled_rgb', function='ABSTAIN', depth=None, identity='SCENE_LOCAL')
 
 
-def scene_properties(scene):
+def predicate_summary(scene):
     """Order-independent predicates for contrastive induction, not functional labels."""
     return {predicate: True for _, predicate, _ in scene['relations']}
 
@@ -129,7 +129,7 @@ def remember_scene(memory, image, session, step):
         raise ValueError('experimental H-MEM required')
     scene = observe_scene(image)
     scene['hypotheses'] = []
-    properties = scene_properties(scene)
+    properties = predicate_summary(scene)
     # Predicates are deliberately not indexed. Look up the same sorted signatures
     # that induce_category stores. At most five distinct spatial predicates here.
     from itertools import combinations
@@ -175,3 +175,190 @@ def recall_scene(memory, node_id, session):
     observed = observe_scene(reconstructed)
     matches = all(observed[key] == scene[key] for key in ('parts', 'relations'))
     return reconstructed, dict(description='. '.join(lines), graph=scene, consistent=matches)
+
+def scene_properties(scene):
+    """Keep incidence and evidence. Scene-local IDs never imply persistence."""
+    return {'nodes': {str(p['id']): {k: v for k, v in p.items() if k != 'contours'}
+                      for p in scene['parts']},
+            'edges': [dict(subject=str(a), predicate=r, object=str(b), evidence=i)
+                      for i, (a, r, b) in enumerate(scene['relations'])]}
+
+
+def match_structure(pattern, target, *, budget=5000):
+    """FHRR ranks candidates. Only an injective symbolic embedding is evidence."""
+    from collections import Counter
+    vsa = FHRRHyperdimensionalEngine(dimension=256)
+
+    def index(graph):
+        roles = {n: Counter() for n in graph['nodes']}
+        edges = set()
+        for edge in graph['edges']:
+            a, r, b = edge['subject'], edge['predicate'], edge['object']
+            edges.add((a, r, b))
+            if r in ('contato 2D', 'separação 2D'):
+                edges.add((b, r, a))
+        for a, r, b in edges:
+            roles[a]['out:'+r] += 1
+            roles[b]['in:'+r] += 1
+        return roles, edges
+
+    left, required = index(pattern)
+    right, available = index(target)
+    if not required:
+        return None
+    def vector(counts):
+        return vsa.bundle([vsa.generate_vector(s) for s in counts.elements()])
+
+    choices = {}
+    for a, roles in left.items():
+        candidates = [b for b in right if roles <= right[b] and
+                      pattern['nodes'][a]['concept'] == target['nodes'][b]['concept']]
+        if roles:
+            key = vector(roles)
+            candidates.sort(key=lambda b: -vsa.similarity(key, vector(right[b])))
+        choices[a] = candidates
+    order = sorted(left, key=lambda a: len(choices[a]))
+    mapping = {}
+
+    def search():
+        nonlocal budget
+        if len(mapping) == len(order):
+            return mapping.copy()
+        a = order[len(mapping)]
+        for b in choices[a]:
+            if budget <= 0:
+                return None
+            budget -= 1
+            if b in mapping.values():
+                continue
+            mapping[a] = b
+            if all((mapping[x], r, mapping[y]) in available for x, r, y in required
+                   if x in mapping and y in mapping):
+                found = search()
+                if found:
+                    return found
+            del mapping[a]
+        return None
+    return search()
+
+
+def simplify_canvas(image):
+    """Lossy attention input only. Assume light, low-chroma background at the border."""
+    import cv2
+    import numpy as np
+    from PIL import Image
+    if not 0 < image.width * image.height <= 262144:
+        raise ValueError('canvas limit')
+    rgb = np.asarray(image.convert('RGB'))
+    border = np.concatenate((rgb[0], rgb[-1], rgb[:,0], rgb[:,-1]))
+    background = np.median(border, axis=0)
+    if min(background) < 180 or np.ptp(background) > 30:
+        raise ValueError('background unknown')
+    smooth = cv2.medianBlur(rgb, 3)
+    fg = np.linalg.norm(smooth-background, axis=2) > 58
+    count, labels = cv2.connectedComponents(fg.astype('uint8'))
+    if count > 17:
+        raise ValueError('fragmented foreground')
+    reduced = np.full_like(rgb, 255)
+    for i in range(1, count):
+        region = labels == i
+        reduced[region] = np.median(smooth[region], axis=0)
+    return Image.fromarray(reduced)
+
+
+def temporal_observation(images, *, incomplete=()):
+    """White-space connectivity is an observation in projection only."""
+    import cv2
+    import numpy as np
+    from fundamental_concepts import assess_continuity
+    states, tracks = [], []
+    previous, histories = [], {}
+    for t, image in enumerate(images):
+        scene = observe_scene(image)
+        if states and scene['size'] != states[0]['size']:
+            raise ValueError('coordinate frame changed')
+        white = np.all(np.asarray(image.convert('RGB')) == 255, axis=2)
+        _, labels = cv2.connectedComponents(white.astype('uint8'), connectivity=4)
+        passage = bool((set(labels[:, 0]) & set(labels[:, -1])) - {0})
+        graph = scene_properties(scene)
+        states.append(dict(size=scene['size'], graph=graph,
+                           passage=None if t in incomplete else passage))
+        links = []
+        for p in previous:
+            candidates = [q for q in scene['parts'] if q['rgb'] == p['rgb']]
+            match = assess_continuity(histories.get(p['id'], []) + [p], candidates,
+                                      radius=max(scene['size']) / 3)
+            ids = [candidates[i]['id'] for i in match['compatible_candidates']]
+            event = 'UNKNOWN'
+            if t in incomplete or t-1 in incomplete:
+                event = 'OCCLUSION_POSSIBLE'
+            elif len(ids) > 1:
+                event = 'AMBIGUOUS'
+            elif ids:
+                q = candidates[match['compatible_candidates'][0]]
+                event = ('TRANSFORMATION' if p['area'] != q['area'] else
+                         'DISPLACEMENT' if p['bounds'] != q['bounds'] else 'STABLE')
+            else:
+                event = 'DISAPPEARANCE_OR_REPLACEMENT'
+            links.append(dict(source=p['id'], candidates=ids, event=event, verified=False))
+        histories = {}
+        for link, source in zip(links, previous):
+            if len(link['candidates']) == 1:
+                target = link['candidates'][0]
+                if sum(target in other['candidates'] for other in links) > 1:
+                    link['event'] = 'AMBIGUOUS'
+                elif link['event'] != 'OCCLUSION_POSSIBLE':
+                    histories[target] = [source]
+        if previous:
+            tracks.append(links)
+        previous = scene['parts']
+    if len(states) < 2:
+        raise ValueError('sequence required')
+    path = [s['passage'] for s in states]
+    return dict(states=states, tracks=tracks, causal=False,
+                opening=None if None in path else any(not a and b for a,b in zip(path,path[1:])))
+
+
+def teach_transition(memory, observation, session, step):
+    """Store observed projection changes as evidence, never as a causal skill."""
+    from pathlib import Path
+    if Path(memory.db_path).name != 'hmem_test.db' or observation['opening'] is None:
+        raise ValueError('complete experimental episode required')
+    return memory.record_episodic_node('transformação', observation, 'p62-transition', session, step)
+
+
+def transfer_transition(memory, examples, session, observation):
+    """Conservative analogy across keyframes. No assertion of shared physical identity."""
+    states = observation['states']
+    path = [s['passage'] for s in states]
+    if None in path:
+        return None
+    evidence = []
+    for key in dict.fromkeys(examples):
+        node = memory.get_episodic_node(key)
+        if not node or node['session_id'] != session or node['context'] != 'p62-transition':
+            continue
+        prior = node['payload']['states']
+        if [s['passage'] for s in prior] != path:
+            continue
+        if all(match_structure(a['graph'], b['graph']) for a,b in zip(prior, states)):
+            evidence.append(key)
+    if not evidence:
+        return None
+    return dict(status='ANALOGY_HYPOTHESIS', evidence=evidence, causal=False,
+                observed_transition=path, facts_verified=False)
+
+
+def abstract_drawing(graph, size, scale=1):
+    """Imagined bounding primitives, without access to episode contours."""
+    from PIL import Image, ImageDraw
+    if not 0 < scale <= 4 or min(size) <= 0 or max(size)*scale > 2048:
+        raise ValueError('invalid drawing dimensions')
+    image = Image.new('RGB', tuple(round(v*scale) for v in size), 'white')
+    draw = ImageDraw.Draw(image)
+    parents = {e['subject'] for e in graph['edges'] if e['predicate']=='contém em projeção'}
+    for i, part in graph['nodes'].items():
+        x,y,r,b = (round(v*scale) for v in part['bounds'])
+        paint = draw.ellipse if part['fill_band']=='oval' else draw.rectangle
+        paint((x,y,r-1,b-1), **{'outline' if i in parents else 'fill':tuple(part['rgb'])})
+    return image

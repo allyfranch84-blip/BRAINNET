@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import datetime
+import uuid
 from collections import OrderedDict
 import json
 from pathlib import Path
@@ -93,7 +94,7 @@ class HMemEngine:
     ) -> str:
         now = time.time()
         dt = datetime.datetime.fromtimestamp(now)
-        node_id = f"HND_{int(now * 1000)}_{step_idx}"
+        node_id = f"HND_{int(now * 1000)}{uuid.uuid4().int:039d}_{step_idx}"
 
         # Ancoragem Semântica em C^10.000
         if concept not in self.semantic_codebook:

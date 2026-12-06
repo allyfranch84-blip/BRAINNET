@@ -48,11 +48,12 @@ def test_explicit_route_uses_model_then_validated_renderer():
     assert b._send_command_impl('Crie um diagrama da sinapse')['status']=='VISUAL_INVALID'
 
 
-def test_conversation_prompt_contains_valid_json_example():
+def test_conversation_prompt_delegates_visuals_to_dedicated_route():
     from conversation_router import conversation_prompt
     prompt=conversation_prompt('Explique um processo',[])
     _,spec=extract_optional_visual(prompt)
-    assert spec['type']=='diagram'
+    assert spec is None
+    assert 'pedidos visuais têm rota própria' in prompt
 
 
 def test_representation_without_visual_adjective():
@@ -133,7 +134,8 @@ def test_drawing_reaches_renderer_without_situated_motor_classification():
     assert result['status']=='VISUAL_READY'
     assert result['visual']['version']==1 and not result['dispatched']
     assert result['visual']['shapes']==obj['visual']['shapes']
-    b._budgeted_conversation.assert_called_once()
+    b._budgeted_conversation.assert_not_called()
+    assert result['goal_verified'] is False
 
 
 def test_visual_prompt_does_not_seed_unrequested_content():
