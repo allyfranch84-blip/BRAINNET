@@ -799,7 +799,14 @@ class BrainnetBridge:
                 handler_started = time.perf_counter()
                 if profile is not None:
                     profile['setup_and_events_ms'] = (handler_started-command_started)*1000-profile['preparation_ms']
-                result = self._send_command_impl(text)
+                from browser_task_plan import candidate_request,grounded_fast_path,propose
+                result=None
+                if candidate_request(text) and not grounded_fast_path(text):
+                    from situated_web_intent import situation
+                    observed_context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),
+                        getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
+                    result=propose(self,text,task_budget,observed_context)
+                if result is None:result = self._send_command_impl(text)
                 if profile is not None:
                     profile['handler_ms'] = (time.perf_counter()-handler_started)*1000
                 if _conversation_finish_reason.get() in ('length', 'max_tokens', 'timeout_partial') and not result.get('status'):
@@ -1325,8 +1332,6 @@ class BrainnetBridge:
                 context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),
                     getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
                 return resume(self,context,current_task_budget.get())
-            if candidate_request(prompt_raw):
-                return propose(self,prompt_raw,current_task_budget.get()) or {'status':'CLARIFICATION_REQUIRED','reply':'Planejamento indisponível; nenhuma ação executada.','logs':[],'dispatched':False}
         p_low = prompt_raw.lower()
         p_norm = re.sub(r"\s+", " ", p_low).strip()
         if p_norm in ('/supervisor-cursor-test','/supervisor-cursor-test 1','/supervisor-cursor-test 2'):
@@ -3052,7 +3057,7 @@ class BrainnetBridge:
         result['choice_receipt']={'kind':'sponsored_link','decision':'sim','consumed':True}
         return result
 
-    def _situated_web_request(self,text):
+    def _situated_web_request(self,text,*,typed=None):
         from situated_web_intent import situation,intent_prompt,parse_intent,resolve_web_goal,still_matches,observation_fallback,observation_only,direct_relation_intent,explicit_click_reference,explicit_composition,contextual_composition
         from inference_backend import InferenceError
         from adaptive_resource_controller import current_task_budget,BudgetExhausted
@@ -3077,7 +3082,7 @@ class BrainnetBridge:
                 self._browser_draft_reference={'chat':chat,'context':dict(context),'field':dict(row),
                     'text':payload,'expires':time.monotonic()+180}
         from browser_dialogue_context import read_dialogue_intent,observe_dialogue,dialogue_answer,dialogue_episode
-        dialogue_intent=read_dialogue_intent(text)
+        dialogue_intent=({'kind':'reply' if typed['op']=='read_reply' else 'identity','name':typed.get('recipient','')} if typed and typed['op'] in ('read_reply','identify') else read_dialogue_intent(text))
         if dialogue_intent is not None:
             observed=observe_dialogue(host,context,budget)
             if observed is None:return reply('PERCEPTION_INCOMPLETE','Não confirmei uma observação atual da conversa externa. Não inventei a resposta.')
@@ -3090,7 +3095,7 @@ class BrainnetBridge:
             return reply(status,answer,dialogue_receipt={'source':'DOM_VISIBLE_DIALOGUE','external_interlocutor':True,
                 'related_dispatch':episode is not None,'model_calls':0,'action_executed':False,'delivery_verified':False})
         from situated_web_intent import message_submission_intent
-        method=message_submission_intent(text)
+        method='send' if typed and typed['op']=='send' else message_submission_intent(text)
         if method is not None:
             draft=getattr(self,'_browser_draft_reference',None)
             self._browser_draft_reference=None
@@ -3123,7 +3128,7 @@ class BrainnetBridge:
                 selection_abstraction=observed['selection_abstraction'],link_rejection=observed.get('link_rejection'),
                 action_authorized=False)
         from situated_web_intent import scoped_composition
-        composed=scoped_composition(text)
+        composed=({'concept':'message_composer','label':None,'text':typed['value']} if typed and typed['op']=='write' else scoped_composition(text))
         if composed is not None:
             if budget is None or context['kind']!='NATIVE_TAB' or context.get('status')!='LOADED':
                 return reply('TARGET_REQUIRED','Entendi o campo e o texto, mas não confirmei uma aba carregada. Não escrevi.')
@@ -3149,7 +3154,7 @@ class BrainnetBridge:
             result['situated_intent']={'action':'compose_text','source':'REVALIDATED_FOCUS_REFERENCE' if ref is not None else 'LITERAL_PAYLOAD','surface':context['kind']}
             return result
         from situated_web_intent import described_field_reference,functional_field_request
-        function= functional_field_request(text)
+        function=({'concept':'message_composer','label':None} if typed and typed['op']=='focus' else functional_field_request(text))
         field_label=described_field_reference(text)
         if function is not None:
             if budget is None or context['kind']!='NATIVE_TAB' or context.get('status')!='LOADED':
@@ -3167,8 +3172,8 @@ class BrainnetBridge:
             if result.get('status')!='EFFECT_VERIFIED':
                 result['reply']='Entendi que o campo solicitado é “'+field_label+'”. '+result['reply']
             return result
-        intent=direct_relation_intent(text) if context['kind']=='NATIVE_TAB' else None
-        relation_source='GROUNDED_RELATION' if intent else 'SEMANTIC_MODEL'
+        intent=({'action':'follow_link','rank':typed['value'],'rank_scope':'all','target':'','domain':'','engine':''} if typed and typed['op']=='follow_result' else direct_relation_intent(text) if context['kind']=='NATIVE_TAB' else None)
+        relation_source='TYPED_PLAN' if typed and intent else 'GROUNDED_RELATION' if intent else 'SEMANTIC_MODEL'
         interpretation_status='DIRECT_RELATION' if intent else 'NOT_EVALUATED'
         # The literal reference path is a grounded operation, not a site rule.
         # No semantic guessing if the current observed label does not match.
