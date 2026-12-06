@@ -2030,13 +2030,22 @@ class BrainnetBridge:
             direct = minimal and os.getenv('BRAINNET_P4_PHYSICAL_PROPOSALS') == '1' and os.getenv('BRAINNET_P4_DIRECT_MOVE') == '1'
             from operations_status import integration_inventory
             inventory = integration_inventory(kernel, self)
+            # Consume only the existing metadata snapshot; never start a sensor here.
+            present = getattr(kernel, 'perceptual_present', None)
+            receipt = None
+            if present is not None:
+                try:
+                    receipt = present.observation_receipt()
+                except Exception as exc:
+                    logger.warning("Perceptual receipt unavailable: %s", type(exc).__name__)
             subsystem_lines = ['Inventário de instâncias (não comprova funcionamento):']
             subsystem_lines.extend(f"{name}: {state}" for name, state in inventory['subsystems'].items())
             return {'status': 'READY' if ready else 'UNAVAILABLE',
                     'reply': f"Kernel real: {'pronto' if ready else 'indisponível'}; PID {os.getpid()}; perfil {'mínimo' if minimal else 'completo'}; workers ativos: {active_workers}; movimento direto configurado: {'sim' if direct else 'não'}.\n" + '\n'.join(subsystem_lines),
                     'logs': [], 'pid': os.getpid(), 'minimal': minimal,
                     'active_workers': active_workers, 'direct_move_enabled': direct,
-                    'integration_inventory': inventory}
+                    'integration_inventory': inventory,
+                    'perceptual_receipt': receipt}
         semantic_route=None
         from conversation_router import classify_message,clearly_conversational,needs_situated_context
         from conversation_policy import independent_question
