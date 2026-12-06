@@ -7,32 +7,60 @@ import json
 import time
 from urllib.parse import urlsplit
 
-OPS=('open_service','search','follow_result','write','send','read_reply')
+OPS=('open_service','search','follow_result','focus','write','send','read_reply','identify')
+READ_ONLY=('read_reply','identify')
+POST={'open_service':'service_observed','search':'search_loaded','follow_result':'destination_observed','focus':'composer_focus_verified','write':'draft_readback_verified','send':'dispatch_observed','read_reply':'response_observed','identify':'identity_observed'}
 def resume_request(text):
     return ' '.join(text.casefold().strip().rstrip('.!').split()) in ('execute o plano','continue o plano','continuar o plano')
 
-def candidate_request(text):
-    from situated_web_intent import normalized_words,observation_only,internal_browser_sequence,scoped_composition,contextual_composition,message_submission_intent,functional_field_request
-    if not isinstance(text,str) or not 8<=len(text)<=800 or text.startswith('/') or observation_only(text):return False
-    w=set(normalized_words(text))
-    if w&{'nao','nunca','jamais','nem','externo','senha','password','token','apague','pague','compre'}:return False
-    # Scope/goal gate, not an instruction grammar. The teacher resolves roles.
-    if any(f(text) is not None for f in (internal_browser_sequence,scoped_composition,contextual_composition,message_submission_intent,functional_field_request)):return False
-    return bool(w&{'navegador','tela','site','pagina','aba','chat','conversa','mensagem','resposta'}
-        and w&{'abra','abrir','quero','querer','gostaria','acesse','pesquise','escreva','mande','envie','continuar'}
-        and w&{'mensagem','mensagens','resposta','respota','conversa','chat','responde','responder','leia','ler'})
+def words(text):
+    import unicodedata
+    value=''.join(c for c in unicodedata.normalize('NFKD',text.casefold()) if not unicodedata.combining(c))
+    return ''.join(c if c.isalnum() else ' ' for c in value).split()
 
-def proposal_prompt(text):
-    return ('Interprete a intenção pragmática do usuário mesmo em português fragmentado, com erros, elipses ou sem conectivos. '
-        'Decomponha em objetivos dependentes do navegador interno. Não execute nada. Retorne somente JSON compacto '
-        '{"steps":[{"op":"open_service","value":"nome literal"},{"op":"write","value":"texto literal"},{"op":"send"},{"op":"read_reply"}]}. '
-        'Operações: open_service (nome de serviço), search (consulta literal), follow_result (value: inteiro 1..10), '
-        'write (texto que o usuário quer inserir), send (somente se enviar for desejado), read_reply. '
-        'Cada valor textual deve ser um trecho literal da solicitação; não invente URLs nem mensagens. '
-        'Abra o serviço antes de escrever; para busca+posição use search,follow_result. '
-        'Não confunda escrever com enviar. Não gere resposta futura nem conversa ilimitada. '
-        'Se não for um pedido de atuação web ou não puder decompor, retorne {"steps":[]}. '
-        'O plano será mostrado ao usuário antes de qualquer efeito. Solicitação: '+json.dumps(text,ensure_ascii=False))
+def candidate_request(text):
+    # No positive trigger vocabulary: every ordinary utterance can be interpreted.
+    return isinstance(text,str) and 1<=len(text.strip())<=1800 and not text.lstrip().startswith('/') and not resume_request(text)
+
+def grounded_fast_path(text):
+    """Retain already verified, narrowly typed legacy capabilities; not a gate
+    for the semantic route. Unknown language always reaches deliberation."""
+    from situated_web_intent import internal_browser_sequence,scoped_composition,message_submission_intent,functional_field_request,direct_relation_intent
+    from browser_dialogue_context import read_dialogue_intent
+    from browser_discovery import generic_browser_request
+    return any(f(text) is not None and f(text) is not False for f in (internal_browser_sequence,scoped_composition,message_submission_intent,functional_field_request,direct_relation_intent,read_dialogue_intent,generic_browser_request))
+
+def service_matches(context,name):
+    if not context or context.get('kind')!='NATIVE_TAB' or context.get('status')!='LOADED' or not name:return False
+    return bool(words(name) and set(words(name))<=set(words(urlsplit(context.get('url','')).hostname or '')))
+
+def goal_frames(steps,recipient):
+    from abstract_understanding import GoalFrame
+    return tuple(GoalFrame('internal_browser',s['op'],
+        tuple(([('value',str(s['value']))] if 'value' in s else [])+([('recipient',recipient)] if recipient else [])),
+        postconditions=(POST[s['op']],),origin='SEMANTIC_PROPOSAL') for s in steps)
+
+def state_summary(bridge,context):
+    ctx=context or {}
+    draft=getattr(bridge,'_browser_draft_reference',None)
+    return {'surface':ctx.get('kind','NONE'),'load_state':ctx.get('status','UNAVAILABLE'),
+        'observed_host':urlsplit(ctx.get('url','')).hostname or '',
+        'draft_confirmed':bool(draft and draft.get('context')==context and draft.get('chat')==getattr(bridge,'_active_workspace_chat',None) and time.monotonic()<draft.get('expires',0)),
+        'external_exchange':bool(getattr(bridge,'_browser_dialogue_episode',None))}
+
+def proposal_prompt(text,state=None):
+    return ('Você é o deliberador de objetivos da BRAINNET. Não responda como assistente e não execute ações. '
+        'Interprete a intenção pragmática real, mesmo linguagem informal, erros, elipses e ausência de palavras-chave. '
+        'Diferencie pedido de atuação de pergunta, citação, imaginação, negação ou simples redação de texto. '
+        'Retorne somente JSON {"route":"web","recipient":"nome literal ou vazio","steps":[{"op":"open_service","value":"nome literal"},{"op":"write","value":"texto literal"},{"op":"send"}]}. '
+        'route=other para conversa comum ou competência fora desta fila (recipient vazio, steps vazio); route=uncertain se insuficiente (recipient e steps vazios). '
+        'Operações: open_service (nome), search (consulta), follow_result (posição inteira explícita), focus (compositor), write (texto literal), send, read_reply, identify. '
+        'Abrir um serviço não exige a palavra navegador. Para mandar mensagem a um interlocutor nomeado, copie seu nome em recipient; '
+        'localize o serviço se o host observado não corresponder. Se já está na aba certa, use o compositor atual. '
+        'Não invente URL, conteúdo, credencial ou mensagem futura. Escrever não é enviar. '
+        'Valores textuais devem ser copiados exatamente da solicitação. Um plano de escrita/envio será exibido para confirmação. '
+        'Se não houver competência adequada, use other; não simule execução. Estado e solicitação: '
+        +json.dumps({'state':state or {},'request':text},ensure_ascii=False))
 
 def parse_plan(raw,request):
     from situated_web_intent import valid_composed_query,normalized_words,ordinal_values
@@ -40,7 +68,7 @@ def parse_plan(raw,request):
     if not isinstance(raw,str) or len(raw)>1800:return None
     try:p=json.loads(raw)
     except (ValueError,TypeError):return None
-    if not isinstance(p,dict) or set(p)!={'steps'} or not isinstance(p['steps'],list) or not 2<=len(p['steps'])<=5:return None
+    if not isinstance(p,dict) or set(p)!={'steps'} or not isinstance(p['steps'],list) or not 1<=len(p['steps'])<=6:return None
     steps=p['steps'];seen=[]
     for s in steps:
         if not isinstance(s,dict) or s.get('op') not in OPS:return None
@@ -53,34 +81,60 @@ def parse_plan(raw,request):
                 if not valid_composition_text(v):return None
             elif not valid_composed_query(v) or any(c in v for c in '/:@'):return None
         if op in ('open_service','search') and seen:return None
-        if op=='follow_result' and (seen!=['search'] or type(v) is not int or v not in ordinal_values(normalized_words(request))):return None
+        if op=='follow_result' and (seen not in ([],['search']) or type(v) is not int or v not in ordinal_values(words(request))):return None
         if op=='write' and (seen==['search']):return None
-        if op=='send' and (not seen or seen[-1]!='write'):return None
-        if op=='read_reply' and (not seen or seen[-1]!='send'):return None
+        if op=='send' and seen and seen[-1]!='write':return None
+        if op=='read_reply' and seen and seen[-1]!='send':return None
+        if op=='focus' and any(x in ('write','send','read_reply','identify') for x in seen):return None
+        if op=='identify' and seen and seen[-1]!='open_service':return None
+        if op=='write' and any(x in ('send','read_reply','identify') for x in seen):return None
         seen.append(op)
     return steps
 
+def parse_decision(raw,request):
+    if not isinstance(raw,str) or len(raw)>3000:return None
+    try:d=json.loads(raw)
+    except (ValueError,TypeError):return None
+    if not isinstance(d,dict) or set(d)!={'route','recipient','steps'} or d['route'] not in ('web','other','uncertain'):return None
+    if d['route']!='web':return d if d['steps']==[] and d['recipient']=='' else None
+    recipient=d['recipient']
+    if not isinstance(recipient,str) or len(recipient)>160 or (recipient and (recipient not in request or not words(recipient) or any(not(c.isalnum() or c in ' ._-') for c in recipient))):return None
+    steps=parse_plan(json.dumps({'steps':d['steps']},ensure_ascii=False),request)
+    if steps is None:return None
+    if any(s['op'] not in READ_ONLY for s in steps) and (request.rstrip().endswith('?') or set(words(request))&{'nao','nunca','jamais','nem'}):return None
+    if recipient:
+        services=[s['value'] for s in steps if s['op']=='open_service']
+        if services and words(services[0])!=words(recipient):return None
+    return {'route':'web','recipient':recipient,'steps':steps}
+
 def describe(steps):
     names={'open_service':'Localizar e abrir serviço','search':'Pesquisar','follow_result':'Abrir resultado na posição',
-        'write':'Inserir no compositor','send':'Acionar envio uma vez','read_reply':'Observar resposta'}
+        'focus':'Localizar e focar compositor','write':'Inserir no compositor','send':'Acionar envio uma vez','read_reply':'Observar resposta','identify':'Identificar interlocutor'}
     return '\n'.join(str(i)+'. '+names[s['op']]+(' — '+str(s['value']) if 'value' in s else '') for i,s in enumerate(steps,1))
 
-def propose(bridge,text,budget):
-    if budget is None:return None
+def propose(bridge,text,budget,context=None):
+    def blocked(message):return {'status':'CLARIFICATION_REQUIRED','reply':message,'logs':[],'dispatched':False}
+    if budget is None:return blocked('Orçamento cognitivo indisponível.')
     try:
-        result=bridge._budgeted_conversation(proposal_prompt(text),return_result=True,structured_intent=True)
-        steps=parse_plan(result.text,text)
-    except Exception:steps=None
-    if not steps:return {'status':'CLARIFICATION_REQUIRED','reply':'Reconheci uma possível tarefa composta no navegador, mas não confirmei a decomposição. Nenhuma ação executada.','logs':[],'dispatched':False}
-    from situated_web_intent import situation
-    context=situation(None,getattr(bridge,'_embedded_browser',None),getattr(bridge,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
-    if steps[0]['op'] not in ('open_service','search') and (not context or context.get('kind')!='NATIVE_TAB' or context.get('status')!='LOADED'):
-        return {'status':'TARGET_REQUIRED','reply':'Interpretei a tarefa, mas não confirmei uma página carregada para a composição.','logs':[],'dispatched':False}
-    bridge._browser_task_plan={'steps':steps,'index':0,'chat':getattr(bridge,'_active_workspace_chat',None),
-        'expires':time.monotonic()+240,'phase':'PROPOSED','tab':None,'context':dict(context) if context and steps[0]['op'] not in ('open_service','search') else None,'receipts':[]}
-    return {'status':'PLAN_PROPOSED','reply':'Interpretei seu objetivo e organizei as dependências:\n'+describe(steps)+
-        '\nConfirme com “execute o plano”. Não vou gerar mensagens adicionais sem sua ordem.','logs':[],
-        'dispatched':False,'task_plan':{'steps':steps,'phase':'PROPOSED','completed':0}}
+        result=bridge._budgeted_conversation(proposal_prompt(text,state_summary(bridge,context)),return_result=True,structured_intent=True)
+        decision=None if getattr(result,'finish_reason',None) in ('length','max_tokens','timeout_partial') else parse_decision(result.text,text)
+    except Exception:decision=None
+    if decision is None:return blocked('Não confirmei uma estrutura válida de intenção. Nenhuma ação executada.')
+    if decision['route']=='other':return None
+    if decision['route']=='uncertain':return blocked('Ainda não identifiquei o objetivo e o alvo de forma suficiente. Nenhuma ação executada.')
+    steps=decision['steps'];recipient=decision['recipient'];frames=goal_frames(steps,recipient)
+    nav=steps[0]['op'] in ('open_service','search')
+    if not nav and (not context or context.get('kind')!='NATIVE_TAB' or context.get('status')!='LOADED'):
+        return blocked('Compreendi o objetivo, mas não confirmei uma página carregada para a etapa necessária.')
+    if recipient and not nav and not service_matches(context,recipient):
+        return blocked('O interlocutor nomeado não corresponde ao host observado. Não escrevi nem enviei.')
+    bridge._browser_task_plan={'steps':steps,'frames':frames,'recipient':recipient,'index':0,'chat':getattr(bridge,'_active_workspace_chat',None),
+        'expires':time.monotonic()+240,'phase':'PROPOSED','tab':None,'context':dict(context) if context else None,'receipts':[]}
+    if any(s['op'] in ('write','send','focus','follow_result') for s in steps):
+        return {'status':'PLAN_PROPOSED','reply':'Entendi o objetivo'+(' para '+recipient if recipient else '')+':\n'+describe(steps)+
+            '\nConfirme com “execute o plano”.','logs':[],'dispatched':False,
+            'task_plan':{'steps':steps,'phase':'PROPOSED','completed':0}}
+    return resume(bridge,context,budget)
 
 def resume(bridge,context,budget):
     from browser_goal_planner import WebGoal
@@ -93,11 +147,11 @@ def resume(bridge,context,budget):
     if not p or budget is None or p['chat']!=getattr(bridge,'_active_workspace_chat',None) or time.monotonic()>=p['expires']:
         bridge._browser_task_plan=None
         return reply('TARGET_REQUIRED','Não há plano válido nesta conversa.')
-    require_action_allowed('BROWSER_NAVIGATE')
     def finish(status,message,**extra):
         info={'phase':p['phase'],'completed':p['index'],'total':len(p['steps']),'receipts':list(p['receipts'])}
         if status not in ('PLAN_WAITING','PLAN_PROPOSED'):bridge._browser_task_plan=None
         return reply(status,message,task_plan=info,**extra)
+    if p['phase']=='PROPOSED' and p['context']!=context:return finish('TARGET_CHANGED','O contexto mudou desde a interpretação. Refaça o pedido para replanejar.')
     if p['phase']=='NAVIGATION':
         seq=getattr(bridge,'_browser_goal_sequence',None)
         if not context or context.get('kind')!='NATIVE_TAB' or context.get('status')!='LOADED':
@@ -127,8 +181,11 @@ def resume(bridge,context,budget):
         p['phase']='EXECUTING';p['context']=dict(context)
     while p['index']<len(p['steps']):
         budget.check_active()
-        step=p['steps'][p['index']];op=step['op']
+        step=p['steps'][p['index']];frame=p['frames'][p['index']];op=frame.operation
+        if op not in READ_ONLY:require_action_allowed('BROWSER_NAVIGATE')
         if op in ('open_service','search'):
+            if op=='open_service' and service_matches(context,step['value']):
+                p['index']+=1;p['receipts'].append({'op':op,'status':'SERVICE_HOST_OBSERVED'});p['context']=dict(context);continue
             url=search_url('google',step['value'])
             ordinal=None;count=1
             if op=='search' and p['index']+1<len(p['steps']) and p['steps'][p['index']+1]['op']=='follow_result':
@@ -148,23 +205,31 @@ def resume(bridge,context,budget):
             return finish('TARGET_REQUIRED','Não há aba carregada para a etapa seguinte.')
         if p['context'] is not None and p['context']!=context:return finish('TARGET_CHANGED','A página mudou antes da etapa seguinte.')
         p['context']=dict(context)
-        if op=='write':r=bridge._situated_web_request('no compositor de mensagem escreva: '+step['value'])
-        elif op=='send':r=bridge._situated_web_request('envie a mensagem')
-        elif op=='read_reply':
+        if p.get('recipient') and not service_matches(context,p['recipient']):return finish('TARGET_REQUIRED','O destinatário não corresponde à aba observada. Não executei a etapa.')
+        if op=='read_reply':
             r=None
             end=min(budget.deadline_monotonic,time.monotonic()+5)
             while time.monotonic()<end:
                 budget.check_active()
-                r=bridge._situated_web_request('qual foi a resposta?')
+                r=bridge._situated_web_request('',typed={'op':'read_reply','recipient':p.get('recipient','')})
                 if r and r.get('status')=='OBSERVED':break
                 budget.cancellation_event.wait(.3)
-        else:return finish('PARTIAL','Etapa sem pré-requisito confirmado.')
+        else:r=bridge._situated_web_request('',typed={**step,'recipient':p.get('recipient','')})
         r=r or {};status=r.get('status','UNCONFIRMED')
-        accepted=(status=='EFFECT_VERIFIED' if op=='write' else
+        accepted=(status=='EFFECT_VERIFIED' if op in ('write','focus') else
             r.get('submission_receipt',{}).get('dispatch_confirmed') is True if op=='send' else status=='OBSERVED')
-        p['receipts'].append({'op':op,'status':status})
+        p['receipts'].append({'op':op,'status':status,'expected':list(frame.postconditions)})
+        if status=='RESPONSE_CHOICE_REQUIRED':
+            bridge._browser_task_plan=None
+            return r
         if not accepted:return finish('PARTIAL','Etapa '+op+' não confirmada. '+r.get('reply','')+' Não repeti nem executei etapas dependentes.')
         p['index']+=1
-        if op=='read_reply':
-            return finish('OBSERVED','Plano executado até a observação da resposta:\n'+r['reply'])
+        if op in READ_ONLY:
+            return finish('OBSERVED',r['reply'],dialogue_receipt=r.get('dialogue_receipt'))
+        if op=='send':
+            from situated_web_intent import situation
+            current=situation(None,getattr(bridge,'_embedded_browser',None),False)
+            if current and current.get('tab_id')==context['tab_id'] and urlsplit(current['url']).netloc==urlsplit(context['url']).netloc:
+                context=current;p['context']=dict(current)
+            if p['index']==len(p['steps']):return finish('PLAN_COMPLETED',r['reply'],submission_receipt=r.get('submission_receipt'))
     return finish('PLAN_COMPLETED','Etapas solicitadas executadas; consulte os recibos. Entrega não é presumida.')
