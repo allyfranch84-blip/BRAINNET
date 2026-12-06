@@ -2408,7 +2408,15 @@ class BrainnetBridge:
         return {'status': 'ACTION_BLOCKED', 'reason': 'Cena indisponível, alterada, alvo ausente ou ambíguo após reobservação.'}
 
     def browser_tab(self, action, key=None, payload=None):
-        """Trusted shell only; remote native WebView2 has no application API."""
+        """Shell-facing subset; internal cognitive adapters call the native host."""
+        # A GUI request cannot select internal motor jobs or their result channels.
+        # This is a capability boundary, NOT native authentication of the sender.
+        if type(action) is not str or action not in (
+                'show','hide','status','close','navigate','back','forward','reload','stop',
+                'observe','observe_off','read_page','capture_viewport','capture_preview',
+                'capture_clear','fuse_viewport','perception_auto_on','perception_auto_off',
+                'hit_test_sample'):
+            return {'ok':False,'status':'ACTION_BLOCKED','error':'Operação fora da interface pública do navegador.'}
         from embedded_browser import EmbeddedBrowser
         if self._window is None:
             return {'ok':False,'error':'Interface nativa indisponível.'}
