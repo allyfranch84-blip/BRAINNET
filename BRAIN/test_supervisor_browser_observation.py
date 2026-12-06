@@ -41,4 +41,16 @@ def test_incomplete():
     assert run(Host(), fn=lambda p: {'status': 'UNAVAILABLE'})['status'] == 'PERCEPTION_INCOMPLETE'
 
 def test_missing_host():
-    assert run(None)['status'] == 'UNAVAILABLE'
+    assert run(None)['status'] == 'NO_BROWSER_HOST'
+
+
+def test_native_context_error_is_not_empty():
+    h = Host(); h.ctx['ok'] = False
+    assert run(h)['status'] == 'CONTEXT_UNAVAILABLE'
+
+
+def test_probe_exception_is_redacted():
+    def fail(*args, **kwargs): raise RuntimeError('private secret')
+    result = run(Host(), op=fail)
+    assert result['status'] == 'FIELD_PROBE_FAILED'
+    assert 'private' not in str(result)
