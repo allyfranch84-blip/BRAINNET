@@ -144,7 +144,7 @@ def run(bridge_type):
         rows.append({'case':case,'status':status,'elapsed_ms':round((time.perf_counter()-started)*1000,2)})
     from test_functional_field import test_field_functions,test_reference_separates_function_and_label,test_empty_conversation_interface
     from test_p623_situated_visual import test_structural_composer,test_observed_drawing
-    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type))):
+    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type)),('p623_submission',lambda:test_message_submission(bridge_type))):
         started=time.perf_counter()
         try:
             fn()
@@ -343,5 +343,56 @@ def test_contextual_focus(bridge_type):
                     require(r['status'] in ('TARGET_REQUIRED','TARGET_CHANGED') and host.writes==0)
                     if case=='draft':require(host.draft=='preserve me')
                 require(bridge._browser_editable_reference is None)
+        finally:
+            cancel.set();shell_var.reset(st);current_task_budget.reset(bt)
+
+
+def test_message_submission(bridge_type):
+    from situated_web_intent import message_submission_intent
+    from adaptive_resource_controller import current_task_budget
+    from execution_authority import authorization_scope
+    require(message_submission_intent('envie a mensagem')=='send')
+    require(message_submission_intent('pressione enter')=='enter')
+    require(message_submission_intent('não envie a mensagem') is None)
+    require(message_submission_intent('como enviar a mensagem?') is None)
+    shell_var=bridge_type._situated_web_request.__globals__['_shell_browser_for_command']
+    row={'id':2,'kind':'textarea','role':'textbox','label':'','placeholder':'Leave a message',
+         'box':[60,450,740,550],'point':[400,500],'multiline':True,
+         'nearby_controls':[{'role':'button','label':'Send'}]}
+    class SubmitHost(FieldFixtureHost):
+        def __init__(self):
+            super().__init__('submit-fixture',[row],2);self.focused=2;self.draft='oi.';self.submits=0
+        def call(self,action,key=None,payload=None):
+            if action=='local_motor_start' and payload['mode'] in ('field_submit','field_enter','field_submit_verify'):
+                require(payload['expected_url']==self.context['url'] and payload['expected_generation']==self.context['generation'])
+                self.pending=payload['mode'];self.args=payload
+                return {'ok':True,'request_id':'submit'}
+            if action=='local_motor_poll' and self.pending in ('field_submit','field_enter','field_submit_verify'):
+                if self.pending=='field_submit_verify':
+                    return {'ok':True,'status':'OBSERVED','field_match':True,'editor_cleared':not self.draft}
+                if self.args['text']!=self.draft:return {'ok':True,'status':'OBSERVED','dispatch_confirmed':False,'reason':'DRAFT_CHANGED'}
+                self.submits+=1;self.draft=''
+                return {'ok':True,'status':'OBSERVED','dispatch_confirmed':True,'method':'FIXTURE'}
+            return super().call(action,key,payload)
+    for case in ('send','enter','changed','no_ref','wrong_chat'):
+        cancel=Event();budget=SimpleNamespace(check_active=lambda:require(not cancel.is_set()),
+            deadline_monotonic=time.monotonic()+3,cancellation_event=cancel)
+        bt=current_task_budget.set(budget);st=shell_var.set({'tab_id':TAB,'local_start':False})
+        try:
+            bridge=FixtureBridge(bridge_type);host=SubmitHost();bridge._embedded_browser=host
+            from situated_web_intent import situation
+            ctx=situation({'tab_id':TAB,'local_start':False},host,False)
+            if case!='no_ref':
+                bridge._browser_draft_reference={'chat':bridge._active_workspace_chat if case!='wrong_chat' else 'other',
+                    'context':ctx,'field':row,'text':'oi.','expires':time.monotonic()+90}
+            if case=='changed':host.draft='changed'
+            with authorization_scope(cancel):
+                result=bridge._send_command_impl('pressione enter' if case=='enter' else 'envie a mensagem')
+                if case in ('send','enter'):
+                    require(result['status']=='EFFECT_VERIFIED' and host.submits==1)
+                    require(result['submission_receipt']['delivery_verified'] is False)
+                    bridge._send_command_impl('envie a mensagem')
+                    require(host.submits==1)
+                else:require(host.submits==0 and result['status'] in ('TARGET_REQUIRED','GOAL_UNVERIFIED'))
         finally:
             cancel.set();shell_var.reset(st);current_task_budget.reset(bt)
