@@ -1078,7 +1078,7 @@ function ResponseChoices({choice,pending,onSend}){
 function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort, effortError, reasoningByTask, streamByTask, currentTaskId, conversationStatus, compact=false, peek=false }) {
   const [isDragging, setIsDragging] = useState(false);
   const [dropNotice, setDropNotice] = useState("");
-  const { stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab, openNoteTab, queueOpen, setQueueOpen, queueRunning, queueState, runMessageQueue } = useContext(ShellFxCtx);
+  const { lite, stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab, openNoteTab, queueOpen, setQueueOpen, queueRunning, queueState, runMessageQueue } = useContext(ShellFxCtx);
   const [text, setText] = useState("");
   const [visibleCount, setVisibleCount] = useState(100);
   const visibleMessages = useMemo(() => peek?messages.slice(-2):visibleChatMessages(messages, visibleCount), [messages, visibleCount, peek]);
@@ -1133,7 +1133,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
     const last=lastLive.current;
     const same=last?.taskId===m.taskId&&last?.messageId===stream?.messageId;
     const seed=finalSeed(body,same?last.shown:"");
-    return <><ProgressiveReply key={m.id} text={body} initial={seed}
+    return <><ProgressiveReply key={m.id} text={body} initial={seed} lite={lite}
       startedAt={stream?.startedAt} initialFirstMs={same?last.firstMs:null}
       onFrame={()=>endRef.current?.scrollIntoView({behavior:"auto",block:"end"})} {...props}/>{footer}</>;
   };
@@ -1217,7 +1217,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
         {pending && <div className="bn-live-message">
           <ReasoningPanel events={reasoningByTask[currentTaskId]} stream={liveStream}/>
           {liveStream?.content?.startsWith(PREVIEW_MARKER)&&<small className="bn-expression-timing">Prévia procedural não verificada · sujeita a revisão</small>}
-          {liveContent&&<ProgressiveReply key={currentTaskId+":"+liveStream.messageId} text={liveContent}
+          {liveContent&&<ProgressiveReply key={currentTaskId+":"+liveStream.messageId} text={liveContent} lite={lite}
             startedAt={liveStream.startedAt} onFrame={rememberLive} live kernel={kernel} onOpenWeb={openBrowserTab}/>}
         </div>}
         <div ref={endRef} />
