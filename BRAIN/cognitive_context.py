@@ -210,6 +210,70 @@ class CognitiveContext:
                     'capacity':self.capacity}
 
 
+def shared_public_planning_memory(bridge, nominated, check=lambda: None):
+    """Reuse R01 public recall only for already nominated concept subjects.
+
+    No private scope, source text, new database, inference or authority.
+    At most two existing subjects and four candidates per subject. The
+    caller's current budget is checked before and after each lookup.
+    """
+    import sqlite3
+    from moac_conceptual_memory import PUBLIC_SCOPE, normalized
+    from moac_vehicle import VERBS
+    memory = getattr(getattr(bridge, '_kernel', None), '_kiwix_hmem', None)
+    receipt = {'status': 'NOT_INITIALIZED', 'candidates': [],
+               'identity_verified': False, 'facts_verified': False,
+               'action_authorized': False}
+    if memory is None:
+        return receipt
+    subjects = []
+    for proposal in nominated:
+        subject = proposal.get('subject') if isinstance(proposal, dict) else None
+        if isinstance(subject, str) and 0 < len(subject) <= 90:
+            subject = normalized(subject)
+            if subject and subject not in subjects:
+                subjects.append(subject)
+        if len(subjects) == 2:
+            break
+    if not subjects:
+        receipt['status'] = 'NO_NOMINATED_SUBJECT'
+        return receipt
+    receipt['status'] = 'NO_MATCH'
+    for subject in subjects:
+        check()
+        try:
+            found = memory.recall_concept(PUBLIC_SCOPE, subject, role='subject',
+                                          limit=4, source_kind='public')
+        except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
+            check()
+            receipt.update(status='UNAVAILABLE', candidates=[])
+            return receipt
+        check()
+        if found.get('status') not in ('CANDIDATES', 'TRUNCATED', 'NO_MATCH'):
+            receipt.update(status='UNAVAILABLE', candidates=[])
+            return receipt
+        if found['status'] == 'TRUNCATED':
+            receipt['status'] = 'TRUNCATED'
+        for row in found.get('candidates', ())[:4]:
+            roles = row.get('roles', {})
+            predicate, obj = roles.get('predicate'), roles.get('object')
+            if (row.get('scope') != PUBLIC_SCOPE or row.get('source_kind') != 'public'
+                    or row.get('kind') != 'relation' or roles.get('subject') != subject
+                    or not isinstance(predicate, str) or predicate not in VERBS
+                    or not isinstance(obj, str) or not 0 < len(obj) <= 90
+                    or not isinstance(row.get('unit_id'), str)
+                    or row.get('facts_verified') is not False
+                    or row.get('execution_authorized') is not False):
+                continue
+            receipt['candidates'].append({'subject': subject, 'predicate': predicate,
+                'object': obj, 'evidence_id': row['unit_id'],
+                'origin': 'PUBLIC_MEMORY_PROPOSAL', 'facts_verified': False,
+                'identity_verified': False})
+    if receipt['candidates'] and receipt['status'] != 'TRUNCATED':
+        receipt['status'] = 'CANDIDATES'
+    return receipt
+
+
 def deliberation_context(bridge, request, browser, check=lambda: None, *, snapshot=None):
     """Shared read-only evidence for existing planners, not a new world store.
 
@@ -253,6 +317,7 @@ def deliberation_context(bridge, request, browser, check=lambda: None, *, snapsh
                 preference = mode
         except (OSError, ValueError, TypeError, AttributeError):
             pass
+    nominated = reviewed_planning_relations(request, check)
     return {
         'desktop': {'status': inventory.get('status', 'UNAVAILABLE'),
                     'age_ms': inventory.get('age_ms'), 'windows': desktop,
@@ -260,6 +325,8 @@ def deliberation_context(bridge, request, browser, check=lambda: None, *, snapsh
         'internal_browser': {'kind': browser.get('kind', 'UNCONFIRMED'),
                              'status': browser.get('status', 'UNCONFIRMED'),
                              'host': host, 'preference': preference},
-        'concept_candidates': reviewed_planning_relations(request, check),
+        'concept_candidates': nominated,
+        'public_memory': shared_public_planning_memory(bridge, nominated, check),
+        'perceptual_version': snapshot.get('version'),
         'action_authorized': False,
     }
