@@ -210,7 +210,14 @@ FIELD_SCRIPT=r"""((args)=>{
  }
  // Explicit insertion only. No submit, Enter, replacement of existing drafts,
  // or transmission of the field's previous content to the bridge.
- if(['field_active','field_write','field_verify'].includes(args.mode)){
+ // Verification after dispatch is read-only; clearing is not proof of delivery.
+ if(args.mode==='field_submit_verify'){
+   const candidates=Array.from(document.querySelectorAll(selector)).slice(0,500)
+       .filter(e=>!e.parentElement?.isContentEditable&&same(describe(e),args.field));
+   return {status:'OBSERVED',field_match:candidates.length===1,
+      editor_cleared:candidates.length===1&&editorState(candidates[0])==='EMPTY'};
+ }
+ if(['field_active','field_write','field_verify','field_submit','field_enter'].includes(args.mode)){
    const active=document.activeElement;
    let e=active?.closest(selector);
    while(e&&e.parentElement?.isContentEditable)e=e.parentElement.closest(selector);
@@ -227,10 +234,42 @@ FIELD_SCRIPT=r"""((args)=>{
    if(args.mode==='field_active')return {...receipt,field:row,empty:editor_state==='EMPTY',editor_state};
    // The editor can expand after insertion. Compare its stable metadata in
    // the verification pass; require the original hit geometry before writing.
-   const matched=args.mode==='field_write'?same(row,args.field):
+   const matched=['field_write','field_submit','field_enter'].includes(args.mode)?same(row,args.field):
      args.field&&['kind','role','label'].every(k=>row[k]===args.field[k]);
    if(!matched)return {...receipt,field_match:false};
-   if(args.mode==='field_verify')return {...receipt,field_match:true,exact:read()===args.text};
+   if(args.mode==='field_verify')return {...receipt,field:row,field_match:true,exact:read()===args.text};
+   if(args.mode==='field_submit'||args.mode==='field_enter'){
+     if(read()!==args.text||editor_state!=='DRAFT_PRESENT')return {...receipt,field_match:true,dispatch_confirmed:false,reason:'DRAFT_CHANGED'};
+     // Do not operate a form, search, account or payment control as a message.
+     if(e.closest('form,[role=search]')||e.getAttribute('role')==='searchbox'||e.tagName==='INPUT')
+       return {...receipt,dispatch_confirmed:false,reason:'INELIGIBLE_COMPOSER'};
+     const sendLabel=b=>{
+       const labelled=(b.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ');
+       const names=[b.getAttribute('aria-label'),b.getAttribute('title'),labelled,b.innerText];
+       return names.some(n=>/^(?:send|send message|send prompt|enviar|enviar mensagem|enviar a mensagem|enviar pedido|enviar prompt|enviar solicitação|enviar pergunta|submit message)$/i.test(clean(n)));
+     };
+     let button=null;
+     for(let p=e.parentElement,depth=0;p&&p!==document.body&&depth<7;p=p.parentElement,depth++){
+       const editors=Array.from(p.querySelectorAll(selector)).filter(n=>!n.parentElement?.isContentEditable&&describe(n));
+       if(editors.length!==1||editors[0]!==e)break;
+       const choices=Array.from(p.querySelectorAll('button,[role=button]')).slice(0,80).filter(b=>{
+         if(b.disabled||b.getAttribute('aria-disabled')==='true'||b.closest('form')||!visible(b)||!sendLabel(b))return false;
+         const r=b.getBoundingClientRect(),hit=document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2);
+         return hit&&(hit===b||b.contains(hit));
+       });
+       if(choices.length>1)return {...receipt,dispatch_confirmed:false,reason:'AMBIGUOUS_SEND_CONTROL'};
+       if(choices.length===1){button=choices[0];break;}
+     }
+     if(!button)return {...receipt,dispatch_confirmed:false,reason:'SEND_CONTROL_UNCONFIRMED'};
+     // Enter is a DOM-targeted key event, not a native key or global input.
+     // Sites requiring trusted keyboard input may ignore it. Never fall back
+     // to clicking automatically or retry an uncertain transmission.
+     if(args.mode==='field_enter'){
+       e.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true,composed:true}));
+       e.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',code:'Enter',bubbles:true,composed:true}));
+     }else button.click();
+     return {...receipt,field_match:true,dispatch_confirmed:true,method:args.mode==='field_enter'?'DOM_ENTER':'DOM_SEND_CONTROL'};
+   }
    if(editor_state!=='EMPTY')return {...receipt,field_match:true,written:false,reason:editor_state};
    if(e.tagName==='INPUT'&&/[\r\n]/.test(args.text))return {...receipt,field_match:true,written:false,reason:'MULTILINE_UNSUPPORTED'};
    // Native editing command; do not simulate success by assigning DOM text.
@@ -465,7 +504,7 @@ def focus_referenced_field(host,context,reference,*,budget,infer,operation=run_l
 def valid_composition_text(text):
     return isinstance(text,str) and 1<=len(text)<=8000 and bool(text.strip()) and all(ord(ch)>=32 or ch in '\n\t' for ch in text)
 
-def write_text_to_focused_field(host,context,text,*,budget,operation=run_local_operation,expected_field=None):
+def write_text_to_focused_field(host,context,text,*,budget,operation=run_local_operation,expected_field=None,on_composed=None):
     """One explicit insertion, fresh focus checks and independent readback."""
     from execution_authority import require_action_allowed
     require_action_allowed('BROWSER_NAVIGATE')
@@ -502,12 +541,13 @@ def write_text_to_focused_field(host,context,text,*,budget,operation=run_local_o
         verify.get('field_match') is True and verify.get('focused') is True and verify.get('exact') is True)
     if not confirmed:
         return reply('GOAL_UNVERIFIED','A inserção foi solicitada, mas a leitura posterior não confirmou o texto exato. Não repeti nem solicitei envio.')
+    if on_composed is not None:on_composed(verify.get('field',active['field']),text)
     return reply('EFFECT_VERIFIED','Texto inserido e verificado no campo em foco; não solicitei envio.',
         composition_receipt={'insert_requested':True,'exact':True,'focused':True,'submit_requested':False})
 
 
 
-def compose_in_functional_field(host,context,request,*,budget,operation=run_local_operation):
+def compose_in_functional_field(host,context,request,*,budget,operation=run_local_operation,on_composed=None):
     """Compose existing focus and write capabilities; pin the observed target."""
     selected=[]
     focus=focus_referenced_field(host,context,request['label'],budget=budget,infer=None,
@@ -518,6 +558,35 @@ def compose_in_functional_field(host,context,request,*,budget,operation=run_loca
     live=host.call('active_context')
     if not still_matches(context,None,live):
         return {'status':'TARGET_CHANGED','reply':'A página mudou após o foco. Não inseri texto.','dispatched':False,'logs':[]}
-    result=write_text_to_focused_field(host,context,request['text'],budget=budget,operation=operation,expected_field=selected[0])
+    result=write_text_to_focused_field(host,context,request['text'],budget=budget,operation=operation,expected_field=selected[0],on_composed=on_composed)
     result['control_receipt']=focus.get('control_receipt',{})
     return result
+
+
+def submit_verified_draft(host,context,ref,method,*,budget,operation=run_local_operation):
+    """Dispatch at most once, then observe effect independently. Never claim delivery."""
+    from execution_authority import require_action_allowed
+    import time
+    require_action_allowed('BROWSER_NAVIGATE')
+    def reply(status,message,**extra):
+        return {'status':status,'reply':message,'dispatched':False,'logs':[],**extra}
+    if budget is None or not ref or method not in ('send','enter') or context.get('kind')!='NATIVE_TAB' or context.get('status')!='LOADED':
+        return reply('TARGET_REQUIRED','Não confirmei um rascunho de mensagem nesta sessão. Não enviei.')
+    if not valid_composition_text(ref.get('text')) or not isinstance(ref.get('field'),dict):
+        return reply('TARGET_REQUIRED','Rascunho não confirmado. Não enviei.')
+    data={'field':ref['field'],'text':ref['text']}
+    budget.check_active()
+    result=operation(host,context,'field_submit' if method=='send' else 'field_enter',budget=budget,data=data)
+    if not result.get('ok') or result.get('dispatch_confirmed') is not True:
+        return reply('GOAL_UNVERIFIED','Não confirmei o acionamento de envio ('+str(result.get('reason') or result.get('status'))+'). Não repeti nem declarei entrega.')
+    receipt={'dispatch_confirmed':True,'method':result.get('method'),'editor_cleared':False,'delivery_verified':False}
+    deadline=min(time.monotonic()+1.2,budget.deadline_monotonic)
+    while time.monotonic()<deadline:
+        budget.check_active()
+        verified=operation(host,context,'field_submit_verify',budget=budget,data=data)
+        if verified.get('ok') and verified.get('field_match') is True and verified.get('editor_cleared') is True:
+            receipt['editor_cleared']=True
+            return reply('EFFECT_VERIFIED','Acionei o controle solicitado e observei o compositor vazio. A entrega da mensagem ainda não foi confirmada.',submission_receipt=receipt)
+        if not verified.get('ok'):break
+        budget.cancellation_event.wait(.15)
+    return reply('GOAL_UNVERIFIED','Acionei o controle solicitado, mas não confirmei que o compositor esvaziou. Não repeti. A entrega não foi verificada.',submission_receipt=receipt)
