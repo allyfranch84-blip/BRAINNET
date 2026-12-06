@@ -970,15 +970,28 @@ class BrainnetBridge:
             if not archive.concept_scope_available(scope):
                 return None
             memory=getattr(self._kernel,'_kiwix_hmem',None)
+            if action in ("recall","sources"):
+                # Ordinary recall must not create a database or migrate a schema.
+                # Use the current H-MEM location, but a read-only SQLite handle.
+                import sqlite3
+                path=(memory.conceptual_index.db_path if memory is not None else
+                      Path(__file__).resolve().with_name('hmem_memory.db'))
+                index=ConceptualIndex(path, read_only=True)
+                if not Path(index.db_path).is_file():
+                    return ()
+                if action=="sources":
+                    return index.public_sources(first)
+                try:
+                    return (index.recall_public(PUBLIC_SCOPE,first,second) or
+                            index.recall_public(scope,first,second))
+                except sqlite3.OperationalError as exc:
+                    if str(exc).startswith("no such table: hmem_concept_"):
+                        return ()
+                    raise
             index=(memory.conceptual_index if memory is not None else
                    ConceptualIndex(Path(__file__).resolve().with_name('hmem_memory.db')))
             if action=="store":
                 return index.ingest_public(PUBLIC_SCOPE,first,second,origin_scope=scope).get("added",0)
-            if action=="recall":
-                return (index.recall_public(PUBLIC_SCOPE,first,second) or
-                        index.recall_public(scope,first,second))
-            if action=="sources":
-                return index.public_sources(first)
             if action=="study":
                 return index.ingest_public_study(first,second,origin_scope=scope)
             raise ValueError("INVALID_CONCEPTUAL_OPERATION")
