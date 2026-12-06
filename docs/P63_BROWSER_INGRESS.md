@@ -1,0 +1,11 @@
+# P63-BROWSER-INGRESS — restrição do ingresso público browser_tab
+Base 755403d22c9a446bfad4f8bba3973af00464fbec; proposta em branch independente, sujeita à revisão de P63 e GUI. Não é release.
+
+## Correção consumida pelo Kernel
+BRAINNET.py::BrainnetBridge.browser_tab encaminhava qualquer action ao EmbeddedBrowser.call. Agora permite somente 19 ações inventariadas nos componentes BrowserPane, DocumentReader, PerceptionMap e MasterShell do candidato. Rejeita antes de inicializar ou chamar host e sequência, com ACTION_BLOCKED, ações fora da lista, inclusive tipos inválidos. Preserva argumentos e retorno do host, cancelamento por navegação manual e caminho de observação existente. Não modifica EmbeddedBrowser.call nem os consumidores internos Python. Nenhuma edição React/CSS. O inventário é estático dos componentes citados, requer confirmação dos demais consumidores pelo integrador/designer.
+
+## Evidência
+Python 3.13.5 Linux, /tmp/p63-browser-ingress: método browser_tab reproduzido exatamente (FNV-1a 32-bit f19c6293), teste completo git hash-object af62fd4bcb8fdf8d3a40fbb9370a96268fd8992f. Baseline com corpo anterior: 6 métodos, 16 erros de execução em subtests/casos negativos, exit 1; não é ataque executado. Após delta: 6/6 unittest em 0.003s, repetição 0.004s, py_compile do trecho e teste OK. Host e sequência simulados; não checkout integral nem execução de GUI/Windows. Testes cobrem recusa de 15 entradas, repasse de 19 ações GUI inventariadas, ausência de chamada host/sequence quando bloqueado, cancelamento da sequência e observação por status, janela indisponível.
+
+## Limites
+Não autentica o remetente nativo, não resolve XSS/local server identity, validação de parâmetros e concessões de efeito. Polling ainda progride sequência existente, cuja autoridade após retorno de comando precisa do contrato central GOV-004A. Nenhuma nova autorização, token, autoenvio, política paralela ou proteção de origem ativada. Não remover capacidade cognitiva legítima; P63 deve acordar concessão explícita de sequência e revalidação no ponto de efeito, com escopo, risco, expiração, cancelamento e revogação. SEC-003–005 permanecem inativos. PR20 ainda depende de integração seletiva. Sem main/candidato/operacional/restart. Solicitar regressão de GUI, observação, composição P0 e Windows.
