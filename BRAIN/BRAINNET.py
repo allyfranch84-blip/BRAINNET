@@ -3429,8 +3429,8 @@ class BrainnetBridge:
                          else 'O endereço solicitado já está aberto no navegador interno.','OBSERVED')
         if budget is not None:
             budget.check_active()
-            from execution_authority import require_action_allowed
-            require_action_allowed('BROWSER_NAVIGATE')
+        from execution_authority import require_action_allowed
+        require_action_allowed('BROWSER_NAVIGATE')
         if method=='INITIAL_TAB':
             track(shell['tab_id'])
             return reply(requested_message('Solicitei a navegação na aba inicial interna.'),'BROWSER_REQUESTED',
