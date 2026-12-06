@@ -90,6 +90,81 @@ class HMemEngine:
         return ConceptualIndex(self.db_path, read_only=True).recall_evidenced(
             scope, value, role=role, limit=limit, source_kind=source_kind)
 
+    def index_episode_proposal(self, episode_id, proposal, *, excerpt,
+                               subject_label, object_label):
+        """Explicit trusted-host admission of a scoped P61 proposal.
+
+        The host supplies contextual IDs and evidence; this method does not
+        resolve identity, capture content, verify facts or authorize effects.
+        The episode must already exist. No new schema or episode is created.
+        """
+        from abstract_understanding import Proposal
+        from moac_conceptual_memory import normalized, PUBLIC_SCOPE
+
+        if not isinstance(proposal, Proposal):
+            raise ValueError("INVALID_PROPOSAL")
+        relation, origin = proposal.relation, proposal.origin
+        scope = relation.scope
+        if scope == PUBLIC_SCOPE:
+            raise ValueError("PRIVATE_EPISODE_SCOPE_REQUIRED")
+        for value in (relation.subject, relation.object):
+            if not value or normalized(value) != value:
+                raise ValueError("CONTEXTUAL_ID_NOT_NORMALIZED")
+        for label in (subject_label, object_label):
+            if (not isinstance(label, str) or not label.strip()
+                    or len(label) > 256 or any(ord(c) < 32 for c in label)):
+                raise ValueError("INVALID_CONCEPT_LABEL")
+        if (not isinstance(excerpt, str) or not excerpt.strip()
+                or len(excerpt) > 4096):
+            raise ValueError("INVALID_EPISODE_EXCERPT")
+        episode = self.get_episodic_node(episode_id)
+        if not episode or episode["session_id"] != scope:
+            raise ValueError("EPISODE_UNAVAILABLE")
+        roles = {
+            "subject": relation.subject, "predicate": relation.predicate,
+            "object": relation.object,
+            "polarity": "negative" if relation.negative else "positive",
+            "modality": origin.modality, "evidence_ref": origin.evidence_id,
+            "episode": episode_id, "subject_label": subject_label,
+            "object_label": object_label,
+        }
+        receipt = self.conceptual_index.ingest(
+            scope, kind="document", reference="episode:" + episode_id,
+            label="H-MEM episode proposal", text=excerpt,
+            proposals=[{"kind": "relation", "roles": roles, "gloss": "",
+                        "start": 0, "end": len(excerpt)}])
+        return {**receipt, "scope": scope, "episode_id": episode_id,
+                "identity_verified": False, "facts_verified": False,
+                "execution_authorized": False}
+
+    def recall_episode_concepts(self, scope, value, *, role, limit=16):
+        """Recall linked proposals; fail closed on absent/wrong-scope episodes.
+
+        Exact labels may yield several contextual IDs. No ranking or automatic
+        sense selection. Query truncation is retained; ordinary documents are
+        excluded from this view, not from the existing recall_concept API.
+        """
+        from moac_conceptual_memory import PUBLIC_SCOPE
+        if scope == PUBLIC_SCOPE:
+            raise ValueError("PRIVATE_EPISODE_SCOPE_REQUIRED")
+        if role not in ("subject", "object", "subject_label", "object_label",
+                        "episode"):
+            raise ValueError("INVALID_EPISODE_ROLE")
+        result = self.recall_concept(scope, value, role=role, limit=limit,
+                                     source_kind="document")
+        candidates = []
+        for row in result["candidates"]:
+            episode_id = row["roles"].get("episode")
+            if not isinstance(episode_id, str) or row["reference"] != "episode:" + episode_id:
+                continue
+            episode = self.get_episodic_node(episode_id)
+            if not episode or episode["session_id"] != scope:
+                raise ValueError("EPISODE_UNAVAILABLE")
+            candidates.append(row)
+        return {**result, "candidates": candidates,
+                "status": "TRUNCATED" if result["truncated"] else
+                          ("CANDIDATES" if candidates else "NO_MATCH")}
+
     def record_episodic_node(
         self,
         concept: str,
