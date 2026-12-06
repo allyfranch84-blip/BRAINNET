@@ -327,6 +327,9 @@ class BrowserComposerGoal:
                     if self.reference is not None:
                         return self.finish('COMPOSER_UNCONFIRMED','Não confirmei o rótulo solicitado. Não substituí por outro campo.')
                     candidates=functional_field_candidates(self.probe['fields'],self.concept,self.probe)
+                    if not candidates and self.probe_attempts<3:
+                        self.semantic_status='FUNCTION_NOT_CONFIRMED'
+                        return self.finish('OBSERVE_COMPOSER','Reobservando a função dos campos.')
                     if len(candidates)!=1:
                         self.semantic_status='FUNCTION_AMBIGUOUS' if candidates else 'FUNCTION_NOT_CONFIRMED'
                         return self.finish('COMPOSER_UNCONFIRMED','Identifiquei '+str(len(candidates))+' candidatos à função solicitada; não escolhi por aparência ou posição.')
@@ -407,7 +410,7 @@ class BrowserComposerGoal:
         return self.summary()
 
 
-def focus_referenced_field(host,context,reference,*,budget,infer,operation=run_local_operation,concept=None):
+def focus_referenced_field(host,context,reference,*,budget,infer,operation=run_local_operation,concept=None,on_verified=None):
     """Explicit command adapter over the same observation/act/verify primitive."""
     import time
     from browser_goal_sequence import launch_selection
@@ -426,6 +429,7 @@ def focus_referenced_field(host,context,reference,*,budget,infer,operation=run_l
             return {'status':'TARGET_CHANGED','reply':'Contexto ativo não confirmado; não repeti a ação.','dispatched':False,'logs':[]}
         receipt=goal.step(ctx,host,bounded_operation)
         if receipt['stage'] in ('COMPOSER_FOCUSED','COMPOSER_UNCONFIRMED','COMPOSER_INTERRUPTED'):
+            if goal.focused and on_verified is not None:on_verified(dict(goal.row))
             return {'status':'EFFECT_VERIFIED' if goal.focused else 'TARGET_REQUIRED','reply':receipt['detail'],
                 'control_receipt':receipt,'dispatched':False,'logs':[]}
         budget.cancellation_event.wait(.08)
@@ -436,7 +440,7 @@ def focus_referenced_field(host,context,reference,*,budget,infer,operation=run_l
 def valid_composition_text(text):
     return isinstance(text,str) and 1<=len(text)<=8000 and bool(text.strip()) and all(ord(ch)>=32 or ch in '\n\t' for ch in text)
 
-def write_text_to_focused_field(host,context,text,*,budget,operation=run_local_operation):
+def write_text_to_focused_field(host,context,text,*,budget,operation=run_local_operation,expected_field=None):
     """One explicit insertion, fresh focus checks and independent readback."""
     from execution_authority import require_action_allowed
     require_action_allowed('BROWSER_NAVIGATE')
@@ -450,6 +454,13 @@ def write_text_to_focused_field(host,context,text,*,budget,operation=run_local_o
     active=operation(host,context,'field_active',budget=budget)
     if not active.get('ok') or active.get('status')!='OBSERVED' or active.get('focused') is not True or not isinstance(active.get('field'),dict):
         return reply('TARGET_REQUIRED','Nenhum campo editável elegível em foco confirmado. Não digitei nem enviei.')
+    if expected_field is not None:
+        row=active['field']
+        a,b=row.get('box'),expected_field.get('box')
+        if (descriptor(row)!=descriptor(expected_field) or not isinstance(a,list) or not isinstance(b,list)
+                or len(a)!=4 or len(b)!=4 or any(type(v) is not int for v in a+b)
+                or any(abs(x-y)>2 for x,y in zip(a,b))):
+            return reply('TARGET_CHANGED','O campo em foco mudou após a localização. Não inseri texto.')
     if active.get('empty') is not True:
         return reply('TARGET_REQUIRED','O campo contém um rascunho ou seu estado não foi confirmado. Não o substituí.')
     data={'field':active['field'],'text':text}
@@ -465,3 +476,20 @@ def write_text_to_focused_field(host,context,text,*,budget,operation=run_local_o
         return reply('GOAL_UNVERIFIED','A inserção foi solicitada, mas a leitura posterior não confirmou o texto exato. Não repeti nem solicitei envio.')
     return reply('EFFECT_VERIFIED','Texto inserido e verificado no campo em foco; não solicitei envio.',
         composition_receipt={'insert_requested':True,'exact':True,'focused':True,'submit_requested':False})
+
+
+
+def compose_in_functional_field(host,context,request,*,budget,operation=run_local_operation):
+    """Compose existing focus and write capabilities; pin the observed target."""
+    selected=[]
+    focus=focus_referenced_field(host,context,request['label'],budget=budget,infer=None,
+        operation=operation,concept=request['concept'],on_verified=selected.append)
+    if focus.get('status')!='EFFECT_VERIFIED' or len(selected)!=1:
+        return focus
+    from situated_web_intent import still_matches
+    live=host.call('active_context')
+    if not still_matches(context,None,live):
+        return {'status':'TARGET_CHANGED','reply':'A página mudou após o foco. Não inseri texto.','dispatched':False,'logs':[]}
+    result=write_text_to_focused_field(host,context,request['text'],budget=budget,operation=operation,expected_field=selected[0])
+    result['control_receipt']=focus.get('control_receipt',{})
+    return result
