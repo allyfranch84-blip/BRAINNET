@@ -35,6 +35,25 @@ class ObserverTests(unittest.TestCase):
   receipt['state']='MUTATED'
   self.assertEqual(o.latest_resource_receipt()['state'],record['state'])
   self.assertEqual(sensor.calls,1)
+ def test_activity_is_coalesced_and_rate_limited(self):
+  o=AdaptiveObserver(None,sensor=Sensor(),clock=lambda:102.0)
+  for _ in range(100):o.notify_activity()
+  self.assertTrue(o._wake.is_set())
+  with patch.object(o._stop,'wait',return_value=False) as wait:
+   self.assertTrue(o._wait_for_observation(100.0));wait.assert_called_once_with(3.0)
+  self.assertFalse(o._wake.is_set());self.assertEqual(o.sensor.calls,0)
+ def test_periodic_fallback_and_stop(self):
+  o=AdaptiveObserver(None,sensor=Sensor(),interval=30,clock=lambda:130.0)
+  with patch.object(o._wake,'wait',return_value=False) as wait:
+   self.assertTrue(o._wait_for_observation(100.0));wait.assert_called_once_with(30.0)
+  self.assertTrue(o.stop());self.assertFalse(o._wait_for_observation(130.0))
+ def test_task_signal_without_gui_and_no_payload(self):
+  from BRAINNET import BrainnetBridge
+  observer=Mock();bridge=SimpleNamespace(_kernel=SimpleNamespace(_adaptive_observer=observer),_window=None)
+  BrainnetBridge._push_event(bridge,'aios:task',{'private':'never forwarded'})
+  observer.notify_activity.assert_called_once_with()
+  BrainnetBridge._push_event(bridge,'aios:stream',{'private':'never forwarded'})
+  observer.notify_activity.assert_called_once_with()
  def test_worker_idempotent_and_restart(self):
   o=AdaptiveObserver(None,sensor=Sensor(),interval=5)
   self.assertTrue(o.start());self.assertFalse(o.start());self.assertTrue(o.stop());self.assertTrue(o.start());self.assertTrue(o.stop())

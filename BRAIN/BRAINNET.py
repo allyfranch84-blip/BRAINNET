@@ -520,6 +520,13 @@ class BrainnetBridge:
             logger.error(f"Falha ao acionar voz neural: {e}")
 
     def _push_event(self, name: str, detail: Any) -> None:
+        # Existing task lifecycle is a cheap wake signal, independent of the GUI.
+        # No prompt, payload, inference, action or authority crosses this boundary.
+        if name == 'aios:task':
+            observer = getattr(getattr(self, '_kernel', None), '_adaptive_observer', None)
+            if observer is not None:
+                try:observer.notify_activity()
+                except Exception as exc:logger.debug('[ADAPTIVE-OBSERVE] wake unavailable: %s',type(exc).__name__)
         if not getattr(self, '_window', None):
             return
         try:

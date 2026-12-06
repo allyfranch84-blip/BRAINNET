@@ -33,13 +33,15 @@ def user_idle_seconds():
 class AdaptiveObserver:
     def __init__(self,kernel,interval=30.0,*,sensor=None,controller=None,clock=time.monotonic):
         self.kernel=kernel;self.interval=configured_interval(interval);self.clock=clock
+        self.activity_interval=5.0
+        self._wake=threading.Event()
         if sensor is None:
             # Dedicated sensor instances avoid mutating the motor path's UIA cache.
             from context_capture import ContextCapture
             from perception_eye import PerceptionEye
             isolated=SimpleNamespace(context_engine=ContextCapture(),eye=PerceptionEye(),vision=None)
             sensor=VisualAttentionManager(isolated,refresh_interval=self.interval,
-                min_observation_interval=self.interval,allow_capture=False,enable_ocr=False,include_sensitive=False,clock=clock)
+                min_observation_interval=self.activity_interval,allow_capture=False,enable_ocr=False,include_sensitive=False,clock=clock)
         self.sensor=sensor
         self.controller=controller or AdaptiveResourceController(clock=clock)
         self.records=deque(maxlen=100);self._stop=threading.Event();self._thread=None;self._lock=threading.Lock()
@@ -86,6 +88,22 @@ class AdaptiveObserver:
             r=self.records[-1]
             return {'timestamp':r.get('timestamp'),'state':r.get('state')}
 
+    def notify_activity(self):
+        """Coalesce task lifecycle signals; never retain payloads or run sensors here."""
+        self._wake.set()
+
+    def _wait_for_observation(self, last_tick):
+        """Periodic fallback plus activity wakeup, rate-limited even under bursts."""
+        self._wake.wait(self.interval)
+        if self._stop.is_set():
+            return False
+        delay=max(0.0,self.activity_interval-(self.clock()-last_tick))
+        if self._stop.wait(delay):
+            return False
+        # Signals before this boundary are covered by the upcoming observation.
+        self._wake.clear()
+        return not self._stop.is_set()
+
     def _run(self):
         initialized=False
         try:
@@ -95,16 +113,17 @@ class AdaptiveObserver:
             except Exception as exc:
                 logger.debug('[ADAPTIVE-OBSERVE] COM unavailable: %s',type(exc).__name__)
             while not self._stop.is_set():
+                last_tick=self.clock()
                 try:self.tick()
                 except Exception as exc:logger.warning('[ADAPTIVE-OBSERVE] sensor error: %s',type(exc).__name__)
-                self._stop.wait(self.interval)
+                if not self._wait_for_observation(last_tick):break
         finally:
             if initialized:pythoncom.CoUninitialize()
     def start(self):
         with self._lock:
             if self._thread is not None and self._thread.is_alive():return False
-            self._stop.clear();self._thread=threading.Thread(target=self._run,name='brainnet-adaptive-observer',daemon=True);self._thread.start();return True
+            self._stop.clear();self._wake.clear();self._thread=threading.Thread(target=self._run,name='brainnet-adaptive-observer',daemon=True);self._thread.start();return True
     def stop(self,timeout=2.0):
-        self._stop.set();thread=self._thread
+        self._stop.set();self._wake.set();thread=self._thread
         if thread and thread is not threading.current_thread():thread.join(timeout)
         return not (thread and thread.is_alive())
