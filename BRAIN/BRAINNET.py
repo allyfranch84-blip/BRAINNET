@@ -801,7 +801,24 @@ class BrainnetBridge:
                     profile['setup_and_events_ms'] = (handler_started-command_started)*1000-profile['preparation_ms']
                 from browser_task_plan import candidate_request,grounded_fast_path,propose
                 result=None
-                if candidate_request(text) and not grounded_fast_path(text):
+                if candidate_request(text):
+                    # The same scoped choice and local skills as in the normal
+                    # router. A pending goal alone never authorizes a search.
+                    result=self._resume_browser_search_goal(text)
+                    if result is None and chat_mode=='auto':
+                        from conversation_router import local_conversation
+                        result=local_conversation(text)
+                    if (result is None and getattr(kernel,'minimal_mode',False)
+                            and isinstance(command_chat_scope,str)
+                            and not getattr(self,'_workspace_context_ids',())):
+                        from conversation_policy import independent_question
+                        from moac_vehicle import definition_topic, explanation_topic
+                        if (definition_topic(text) or explanation_topic(text)
+                                or discourse_request or (chat_mode!='auto' and independent_question(text))):
+                            # A literal request for an explanation is read-only,
+                            # even when its subject happens to name an action.
+                            result=self._vehicle_chat(text,())
+                if result is None and candidate_request(text) and not grounded_fast_path(text):
                     from situated_web_intent import situation
                     observed_context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),
                         getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
@@ -4020,10 +4037,9 @@ class BrainnetBridge:
         discourse_request=mechanism_request(question) if mode=='auto' else None
         # Explicit laboratory opt-in; normal chat questions reuse taught
         # relations before the professor. Never write to operational H-MEM.
-        teacher_memory=os.getenv('BRAINNET_TEACHER_WRITING_LAB')
-        if mode=='auto' and not notes and teacher_memory:
-            from moac_taught_relations import chat_explanation
-            taught=chat_explanation(teacher_memory,question,budget.check_active)
+        if mode=='auto' and not notes:
+            from moac_taught_relations import recall_lesson
+            taught=recall_lesson(question,budget.check_active)
             if taught is not None:
                 return taught
         if mode=='auto' and not notes and not discourse_request and not explicit_depth(question):

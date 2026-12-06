@@ -28,8 +28,8 @@ def grounded_fast_path(text):
     from situated_web_intent import internal_browser_sequence,scoped_composition,message_submission_intent,functional_field_request,direct_relation_intent
     from browser_dialogue_context import read_dialogue_intent
     from browser_discovery import generic_browser_request
-    from internal_browser import browser_open_intent
-    for f in (internal_browser_sequence,scoped_composition,message_submission_intent,functional_field_request,direct_relation_intent,read_dialogue_intent,generic_browser_request,browser_open_intent):
+    from internal_browser import browser_open_intent,scoped_search_goal
+    for f in (internal_browser_sequence,scoped_composition,message_submission_intent,functional_field_request,direct_relation_intent,read_dialogue_intent,generic_browser_request,browser_open_intent,scoped_search_goal):
         value=f(text)
         if value is not None and value is not False:return True
     return False

@@ -155,10 +155,14 @@ def _public_mentions(subjects, bodies):
 
 class ConceptualIndex:
     """An additive H-MEM index; source bodies are never read by role search."""
-    def __init__(self,db_path):
+    def __init__(self,db_path, *, read_only=False):
         self.db_path=str(db_path)
+        self.read_only=read_only
 
     def _connect(self):
+        if self.read_only:
+            from pathlib import Path
+            return sqlite3.connect(Path(self.db_path).resolve().as_uri()+'?mode=ro',uri=True,timeout=.5)
         con=sqlite3.connect(self.db_path,timeout=.5)
         con.execute("PRAGMA foreign_keys=ON")
         return con
@@ -171,6 +175,8 @@ class ConceptualIndex:
         try:
             return con.execute(sql, args)
         except sqlite3.OperationalError as exc:
+            if self.read_only:
+                raise
             if str(exc) not in {
                 "no such table: hmem_concept_sources",
                 "no such table: hmem_concept_units",

@@ -4,7 +4,9 @@ Relations and exact evidence are teacher proposals, not independently verified
 facts. This laboratory never reads or writes an operational memory database.
 """
 import json
+import os
 import re
+import sqlite3
 import time
 from collections import deque
 from pathlib import Path
@@ -73,7 +75,7 @@ def teach_general_interface(index):
     return teach(index, "interface-actions-v1", relations)
 
 
-def lab_index(path, *, create=False):
+def lab_index(path, *, create=False, read_only=False):
     path = Path(path).resolve()
     if path.name != "hmem_test.db" or path.parent.name != "teacher-writing":
         raise ValueError("TEACHER_LAB_PATH_REQUIRED")
@@ -81,7 +83,7 @@ def lab_index(path, *, create=False):
         raise ValueError("TEACHER_LAB_NOT_FOUND")
     if create:
         path.parent.mkdir(parents=True, exist_ok=True)
-    return ConceptualIndex(path)
+    return ConceptualIndex(path, read_only=read_only)
 
 
 def _claim(roles):
@@ -136,7 +138,7 @@ def teach(index, lesson_id, relations):
                         proposals=proposals)
 
 
-def compose(index, topic, check=lambda: None):
+def compose(index, topic, check=lambda: None, *, reference=None):
     """Retrieve relation units and follow only explicit, taught concept links.
 
     No text replay, embeddings, model call, new fact, or identity inference.
@@ -155,6 +157,8 @@ def compose(index, topic, check=lambda: None):
         groups = {}
         for row in rows:
             check()
+            if reference is not None and row["reference"] != reference:
+                continue
             roles = row["roles"]
             if (row["kind"] != "relation" or not row["reference"].startswith(PREFIX)
                     or roles.get("origin") != "teacher_relation_v1"
@@ -226,15 +230,34 @@ def question_topic(question):
     return (topic, False) if topic else None
 
 
-def chat_explanation(path, question, check=lambda: None):
+def recall_lesson(question, check, *, root=None):
+    """Use only the reviewed lesson in the supervised experimental profile.
+
+    An explicitly selected laboratory keeps its existing scope. No automatic
+    import into everyday memory or execution of a relation as an instruction.
+    """
+    path = os.getenv("BRAINNET_TEACHER_WRITING_LAB")
+    if path:
+        return chat_explanation(path, question, check)
+    if not (os.getenv("BRAINNET_MINIMAL") == "1" and os.getenv("BRAINNET_CONTROL_SESSION")
+            and len(os.getenv("BRAINNET_SUPERVISOR_TOKEN", "")) >= 32):
+        return None
+    root = Path(root or Path(__file__).resolve().parents[1]).resolve()
+    path = root / "DATA" / "teacher-writing" / "hmem_test.db"
+    if not path.is_file() or path.resolve() != path:
+        return None
+    return chat_explanation(path, question, check, reference=PREFIX + "interface-actions-v1")
+
+
+def chat_explanation(path, question, check=lambda: None, *, reference=None):
     """Opt-in ordinary chat route: not a command or an answer cache."""
     request = question_topic(question)
     if not request:
         return None
     topic, mechanism = request
     try:
-        result = compose(lab_index(path), topic, check)
-    except (OSError, ValueError, PlanError):
+        result = compose(lab_index(path, read_only=True), topic, check, reference=reference)
+    except (OSError, sqlite3.Error, ValueError, PlanError):
         return None
     if result is None:
         return None
