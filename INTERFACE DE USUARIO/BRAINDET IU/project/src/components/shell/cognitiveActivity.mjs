@@ -20,6 +20,9 @@ export function describeActivity({pending,stopping,taskId,events,stream,task}={}
  }
  if(last?.kind==="inference_error"&&last.state==="INFERENCE_FAILED")return state("blocked","Falha de inferência","O modelo registrou um erro; resultado da tarefa ainda não confirmado.");
  if(last?.kind==="inference_completed"&&last.state==="INFERENCE_FINISHED")return state("returning","Inferência concluída","Aguardando resultado da tarefa.");
+ // Failures and cancellation must not be obscured by an earlier cognitive receipt.
+ if(stream?.state==="ERROR")return state("blocked","Falha no fluxo","O canal de expressão reportou erro; tarefa não confirmada.");
+ if(stream?.state==="CANCEL_REQUESTED")return state("waiting","Interrupção solicitada","O canal de expressão reportou cancelamento solicitado.");
  // A named producer boundary is evidence of an operation, not a claim of truth.
  if(last?.source==="BrainnetBridge._vehicle_chat"&&last.evidence_version===1){
   if(last.kind==="expression_plan_started"&&last.state==="PLAN_STARTED")return state("planning","Plano de expressão","Início registrado da construção do plano a partir da memória.");
@@ -31,8 +34,6 @@ export function describeActivity({pending,stopping,taskId,events,stream,task}={}
  // stream is the existing reducer's accepted stream keyed by taskId at the caller.
  // No cross-channel time ordering, no conclusions about internal thought or recall.
  if(stream?.gap)return state("waiting","Fluxo parcial","Há uma lacuna na sequência de mensagens recebidas.");
- if(stream?.state==="ERROR")return state("blocked","Falha no fluxo","O canal de expressão reportou erro; tarefa não confirmada.");
- if(stream?.state==="CANCEL_REQUESTED")return state("waiting","Interrupção solicitada","O canal de expressão reportou cancelamento solicitado.");
  if(stream?.state==="STREAMING"&&typeof stream.content==="string"&&stream.content.trim()){
   if(stream.source==="MOACVehicle")return state("procedural","Expressão procedural","Prévia do veículo recebida; relações ainda não verificadas.");
   if(stream.source==="HTTPInferenceBackend")return state("expression","Expressão neural","Trechos de resposta recebidos do modelo.");

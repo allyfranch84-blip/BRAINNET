@@ -42,3 +42,6 @@ test("other task ignored",()=>assert.notEqual(project([receipt("expression_plan_
 test("terminal wins",()=>assert.equal(project([receipt("study_proposals_stored","PROPOSALS_STORED",{units_added:2,facts_verified:false})],{task:{budget:{task_id:"a"},phase:"FINISHED"}}).id,"returning"));
 test("truth claim rejected",()=>assert.notEqual(project([receipt("study_proposals_stored","PROPOSALS_STORED",{units_added:2,facts_verified:true})]).id,"learning_receipt"));
 test("cancel wins",()=>assert.equal(project([receipt("expression_plan_started","PLAN_STARTED")],{stopping:true}).id,"waiting"));
+
+test("stream error overrides stored proposals",()=>assert.equal(project([receipt("study_proposals_stored","PROPOSALS_STORED",{units_added:2,facts_verified:false})],{stream:{state:"ERROR"}}).id,"blocked"));
+test("stream cancellation overrides plan start",()=>assert.equal(project([receipt("expression_plan_started","PLAN_STARTED")],{stream:{state:"CANCEL_REQUESTED"}}).label,"Interrupção solicitada"));
