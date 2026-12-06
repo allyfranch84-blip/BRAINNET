@@ -1,7 +1,7 @@
 """Browser scope uses the existing CognitiveContext goal slot."""
 from unittest.mock import Mock
 from cognitive_context import CognitiveContext
-from test_moac_chat_vehicle import setup_bridge
+from test_moac_chat_vehicle import setup_bridge, isolated_chat_storage
 
 def test_pending_browser_scope_reuses_literal_query(monkeypatch):
     b=setup_bridge(monkeypatch)
