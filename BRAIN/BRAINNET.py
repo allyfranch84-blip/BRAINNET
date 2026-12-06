@@ -746,6 +746,7 @@ class BrainnetBridge:
             task_deadline={'antes':TIMEOUT,'plano':PLAN_TIMEOUT,'comparar':BASE_TIMEOUT}[trial[0]]
         from cognitive_artifact_intent import artifact_intent
         artifact=artifact_intent(text)
+        if artifact and artifact.kind=='observed_visual':task_deadline=max(task_deadline,12)
         if artifact and artifact.kind=='conceptual_visual':
             from conversation_policy import visual_generation_limits
             extended_generation=visual_generation_limits(effective)
@@ -1446,7 +1447,10 @@ class BrainnetBridge:
             return self._desktop_fact_query(fact)
         if p_norm == '/resposta continuar':
             return self._continue_conversation()
-        from cognitive_artifact_intent import artifact_intent, paint_shape_goal, simple_shape
+        from cognitive_artifact_intent import artifact_intent, paint_shape_goal, simple_shape, observed_visual_source
+        observed_source=observed_visual_source(prompt_raw) if not physical_lab else None
+        if observed_source is not None:
+            return self._draw_situated_browser(observed_source)
         app_goal=paint_shape_goal(prompt_raw) if getattr(self,'_vehicle_chat_mode','auto')=='auto' else None
         if app_goal is not None:
             present=getattr(self._kernel,'perceptual_present',None)
@@ -1538,7 +1542,7 @@ class BrainnetBridge:
                     'logs':[],'dispatched':False}
         from internal_browser import natural_internal_navigation,explicit_external_navigation,contextual_search_intent,compound_search_intent,scoped_search_goal
         if not physical_lab:
-            from situated_web_intent import internal_browser_sequence,internal_browser_compound_scope,described_field_reference,functional_field_request
+            from situated_web_intent import internal_browser_sequence,internal_browser_compound_scope,described_field_reference,functional_field_request,scoped_composition
             plan=internal_browser_sequence(prompt_raw)
             if plan is not None:
                 self._browser_scope_hint=None
@@ -1557,7 +1561,7 @@ class BrainnetBridge:
                 return result
             if internal_browser_compound_scope(prompt_raw) is not None:
                 return {'status':'CLARIFICATION_REQUIRED','code':'BROWSER_COMPOSITION_UNRESOLVED','reply':'Identifiquei um pedido composto para o navegador interno, mas não consegui separar as operações e seus objetos de forma inequívoca. Não enviei o comando inteiro como pesquisa.','logs':[],'dispatched':False}
-            if functional_field_request(prompt_raw) is not None or described_field_reference(prompt_raw) is not None:
+            if scoped_composition(prompt_raw) is not None or functional_field_request(prompt_raw) is not None or described_field_reference(prompt_raw) is not None:
                 return self._situated_web_request(prompt_raw) or {'status':'TARGET_REQUIRED','reply':'Não confirmei uma página interna para localizar o campo descrito.','logs':[],'dispatched':False}
             if anaphoric_click(prompt_raw):
                 return self._situated_web_request(prompt_raw) or {'status':'TARGET_REQUIRED','reply':'Não confirmei uma página interna para recuperar essa referência.','logs':[],'dispatched':False}
@@ -3047,6 +3051,15 @@ class BrainnetBridge:
             return reply('TARGET_REQUIRED','Reconheci sua solicitação de clique no mesmo link e confirmei sua identidade. '+observed['reply'],
                 selection_abstraction=observed['selection_abstraction'],link_rejection=observed.get('link_rejection'),
                 action_authorized=False)
+        from situated_web_intent import scoped_composition
+        composed=scoped_composition(text)
+        if composed is not None:
+            if budget is None or context['kind']!='NATIVE_TAB' or context.get('status')!='LOADED':
+                return reply('TARGET_REQUIRED','Entendi o campo e o texto, mas não confirmei uma aba carregada. Não escrevi.')
+            from browser_composer_goal import compose_in_functional_field
+            result=compose_in_functional_field(host,context,composed,budget=budget)
+            result['situated_intent']={'action':'compose_in_field','source':'FUNCTIONAL_RELATION','surface':context['kind'],'target_concept':composed['concept']}
+            return result
         payload=explicit_composition(text)
         if payload is not None:
             from browser_composer_goal import write_text_to_focused_field
@@ -3709,6 +3722,14 @@ class BrainnetBridge:
         except ValueError as exc:
             return {'reply':str(exc),'status':'TARGET_REQUIRED','logs':[],'dispatched':False}
         return {'reply':'Abertura de aba solicitada na interface. O carregamento ainda não foi confirmado.','browser_tab':{'url':url},'status':'TAB_REQUESTED','logs':[],'dispatched':False}
+
+    def _draw_situated_browser(self,source):
+        from situated_web_intent import situation
+        from browser_context_read import draw_observed_browser
+        from adaptive_resource_controller import current_task_budget
+        host=getattr(self,'_embedded_browser',None)
+        context=situation(_shell_browser_for_command.get(),host,getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
+        return draw_observed_browser(host,context,budget=current_task_budget.get(),source=source)
 
     def _generate_explanatory_visual(self,text):
         from visual_scene import scene_prompt,parse_generated_visual,visual_failure_code,repair_visual_prompt,assembly_prompt
