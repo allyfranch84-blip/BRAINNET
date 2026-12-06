@@ -92,3 +92,30 @@ class BrowserTaskLifecycleTests(TestCase):
         with self.assertRaises(PermissionError):resume(b,ctx,budget)
         self.assertIsNone(b._browser_task_plan)
         b._situated_web_request.assert_not_called()
+
+    @patch('execution_authority.require_action_allowed')
+    def test_already_observed_search_needs_no_continuation(self, authority):
+        b,p,ctx,budget=self.fixture(op='search')
+        p['steps'][0]['value']='teste'
+        ctx['url']='https://www.google.com/search?q=teste'
+        b._contextual_site_navigation=Mock(return_value={
+            'status':'OBSERVED','reply':'Pesquisa carregada.',
+            'browser_goal':{'method':'ALREADY_LOADED','verification':'DESTINATION_LOADED'}})
+        r=resume(b,ctx,budget)
+        self.assertEqual(r['status'],'PLAN_COMPLETED')
+        self.assertEqual(r['task_plan']['receipts'],[{'op':'search','status':'SEARCH_LOADED'}])
+        self.assertIsNone(b._browser_task_plan)
+        b._situated_web_request.assert_not_called()
+
+    @patch('execution_authority.require_action_allowed')
+    def test_observed_search_receipt_does_not_override_context(self, authority):
+        b,p,ctx,budget=self.fixture(op='search')
+        p['steps'][0]['value']='teste'
+        b._contextual_site_navigation=Mock(return_value={
+            'status':'OBSERVED','reply':'Pesquisa carregada.',
+            'browser_goal':{'method':'ALREADY_LOADED','verification':'DESTINATION_LOADED'}})
+        r=resume(b,ctx,budget)
+        self.assertEqual(r['task_plan']['phase'],'NAVIGATION')
+        self.assertEqual(r['task_plan']['completed'],0)
+        self.assertEqual(resume(b,ctx,budget)['status'],'TARGET_CHANGED')
+        b._situated_web_request.assert_not_called()

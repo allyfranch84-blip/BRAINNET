@@ -232,6 +232,20 @@ def _resume_locked(bridge,context,budget,p):
             if getattr(bridge,'_browser_task_plan',None) is not p:return finish('TARGET_CHANGED','O plano foi substituído durante a navegação.')
             if r.get('status') not in ('BROWSER_REQUESTED','TAB_REQUESTED','OBSERVED'):
                 return finish('PARTIAL',r.get('reply','Navegação não confirmada.'))
+            # A search already observed in the current document needs no
+            # new navigation receipt or human continuation. Ordinal discovery
+            # still requires a separately verified destination.
+            observed=r.get('browser_goal') or {}
+            if (op=='search' and ordinal is None and r.get('status')=='OBSERVED'
+                    and observed.get('method')=='ALREADY_LOADED'
+                    and observed.get('verification')=='DESTINATION_LOADED'
+                    and context and context.get('kind')=='NATIVE_TAB'
+                    and context.get('status')=='LOADED'
+                    and same_search(context.get('url'),url)):
+                p['index']+=1
+                p['receipts'].append({'op':'search','status':'SEARCH_LOADED'})
+                p['context']=dict(context)
+                continue
             p.update(phase='NAVIGATION',sequence=getattr(bridge,'_browser_goal_sequence',None),
                 tracker=getattr(bridge,'_browser_goal_tracker',None),search_url=url,nav_count=count)
             r['reply']+='\nPlano preservado. Quando a página estiver pronta, diga “continue o plano” para executar as etapas restantes.'
