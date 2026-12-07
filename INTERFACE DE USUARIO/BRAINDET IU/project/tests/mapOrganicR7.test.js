@@ -62,5 +62,5 @@ test('renderer uses same coordinates for edges and nodes, motion opt-out',()=>{
  assert.ok(jsx.includes('prefers-reduced-motion: reduce'));
  assert.ok(jsx.includes('window.clearInterval(timer)'));
  assert.ok(jsx.includes('Movimento celular'));
- assert.ok(jsx.includes('detailNodes(eligible.nodes,eligible.adj,zoom,selected)'));
+ assert.ok(jsx.includes('detailNodes(eligible.nodes,eligible.adj,zoom,selected,premises.nodes)'));
 });
