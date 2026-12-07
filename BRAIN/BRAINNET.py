@@ -486,6 +486,8 @@ class BrainnetBridge:
 
     def __init__(self, kernel: BrainnetKernel) -> None:
         self._kernel = kernel
+        self._memory_maintenance = None
+        self._memory_maintenance_lock = threading.Lock()
         from chat_chat_outbox import ChatChatOutbox
         self._chat_chat_outbox = ChatChatOutbox(
             len(os.getenv("BRAINNET_SUPERVISOR_TOKEN", "")) >= 32
@@ -7194,6 +7196,23 @@ class BrainnetBridge:
         except Exception as exc:
             return {"ok": False, "error": str(exc)[:300]}
 
+    def workspace_memory_maintenance(self,action='status',research=False):
+        """Explicit local UI control; public-only maintenance, paused on startup."""
+        if action not in ('start','pause','status') or type(research) is not bool:
+            return {'ok':False,'error':'Opção inválida'}
+        from memory_maintenance_worker import Maintenance
+        from memory_restructure import preferences
+        with self._memory_maintenance_lock:
+            job=self._memory_maintenance
+            if job is None:
+                memory=getattr(self._kernel,'_kiwix_hmem',None)
+                path=memory.conceptual_index.db_path if memory is not None else Path(__file__).resolve().with_name('hmem_memory.db')
+                job=self._memory_maintenance=Maintenance(self._kernel,path,_load_app_config)
+            if action=='start':
+                return job.start(preferences(_load_app_config())['level'],research)
+            if action=='pause':return job.pause()
+            return job.status()
+
     def workspace_memory_restructure_settings(self,mode=None,level=None):
         """Explicit user preference; default disabled, independent of REM."""
         from memory_restructure import preferences,MODES,LIMITS
@@ -7510,6 +7529,8 @@ if __name__ == "__main__":
             logger.warning('[SUPERVISOR] canal local indisponível')
         webview.start(debug=False, private_mode=False)
     finally:
+        if bridge._memory_maintenance is not None:
+            bridge._memory_maintenance.close()
         from powershell_session import close_all as close_editor_terminal
         close_editor_terminal()
         if git_observer is not None:
