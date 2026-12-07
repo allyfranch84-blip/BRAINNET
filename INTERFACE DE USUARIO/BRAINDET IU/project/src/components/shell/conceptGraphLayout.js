@@ -74,8 +74,8 @@ export function sharedAffinity(ids,edges){
  for(const row of ranked){
    if((used.get(row.a)||0)>=6||(used.get(row.b)||0)>=6)continue;
    used.set(row.a,(used.get(row.a)||0)+1);used.set(row.b,(used.get(row.b)||0)+1);
-   out.push({...row,target:Math.max(36,96-10*Math.log2(1+row.count)),
-             strength:Math.min(.10,.014+.018*Math.log2(1+row.count)+.018*row.similarity)});
+   out.push({...row,target:8+24/(1+row.count),
+             strength:Math.min(.16,.008+.012*row.count+.035*row.similarity)});
  }
  return out;
 }
