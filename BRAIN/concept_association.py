@@ -3,9 +3,9 @@
 The existing H-MEM index remains authoritative for evidence. A facet is NOT
 converted to an asserted predicate. No new facts, aliases, vectors or writes.
 """
-from moac_semantic import canonical,valid_public_record
+from moac_semantic import canonical,valid_public_record,PUBLIC_URL
 from moac_conceptual_memory import PUBLIC_SCOPE
-from moac_public_study import FACETS,escaped
+from moac_public_study import escaped
 
 CONNECTING_FACETS=frozenset(('definition','domain','function','structure','mechanism','participant'))
 
@@ -45,6 +45,7 @@ def associate(index,scope,left,right,check,emit=lambda stage,message:None):
                 for row in receipt['candidates']:
                     if row['kind']!='relation':continue
                     if space==scope and not row['reference'].startswith('ac01:'):continue
+                    if space==PUBLIC_SCOPE and not PUBLIC_URL.fullmatch(row['reference']):continue
                     roles=row['roles']
                     subject,predicate,obj=(roles.get(k) for k in ('subject','predicate','object'))
                     if not all(isinstance(v,str) and v for v in (subject,predicate,obj)):continue
@@ -76,7 +77,7 @@ def associate(index,scope,left,right,check,emit=lambda stage,message:None):
         if l['neighbor'] in (a,b):continue
         for rr in y:
             if l['neighbor']!=rr['neighbor']:continue
-            if l['source_id']==rr['source_id']:continue
+            if l['source_id']==rr['source_id'] and l['scope']==rr['scope']:continue
             # Comparing unlike facets is not a common function. Mixed
             # evidence is only a structural connection via the shared node.
             paths.append({'nodes':[a,l['neighbor'],b],'edges':[l,rr]})
