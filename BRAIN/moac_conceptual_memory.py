@@ -193,6 +193,17 @@ class ConceptualIndex:
         self._ensure(con)
         return con.execute(sql, args)
 
+    def has_document_reference(self,scope,reference):
+        """Read-only existence check for idempotent candidate acquisition."""
+        scope=_scope(scope);reference=_string(reference,512)
+        with closing(self._connect()) as con:
+            try:
+                return con.execute("SELECT 1 FROM hmem_concept_sources WHERE scope=? AND kind='document' AND reference=? LIMIT 1",
+                                   (scope,reference)).fetchone() is not None
+            except sqlite3.OperationalError as exc:
+                if str(exc)=="no such table: hmem_concept_sources":return False
+                raise
+
     def ingest(self,scope,*,kind,reference,label,text,proposals,origin_scope=None,lookup_keys=()):
         """Host-supplied proposals; ranges validate location, not meaning.
 
