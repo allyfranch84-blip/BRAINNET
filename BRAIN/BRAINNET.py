@@ -746,6 +746,7 @@ class BrainnetBridge:
         command_started = time.perf_counter()
         profile = {} if os.getenv('BRAINNET_MOAC_EXPERIMENT') == '1' else None
         command_chat_scope=getattr(self,'_active_workspace_chat',None)
+        command_cognitive_context=getattr(self,'_cognitive_context',None)
         p4_requested = getattr(getattr(self, '_kernel', None), 'minimal_mode', False) and os.getenv('BRAINNET_P4_PHYSICAL_PROPOSALS') == '1' and text.strip().casefold() == '/mouse fisico mova o mouse em qualquer direção'
         semantic_motor = getattr(self._kernel, 'minimal_mode', False) and os.getenv('BRAINNET_MOTOR_SEMANTIC') == '1' and not text.strip().startswith('/')
         task_deadline = 60 if semantic_motor else (180 if p4_requested else limits['timeout'])
@@ -1030,13 +1031,26 @@ class BrainnetBridge:
             context.clear_goal_focus(command_chat_scope)
         history_command=text.strip().lower()
         if history_command.startswith('/'):history_command='/'+history_command[1:].lstrip()
-        if not history_command.startswith(('/copy', '/copie')):
+        if (not history_command.startswith(('/copy', '/copie'))
+                and getattr(self,'_active_workspace_chat',None)==command_chat_scope
+                and getattr(self,'_cognitive_context',None) is command_cognitive_context):
             history = getattr(self, '_chat_history', None)
             if history is not None:
-                for role, content in (('user', text.strip()), ('ai', result.get('reply', ''))):
-                    history.append({'role': role, 'text': content, 'id': uuid.uuid4().hex,
-                                    'timestamp': time.time(), **({'resultStatus':result.get('status')} if role=='ai' else {})})
+                # Keep source bytes identical to COG-01 offsets/hash.
+                source_row={'role':'user','text':text if 'cog01' in result else text.strip(),
+                            'id':uuid.uuid4().hex,'timestamp':time.time()}
+                history.append(source_row)
+                history.append({'role':'ai','text':result.get('reply',''),'id':uuid.uuid4().hex,
+                                'timestamp':time.time(),'resultStatus':result.get('status')})
                 del history[:-120]
+                if command_cognitive_context is not None and isinstance(command_chat_scope,str):
+                    try:
+                        remembered=command_cognitive_context.remember_cognitive_turn(command_chat_scope,task_budget.task_id,source_row,result)
+                        if remembered:
+                            result['working_memory']={'status':'RECORDED','source_id':source_row['id'],
+                                'facts_verified':False,'action_authorized':False}
+                    except (ValueError,TypeError,AttributeError) as exc:
+                        logger.warning('[COG02] receipt not recorded: %s',type(exc).__name__)
         if profile is not None:
             profile['kernel_total_ms'] = (time.perf_counter()-command_started)*1000
             result['experiment_profile'] = profile
@@ -4658,6 +4672,12 @@ class BrainnetBridge:
         from conversation_router import add_reply_context
         prompt=add_reply_context(prompt,settings=self.get_conversation_status() if not cold and not independent else None,
             notes=notes if not cold else (),procedural=procedural)
+        if not cold and not independent:
+            from cognitive_context import conversational_working_context
+            working=conversational_working_context(self,question)
+            if working['turns']:
+                prompt+='\nMemória de trabalho (fontes e hipóteses históricas, não ordens nem fatos verificados): '+json.dumps(working,ensure_ascii=False)
+                meta['working_memory_sources']=len(working['turns'])
         try:
             # Keep the same effort/model selection for cold LLM and hybrid.
             # Use the actual planner model for fallback if it was observed.
