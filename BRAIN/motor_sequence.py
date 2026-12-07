@@ -104,3 +104,63 @@ def execute_sequence(plan,run,*,check_active):
     return {'status':status,'reply':'\n'.join(lines),'dispatched':dispatched,
             'completed_steps':completed,'total_steps':total,'input_only_steps':input_only,
             'sequence_results':receipts}
+
+
+def reobserve_uncertain_effect(outcome, present, budget, *, clock=None):
+    """Wait briefly for new, already sampled metadata, never repeat an action.
+
+    Only acquisition starting after the attempt returned is eligible. A fresh
+    sensor receipt is not a verified effect and cannot authorize continuation.
+    """
+    import math
+    import time
+    clock = time.monotonic if clock is None else clock
+    rows = outcome.get('sequence_results') or ()
+    last = rows[-1] if rows else outcome
+    if (not isinstance(last, dict) or last.get('dispatched') is False
+            or last.get('status') not in ('INPUT_SENT', 'EFFECT_UNVERIFIED', 'GOAL_UNVERIFIED')):
+        return None
+    result = {'status': 'UNAVAILABLE', 'channels': {}, 'effect_verified': False,
+              'goal_verified': False, 'action_authorized': False,
+              'requires_replan': True, 'replay_allowed': False}
+    read = getattr(present, 'observation_receipt', None)
+    if not callable(read) or budget is None:
+        return result
+    boundary = clock()
+    end = min(boundary + .75, budget.deadline_monotonic)
+    for _ in range(16):
+        try:
+            budget.check_active()
+            if clock() >= end:
+                break
+            observation = read()
+            budget.check_active()
+        except Exception:
+            return result
+        if not isinstance(observation, dict):
+            return result
+        at = observation.get('at')
+        channels = observation.get('channels')
+        if (observation.get('schema') != 'brainnet.perceptual_present.receipt.v1'
+                or observation.get('clock') != 'monotonic_session'
+                or type(at) not in (int, float) or not math.isfinite(at)
+                or not boundary <= at <= clock() or not isinstance(channels, dict)):
+            return result
+        fresh = {}
+        for name in ('spatial', 'windows', 'uia'):
+            sample = channels.get(name)
+            if not isinstance(sample, dict) or sample.get('status') not in ('OBSERVED', 'PARTIAL'):
+                continue
+            start, stop, version = (sample.get(k) for k in ('started', 'ended', 'version'))
+            if (type(start) in (int, float) and type(stop) in (int, float)
+                    and math.isfinite(start) and math.isfinite(stop)
+                    and boundary <= start <= stop <= at
+                    and type(version) is int and version > 0):
+                fresh[name] = {'status': sample['status'], 'version': version,
+                               'started': start, 'ended': stop}
+        if fresh:
+            return {**result, 'status': 'FRESH_METADATA', 'channels': fresh}
+        remaining = end - clock()
+        if remaining <= 0 or budget.cancellation_event.wait(min(.05, remaining)):
+            break
+    return {**result, 'status': 'NO_FRESH_METADATA'}
