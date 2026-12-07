@@ -5,3 +5,6 @@ Estado: R04_INTEGRATED_CANDIDATE; se este arquivo estiver na operacional, o cort
 - Chat 3: 8616917106a107187295dd410311c797b3873df2
 - PR42/43 mescladas em round/R04/integration. Logs R04/CHAT1.md, CHAT2.md, CHAT3.md, INTEGRATION.md. R01–R03 preservadas.
 - Próxima rodada R05 somente após confirmação do usuário. Base comum é HEAD operacional após publicação R04. Chat1 aprendizagem procedural a partir de efeitos verificáveis; Chat2 analogia/polissemia com origem e abstenção; Chat3 fusão temporal experimental de evidências audiovisuais autorizadas. Não presumir sincronização real, efeitos ou identidade semântica. Não ativar áudio global sem consentimento específico, instalar dependências automaticamente, modificar bancos reais, main/force push ou reiniciar sem recibo.
+
+## R04.1 — bloqueio P0
+Chat 1 assumiu sozinho a correção de roteamento e descoberta supervisionada, a partir do HEAD R04 1e125ad. Chats 2 e 3 não participam. Log: P0_GROUNDED_WEB_GOAL.md. Se este registro estiver na operacional, a correção foi publicada; RUNTIME_VERIFIED pendente. R05 não iniciada; a próxima branch de desenvolvimento deve partir do HEAD operacional atualizado, não do antigo ponto da conversa.
