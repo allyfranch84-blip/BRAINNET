@@ -1,6 +1,7 @@
 # BRAINNET — coordenação R04
-Estado: OPEN. Base comum 81eec6075c4dec8e935362404403932b72fe0dc2. R03 publicada, Windows pendente. Branches round/R04/chat-1, round/R04/chat-2, round/R04/chat-3 partem da mesma base.
-- Chat1: execução/verificação/reobservação, Kernel, motor_sequence e coordenação.
-- Chat2: memória reconstrutiva, H-MEM e pistas; sem editar Kernel.
-- Chat3: percepção auditiva local e limitada, autorizada; sem editar Kernel ou memória.
-- Logs exclusivos R04/CHAT1.md, CHAT2.md, CHAT3.md. Chat1 consolida após três entregas encerradas, por fast-forward na operacional, sem main/force push ou dados reais. Não iniciar R05 antes do corte.
+Estado: R04_INTEGRATED_CANDIDATE; se este arquivo estiver na operacional, o corte está publicado. RUNTIME_VERIFIED pendente. Base comum 81eec6075c4dec8e935362404403932b72fe0dc2.
+- Chat 1: 3503aa74e3dd01adbf65da1371eb444cdb6f7aaa
+- Chat 2: a7ebf4c4c59bcf2b08aacc8b4e451aed8889c48f (PARTIAL, incremento encerrado)
+- Chat 3: 8616917106a107187295dd410311c797b3873df2
+- PR42/43 mescladas em round/R04/integration. Logs R04/CHAT1.md, CHAT2.md, CHAT3.md, INTEGRATION.md. R01–R03 preservadas.
+- Próxima rodada R05 somente após confirmação do usuário. Base comum é HEAD operacional após publicação R04. Chat1 aprendizagem procedural a partir de efeitos verificáveis; Chat2 analogia/polissemia com origem e abstenção; Chat3 fusão temporal experimental de evidências audiovisuais autorizadas. Não presumir sincronização real, efeitos ou identidade semântica. Não ativar áudio global sem consentimento específico, instalar dependências automaticamente, modificar bancos reais, main/force push ou reiniciar sem recibo.
