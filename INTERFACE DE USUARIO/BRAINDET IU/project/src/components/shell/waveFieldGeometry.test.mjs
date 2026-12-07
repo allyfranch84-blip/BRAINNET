@@ -1,0 +1,8 @@
+import test from 'node:test';
+import {smoothSamples,interpolate,makeSurface,makeTopology} from './waveFieldGeometry.mjs';
+function check(cond,message){if(!cond)throw Error(message)}
+test("surface has XYZ and finite values",()=>{const v=makeSurface([1,0,-1],[0,1,0],{nx:17,nz:9});check(v.length===459&&v.every(Number.isFinite),"shape") });
+test("depth really varies",()=>{const v=makeSurface([1,1],[0,0],{nx:3,nz:3,depth:2});check(v[2]===-1&&v[20]===1,"depth");check(v[1]!==v[10],"phase sweep") });
+test("zero input has flat elevation",()=>{const v=makeSurface([0,0],[0,0],{nx:3,nz:3,baseY:2});check(v.filter((_,i)=>i%3===1).every(x=>x===2),"flat") });
+test("index topology stays inside grid",()=>{const t=makeTopology(96,40);check(t.faces.length===95*39*6&&t.faces.every(i=>i<3840)&&t.lines.every(i=>i<3840),"indices") });
+test("all four projections finite",()=>{for(const part of ['real','imag','amplitude','phase'])check(makeSurface([0,1,-1],[1,0,0],{part}).every(Number.isFinite),part) });

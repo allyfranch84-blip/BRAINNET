@@ -1,0 +1,133 @@
+import React,{useEffect,useRef,useState} from 'react';
+import {makeSurface,makeTopology} from './waveFieldGeometry.mjs';
+
+const vertex=`
+attribute vec3 position;
+uniform float yaw,pitch,distance,aspect,zoom;
+uniform vec3 tint;
+varying vec3 shade;
+varying float fog;
+void main(){
+ float cy=cos(yaw),sy=sin(yaw),cp=cos(pitch),sp=sin(pitch);
+ vec3 p=vec3(cy*position.x-sy*position.z,position.y,sy*position.x+cy*position.z);
+ p=vec3(p.x,cp*p.y-sp*p.z,sp*p.y+cp*p.z);
+ float d=distance-p.z;
+ float f=2.15*zoom;
+ gl_Position=vec4(p.x*f/aspect,p.y*f,1.04*d-0.65,d);
+ float light=clamp(0.58+0.19*position.y+0.12*sin(position.x*1.6+position.z),0.32,1.0);
+ shade=mix(tint,vec3(0.86,0.94,1.0),light*light*0.65);
+ fog=clamp(1.23-d*0.045,0.35,1.0);
+}`;
+const fragment=`
+precision mediump float;
+uniform float opacity,points;
+varying vec3 shade;
+varying float fog;
+void main(){
+ if(points>0.5 && length(gl_PointCoord-0.5)>0.5)discard;
+ gl_FragColor=vec4(shade,opacity*fog);
+}`;
+// WebGL point size is set explicitly for the point-cloud style.
+const vertexSource=vertex.replace('float d=distance-p.z;','gl_PointSize=1.65; float d=distance-p.z;');
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+function rgb(s){return [1,3,5].map(i=>parseInt(s.slice(i,i+2),16)/255);}
+function programFor(gl){
+ const shaders=[];
+ try{
+  for(const [kind,src] of [[gl.VERTEX_SHADER,vertexSource],[gl.FRAGMENT_SHADER,fragment]]){
+   const shader=gl.createShader(kind);if(!shader)throw Error('Shader indisponível');shaders.push(shader);gl.shaderSource(shader,src);gl.compileShader(shader);
+   if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader)||'Shader inválido');
+  }
+  const program=gl.createProgram();if(!program)throw Error('Programa indisponível');
+  shaders.forEach(s=>gl.attachShader(program,s));gl.linkProgram(program);
+  if(!gl.getProgramParameter(program,gl.LINK_STATUS)){gl.deleteProgram(program);throw Error('Link WebGL indisponível');}
+  return program;
+ }finally{shaders.forEach(s=>gl.deleteShader(s));}
+}
+const initialCamera=()=>({yaw:-.27,pitch:.56,zoom:1});
+export default function WaveField3D({channels,mode,scope,group,selected,part,paused,lite,style,quality,autoOrbit,speed,smoothing,gain,demoChannels,colors,onFallback}){
+ const canvas=useRef(null),camera=useRef(initialCamera()),drag=useRef(null),state=useRef({}),[failure,setFailure]=useState('');
+ state.current={channels,mode,scope,group,selected,part,paused,lite,style,quality,autoOrbit,speed,smoothing,gain,demoChannels,colors};
+ useEffect(()=>{
+  const el=canvas.current;let gl,program,raf,ro;const buffers=new Map();let topology=null;let stopped=false;let lost=false;
+  const fail=()=>{stopped=true;cancelAnimationFrame(raf);setFailure('WebGL indisponível ou contexto perdido. Selecione 2D para continuar.');};
+  const onLost=e=>{e.preventDefault();lost=true;fail();};
+  const onWheel=e=>{e.preventDefault();camera.current.zoom=clamp(camera.current.zoom*Math.exp(-e.deltaY*.001),.55,1.7);};
+  const reduce=window.matchMedia('(prefers-reduced-motion: reduce)');
+  function clean(){
+   stopped=true;cancelAnimationFrame(raf);ro?.disconnect();el.removeEventListener('webglcontextlost',onLost);el.removeEventListener('wheel',onWheel);
+   if(gl&&!lost){for(const b of buffers.values())gl.deleteBuffer(b.buffer);if(topology){gl.deleteBuffer(topology.faces);gl.deleteBuffer(topology.lines);}if(program)gl.deleteProgram(program);}
+  }
+  try{
+   gl=el.getContext('webgl',{alpha:false,antialias:true,depth:true,powerPreference:'low-power'});
+   if(!gl)throw Error('WebGL indisponível');
+   program=programFor(gl);gl.useProgram(program);
+   const position=gl.getAttribLocation(program,'position');gl.enableVertexAttribArray(position);
+   const uniform={};for(const name of ['yaw','pitch','distance','aspect','zoom','tint','opacity','points'])uniform[name]=gl.getUniformLocation(program,name);
+   gl.enable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.clearColor(.025,.037,.075,1);
+   function resize(){
+    const c=state.current,dpr=Math.min(window.devicePixelRatio||1,c.lite||c.quality==='low'?1:1.5);
+    const w=Math.max(1,Math.round(el.clientWidth*dpr)),h=Math.max(1,Math.round(el.clientHeight*dpr));
+    if(el.width!==w||el.height!==h){el.width=w;el.height=h;}gl.viewport(0,0,w,h);
+   }
+   ro=new ResizeObserver(resize);ro.observe(el);resize();
+   el.addEventListener('webglcontextlost',onLost);el.addEventListener('wheel',onWheel,{passive:false});
+   let last=0,elapsed=0;
+   function draw(ts){
+    if(stopped)return;raf=requestAnimationFrame(draw);
+    const c=state.current;const low=c.lite||c.quality==='low';const interval=low?66:33;
+    if(ts-last<interval)return;const dt=last?Math.min(.1,(ts-last)/1000):0;last=ts;
+    if(!c.paused&&!reduce.matches){elapsed+=dt*c.speed;if(c.autoOrbit&&!drag.current)camera.current.yaw+=dt*.095*c.speed;}
+    const nx=low?56:c.quality==='high'?128:96,nz=low?18:c.quality==='high'?64:40;
+    if(!topology||topology.nx!==nx||topology.nz!==nz){
+     if(topology){gl.deleteBuffer(topology.faces);gl.deleteBuffer(topology.lines);}
+     const t=makeTopology(nx,nz),faces=gl.createBuffer(),lines=gl.createBuffer();
+     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,faces);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,t.faces,gl.STATIC_DRAW);
+     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,lines);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,t.lines,gl.STATIC_DRAW);
+     topology={nx,nz,faces,lines,faceCount:t.faces.length,lineCount:t.lines.length};
+    }
+    resize();let list=c.mode==='demo'?c.demoChannels(elapsed):c.channels;
+    if(c.scope==='group')list=list.filter(v=>v.group===c.group);
+    if(c.scope==='single')list=list.filter(v=>v.id===c.selected);
+    const count=list.length,overlay=c.scope==='overlay',spacing=count>1?Math.min(.85,3/count):0,active=new Set();
+    const objects=list.map((v,j)=>{
+     active.add(v.id);let entry=buffers.get(v.id);
+     if(!entry){entry={buffer:gl.createBuffer(),values:null};buffers.set(v.id,entry);}
+     const center=overlay?0:(j-(count-1)/2)*spacing;
+     const baseY=overlay?(j-(count-1)/2)*.25:(j-(count-1)/2)*.10;
+     const key=[c.mode,v.sequence,nx,nz,c.part,center,baseY,c.smoothing,c.gain,overlay,count].join(':');
+     // Sample changes drive interpolation; the measured source is not animated synthetically.
+     if(entry.key!==key||c.mode==='demo'){
+      entry.target=makeSurface(v.real,v.imag,{nx,nz,part:c.part,center,baseY,depth:count===1?3.1:overlay?2.6:1.25,smooth:c.smoothing,gain:c.gain});
+      entry.key=key;if(!entry.values||entry.values.length!==entry.target.length||entry.mode!==c.mode||c.mode==='demo'||reduce.matches){entry.values=entry.target.slice();}entry.mode=c.mode;entry.dirty=true;
+     }
+     if(entry.dirty){
+      let delta=0;const a=c.paused||reduce.matches?1:Math.min(1,dt*9);
+      for(let i=0;i<entry.values.length;i++){const d=entry.target[i]-entry.values[i];entry.values[i]+=d*a;delta=Math.max(delta,Math.abs(d));}
+      gl.bindBuffer(gl.ARRAY_BUFFER,entry.buffer);gl.bufferData(gl.ARRAY_BUFFER,entry.values,gl.DYNAMIC_DRAW);entry.dirty=delta>.001;
+     }
+     return {entry,color:rgb(c.colors[v.id]),center};
+    });
+    for(const [id,b] of buffers)if(!active.has(id)){gl.deleteBuffer(b.buffer);buffers.delete(id);}
+    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);const cam=camera.current;
+    gl.uniform1f(uniform.yaw,cam.yaw);gl.uniform1f(uniform.pitch,cam.pitch);gl.uniform1f(uniform.distance,8.5);gl.uniform1f(uniform.aspect,Math.max(.65,el.width/el.height));gl.uniform1f(uniform.zoom,cam.zoom);
+    objects.sort((a,b)=>(a.center-b.center)*Math.cos(cam.yaw));
+    const bind=o=>{gl.bindBuffer(gl.ARRAY_BUFFER,o.entry.buffer);gl.vertexAttribPointer(position,3,gl.FLOAT,false,0,0);gl.uniform3fv(uniform.tint,o.color);};
+    // Translucent faces first, then depth-tested line geometry.
+    if(c.style==='ribbons'){
+     gl.depthMask(false);gl.uniform1f(uniform.points,0);gl.uniform1f(uniform.opacity,.16);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,topology.faces);
+     for(const o of objects){bind(o);gl.drawElements(gl.TRIANGLES,topology.faceCount,gl.UNSIGNED_SHORT,0);}gl.depthMask(true);
+    }
+    gl.uniform1f(uniform.opacity,c.style==='points'?.85:.78);gl.uniform1f(uniform.points,c.style==='points'?1:0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,topology.lines);
+    for(const o of objects){bind(o);if(c.style==='points')gl.drawArrays(gl.POINTS,0,nx*nz);else gl.drawElements(gl.LINES,topology.lineCount,gl.UNSIGNED_SHORT,0);}
+   }
+   raf=requestAnimationFrame(draw);
+  }catch{fail();}
+  return clean;
+ },[]);
+ const move=e=>{if(!drag.current)return;const dx=e.clientX-drag.current.x,dy=e.clientY-drag.current.y;camera.current.yaw+=dx*.006;camera.current.pitch=clamp(camera.current.pitch+dy*.005,-1.25,1.25);drag.current={x:e.clientX,y:e.clientY};};
+ return <div className="bn-wave-field3d"><canvas ref={canvas} aria-label="Superfícies de fasores em espaço tridimensional" tabIndex={0} onPointerDown={e=>{drag.current={x:e.clientX,y:e.clientY};e.currentTarget.setPointerCapture(e.pointerId);}} onPointerMove={move} onPointerUp={()=>drag.current=null} onPointerCancel={()=>drag.current=null} onLostPointerCapture={()=>drag.current=null} onKeyDown={e=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','+','-','Home'].includes(e.key)){e.preventDefault();if(e.key==='Home')camera.current=initialCamera();else if(e.key==='ArrowLeft')camera.current.yaw-=.1;else if(e.key==='ArrowRight')camera.current.yaw+=.1;else if(e.key==='ArrowUp')camera.current.pitch=clamp(camera.current.pitch-.1,-1.25,1.25);else if(e.key==='ArrowDown')camera.current.pitch=clamp(camera.current.pitch+.1,-1.25,1.25);else camera.current.zoom=clamp(camera.current.zoom*(e.key==='+'?1.1:.9),.55,1.7);}}}/>
+ {failure?<div className="bn-wave-empty"><p role="status">{failure}</p><button onClick={onFallback}>Abrir 2D analítico</button></div>:<div className="bn-wave-camera"><span>Arraste para orbitar · roda para zoom</span><button onClick={()=>{camera.current=initialCamera();}}>Centralizar</button></div>}
+ </div>;
+}
