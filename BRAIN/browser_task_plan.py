@@ -344,15 +344,17 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,recovery=False,diag
         return reply('CONVERSATION','Entendido. Não executarei essa ação.')
     if effect=='answer' or (effect=='access' and kind=='abstract'):
         return attach(answer()) if callable(answer) else None
-    if effect=='specialist' or (effect=='access' and kind=='physical'):
+    if effect=='specialist':
         return None
+    if effect=='access' and kind=='physical':
+        return reply('TARGET_REQUIRED','Interpretei que você quer acessar “'+target+'”. A revisão sugere uma entidade física, mas ainda não confirmei sua identidade nem um atuador compatível. Nenhuma ação executada.',code='PHYSICAL_ENTITY_UNCONFIRMED')
     if effect=='web_plan':
         return attach(propose(bridge,text,budget,context))
     if effect=='uncertain':
         return reply('CLARIFICATION_REQUIRED','Ainda não identifiquei o efeito desejado. O que você quer que aconteça? Nenhuma ação executada.')
     if effect=='access':
         if kind=='unknown':
-            return reply('CLARIFICATION_REQUIRED','Interpretei que você quer acessar “'+target+'”, mas ainda não identifiquei o tipo de entidade. É um serviço web, um aplicativo ou outra coisa?')
+            return reply('CLARIFICATION_REQUIRED','Entendi o objetivo de acessar “'+target+'”, mas a natureza da entidade ainda não foi confirmada. Você se refere a uma interface/serviço digital ou a outra entidade? Nenhuma ação executada.\\n'+diagnostic(receipt),code='ENTITY_KIND_UNCONFIRMED')
         from intent_grounding import canonical_app
         if canonical_app(target):
             return None if not recovery else reply('TARGET_REQUIRED','Reconheci um aplicativo local, mas a capacidade de abri-lo não foi confirmada.')
