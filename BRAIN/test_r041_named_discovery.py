@@ -64,21 +64,20 @@ def test_no_ambiguous_private_compound_or_grounded_fallback(utterance):
     assert planner.named_opening_candidate(utterance) is None
 
 
-def test_invalid_model_output_preserves_plan_without_action(monkeypatch):
+def test_invalid_model_output_cannot_infer_a_digital_identity(monkeypatch):
     monkeypatch.setattr(cognitive_context,'deliberation_context',lambda *a,**k:{})
     bridge=Bridge()
-    r=planner.propose(bridge,'abra o gemini',Budget(),None)
-    assert r['status']=='PLAN_PROPOSED' and r['dispatched'] is False
-    assert r['task_plan']['reason']=='INVALID_INTENT_SCHEMA'
+    r=planner.propose(bridge,'abra a mente',Budget(),None)
+    assert r['status']=='CLARIFICATION_REQUIRED' and r['dispatched'] is False
     assert bridge.calls==[]
-    assert bridge._browser_task_plan['steps']==[{'op':'open_service','value':'gemini'}]
+    assert bridge._browser_task_plan is None
 
 
 def test_search_and_candidate_are_distinct_and_revalidated(monkeypatch):
     monkeypatch.setattr(execution_authority,'require_action_allowed',lambda *a:None)
     bridge=Bridge()
     budget=Budget()
-    planner.propose_named_discovery(bridge,'abra o gemini',budget,None,reason='TEST')
+    planner.propose_named_discovery(bridge,'abra o gemini',budget,None,reason='TEST',semantic_target='gemini')
     p=bridge._browser_task_plan
     r=planner.resume(bridge,None,budget)
     assert r['task_plan']['phase']=='DISCOVERY_SEARCH' and r['goal_verified'] is False
@@ -101,7 +100,7 @@ def test_changed_document_stops_before_review(monkeypatch):
     monkeypatch.setattr(execution_authority,'require_action_allowed',lambda *a:None)
     bridge=Bridge()
     budget=Budget()
-    planner.propose_named_discovery(bridge,'abra o gemini',budget,None,reason='TEST')
+    planner.propose_named_discovery(bridge,'abra o gemini',budget,None,reason='TEST',semantic_target='gemini')
     planner.resume(bridge,None,budget)
     search=bridge.calls[0][0]
     bridge._browser_goal_tracker.observe('show','tab-a',loaded(search),requested_url=search)
@@ -116,7 +115,7 @@ def test_changed_document_stops_before_review(monkeypatch):
 def test_revoked_authority_cannot_search(monkeypatch):
     bridge=Bridge()
     budget=Budget()
-    planner.propose_named_discovery(bridge,'abra o gemini',budget,None,reason='TEST')
+    planner.propose_named_discovery(bridge,'abra o gemini',budget,None,reason='TEST',semantic_target='gemini')
     def deny(*args):
         raise PermissionError('revoked')
     monkeypatch.setattr(execution_authority,'require_action_allowed',deny)
