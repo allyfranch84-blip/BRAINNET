@@ -764,7 +764,10 @@ class BrainnetBridge:
         trial=topic_command(text)
         chat_mode=getattr(self,'_vehicle_chat_mode','auto')
         from editor_agent import implementation_request
-        editor_request=(getattr(self._kernel,'minimal_mode',False) and chat_mode=='auto'
+        from cognitive_long_reading import eligible as long_reading_eligible, MAX_CHUNKS, EXTRACT_TOKENS, SYNTHESIS_TOKENS
+        long_reading_request=(getattr(self._kernel,'minimal_mode',False) and chat_mode=='auto'
+                              and long_reading_eligible(text))
+        editor_request=(not long_reading_request and getattr(self._kernel,'minimal_mode',False) and chat_mode=='auto'
                         and not getattr(self,'_workspace_context_ids',()) and implementation_request(text))
         discourse_request=mechanism_request(text) if chat_mode=='auto' else None
         # Reserve planning + direct fallback only for eligible ordinary prose.
@@ -805,9 +808,12 @@ class BrainnetBridge:
         if owned_sequence and owned_sequence['status']=='READY':
             task_deadline=max(task_deadline,6*len(owned_sequence['steps'])+5)
         if resuming or candidate_request(text) or text.strip().casefold().startswith('/intencao '):task_deadline=max(task_deadline,45)
+        if long_reading_request:
+            task_deadline=max(task_deadline,600)
+            chat_extra=max(chat_extra,MAX_CHUNKS*EXTRACT_TOKENS+SYNTHESIS_TOKENS)
         from conversation_policy import task_token_limit
         task_budget = SharedTaskBudget(uuid.uuid4().hex, effective, time.monotonic() + task_deadline,
-                                       current_authorization(), ExecutionLimits(8, 8, limits['visual_steps'],
+                                       current_authorization(), ExecutionLimits(8, MAX_CHUNKS+1 if long_reading_request else 8, limits['visual_steps'],
                                            task_token_limit(limits['num_predict'],(extended_generation or {}).get('num_predict',0))
                                            + ((extended_generation or {}).get('num_predict',0) if artifact and artifact.kind=='conceptual_visual' else 0)
                                            + ({'antes':PLAN_LIMIT+BASE_LIMIT,'plano':PLAN_LIMIT,'comparar':BASE_LIMIT}.get(trial[0],0) if trial else 0)
@@ -841,7 +847,18 @@ class BrainnetBridge:
                 if profile is not None:
                     profile['setup_and_events_ms'] = (handler_started-command_started)*1000-profile['preparation_ms']
                 from browser_task_plan import candidate_request,grounded_fast_path,deliberate
-                result=self._prepare_editor_project(text,task_budget) if editor_request else None
+                if long_reading_request:
+                    from cognitive_long_reading import read_message
+                    def read_infer(stage,prompt,schema,model):
+                        return self._budgeted_conversation(prompt,return_result=True,
+                            vehicle_stage=stage,vehicle_model=model,intent_schema=schema)
+                    def read_progress(done,total):
+                        self._push_event('aios:reasoning', {'task_id':task_budget.task_id,
+                            'source':'COG-01','kind':'long_reading_progress','state':'PROCESSING',
+                            'timestamp':time.time(),'passages_processed':done,'passages_total':total})
+                    result=read_message(text,read_infer,task_budget.check_active,read_progress)
+                else:
+                    result=self._prepare_editor_project(text,task_budget) if editor_request else None
                 def semantic_answer():
                     from workspace_note_chat import note_context
                     if getattr(kernel,'minimal_mode',False) and isinstance(command_chat_scope,str):
@@ -4787,6 +4804,10 @@ class BrainnetBridge:
             limits={**limits,'num_predict':1200,'num_ctx':4096,'timeout':95}
         if vehicle_stage=='public_study':
             limits={**limits,'num_predict':1024,'num_ctx':4096,'timeout':120}
+        if vehicle_stage in ('cog01_extract','cog01_synthesis'):
+            from cognitive_long_reading import EXTRACT_TOKENS,SYNTHESIS_TOKENS
+            limits={**limits,'num_predict':EXTRACT_TOKENS if vehicle_stage=='cog01_extract' else SYNTHESIS_TOKENS,
+                    'num_ctx':4096,'timeout':90}
         if vehicle_stage=='chat_discourse':
             from moac_discourse import PLAN_TOKENS,PLAN_CONTEXT,PLAN_TIMEOUT
             limits={**limits,'num_predict':PLAN_TOKENS,'num_ctx':PLAN_CONTEXT,'timeout':PLAN_TIMEOUT}
@@ -4808,7 +4829,7 @@ class BrainnetBridge:
                         timeout=min(2,max(.001,budget.deadline_monotonic-time.monotonic()))) as response:
                     catalog=json.loads(response.read(1024*1024))
                 models=[row['name'] for row in catalog.get('models',[]) if isinstance(row,dict) and isinstance(row.get('name'),str)]
-                model=choose_model(models,'BALANCED' if (visual_generation or structured_intent or vehicle_stage in ('plan','chat_quality','public_study','chat_discourse')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
+                model=choose_model(models,'BALANCED' if (visual_generation or structured_intent or vehicle_stage in ('plan','chat_quality','public_study','chat_discourse','cog01_extract','cog01_synthesis')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
                 # Only read-only conversation supplies the original question. Never
                 # route a structured motor proposal or a cold comparison by this hint.
                 if not visual_generation and not structured_intent and vehicle_stage in (None,'chat_direct','chat_quality','editor_project','editor_file'):
@@ -4869,7 +4890,7 @@ class BrainnetBridge:
             if vehicle_stage=='chat_benchmark_plan':
                 from moac_benchmark import schema as compact_schema
                 schema=compact_schema()
-            if vehicle_stage in ('chat_benchmark_plan','chat_benchmark_direct'):
+            if vehicle_stage in ('chat_benchmark_plan','chat_benchmark_direct','cog01_extract','cog01_synthesis'):
                 timeout=limits['timeout']
             if visual_generation:
                 from visual_scene import visual_output_schema
@@ -4882,7 +4903,7 @@ class BrainnetBridge:
             remaining=budget.deadline_monotonic-time.monotonic()
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
-                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse','editor_project'),json_schema=schema,
+                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse','editor_project','cog01_extract'),json_schema=schema,
                 cancellation_event=budget.cancellation_event if structured_intent or visual_generation or vehicle_stage else None)
             if visual_generation:
                 # Structured content remains private until the whole proposal
