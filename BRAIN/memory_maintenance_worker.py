@@ -18,11 +18,11 @@ class Maintenance:
         self.lookup=lookup;self.resource=resource or self._resources;self.clock=clock
         self._lock=Lock();self._stop=Event();self._thread=None
         self._phase='PAUSED';self._research=False;self._level='reduced'
-        self._cursor='';self._prune_cursor='';self._attempted=set()
+        self._cursor='';self._prune_cursor='';self._exploration_cursor='';self._attempted=set()
         self._next_search=0.;self._next_codec=0.;self._events=deque(maxlen=32)
         self._cache_receipt=None
         self._counts=dict(batches=0,scanned=0,added=0,duplicates=0,pruned=0,
-                          overflow=0,errors=0,stored=0,searches=0,learned=0,
+                          overflow=0,errors=0,stored=0,searches=0,learned=0,eligible=0,categories=0,experiments=0,
                           cache_evicted=0,cache_released_bytes=0,cache_codec_trials=0)
 
     def _event(self,status):
@@ -126,12 +126,12 @@ class Maintenance:
             def guard():
                 self._check()
                 if self.clock()-start>.12:raise Deferred('SLICE_LIMIT')
-            result=step(ConceptualIndex(self.path),self._cursor,self._prune_cursor,cap=cap,excluded_topics=self._attempted,check=guard)
-            self._cursor=result['cursor'];self._prune_cursor=result['prune_cursor']
-            for k in ('scanned','added','duplicates','pruned','overflow','errors'):
+            result=step(ConceptualIndex(self.path),self._cursor,self._prune_cursor,cap=cap,excluded_topics=self._attempted,exploration_cursor=self._exploration_cursor,check=guard)
+            self._cursor=result['cursor'];self._prune_cursor=result['prune_cursor'];self._exploration_cursor=result['exploration_cursor']
+            for k in ('scanned','added','duplicates','pruned','overflow','errors','eligible','categories','experiments'):
                 self._counts[k]+=result[k]
             self._counts['stored']=result['stored'];self._counts['batches']+=1
-            self._event('SWEEP_COMPLETE' if result['complete'] else 'BATCH_COMPLETE')
+            self._event('NO_ELIGIBLE_PUBLIC_UNITS' if result['complete'] and not result['eligible'] else 'SWEEP_COMPLETE' if result['complete'] else 'BATCH_COMPLETE')
             return result
         result=self._transaction(batch)
         term,unit=result['topic'],result['topic_unit']
