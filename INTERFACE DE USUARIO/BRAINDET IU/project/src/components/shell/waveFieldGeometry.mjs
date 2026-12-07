@@ -66,14 +66,21 @@ export function makeDemoTerrain(channels,{nx=96,nz=65,part='real',smooth=3,gain=
  return vertices;
 }
 
-export function realTerrain(channels,{nx=128,nz=97,gain=.5,commonScale=1,width=5.5,depth=3.7}={}){
+export function realTerrain(channels,{nx=128,nz=97,gain=.5,commonScale=1,width=5.5,depth=3.7,smoothTime=false}={}){
  if(!channels.length||nx<2||nz<2||nx*nz>65535)throw Error('Invalid activity terrain');
  const out=new Float32Array(nx*nz*3),scale=Math.max(1,commonScale);
  for(let z=0;z<nz;z++){
   const v=z/(nz-1),pos=v*(channels.length-1),i=Math.floor(pos),j=Math.min(i+1,channels.length-1),f=pos-i,t=f*f*(3-2*f);
   for(let x=0;x<nx;x++){
-   const u=x/(nx-1),a=channels[i].real[Math.min(channels[i].real.length-1,Math.floor(u*channels[i].real.length))],b=channels[j].real[Math.min(channels[j].real.length-1,Math.floor(u*channels[j].real.length))],k=(z*nx+x)*3;
+   const u=x/(nx-1),a=interpolateCounts(channels[i].real,u,smoothTime),b=interpolateCounts(channels[j].real,u,smoothTime),k=(z*nx+x)*3;
    out[k]=(u-.5)*width;out[k+1]=gain*(a+(b-a)*t)/scale;out[k+2]=(v-.5)*depth;
   }
  }return out;
+}
+
+export function interpolateCounts(values,u,smooth=false){
+ if(!values.length)return 0;
+ if(!smooth)return values[Math.min(values.length-1,Math.max(0,Math.floor(u*values.length)))];
+ const pos=Math.max(0,Math.min(values.length-1,u*values.length-.5)),i=Math.floor(pos),j=Math.min(values.length-1,i+1),f=pos-i,t=f*f*(3-2*f);
+ return values[i]+(values[j]-values[i])*t;
 }

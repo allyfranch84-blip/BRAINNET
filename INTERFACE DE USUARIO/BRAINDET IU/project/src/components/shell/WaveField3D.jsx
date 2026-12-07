@@ -54,9 +54,9 @@ function programFor(gl){
  }finally{shaders.forEach(s=>gl.deleteShader(s));}
 }
 const initialCamera=()=>({yaw:-.27,pitch:.56,zoom:1});
-export default function WaveField3D({channels,mode,scope,group,selected,part,paused,lite,style,quality,autoOrbit,speed,smoothing,gain,demoChannels,colors,surfaceOpacity,wireOpacity,domain,showPeaks,onPeak,onFallback}){
+export default function WaveField3D({channels,mode,scope,group,selected,part,paused,lite,style,quality,autoOrbit,speed,smoothing,gain,demoChannels,colors,surfaceOpacity,wireOpacity,domain,showPeaks,smoothTime,onPeak,onFallback}){
  const canvas=useRef(null),camera=useRef(initialCamera()),drag=useRef(null),state=useRef({}),[failure,setFailure]=useState(''),[markers,setMarkers]=useState([]);
- state.current={channels,mode,scope,group,selected,part,paused,lite,style,quality,autoOrbit,speed,smoothing,gain,demoChannels,colors,surfaceOpacity,wireOpacity,domain,showPeaks};
+ state.current={channels,mode,scope,group,selected,part,paused,lite,style,quality,autoOrbit,speed,smoothing,gain,demoChannels,colors,surfaceOpacity,wireOpacity,domain,showPeaks,smoothTime};
  useEffect(()=>{
   const el=canvas.current;let gl,program,raf,ro;const buffers=new Map();let topology=null;let stopped=false;let lost=false;
   const fail=()=>{stopped=true;cancelAnimationFrame(raf);setMarkers([]);setFailure('WebGL indisponível ou contexto perdido. Selecione 2D para continuar.');};
@@ -88,7 +88,8 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
     if(ts-last<interval)return;const dt=last?Math.min(.1,(ts-last)/1000):0;last=ts;
     if(!c.paused&&!reduce.matches){elapsed+=dt*c.speed;if(c.autoOrbit&&!drag.current)camera.current.yaw+=dt*.095*c.speed;}
     const realJoined=c.mode==='observed'&&c.domain==='activity'&&c.scope==='terrain';
-    const joined=realJoined||(c.mode==='demo'&&(c.scope==='all'||c.scope==='overlay'||c.scope==='terrain'));
+    const fhrrJoined=c.mode==='observed'&&c.domain==='fhrr'&&c.scope==='terrain';
+    const joined=realJoined||fhrrJoined||(c.mode==='demo'&&(c.scope==='all'||c.scope==='overlay'||c.scope==='terrain'));
     const nx=low?56:c.quality==='high'?128:96,nz=joined?(low?33:c.quality==='high'?97:65):(low?18:c.quality==='high'?64:40);
     if(!topology||topology.nx!==nx||topology.nz!==nz){
      if(topology){gl.deleteBuffer(topology.faces);gl.deleteBuffer(topology.lines);}
@@ -101,7 +102,7 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
     if(c.scope==='group')list=list.filter(v=>v.group===c.group);
     if(c.scope==='single')list=list.filter(v=>v.id===c.selected);
     list=[...list].sort((a,b)=>a.group.localeCompare(b.group)||a.id.localeCompare(b.id));
-    if(joined&&list.length)list=[{id:realJoined?'real_terrain':'demo_terrain',group:'terrain',sequence:0,profiles:list}];
+    if(joined&&list.length)list=[{id:realJoined?'real_terrain':fhrrJoined?'fhrr_terrain':'demo_terrain',group:'terrain',sequence:0,profiles:list}];
     const count=list.length,overlay=c.scope==='overlay',spacing=count>1?Math.min(.85,3/count):0,active=new Set();
     const activity=c.mode==='observed'&&c.domain==='activity',commonScale=activity?Math.max(1,...c.channels.flatMap(v=>v.real)):1;
     const objects=list.map((v,j)=>{
@@ -109,11 +110,11 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
      if(!entry){entry={buffer:gl.createBuffer(),normal:gl.createBuffer(),values:null};buffers.set(v.id,entry);}
      const center=overlay?0:(j-(count-1)/2)*spacing;
      const baseY=overlay?(j-(count-1)/2)*.25:0;
-     const key=[c.mode,c.domain,v.sequence,nx,nz,c.part,center,baseY,c.smoothing,c.gain,overlay,count,commonScale,realJoined?v.profiles.map(p=>p.id+':'+p.real.join(',')).join(';'):activity?v.real.join(','):''].join(':');
+     const key=[c.mode,c.domain,v.sequence,nx,nz,c.part,center,baseY,c.smoothing,c.gain,overlay,count,commonScale,c.smoothTime,realJoined?v.profiles.map(p=>p.id+':'+p.real.join(',')).join(';'):fhrrJoined?v.profiles.map(p=>p.id+':'+p.sequence).join(';'):activity?v.real.join(','):''].join(':');
      // Sample changes drive interpolation; the measured source is not animated synthetically.
      if(entry.key!==key||c.mode==='demo'){
-      entry.target=realJoined?realTerrain(v.profiles,{nx,nz,gain:c.gain,commonScale}):joined?makeDemoTerrain(v.profiles,{nx,nz,part:c.part,smooth:c.smoothing,gain:c.gain}):makeSurface(v.real,v.imag,{nx,nz,part:c.part,center,baseY,depth:count===1?3.1:overlay?2.6:Math.max(.18,spacing*.88),smooth:activity?0:c.smoothing,gain:c.gain,activity,commonScale});
-      entry.key=key;if(!entry.values||entry.values.length!==entry.target.length||entry.mode!==c.mode||c.mode==='demo'||realJoined||reduce.matches){entry.values=entry.target.slice();}entry.mode=c.mode;entry.dirty=true;
+      entry.target=realJoined?realTerrain(v.profiles,{nx,nz,gain:c.gain,commonScale,smoothTime:c.smoothTime}):joined?makeDemoTerrain(v.profiles,{nx,nz,part:c.part,smooth:c.smoothing,gain:c.gain}):makeSurface(v.real,v.imag,{nx,nz,part:c.part,center,baseY,depth:count===1?3.1:overlay?2.6:Math.max(.18,spacing*.88),smooth:activity?0:c.smoothing,gain:c.gain,activity,commonScale});
+      entry.key=key;if(!entry.values||entry.values.length!==entry.target.length||entry.mode!==c.mode||c.mode==='demo'||realJoined||fhrrJoined||reduce.matches){entry.values=entry.target.slice();}entry.mode=c.mode;entry.dirty=true;
      }
      if(entry.dirty){
       let delta=0;const a=c.paused||reduce.matches?1:Math.min(1,dt*9);
