@@ -45,7 +45,6 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
    return ()=>el.removeEventListener('wheel',wheel);
  },[]);
  const [timeMode,setTimeMode]=useState('space'),[timeIndex,setTimeIndex]=useState(0);
- const [plane,setPlane]=useState(0),[tilt,setTilt]=useState(0);
  const eventTimes=useMemo(()=>[...new Set((data?.edges||[]).map(e=>e.timestamp).filter(Number.isFinite))].sort((a,b)=>a-b),[data]);
  const at=eventTimes[Math.min(timeIndex,eventTimes.length-1)];
  async function load(){
@@ -58,6 +57,37 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
  }
  useEffect(()=>{setData(null);setSelected(null);load();return()=>{++generation.current;};},[kind,scopeKey,scopeMode,kernel.call]);
  useEffect(()=>{if(kind!=='notes')return;const f=()=>load();window.addEventListener('aios:notes_changed',f);return()=>window.removeEventListener('aios:notes_changed',f);},[kind,kernel.call]);
+ const [maintenance,setMaintenance]=useState(null),[maintenanceBusy,setMaintenanceBusy]=useState(false),[allowResearch,setAllowResearch]=useState(false),[maintenanceError,setMaintenanceError]=useState('');
+ const changeRef=useRef(null);
+ useEffect(()=>{
+   if(kind!=='concept')return;
+   let live=true,busy=false;
+   async function poll(){
+     if(busy)return;busy=true;
+     try{const r=await kernel.call('workspace_memory_maintenance','status');
+       if(!live)return;
+       if(!r?.ok)throw Error(r?.error||'Manutenção indisponível');
+       setMaintenance(r);
+       const key=[r.counts?.added,r.counts?.pruned,r.counts?.learned].join(':');
+       if(changeRef.current!==null&&changeRef.current!==key)load();
+       changeRef.current=key;
+     }catch(e){if(live)setMaintenanceError(String(e.message||e));}
+     finally{busy=false;}
+   }
+   poll();const timer=setInterval(poll,5000);
+   return()=>{live=false;clearInterval(timer);};
+ },[kind,kernel.call,scopeMode,scopeKey]);
+ async function toggleMaintenance(){
+   if(!maintenance||maintenanceBusy)return;
+   setMaintenanceBusy(true);setMaintenanceError('');
+   try{
+     const r=await kernel.call('workspace_memory_maintenance',maintenance.running?'pause':'start',allowResearch);
+     if(!r?.ok)throw Error(r?.error||'Operação indisponível');
+     setMaintenance(r);
+   }catch(e){setMaintenanceError(String(e.message||e));}
+   finally{setMaintenanceBusy(false);}
+ }
+ const maintenanceLabels={PAUSED:'Pausado',PAUSING:'Pausando',STARTED:'Iniciado',BATCH_COMPLETE:'Lote concluído',SWEEP_COMPLETE:'Ciclo concluído',ACTIVE_TASK:'Aguardando tarefa',RESOURCE_PRESSURE:'Aguardando recursos',RESEARCHING:'Pesquisando fonte pública',SOURCE_ADMITTED:'Relações admitidas',NO_EXACT_SOURCE:'Sem fonte exata',NO_NEW_RELATION:'Sem relação nova',NO_PUBLIC_MEMORY:'Sem memória pública disponível',SLICE_LIMIT:'Limite do lote',BATCH_UNAVAILABLE:'Lote indisponível',RESEARCH_DISABLED:'Pesquisa desativada',ERROR:'Erro'};
  const layout=useMemo(()=>{
    let nodes=(data?.nodes||[]).filter(n=>kind==='notes'||(layers.includes(n.layer)&&(showValues||n.kind!=='relation_value'))).slice(0,500);
    let ids=new Set(nodes.map(n=>n.id));
@@ -102,11 +132,6 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
  for(const e of shownEdges){degree.set(e.source,(degree.get(e.source)||0)+1);degree.set(e.target,(degree.get(e.target)||0)+1);}
  function projectPoint(point,timestamp){
    const v=[...point];
-   if(timed&&timeMode==='projection'&&Number.isFinite(timestamp)){
-     const end=eventTimes.at(-1),start=eventTimes[0];
-     const t=((timestamp-at)/Math.max(1,end-start))*440;
-     v[plane]=v[plane]*Math.cos(tilt)-t*Math.sin(tilt);
-   }
    const [x,y,z]=spatial?rotate(camera,v):v;
    const d=spatial?900/(900+Math.max(-450,Math.min(900,z*scale))):1;
    return [400+pan[0]+x*scale*d,260+pan[1]+y*scale*d,d,z];
@@ -114,16 +139,6 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
  function project(id,timestamp){const p=layout.positions.get(id);return p?projectPoint(p,timestamp):null;}
  const displayed=layout.nodes.filter(n=>!timed||timeMode!=='history'||eventNodes.has(n.id));
  const projected=displayed.map(n=>[n,project(n.id)]);
- const trajectories=new Map();
- if(timed&&timeMode==='projection'){
-   for(const e of shownEdges){
-     if(!Number.isFinite(e.timestamp))continue;
-     for(const id of [e.source,e.target]){
-       if(!trajectories.has(id))trajectories.set(id,new Set());
-       trajectories.get(id).add(e.timestamp);
-     }
-   }
- }
  const visibleLabels=new Set(),occupied=[];
  for(const [n,p] of [...projected].sort(([a,p],[b,q])=>
    Number(b.id===selected)-Number(a.id===selected)||(degree.get(b.id)||0)-(degree.get(a.id)||0)||q[2]-p[2])){
@@ -145,16 +160,23 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
  for(const e of data?.edges||[])edgeCounts[relationType(e)]=(edgeCounts[relationType(e)]||0)+1;
  return <div className={'bn-knowledge '+(kind==='concept'?'bn-concept-map':'bn-document-map')}>
    <header><div><h2>{kind==='notes'?'Mapa de notas':'Mapa de conceitos e abstrações'}</h2><small>{layout.nodes.length} nós · {layout.edges.length} relações{data?.truncated||(data?.nodes?.length||0)>500||(data?.edges?.length||0)>1500?' · recorte limitado':''}</small></div>
-   <div className="bn-actions"><button aria-pressed={mode==='2D'&&timeMode==='space'} onClick={()=>{setMode('2D');setTimeMode('space');}}>2D</button><button aria-pressed={mode==='3D'&&timeMode==='space'} onClick={()=>{setMode('3D');setTimeMode('space');}}>3D</button>{kind==='concept'&&<button aria-pressed={timeMode==='projection'} onClick={()=>{setMode('3D');setTimeMode('projection');setTilt(.65);}}>4D</button>}<button onClick={()=>{setPan([0,0]);setZoom(1);setCamera(IDENTITY);}}>Centralizar</button><button onClick={load}>Atualizar</button></div></header>
+   <div className="bn-actions"><button aria-pressed={mode==='2D'&&timeMode==='space'} onClick={()=>{setMode('2D');setTimeMode('space');}}>2D</button><button aria-pressed={mode==='3D'&&timeMode==='space'} onClick={()=>{setMode('3D');setTimeMode('space');}}>3D</button><button onClick={()=>{setPan([0,0]);setZoom(1);setCamera(IDENTITY);}}>Centralizar</button><button onClick={load}>Atualizar</button></div></header>
+   {kind==='concept'&&<section className="bn-map-controls" aria-label="Organização contínua da memória pública" style={{flexWrap:'wrap',gap:10}}>
+     <button type="button" disabled={!maintenance||maintenanceBusy||maintenance.stopping||kernel.bridge!=='pywebview'} aria-pressed={!!maintenance?.running} onClick={toggleMaintenance}>{maintenance?.stopping?'Pausando…':maintenance?.running?'Pausar conexões':'Iniciar conexões'}</button>
+     <label><input type="checkbox" checked={allowResearch} disabled={!!maintenance?.running||!!maintenance?.stopping||maintenanceBusy} onChange={e=>setAllowResearch(e.target.checked)}/> Pesquisar novos conceitos públicos na internet</label>
+     <span role="status">{maintenanceLabels[maintenance?.status]||'Indisponível'} · {maintenance?.level==='normal'?'Normal':'Reduzido'} · {maintenance?.counts?.added||0} conexões novas · {maintenance?.counts?.pruned||0} podadas · {maintenance?.counts?.duplicates||0} redundâncias evitadas · {maintenance?.counts?.learned||0} relações adquiridas</span>
+     <small>Somente fontes públicas; preserva as originais. Pesquisa opcional na Wikipédia; execução local continua com a janela minimizada, até pausar ou fechar a BRAINNET.</small>
+     {maintenanceError&&<span role="alert">{maintenanceError}</span>}
+     {!!maintenance?.events?.length&&<details><summary>Trilha de manutenção</summary>{maintenance.events.slice().reverse().map((ev,i)=><div key={i}><time>{new Date(ev.at*1000).toLocaleTimeString()}</time> · {maintenanceLabels[ev.status]||ev.status}</div>)}</details>}
+   </section>}
    {kind==='concept'?<details className="bn-map-settings">
      <summary><span>Filtros e configurações</span><small>{layers.length}/{Object.keys(LAYERS).length} camadas · {relationFilters.length}/{Object.keys(RELATION_TYPES).length} tipos de relação{domainFilter?' · '+domainFilter:''}</small></summary>
      <div className="bn-map-settings-body">
      <div className="bn-map-controls"><label>Escopo <select value={scopeMode} onChange={e=>{setData(null);setDomainFilter('');setScopeMode(e.target.value);}}><option value="archive">Conversas salvas e sessão ativa</option><option value="semantic_public">Memória semântica pública</option><option value="active_chat">Somente conversa ativa</option></select></label><small>Camadas de memória e domínios são dimensões distintas.</small></div>
      <div className="bn-map-legend">{Object.entries(LAYERS).map(([id,s])=><label key={id} style={{'--layer-color':s.color}}><input type="checkbox" checked={layers.includes(id)} onChange={e=>setLayers(old=>e.target.checked?[...old,id]:old.filter(v=>v!==id))}/><span className={'bn-layer-dot bn-layer-'+id}/><span>{s.name} <b>{totals[id]??0}</b></span></label>)}</div>
      <div className="bn-map-controls">
-       <label>Tempo <select value={timeMode} onChange={e=>{setTimeMode(e.target.value);if(e.target.value==='projection'){setMode('3D');setTilt(.65);}}}><option value="space">Espacial</option><option value="history">Reconstrução</option><option value="projection">Projeção 4D</option></select></label>
+       <label>Tempo <select value={timeMode} onChange={e=>setTimeMode(e.target.value)}><option value="space">Espacial</option><option value="history">Reconstrução</option></select></label>
        {timeMode!=='space'&&(eventTimes.length?<><input aria-label="Evento de referência" type="range" min="0" max={eventTimes.length-1} value={Math.max(0,eventTimes.indexOf(at))} onChange={e=>setTimeIndex(+e.target.value)}/><time>{new Date(at*1000).toLocaleString()}</time></>:<small>Sem eventos datados no recorte.</small>)}
-       {timeMode==='projection'&&<><label>Plano <select value={plane} onChange={e=>setPlane(+e.target.value)}><option value={0}>XT</option><option value={1}>YT</option><option value={2}>ZT</option></select></label><input aria-label="Rotação do plano temporal" type="range" min={-Math.PI} max={Math.PI} step=".01" value={tilt} onChange={e=>setTilt(+e.target.value)}/></>}
      </div>
      <div className="bn-map-controls" role="group" aria-label="Modo de relações">
        {[['direct','Relações diretas'],['abstract','Abstrações'],['integrated','Integrado']].map(([id,label])=><button key={id} aria-pressed={relationMode===id} onClick={()=>{setRelationMode(id);setSelected(null);}}>{label}</button>)}
@@ -167,7 +189,7 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
      <small>Domínios são propostas presentes nas fontes estudadas; sem evidência ficam sem atribuição. Valores ocultos por padrão. As cores dos nós não equivalem aos tipos de aresta.</small>
      <small>Relações armazenadas e composições registradas não equivalem a fatos validados. Sentidos públicos por fonte são provisórios; identidades de conversas distintas permanecem separadas.</small>
      <details className="bn-map-diagnostics" open={data&&!data.nodes.length?true:undefined}><summary>Diagnóstico de aquisição e armazenamento</summary>
-       <div>Interface: mapa orbital 4D · Perfil: {diagnostic.runtime_profile||'experimental'}</div>
+       <div>Interface: mapa 2D/3D · Perfil: {diagnostic.runtime_profile||'experimental'}</div>
        {diagnostic.hmem_path&&<div>H-MEM: {diagnostic.hmem_path}</div>}
        {diagnostic.pdag_path&&<div>P-DAG: {diagnostic.pdag_path}</div>}
        <div>Conversas consultadas: {diagnostic.scopes_scanned??'—'} · H-MEM: {diagnostic.hmem_state?.join(', ')||'—'} · Arquivo P-DAG: {diagnostic.pdag_file_exists===undefined?'—':diagnostic.pdag_file_exists?'encontrado':'não encontrado'}</div>
@@ -206,10 +228,7 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
      {spatial&&Array.from({length:9},(_,i)=>i*70-280).flatMap(k=>[
        [[k,150,-280],[k,150,280]], [[-280,150,k],[280,150,k]]
      ]).map(([a,b],i)=>{const p=projectPoint(a),q=projectPoint(b);return <line key={i} x1={p[0]} y1={p[1]} x2={q[0]} y2={q[1]} stroke="var(--muted)" opacity=".25" pointerEvents="none"/>;})}
-     {[...trajectories].filter(([,times])=>times.size>1).map(([id,times])=>
-       <polyline key={id} points={[...times].sort((a,b)=>a-b).map(t=>project(id,t).slice(0,2).join(',')).join(' ')}
-         fill="none" stroke="var(--muted)" strokeOpacity=".6" pointerEvents="none"/>)}
-     {shownEdges.map((e,i)=>{const t=timeMode==='projection'?e.timestamp:undefined;const a=project(e.source,t),b=project(e.target,t);return a&&b?<line key={i} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={edgeColor(e)} strokeWidth={e.layer==='abstraction'?2:1.2} strokeOpacity={selected?(e.source===selected||e.target===selected ? .95 : .08):.55} strokeDasharray={kind==='notes'?(e.status==='EXPLICIT_LINK'?undefined:'5 3'):relationType(e)==='stored'?undefined:relationType(e)==='mention'?'2 5':'5 3'}/>:null;})}
+     {shownEdges.map((e,i)=>{const a=project(e.source),b=project(e.target);return a&&b?<line key={i} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={edgeColor(e)} strokeWidth={e.layer==='abstraction'?2:1.2} strokeOpacity={selected?(e.source===selected||e.target===selected ? .95 : .08):.55} strokeDasharray={kind==='notes'?(e.status==='EXPLICIT_LINK'?undefined:'5 3'):relationType(e)==='stored'?undefined:relationType(e)==='mention'?'2 5':'5 3'}/>:null;})}
      {[...projected].sort((a,b)=>b[1][3]-a[1][3]).map(([n,p])=><g key={n.id} data-map-node={n.id} tabIndex={0} role="button" aria-label={n.label} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setSelected(n.id);}}} style={{cursor:'pointer'}}>
        {kind==='notes'?<rect x={p[0]-7} y={p[1]-9} width="14" height="18" rx="2" fill="#63b8cc" stroke={selected===n.id?'var(--text)':'#63b8cc'} strokeWidth={selected===n.id?2:1}/>:(n.layer==='abstraction'||n.kind==='shared_facet_candidate')?<path d={'M'+p[0]+' '+(p[1]-9)+' L'+(p[0]+9)+' '+p[1]+' L'+p[0]+' '+(p[1]+9)+' L'+(p[0]-9)+' '+p[1]+' Z'} fill={nodeColor(n)} stroke={selected===n.id?'var(--text)':'none'}/>:<circle cx={p[0]} cy={p[1]} r={(selected===n.id?10:n.kind==='relation_value'?4:7)*p[2]} fill={n.layer==='session'?'none':nodeColor(n)} stroke={selected===n.id?'var(--text)':nodeColor(n)} strokeWidth={n.layer==='session'?2:1.3}/>} 
        {(visibleLabels.has(n.id)||selected===n.id)&&<text x={p[0]+9} y={p[1]+3} fontSize={Math.max(8,Math.min(16,11*p[2]*Math.sqrt(zoom)))} opacity={selected===n.id?1:Math.max(.38,Math.min(1,p[2]*zoom))} fill="var(--text)">{n.label.slice(0,32)}</text>}<title>{n.label}</title></g>)}
