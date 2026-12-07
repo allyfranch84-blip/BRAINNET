@@ -260,6 +260,47 @@ def resume(bridge,context,budget):
         lock.release()
 
 
+def review_discovery_destination(bridge,context,budget,plan):
+    """Review only links from the explicitly authorized, verified search tab.
+
+    Return a candidate, not identity or authority. No background continuation;
+    the caller must own a fresh user command and revalidate again at navigation.
+    """
+    from browser_goal_sequence import observed_candidates,evaluate_candidates
+    from browser_goal_planner import WebGoal
+    from browser_local_motor import run_local_operation
+    from execution_authority import require_action_allowed
+    host=getattr(bridge,'_embedded_browser',None)
+    if host is None:return None,'NO_BROWSER_HOST'
+    def probe():
+        budget.check_active()
+        require_action_allowed('BROWSER_NAVIGATE')
+        return run_local_operation(host,context,'link_probe',budget=budget,data={'results_only':True})
+    first=probe()
+    candidates=observed_candidates(first,source=plan['search_url'])
+    if not 1<=len(candidates)<=12:
+        return None,'CANDIDATES_INSUFFICIENT_OR_TOO_MANY'
+    goal=WebGoal(plan['search_url'],'discover',plan['steps'][0]['value'])
+    def infer(prompt,deadline,cancelled):
+        budget.check_active()
+        result=bridge._budgeted_conversation(prompt,return_result=True,structured_intent=True)
+        budget.check_active()
+        if getattr(result,'finish_reason',None) in ('length','max_tokens','timeout_partial'):return ''
+        return result.text
+    ident=evaluate_candidates(infer,goal,candidates,budget.deadline_monotonic,
+                              budget.cancellation_event,time.monotonic)
+    if ident is None:return None,'SERVICE_IDENTITY_UNCONFIRMED'
+    selected=next((row for row in candidates if row['id']==ident),None)
+    if selected is None:return None,'CANDIDATE_UNCONFIRMED'
+    second=probe()
+    if (not isinstance(second,dict) or second.get('ok') is not True
+            or second.get('status')!='OBSERVED'
+            or first.get('links')!=second.get('links') or first.get('scroll')!=second.get('scroll')
+            or selected not in observed_candidates(second,source=plan['search_url'])):
+        return None,'SEARCH_DOCUMENT_CHANGED'
+    return selected,'CANDIDATE_REVALIDATED'
+
+
 def _resume_locked(bridge,context,budget,p):
     from browser_goal_planner import WebGoal
     from internal_browser import search_url
@@ -277,6 +318,41 @@ def _resume_locked(bridge,context,budget,p):
     if p['phase']=='PROPOSED' and p['context']!=context:return finish('TARGET_CHANGED','O contexto mudou desde a interpretação. Refaça o pedido para replanejar.')
     if p['phase']=='PROPOSED':
         p['phase']='EXECUTING'
+    if p['phase']=='DISCOVERY_SEARCH':
+        budget.check_active()
+        require_action_allowed('BROWSER_NAVIGATE')
+        # A new explicit continuation authorizes observation of this public
+        # search only. Search completion is never service completion.
+        expected=p.get('search_context')
+        if expected is None:
+            tracker=getattr(bridge,'_browser_goal_tracker',None)
+            if tracker is None or tracker is not p.get('tracker'):
+                return finish('TARGET_CHANGED','O registro da pesquisa mudou. Não naveguei.')
+            receipt=tracker.summary()
+            if not receipt or receipt.get('status')=='PENDING':
+                return finish('PLAN_WAITING','A pesquisa ainda não foi confirmada. Continue quando carregar.')
+            if receipt.get('status')!='SEARCH_LOADED':
+                return finish('PARTIAL','A pesquisa não foi confirmada. Nenhum resultado foi aberto.')
+            expected={'kind':'NATIVE_TAB','status':'LOADED','tab_id':receipt.get('tab_id'),
+                      'generation':receipt.get('generation'),'url':receipt.get('url')}
+        if (not context or expected!=context or not isinstance(context.get('tab_id'),str)
+                or type(context.get('generation')) is not int
+                or not same_search(context.get('url'),p['search_url'])):
+            return finish('TARGET_CHANGED','A aba ou o documento de pesquisa mudou. Nenhum resultado foi aberto.')
+        target,reason=review_discovery_destination(bridge,context,budget,p)
+        if target is None:
+            return finish('TARGET_REQUIRED','Ainda não confirmei qual resultado leva ao serviço. Selecione um resultado visível ou informe o endereço direto.',code=reason)
+        if getattr(bridge,'_browser_task_plan',None) is not p:
+            return finish('TARGET_CHANGED','O plano foi substituído; não naveguei.')
+        budget.check_active()
+        require_action_allowed('BROWSER_NAVIGATE')
+        candidate=WebGoal(target['url'],'candidate',p['steps'][0]['value'])
+        bridge._browser_task_plan=None
+        r=bridge._contextual_site_navigation(candidate.url,goal=candidate,semantic_context=context)
+        r['goal_verified']=False
+        r['task_plan']={'phase':'CANDIDATE_REQUESTED','completed':0,'total':1,
+                        'candidate_identity_verified':False}
+        return r
     if p['phase']=='NAVIGATION':
         seq=getattr(bridge,'_browser_goal_sequence',None)
         if seq is not p.get('sequence'):
@@ -327,19 +403,31 @@ def _resume_locked(bridge,context,budget,p):
             if op=='open_service' and service_matches(context,step['value']):
                 p['index']+=1;p['receipts'].append({'op':op,'status':'SERVICE_HOST_OBSERVED'});p['context']=dict(context);continue
             url=search_url('google',step['value'])
+            standalone_discovery=op=='open_service' and len(p['steps'])==1
             ordinal=None;count=1
             if op=='search' and p['index']+1<len(p['steps']) and p['steps'][p['index']+1]['op']=='follow_result':
                 ordinal={'action':'follow_result','rank':p['steps'][p['index']+1]['value'],'rank_scope':'all'};count=2
             bridge._browser_scope_hint=None
             bridge._browser_goal_sequence=None
             r=bridge._contextual_site_navigation(url,goal=WebGoal(url,'discover' if op=='open_service' else 'search',step['value']),
-                complete_discovery=op=='open_service',ordinal_intent=ordinal)
+                complete_discovery=op=='open_service' and not standalone_discovery,ordinal_intent=ordinal)
             if getattr(bridge,'_browser_task_plan',None) is not p:return finish('TARGET_CHANGED','O plano foi substituído durante a navegação.')
             budget.check_active()
             try:require_action_allowed('BROWSER_NAVIGATE')
             except PermissionError:return finish('PARTIAL','Autorização revogada após tentativa de navegação. Não repeti nem executei etapas dependentes.')
             if r.get('status') not in ('BROWSER_REQUESTED','TAB_REQUESTED','OBSERVED'):
                 return finish('PARTIAL',r.get('reply','Navegação não confirmada.'))
+            if standalone_discovery:
+                observed=r.get('browser_goal') or {}
+                already=(r.get('status')=='OBSERVED' and observed.get('method')=='ALREADY_LOADED'
+                         and context and context.get('kind')=='NATIVE_TAB' and context.get('status')=='LOADED'
+                         and same_search(context.get('url'),url))
+                p.update(phase='DISCOVERY_SEARCH',tracker=getattr(bridge,'_browser_goal_tracker',None),
+                         search_url=url,search_context=dict(context) if already else None)
+                r['goal_verified']=False
+                r['reply']+='\\nA pesquisa é só uma etapa. Quando carregar, diga “continue o plano” para avaliar os resultados observados. O serviço ainda não foi confirmado.'
+                r['task_plan']={'phase':'DISCOVERY_SEARCH','completed':0,'total':1}
+                return r
             # A search already observed in the current document needs no
             # new navigation receipt or human continuation. Ordinal discovery
             # still requires a separately verified destination.
