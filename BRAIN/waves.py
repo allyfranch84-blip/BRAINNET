@@ -66,6 +66,20 @@ class WaveMonitor:
             self._lock.release()
         return vector
 
+    def multipolar_probe(self, *, task_id, modes=None):
+        """Explicit diagnostic only; use task-isolated producer composites."""
+        from wave_multipolar import probe
+        try:
+            parts = self.scoped.producer_vectors(task_id=task_id)
+            if len(parts) < 2:
+                return {"schema":"waves.multipolar.v1", "status":"INSUFFICIENT", "action_authorized":False}
+            # Stable order is essential: truncation depends on channel ordering.
+            receipt = probe(np.stack([parts[k] for k in sorted(parts)]), modes)
+            receipt["producers"] = sorted(parts)
+            return receipt
+        except Exception:
+            return {"schema":"waves.multipolar.v1", "status":"UNAVAILABLE", "action_authorized":False}
+
     def snapshot(self):
         with self._lock:
             now = self._clock()
