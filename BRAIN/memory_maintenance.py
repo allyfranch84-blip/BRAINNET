@@ -1,0 +1,182 @@
+"""Bounded public H-MEM maintenance. Derived links are candidates, not facts.
+
+No private scopes, LLM calls, actuator, source deletion or vector mutation.
+Only the explicitly started host worker may write derived references.
+"""
+import json
+import sqlite3
+from contextlib import closing
+from hashlib import sha256
+from time import time
+from moac_conceptual_memory import PUBLIC_SCOPE, _source_text, normalized, _json, _sha
+from moac_semantic import PUBLIC_URL
+
+MAX_LINKS=4096
+TABLE="hmem_public_derived_links"
+SCHEMA="""CREATE TABLE IF NOT EXISTS hmem_public_derived_links (
+ scope TEXT NOT NULL CHECK(scope='semantic-public'), key TEXT NOT NULL,
+ left_unit TEXT NOT NULL, right_unit TEXT NOT NULL,
+ PRIMARY KEY(scope,key),
+ FOREIGN KEY(scope,left_unit) REFERENCES hmem_concept_units(scope,unit_id) ON DELETE CASCADE,
+ FOREIGN KEY(scope,right_unit) REFERENCES hmem_concept_units(scope,unit_id) ON DELETE CASCADE
+)"""
+FIELDS="""u.unit_id,u.roles,u.start,u.end,s.source_id,s.reference,s.label,
+ s.compressed,s.digest,s.chars,s.raw_bytes"""
+JOIN=""" FROM hmem_concept_units u JOIN hmem_concept_sources s
+ ON u.scope=s.scope AND u.source_id=s.source_id
+ WHERE u.scope=? AND u.kind='relation' AND s.kind='public' """
+ROLES={'has_part','has_function','is_a'}
+
+
+def _row(raw):
+    if not raw:return None
+    uid,roles,start,end,sid,url,label,blob,digest,chars,nbytes=raw
+    roles=json.loads(roles)
+    s,p,o=(roles.get(k) for k in ('subject','predicate','object'))
+    if (p not in ROLES or roles.get('polarity','positive')!='positive'
+            or roles.get('qualifier') or not PUBLIC_URL.fullmatch(url)
+            or not all(isinstance(v,str) and 0<len(v)<=256 and normalized(v)==v for v in (s,o))
+            or s==o or normalized(label)!=s):
+        return None
+    body=_source_text(blob,digest,chars,nbytes)
+    if not 0<=start<end<=len(body):return None
+    return dict(uid=uid,sid=sid,s=s,p=p,o=o,url=url,label=label,
+                evidence=body[start:end])
+
+
+def _key(a,b):
+    if (not a or not b or a['sid']==b['sid'] or a['s']==b['s']
+            or a['p']!=b['p'] or a['o']!=b['o']):return None
+    return _sha(_json([sorted((a['sid'],b['sid'])),a['p'],a['o']]))
+
+
+def _get(con,uid):
+    return _row(con.execute("SELECT "+FIELDS+JOIN+" AND u.unit_id=?",
+                            (PUBLIC_SCOPE,uid)).fetchone())
+
+
+def _exists(con,table):
+    return con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                       (table,)).fetchone() is not None
+
+
+def _safe_get(con,uid):
+    try:return _get(con,uid)
+    except (ValueError,TypeError,KeyError):return None
+
+
+def step(index, cursor='', prune_cursor='', *, cap=4, check=lambda:None):
+    """One bounded batch, atomic derived writes; keyset cursors are volatile.
+
+    Pruning removes only invalid derived rows. Dedup is source-pair+role+value.
+    Originals remain untouched. Return only aggregate data and one public topic.
+    """
+    if index.read_only or type(cap) is not int or not 1<=cap<=12:
+        raise ValueError('INVALID_MAINTENANCE')
+    check()
+    stats=dict(scanned=0,added=0,duplicates=0,pruned=0,overflow=0,errors=0,
+               cursor=cursor,prune_cursor=prune_cursor,topic=None,topic_unit=None,
+               complete=False,stored=0)
+    with closing(index._connect()) as con:
+        con.execute("PRAGMA foreign_keys=ON")
+        con.execute("PRAGMA busy_timeout=20")
+        if not _exists(con,'hmem_concept_units'):return stats
+        check()
+        with con:
+            con.execute("BEGIN IMMEDIATE")
+            con.execute(SCHEMA)
+            # A bounded progress cursor also checks rows beyond the first batch.
+            old=con.execute("SELECT key,left_unit,right_unit FROM "+TABLE+
+                " WHERE scope=? AND key>? ORDER BY key LIMIT ?",
+                (PUBLIC_SCOPE,prune_cursor,cap)).fetchall()
+            for key,left,right in old:
+                check()
+                a,b=_safe_get(con,left),_safe_get(con,right)
+                if _key(a,b)!=key:
+                    con.execute("DELETE FROM "+TABLE+" WHERE scope=? AND key=?",(PUBLIC_SCOPE,key))
+                    stats['pruned']+=1
+                stats['prune_cursor']=key
+            if len(old)<cap:stats['prune_cursor']=''
+            total=con.execute("SELECT count(*) FROM "+TABLE+" WHERE scope=?",(PUBLIC_SCOPE,)).fetchone()[0]
+            rows=con.execute("SELECT "+FIELDS+JOIN+" AND u.unit_id>? ORDER BY u.unit_id LIMIT ?",
+                             (PUBLIC_SCOPE,cursor,cap)).fetchall()
+            for raw in rows:
+                check()
+                stats['cursor']=raw[0];stats['scanned']+=1
+                try:a=_row(raw)
+                except (ValueError,TypeError,KeyError):stats['errors']+=1;continue
+                if not a:continue
+                matches=con.execute("SELECT r.unit_id FROM hmem_concept_roles r JOIN hmem_concept_units u "
+                    "ON r.scope=u.scope AND r.unit_id=u.unit_id WHERE r.scope=? AND r.role='object' "
+                    "AND r.value=? AND u.kind='relation' ORDER BY r.unit_id LIMIT 33",
+                    (PUBLIC_SCOPE,a['o'])).fetchall()
+                if len(matches)>32:stats['overflow']+=1
+                else:
+                    for (uid,) in matches:
+                        check()
+                        if uid==a['uid']:continue
+                        b=_safe_get(con,uid);key=_key(a,b)
+                        if key is None:continue
+                        if con.execute("SELECT 1 FROM "+TABLE+" WHERE scope=? AND key=?",
+                                       (PUBLIC_SCOPE,key)).fetchone():
+                            stats['duplicates']+=1;continue
+                        if total>=MAX_LINKS:stats['overflow']+=1;break
+                        left,right=sorted((a['uid'],b['uid']))
+                        con.execute("INSERT INTO "+TABLE+" VALUES(?,?,?,?)",
+                                    (PUBLIC_SCOPE,key,left,right))
+                        stats['added']+=1;total+=1
+                # Public-only, short noun-like object from a literal archived
+                # part relation, not a guessed keyword or private user content.
+                term=a['o']
+                if (stats['topic'] is None and a['p']=='has_part' and len(term)<=80
+                        and 1<=len(term.split())<=4
+                        and all(w.isalpha() for w in term.replace('-',' ').split())
+                        and not con.execute("SELECT 1 FROM hmem_public_source_keys WHERE scope=? AND lookup_key=? LIMIT 1",
+                                            (PUBLIC_SCOPE,term)).fetchone()):
+                    stats['topic']=term;stats['topic_unit']=a['uid']
+            if len(rows)<cap:stats['cursor']='';stats['complete']=True
+            stats['stored']=total
+            check()
+    return stats
+
+
+def admit_research(index,term,unit,source,*,check):
+    """Revalidate origin and exact selection; no private-origin promotion."""
+    from moac_semantic import source_candidates,valid_public_record
+    from research_sources import select_article
+    check()
+    if not valid_public_record(source) or select_article(term,[source]) is None:
+        return 0
+    with closing(index._connect()) as con:
+        a=_safe_get(con,unit)
+        if not a or a['p']!='has_part' or a['o']!=term:return 0
+        if con.execute("SELECT 1 FROM hmem_public_source_keys WHERE scope=? AND lookup_key=? LIMIT 1",
+                       (PUBLIC_SCOPE,term)).fetchone():return 0
+    candidates,_=source_candidates([source],PUBLIC_SCOPE)
+    if not candidates:return 0
+    check()
+    return index.ingest_public(PUBLIC_SCOPE,source,candidates,
+                               origin_scope='public-maintenance')['added']
+
+
+def projected_edges(index,nodes,limit=48):
+    """Read-time revalidation: source-scoped nodes only, bounded projection."""
+    ids={n['id'] for n in nodes}
+    out=[]
+    with closing(index._connect()) as con:
+        if not _exists(con,TABLE):return out
+        rows=con.execute("SELECT key,left_unit,right_unit FROM "+TABLE+
+                         " WHERE scope=? ORDER BY key LIMIT ?",
+                         (PUBLIC_SCOPE,limit)).fetchall()
+        for key,left,right in rows:
+            a,b=_safe_get(con,left),_safe_get(con,right)
+            if _key(a,b)!=key:continue
+            node=lambda x:'concept:'+_sha(_json([PUBLIC_SCOPE,'sense_candidate',x['s'],x['sid']]))
+            x,y=node(a),node(b)
+            if x not in ids or y not in ids:continue
+            out.append(dict(source=x,target=y,label=a['p']+' · '+a['o'],
+                status='ANALOGY_CANDIDATE',origin='PUBLIC_MAINTENANCE',
+                layer='derived',reference=a['url'],target_reference=b['url'],
+                evidence=a['evidence'],target_evidence=b['evidence'],
+                evidence_id=a['uid'],target_evidence_id=b['uid'],facts_verified=False))
+    return out
