@@ -5,6 +5,8 @@ from pathlib import Path
 import re
 import subprocess
 import threading
+import time
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,7 +16,8 @@ ORIGIN = 'https://github.com/allyfranch84-blip/BRAINNET'
 LOG = logging.getLogger('BRAINNET.Git')
 
 
-def inspect_update(*, reviewed_sha=None, restore_startup_document=False):
+def inspect_update(*, reviewed_sha=None, restore_startup_document=False,
+                   startup_deadline=None, offline_fallback=False):
     env = {**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never'}
 
     def git(*args):
@@ -27,7 +30,33 @@ def inspect_update(*, reviewed_sha=None, restore_startup_document=False):
         local = git('rev-parse', 'HEAD')
         if git('remote', 'get-url', 'origin').removesuffix('.git') != ORIGIN:
             return {'status':'UNEXPECTED_ORIGIN','branch':branch,'local':local}
-        git('fetch', '--no-tags', 'origin', f'refs/heads/{BRANCH}:{REMOTE_REF}')
+        # Network fetch is the only operation eligible for offline fallback.
+        # Never treat a bad local checkout as a connectivity failure.
+        try:
+            timeout=12.0
+            if startup_deadline is not None:
+                timeout=min(24.0,startup_deadline-time.monotonic())
+                if timeout<=0:raise subprocess.TimeoutExpired('git fetch',0)
+            # No PIPE on the network child: Windows descendants may retain
+            # pipe handles after timeout. Fetch cannot merge the worktree.
+            with tempfile.TemporaryFile() as output:
+                subprocess.run(['git','-C',str(ROOT),'fetch','--no-tags','origin',
+                                f'refs/heads/{BRANCH}:{REMOTE_REF}'],env=env,
+                               stdin=subprocess.DEVNULL,stdout=output,stderr=output,
+                               check=True,timeout=timeout)
+        except (OSError,subprocess.SubprocessError) as exc:
+            if not offline_fallback:raise
+            # Revalidate local identity/cleanliness, ignore cached remote ref.
+            same=(git('branch','--show-current')==branch==BRANCH and
+                  git('rev-parse','HEAD')==local and
+                  git('remote','get-url','origin').removesuffix('.git')==ORIGIN)
+            dirty=bool(git('status','--porcelain'))
+            if same and not dirty and re.fullmatch('[a-f0-9]{40}',local):
+                return dict(status='OFFLINE_LOCAL_READY',branch=branch,local=local,
+                            remote=None,dirty=False,ahead=None,behind=None,
+                            remote_verified=False,reason=type(exc).__name__)
+            return dict(status='LOCAL_START_PRECONDITION_FAILED',branch=branch,
+                        local=local,dirty=dirty,remote_verified=False)
         remote = git('rev-parse',REMOTE_REF)
         ahead,behind = map(int,git('rev-list','--left-right','--count',f'HEAD...{REMOTE_REF}').split())
         status = 'DIVERGED' if ahead and behind else 'UPDATE_AVAILABLE' if behind else 'CURRENT_OR_AHEAD'
