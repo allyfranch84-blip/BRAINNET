@@ -8,3 +8,6 @@ Estado: R04_INTEGRATED_CANDIDATE; se este arquivo estiver na operacional, o cort
 
 ## R04.1 — bloqueio P0
 Chat 1 assumiu sozinho a correção de roteamento e descoberta supervisionada, a partir do HEAD R04 1e125ad. Chats 2 e 3 não participam. Log: P0_GROUNDED_WEB_GOAL.md. Se este registro estiver na operacional, a correção foi publicada; RUNTIME_VERIFIED pendente. R05 não iniciada; a próxima branch de desenvolvimento deve partir do HEAD operacional atualizado, não do antigo ponto da conversa.
+
+## R04.2 — deliberação semântica P0
+Chat 1: esquema explícito de intenção, rota entity e reconsideração sem despacho. Log: P0_SEMANTIC_DELIBERATION.md. Se presente na operacional, publicado; RUNTIME_VERIFIED pendente. 44 testes isolados com fixtures, não acurácia do modelo real. R05 permanece suspensa; nova branch de conversa deve usar HEAD operacional atualizado.
