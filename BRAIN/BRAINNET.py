@@ -998,6 +998,24 @@ class BrainnetBridge:
                             logger.warning('[AC01] acquisition unavailable: %s',type(exc).__name__)
                             result['concept_acquisition']={'status':'UNAVAILABLE','reason':type(exc).__name__,
                                 'facts_verified':False,'action_authorized':False}
+                # MRC: after successful AC-01 admission only; use the same task
+                # and auxiliary resource gate. Optional diagnostics never replace reply.
+                if (result.get('concept_acquisition') or {}).get('added',0)>0:
+                    try:
+                        from memory_restructure import preferences
+                        if preferences(_load_app_config())['mode']=='auto':
+                            review=self._memory_restructure_preview(command_chat_scope,automatic=True,task=task_budget)
+                            meta={k:v for k,v in review.items() if k!='proposals'}
+                            result['memory_restructure']=meta
+                            self._push_event('aios:reasoning',{'task_id':task_budget.task_id,
+                                'source':'memory_restructure','kind':'memory_review',
+                                'stage':'restructure','state':meta['status'],'timestamp':time.time(),
+                                'duration_ms':meta.get('elapsed_ms',0),
+                                'summary':'Revisão conceitual: '+str(meta['candidate_count'])+
+                                    ' analogias candidatas; '+str(meta['pairs_examined'])+
+                                    ' pares examinados. Nenhuma alteração permanente.'})
+                    except Exception as exc:
+                        logger.warning('[MRC] automatic review unavailable: %s',type(exc).__name__)
                 awaiting_approval = result.get('status') in ('AUTHORIZATION_REQUIRED', 'PENDING_APPROVAL') and result.get('pending_operation_id') is not None
             except BudgetExhausted as exc:
                 snapshot=task_budget.snapshot()
@@ -7175,6 +7193,72 @@ class BrainnetBridge:
             return {"ok": True, "notes": Notes().list(query)}
         except Exception as exc:
             return {"ok": False, "error": str(exc)[:300]}
+
+    def workspace_memory_restructure_settings(self,mode=None,level=None):
+        """Explicit user preference; default disabled, independent of REM."""
+        from memory_restructure import preferences,MODES,LIMITS
+        config=_load_app_config()
+        if ((mode is not None and (not isinstance(mode,str) or mode not in MODES))
+                or (level is not None and (not isinstance(level,str) or level not in LIMITS))):
+            return {'ok':False,'error':'Opção inválida'}
+        expected=preferences(config)
+        if mode is not None:expected['mode']=mode
+        if level is not None:expected['level']=level
+        if mode is not None or level is not None:
+            config['memory_restructure_mode']=expected['mode']
+            config['memory_restructure_level']=expected['level']
+            _save_app_config(config)
+            if preferences(_load_app_config())!=expected:
+                return {'ok':False,'error':'Preferência não confirmada'}
+        return {'ok':True,**expected}
+
+    def _memory_restructure_preview(self,scope,*,automatic=False,task=None):
+        """Review only the live conversation using the existing auxiliary gate."""
+        from memory_restructure import preferences,receipt,review
+        from pathlib import Path
+        from moac_conceptual_memory import ConceptualIndex
+        import workspace_chat_archive as archive
+        mode=preferences(_load_app_config())
+        if mode['mode']=='off' or (automatic and mode['mode']!='auto'):
+            return receipt('DISABLED')
+        kernel=self._kernel
+        lock=getattr(kernel,'_runtime_task_lock',None)
+        gate=getattr(getattr(getattr(kernel,'vsa',None),'wave_monitor',None),'auxiliary',None)
+        if lock is None or gate is None:return receipt('UNAVAILABLE')
+        if not lock.acquire(blocking=False):return receipt('DEFERRED')
+        try:
+            if not isinstance(scope,str) or getattr(self,'_active_workspace_chat',None)!=scope:
+                return receipt('SCOPE_REJECTED')
+            if not archive.concept_scope_available(scope):return receipt('SCOPE_REJECTED')
+            registry=getattr(kernel,'_runtime_tasks',{})
+            if any(t is not task for t in registry.values()):return receipt('DEFERRED')
+            memory=getattr(kernel,'_kiwix_hmem',None)
+            path=Path(memory.conceptual_index.db_path if memory is not None else
+                      Path(__file__).resolve().with_name('hmem_memory.db'))
+            if not path.is_file():return receipt('NO_EVIDENCE')
+            def allowed(s):
+                return s==scope and getattr(self,'_active_workspace_chat',None)==scope
+            def check():
+                if task is not None:task.check_active()
+            result=gate.session().run(review,ConceptualIndex(path,read_only=True),scope,mode['level'],
+                                      check=check,scope_allowed=allowed)
+            if task is not None and task.cancellation_event.is_set():return receipt('CANCELLED')
+            if not allowed(scope) or not archive.concept_scope_available(scope):
+                return receipt('SCOPE_REJECTED')
+            if preferences(_load_app_config())!=mode:return receipt('PREFERENCE_CHANGED')
+            return result if result is not None else receipt('DEFERRED')
+        finally:
+            lock.release()
+
+    def workspace_memory_restructure(self):
+        """Manual preview, never a write or a new task/inference."""
+        from memory_restructure import receipt
+        try:
+            result=self._memory_restructure_preview(getattr(self,'_active_workspace_chat',None))
+            return {'ok':True,**result}
+        except Exception as exc:
+            logger.warning('[MRC] preview unavailable: %s',type(exc).__name__)
+            return {'ok':True,**receipt('UNAVAILABLE')}
 
     def workspace_memory_settings(self,enabled=None):
         config=_load_app_config()
