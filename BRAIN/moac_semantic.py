@@ -90,7 +90,8 @@ def extract_candidates(text, scope):
 
 # The public-source adapter deliberately uses the existing Relation/Candidate
 # contract. Source title anchors the subject but does not prove the claim.
-PUBLIC_URL=re.compile(r"https://pt\.wikipedia\.org/\?(?:oldid|curid)=[1-9][0-9]{0,19}")
+from public_link_research import PublicReference
+PUBLIC_URL=PublicReference()
 SOURCE_ORIGIN="PUBLIC_SOURCE_UNVERIFIED"
 
 def source_plain(span):
