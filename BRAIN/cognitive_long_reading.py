@@ -106,12 +106,21 @@ def read_message(text, infer, check_active, progress=lambda done, total: None):
         return {"status": "INCOMPLETE", "reply": "Mensagem acima do orçamento COG-01 (32 mil caracteres e 48 mil bytes). Nenhum trecho foi descartado nem executado; envie em partes.", "logs": [], "dispatched": False}
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
     records, failed = [], []
+    attempted = 0
+    inference_error = None
     model = None
     for i, segment in enumerate(segments):
         check_active()
         previous = segments[i-1].text[-120:] if i else ""
         following = segments[i+1].text[:120] if i+1 < len(segments) else ""
-        result = infer("cog01_extract", extraction_prompt(segment, previous, following), schema(), model)
+        attempted = i + 1
+        try:
+            result = infer("cog01_extract", extraction_prompt(segment, previous, following), schema(), model)
+        except Exception as exc:
+            check_active()  # preserve the normal cancellation/deadline boundary
+            inference_error = type(exc).__name__
+            failed.append(segment.index)
+            break
         check_active()
         model = getattr(result, "model", None) or model
         try:
@@ -123,17 +132,26 @@ def read_message(text, infer, check_active, progress=lambda done, total: None):
         progress(i+1, len(segments))
     # Do not hide failed passages or turn their content into a new action.
     answer = ""
-    if not failed and records:
+    if not failed and attempted == len(segments) and records:
         check_active()
-        result = infer("cog01_synthesis", synthesis_prompt(text, records), None, model)
-        check_active()
-        if getattr(result, "finish_reason", None) not in ("length", "max_tokens", "timeout_partial") and isinstance(result.text, str):
-            answer = result.text.strip()
-    complete = bool(answer) and not failed
+        try:
+            result = infer("cog01_synthesis", synthesis_prompt(text, records), None, model)
+        except Exception as exc:
+            check_active()
+            inference_error = type(exc).__name__
+        else:
+            check_active()
+            if getattr(result, "finish_reason", None) not in ("length", "max_tokens", "timeout_partial") and isinstance(result.text, str):
+                answer = result.text.strip()
+    complete = bool(answer) and not failed and attempted == len(segments)
     reply = answer or "Não consegui concluir uma síntese confiável. As extrações válidas estão abaixo."
-    reply += "\n\nCOG-01 · análise somente leitura · %d/%d trechos processados com extração estrutural válida; cobertura semântica não comprovada." % (len(segments)-len(failed), len(segments))
+    reply += "\n\nCOG-01 · análise somente leitura · %d/%d trechos processados com extração estrutural válida; cobertura semântica não comprovada." % (attempted-len(failed), len(segments))
     if failed:
         reply += "\nTrechos inválidos: " + ", ".join(map(str, failed)) + "."
+    if attempted < len(segments):
+        reply += "\nTrechos não processados: " + str(len(segments)-attempted) + "."
+    if inference_error:
+        reply += "\nFalha de inferência: " + inference_error + "."
     if records:
         reply += "\n\nEvidências textuais (classificação proposta, não verificação factual):"
         for i, record in enumerate(records, 1):
@@ -142,4 +160,5 @@ def read_message(text, infer, check_active, progress=lambda done, total: None):
             "logs": [], "dispatched": False,
             "cog01": {"source_sha256": digest, "source_chars": len(text),
                       "passages": [{"index": p.index, "start": p.start, "end": p.end} for p in segments],
-                      "failed": failed, "records": records, "semantic_coverage": "UNVERIFIED"}}
+                      "failed": failed, "attempted": attempted, "inference_error": inference_error,
+                      "records": records, "semantic_coverage": "UNVERIFIED"}}
