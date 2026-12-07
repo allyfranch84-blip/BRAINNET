@@ -5,7 +5,8 @@ meaning. Conflicting senses, incomplete indexes and insufficient evidence
 leave the research planner in charge.
 """
 from difflib import SequenceMatcher
-from moac_semantic import canonical, valid_public_record
+from moac_semantic import canonical
+from public_document_study import valid_document
 
 def nominate(index,term,check=lambda:None):
     key=canonical(term)
@@ -29,7 +30,7 @@ def nominate(index,term,check=lambda:None):
             # versions or corrupt evidence. Do not silently discard a sense.
             return {'status':'EVIDENCE_UNAVAILABLE','candidates':[],'identity_verified':False}
         for row in rows:
-            if not valid_public_record(row):continue
+            if not valid_document(row):continue
             title=canonical(row['title'])
             entry={'key':name,'title':row['title'],'source_id':row['source_id'],
                    'match':'EXACT_KEY' if exact else 'QUALIFIED_TITLE' if qualified else 'SPELLING_HYPOTHESIS',
