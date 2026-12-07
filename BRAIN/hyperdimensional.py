@@ -14,6 +14,7 @@ import re
 from threading import RLock
 from typing import Any, Dict, List, Optional, Tuple, Sequence
 import numpy as np
+from waves import WaveMonitor
 
 try:
     from numba import njit, prange
@@ -59,7 +60,7 @@ class FHRRHyperdimensionalEngine:
         "somatic_dor", "somatic_alivio", "somatic_frustracao", "somatic_rigor",
         "role_action", "role_target", "role_param", "role_context",
         "role_formal", "role_constitutive", "role_telic", "role_agentive",
-        "_token_cache", "_cleanup_write_idx", "_cleanup_lock"
+        "_token_cache", "_cleanup_write_idx", "_cleanup_lock", "wave_monitor"
     )
 
     def __init__(self, dimension: int = 10_000, seed: int = 42, dim: Optional[int] = None) -> None:
@@ -73,6 +74,7 @@ class FHRRHyperdimensionalEngine:
         self._cleanup_write_idx = 0
         self._cleanup_lock = RLock()
         self._token_cache = OrderedDict()
+        self.wave_monitor = WaveMonitor()
 
         # Marcadores Somáticos
         self.somatic_dor = self.generate_vector("__SOMATIC_PAIN_PUNISHMENT__")
@@ -98,7 +100,7 @@ class FHRRHyperdimensionalEngine:
         else:
             rng = self.rng
         phases = rng.uniform(-np.pi, np.pi, self.dim).astype(np.float32)
-        return np.exp(1j * phases).astype(np.complex64)
+        return self.wave_monitor.observe('generation', np.exp(1j * phases).astype(np.complex64))
 
     def text_to_hypervector(self, text: str) -> np.ndarray:
         tokens = re.findall(r"\w+", text.lower())
@@ -135,15 +137,19 @@ class FHRRHyperdimensionalEngine:
         uu = np.ascontiguousarray(u, dtype=np.complex64)
         vv = np.ascontiguousarray(v, dtype=np.complex64)
         if HAS_NUMBA:
-            return _jit_bind(uu, vv)
-        return (uu * vv).astype(np.complex64)
+            result = _jit_bind(uu, vv)
+        else:
+            result = (uu * vv).astype(np.complex64)
+        return self.wave_monitor.observe('binding', result)
 
     def unbind(self, bound: np.ndarray, key: np.ndarray) -> np.ndarray:
         bb = np.ascontiguousarray(bound, dtype=np.complex64)
         kk = np.ascontiguousarray(key, dtype=np.complex64)
         if HAS_NUMBA:
-            return _jit_unbind(bb, kk)
-        return (bb * np.conj(kk)).astype(np.complex64)
+            result = _jit_unbind(bb, kk)
+        else:
+            result = (bb * np.conj(kk)).astype(np.complex64)
+        return self.wave_monitor.observe('unbinding', result)
 
     def similarity(self, u: np.ndarray, v: np.ndarray) -> float:
         uu = np.ascontiguousarray(u, dtype=np.complex64)
@@ -156,14 +162,14 @@ class FHRRHyperdimensionalEngine:
         if not vectors:
             raise ValueError("bundle: lista vazia")
         if len(vectors) == 1:
-            return np.ascontiguousarray(vectors[0], dtype=np.complex64).copy()
+            return self.wave_monitor.observe('bundling', np.ascontiguousarray(vectors[0], dtype=np.complex64).copy())
 
         matrix = np.stack(vectors).astype(np.complex64)
         accum = np.sum(matrix, axis=0)
         mag = np.abs(accum)
         accum[mag < 1e-12] = 1.0 + 0.0j
         phases = np.angle(accum)
-        return np.exp(1j * phases).astype(np.complex64)
+        return self.wave_monitor.observe('bundling', np.exp(1j * phases).astype(np.complex64))
 
     def bundle_weighted(self, vectors: List[np.ndarray], weights: Sequence[float]) -> np.ndarray:
         if not vectors or not weights or len(vectors) != len(weights):
@@ -173,7 +179,7 @@ class FHRRHyperdimensionalEngine:
         accum = np.sum(matrix * w[:, None], axis=0)
         mag = np.abs(accum)
         accum[mag < 1e-12] = 1.0 + 0.0j
-        return np.exp(1j * np.angle(accum)).astype(np.complex64)
+        return self.wave_monitor.observe('bundling', np.exp(1j * np.angle(accum)).astype(np.complex64))
 
     def bind_recursive(self, *vectors: np.ndarray) -> np.ndarray:
         if not vectors:
@@ -189,7 +195,7 @@ class FHRRHyperdimensionalEngine:
 
     def phase_shift(self, v: np.ndarray, delta: float) -> np.ndarray:
         phases = np.angle(np.ascontiguousarray(v, dtype=np.complex64))
-        return np.exp(1j * (phases + float(delta))).astype(np.complex64)
+        return self.wave_monitor.observe('phase', np.exp(1j * (phases + float(delta))).astype(np.complex64))
 
     def immunize_failure(self, v_concept: np.ndarray) -> np.ndarray:
         return self.phase_shift(v_concept, math.pi)

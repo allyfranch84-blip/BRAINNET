@@ -1,0 +1,86 @@
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import './waveViewer.css';
+const labels={generation:'Geração',binding:'Associação',unbinding:'Recuperação',bundling:'Superposição',phase:'Fase'};
+const groups={encoding:'Codificação',association:'Associação',composition:'Composição',phase:'Transformação'};
+const colors={generation:'#79b9ff',binding:'#9b8bff',unbinding:'#58d9d7',bundling:'#c3caff',phase:'#ee9ada'};
+function valid(c){
+ return c && labels[c.id] && groups[c.group] && Array.isArray(c.real) && Array.isArray(c.imag) && c.real.length>0 && c.real.length<=128 && c.real.length===c.imag.length && c.real.every(Number.isFinite) && c.imag.every(Number.isFinite);
+}
+function demoChannels(t){
+ return Object.keys(labels).map((id,j)=>({id,group:Object.keys(groups)[j===0?0:j<=2?1:j===3?2:3],real:Array.from({length:96},(_,i)=>Math.cos(i*.095*(j+1)+t*(.8+j*.2)+j)),imag:Array.from({length:96},(_,i)=>Math.sin(i*.095*(j+1)+t*(.8+j*.2)+j)),dimensions:96,age_ms:0,sequence:0}));
+}
+export default function WaveViewer({kernel,lite=false}){
+ const [mode,setMode]=useState('observed'),[scope,setScope]=useState('all'),[group,setGroup]=useState('association'),[selected,setSelected]=useState('binding'),[projection,setProjection]=useState('3d'),[part,setPart]=useState('real'),[paused,setPaused]=useState(false),[snapshot,setSnapshot]=useState(null),[error,setError]=useState('');
+ const canvas=useRef(null), source=useRef([]), config=useRef({}), [size,setSize]=useState([900,480]);
+ const actual=useMemo(()=>Array.isArray(snapshot?.channels)?snapshot.channels.filter(valid):[],[snapshot]);
+ source.current=actual;
+ config.current={mode,scope,group,selected,projection,part,paused,lite};
+ useEffect(()=>{
+  if(mode!=='observed'||paused)return;
+  if(kernel.bridge!=='pywebview'){setSnapshot(null);setError('Ponte real indisponível. Demonstração é opcional.');return;}
+  let closed=false,timer;
+  async function read(){
+   try{const s=await kernel.call('get_wave_snapshot');if(closed)return;
+    if(s?.ok&&s.schema==='waves.v1'&&Array.isArray(s.channels)){setSnapshot(s);setError('');}
+    else {setSnapshot(null);setError('Telemetria de ondas indisponível no Kernel atual.');}
+   }catch{if(!closed){setSnapshot(null);setError('Falha ao consultar o Kernel.');}}
+   finally{if(!closed)timer=setTimeout(read,lite?1000:350);}
+  }
+  read();return()=>{closed=true;clearTimeout(timer);};
+ },[mode,paused,kernel.bridge,kernel.call,lite]);
+ useEffect(()=>{
+  const el=canvas.current;if(!el)return;
+  const ro=new ResizeObserver(()=>setSize([Math.max(1,el.clientWidth),Math.max(1,el.clientHeight)]));ro.observe(el);return()=>ro.disconnect();
+ },[]);
+ useEffect(()=>{
+  const el=canvas.current;if(!el)return;const ctx=el.getContext('2d');if(!ctx)return;
+  const [w,h]=size,dpr=Math.min(window.devicePixelRatio||1,2);el.width=Math.round(w*dpr);el.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);
+  let raf,last=0,elapsed=0,previous=0;const current=new Map();
+  function draw(ts){
+   raf=requestAnimationFrame(draw);const c=config.current;
+   if(ts-last<(c.lite?66:33))return;const dt=previous?Math.min(.1,(ts-previous)/1000):0;previous=ts;last=ts;if(!c.paused)elapsed+=dt;
+   let list=c.mode==='demo'?demoChannels(elapsed):source.current;
+   if(c.scope==='group')list=list.filter(v=>v.group===c.group);
+   if(c.scope==='single')list=list.filter(v=>v.id===c.selected);
+   ctx.clearRect(0,0,w,h);
+   const bg=ctx.createLinearGradient(0,0,w,h);bg.addColorStop(0,'#070a14');bg.addColorStop(1,'#10152e');ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);
+   ctx.strokeStyle='#a1b7f514';ctx.lineWidth=1;
+   for(let i=0;i<=10;i++){const x=24+(w-48)*i/10;ctx.beginPath();ctx.moveTo(x,18);ctx.lineTo(x,h-30);ctx.stroke();}
+   for(let i=0;i<=8;i++){const y=18+(h-48)*i/8;ctx.beginPath();ctx.moveTo(24,y);ctx.lineTo(w-24,y);ctx.stroke();}
+   if(!list.length){ctx.fillStyle='#afbbd6';ctx.font='13px sans-serif';ctx.textAlign='center';ctx.fillText('Nenhuma amostra para esta seleção',w/2,h/2);return;}
+   const band=(h-60)/list.length, is3=c.projection==='3d';
+   list.forEach((v,j)=>{
+    const key=c.mode+':'+v.id+':'+c.part, target=v.real.map((r,i)=>c.part==='imag'?v.imag[i]:c.part==='amplitude'?Math.hypot(r,v.imag[i]):r);
+    let values=current.get(key);if(!values||values.length!==target.length){values=target.slice();current.set(key,values);}
+    if(!c.paused)for(let i=0;i<values.length;i++)values[i]+=(target[i]-values[i])*(c.mode==='demo'?1:Math.min(1,dt*10));
+    const color=colors[v.id], mid=30+band*(j+.5), amp=Math.min(band*.32,h*.18), layers=is3&&!c.lite?11:is3?5:1;
+    const scale=Math.max(1,...values.map(Math.abs));
+    for(let layer=layers-1;layer>=0;layer--){
+     const depth=is3?layer/(layers-1||1):0;
+     ctx.beginPath();ctx.strokeStyle=color;ctx.globalAlpha=layer===0?1:.10+(1-depth)*.22;ctx.lineWidth=layer===0?1.8:.85;
+     const points=values.map((a,i)=>[26+i/(values.length-1||1)*(w-64-depth*36)+depth*24,mid-depth*Math.min(20,band*.24)-a/scale*amp*(1-depth*.20)]);
+     ctx.moveTo(...points[0]);for(let i=1;i<points.length-1;i++){const a=points[i],b=points[i+1];ctx.quadraticCurveTo(a[0],a[1],(a[0]+b[0])/2,(a[1]+b[1])/2);}if(points.length>1)ctx.lineTo(...points[points.length-1]);ctx.stroke();
+    }
+    ctx.globalAlpha=1;ctx.fillStyle=color;ctx.font='11px monospace';ctx.textAlign='left';ctx.fillText(labels[v.id],28,Math.max(14,mid-band*.38));
+   });
+   ctx.fillStyle='#8f9cbb';ctx.font='11px monospace';ctx.textAlign='right';ctx.fillText(c.mode==='demo'?'posição simulada':'índice de dimensão amostrada',w-24,h-10);
+  }
+  raf=requestAnimationFrame(draw);return()=>cancelAnimationFrame(raf);
+ },[size]);
+ const visible=scope==='all'?actual:scope==='group'?actual.filter(c=>c.group===group):actual.filter(c=>c.id===selected);
+ return <section className="bn-waves">
+  <header><div><small>COGNIÇÃO / FHRR</small><h2>Campo de ondas</h2><p>Inspeção de fasores e operações hiperdimensionais</p></div><span className="bn-wave-status">{mode==='demo'?'SIMULADO':paused?'PAUSADO':error?'INDISPONÍVEL':snapshot?.status||'AGUARDANDO'}</span></header>
+  <div className="bn-wave-controls">
+   <label>Fonte<select value={mode} onChange={e=>{setPaused(false);setMode(e.target.value);}}><option value="observed">Kernel · amostras reais</option><option value="demo">Demonstração matemática</option></select></label>
+   <label>Escopo<select value={scope} onChange={e=>setScope(e.target.value)}><option value="all">Todas</option><option value="group">Grupo delimitado</option><option value="single">Isolada</option></select></label>
+   {scope==='group'&&<label>Grupo<select value={group} onChange={e=>setGroup(e.target.value)}>{Object.entries(groups).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>}
+   {scope==='single'&&<label>Canal<select value={selected} onChange={e=>setSelected(e.target.value)}>{Object.entries(labels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>}
+   <label>Vista<select value={projection} onChange={e=>setProjection(e.target.value)}><option value="3d">3D · perspectiva</option><option value="2d">2D · traços</option></select></label>
+   <label>Componente<select value={part} onChange={e=>setPart(e.target.value)}><option value="real">Real</option><option value="imag">Imaginária</option><option value="amplitude">Amplitude</option></select></label>
+   <button type="button" onClick={()=>setPaused(v=>!v)}>{paused?'Retomar':'Pausar'}</button>
+  </div>
+  <div className="bn-wave-stage"><canvas ref={canvas} aria-label="Traços das componentes complexas"/></div>
+  <div className="bn-wave-meta"><strong>{mode==='demo'?'DEMONSTRAÇÃO — não representa atividade do Kernel':error||'Amostras FHRR reais por operação; não são frequências temporais.'}</strong><span>Perspectiva 3D e suavização são recursos gráficos, não medições adicionais.</span></div>
+  {mode==='observed'&&<div className="bn-wave-channels">{visible.map(c=><article key={c.id}><i style={{background:colors[c.id]}}/><b>{labels[c.id]}</b><span>{c.dimensions} dimensões · {c.real.length} amostras</span><small>{Math.round(c.age_ms)} ms na última leitura · seq {c.sequence}{c.age_ms>3000?' · histórico':''}</small></article>)}</div>}
+ </section>;
+}

@@ -1,0 +1,82 @@
+"""Bounded, read-only FHRR observation and experimental multipolar primitives.
+No background workers, persistence, actuator access, or inference.
+"""
+from threading import Lock
+from time import monotonic
+import numpy as np
+
+GROUPS = {
+    "generation": "encoding", "binding": "association",
+    "unbinding": "association", "bundling": "composition", "phase": "phase"
+}
+
+class WaveMonitor:
+    def __init__(self, samples=96, interval=0.25, clock=monotonic):
+        self._samples = max(1, min(128, int(samples)))
+        self._interval = max(0.05, float(interval))
+        self._clock = clock
+        self._lock = Lock()
+        self._channels = {}
+        self._seq = 0
+
+    def observe(self, operation, vector):
+        # Instrumentation never changes the output or blocks a competing producer.
+        if operation not in GROUPS or not self._lock.acquire(blocking=False):
+            return vector
+        try:
+            now = self._clock()
+            previous = self._channels.get(operation)
+            if previous and now - previous["captured_at"] < self._interval:
+                return vector
+            a = np.asarray(vector)
+            if a.ndim != 1 or not a.size:
+                return vector
+            indices = np.linspace(0, a.size - 1, min(a.size, self._samples), dtype=int)
+            sample = a[indices]
+            if not np.all(np.isfinite(sample)):
+                return vector
+            self._seq += 1
+            self._channels[operation] = {
+                "id": operation, "group": GROUPS[operation],
+                "captured_at": now, "sequence": self._seq, "dimensions": int(a.size),
+                "indices": indices.tolist(),
+                "real": sample.real.astype(float).tolist(),
+                "imag": sample.imag.astype(float).tolist(),
+            }
+        except Exception:
+            # Observability must not break cognition.
+            pass
+        finally:
+            self._lock.release()
+        return vector
+
+    def snapshot(self):
+        with self._lock:
+            now = self._clock()
+            channels = [{**v, "age_ms": max(0, (now-v["captured_at"])*1000)}
+                        for v in self._channels.values()]
+        return {"ok": True, "schema": "waves.v1", "status": "OBSERVED" if channels else "EMPTY",
+                "source": "kernel.vsa", "clock": "monotonic", "axis": "dimension_index",
+                "channels": channels}
+
+def harmonic_encode(components):
+    """Lossless in exact arithmetic; real multipolar channels, final axis."""
+    a = np.asarray(components, dtype=np.float64)
+    if a.ndim < 1 or a.shape[-1] < 2 or not np.all(np.isfinite(a)):
+        raise ValueError("invalid multipolar components")
+    return np.fft.rfft(a, axis=-1)
+
+def harmonic_decode(coefficients, polarities):
+    c = np.asarray(coefficients, dtype=np.complex128)
+    if type(polarities) is not int or polarities < 2 or c.ndim < 1 or c.shape[-1] != polarities//2+1 or not np.all(np.isfinite(c)):
+        raise ValueError("invalid harmonic representation")
+    return np.fft.irfft(c, n=polarities, axis=-1)
+
+def evolve_phasors(initial, frequency_hz, elapsed_s):
+    """Experimental analytic evolution; does not change the existing FHRR engine."""
+    z = np.asarray(initial, dtype=np.complex128)
+    f = np.asarray(frequency_hz, dtype=np.float64)
+    t = float(elapsed_s)
+    if not np.all(np.isfinite(z)) or not np.all(np.isfinite(f)) or not np.isfinite(t):
+        raise ValueError("nonfinite wave")
+    return z * np.exp(2j*np.pi*f*t)

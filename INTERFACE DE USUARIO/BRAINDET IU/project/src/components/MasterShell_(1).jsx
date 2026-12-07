@@ -29,6 +29,7 @@
  */
 import React, { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 const TelemetryDashboard = lazy(() => import("./TelemetryDashboard"));
+const WaveViewer = lazy(() => import("./shell/WaveViewer.jsx"));
 import Hotbar from "./Hotbar";
 import {THEMES, THEME_NAMES, isLightTheme} from "./shell/themes";
 import {useShellSettings} from "./shell/useShellSettings";
@@ -1902,7 +1903,7 @@ function KernelConsole({ logs, open, onToggle }) {
 let _uid = 0;
 const uid = () => ++_uid;
 const readLS = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
-const VIEW_NAMES = { settings: "Configurações", editor:"Editor de código", notes: "Notas", automations: "Automações", home: "Início", chat: "Conversa", brain: "Cérebro", semantic: "Rede Semântica", telemetry: "Telemetria", schema: "Painel" };
+const VIEW_NAMES = { settings: "Configurações", editor:"Editor de código", notes: "Notas", automations: "Automações", home: "Início", chat: "Conversa", brain: "Cérebro", semantic: "Rede Semântica", waves: "Ondas", telemetry: "Telemetria", schema: "Painel" };
 
 const groupSkills = (skills) => {
   const loose = []; const map = new Map();
@@ -2477,7 +2478,7 @@ export default function MasterShell() {
     browserTabsRef.current=browserTabsRef.current.filter(t=>t.id!==id);setBrowserTabs(old=>old.filter(t=>t.id!==id));
     setView(old=>old===id?(browserTabsRef.current.at(-1)?.id||browserReturnView.current||"home"):old);
   };
-  const known = !!activeBrowser || noteTabs.some(t=>view==='note-'+t.id) || view === "notes" || ["settings","editor"].includes(view) || view === "automations" || view === "home" || view === "chat" || view === "semantic" || view === "telemetry" || view === "schema" || skills.some((s) => s.id === view);
+  const known = !!activeBrowser || noteTabs.some(t=>view==='note-'+t.id) || view === "notes" || ["settings","editor"].includes(view) || view === "automations" || view === "home" || view === "chat" || view === "semantic" || view === "waves" || view === "telemetry" || view === "schema" || skills.some((s) => s.id === view);
   const v = known ? view : "home";
   const activeSkill = skills.find((s) => s.id === v) || null;
   const activity = Math.min(1, 0.22 + (voiceOn ? 0.35 : 0) + (pending ? 0.4 : 0));
@@ -2642,6 +2643,8 @@ export default function MasterShell() {
     )}
                     </Bubble>
                   </motion.div>
+                ) : v === "waves" ? (
+                  <motion.div key="waves" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><GuiRecoveryBoundary scope="waves" onBack={()=>navigate("home")}><Suspense fallback={<p role="status">Carregando ondas…</p>}><WaveViewer kernel={kernel} lite={lite}/></Suspense></GuiRecoveryBoundary></motion.div>
                 ) : v === "telemetry" ? (
                   <motion.div key="telemetry" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><Suspense fallback={<p role="status">Carregando telemetria…</p>}><TelemetryDashboard task={taskTelemetry} bridge={kernel.bridge} conversationStatus={conversationStatus} skills={skills} /></Suspense></motion.div>
                 ) : ["semantic","automations"].includes(v) ? (

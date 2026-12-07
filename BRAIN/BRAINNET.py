@@ -6465,6 +6465,13 @@ class BrainnetBridge:
     def get_theme(self) -> str:
         return _load_app_config().get("theme", "dark")
 
+    def get_wave_snapshot(self) -> Dict[str, Any]:
+        """Read-only, bounded projection of the existing FHRR engine."""
+        monitor = getattr(getattr(self._kernel, 'vsa', None), 'wave_monitor', None)
+        if monitor is None:
+            return {'ok': False, 'status': 'UNAVAILABLE', 'channels': []}
+        return monitor.snapshot()
+
     def get_runtime_telemetry(self) -> Dict[str, Any]:
         sampler = getattr(self._kernel, '_runtime_telemetry', None)
         if sampler is None:
