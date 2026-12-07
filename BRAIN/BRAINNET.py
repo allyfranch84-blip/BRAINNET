@@ -827,10 +827,12 @@ class BrainnetBridge:
             task_deadline=max(task_deadline,600)
             chat_extra=max(chat_extra,MAX_CHUNKS*EXTRACT_TOKENS+SYNTHESIS_TOKENS)
         from conversation_policy import public_question
+        from cognitive_research import relation_question
+        relation_research=relation_question(text) if chat_mode=='auto' else ()
         if (getattr(self._kernel,'minimal_mode',False) and chat_mode=='auto'
-                and public_question(text) and _load_app_config().get('research_auto',True) is True):
+                and (public_question(text) or relation_research) and _load_app_config().get('research_auto',True) is True):
             from cognitive_research import PLAN_TOKENS as RP, EXPLAIN_TOKENS as RE, AUDIT_TOKENS as RA
-            chat_extra=max(chat_extra,RP+RE+RA)
+            chat_extra=max(chat_extra,RP+RE+RA+(RP if relation_research else 0))
             task_deadline=max(task_deadline,300)
         from conversation_policy import task_token_limit
         task_budget = SharedTaskBudget(uuid.uuid4().hex, effective, time.monotonic() + task_deadline,
@@ -4628,7 +4630,7 @@ class BrainnetBridge:
                 pass
         if mode=='auto' and not notes and scope:
             terms=relation_topics(question)
-            if terms:
+            if terms and association_state is None:
                 a,b=(archived_sources(t) for t in terms)
                 if len(a)==len(b)==1:
                     try:comparison=compare_sources(a[0],b[0])
@@ -4823,24 +4825,43 @@ class BrainnetBridge:
                 meta['study_error']=type(exc).__name__
                 from research_sources import format_research
                 return result('INCOMPLETE','Fonte preservada; interpretação ainda não concluída.\n\n'+format_research(list(archived)))
-        if mode=='auto' and not notes and _load_app_config().get('research_auto',True) is True and public_question(question):
+        from cognitive_research import relation_question
+        research_pair=relation_question(question) if mode=='auto' and not notes else ()
+        if mode=='auto' and not notes and _load_app_config().get('research_auto',True) is True and (public_question(question) or research_pair):
             # New research path: explicit plan, bounded evidence acquisition,
             # claim-level review and attributable learning. Existing fast
             # memory routes above still avoid unnecessary teacher calls.
-            from cognitive_research import run as planned_research, render as render_research, schema as research_schema
+            from cognitive_research import run as planned_research, run_relation, render as render_research, schema as research_schema
+            from research_sources import select_article
+            from moac_semantic import valid_public_record
             from research_sources import research_term
             import sqlite3
             def research_event(stage,message):
                 self._push_event('aios:reasoning',{'task_id':budget.task_id,
                     'source':'Pesquisa: '+message,'kind':'research_'+stage,
                     'summary':message,'text':message,'state':'PROCESSING','timestamp':time.time()})
-            def research_lookup(name):
+            def research_check():
                 budget.check_active()
+                if (getattr(self,'_active_workspace_chat',None)!=scope or current_task_budget.get() is not budget):
+                    raise ValueError('RESEARCH_SCOPE_CHANGED')
+            def research_lookup(name):
+                research_check()
+                if research_pair and scope:
+                    cached=archived_sources(name)
+                    matched=select_article(name,list(cached))
+                    if valid_public_record(matched):
+                        research_event('lookup','Reutilizando fonte arquivada: '+matched['title']+'.')
+                        research_check()
+                        return [matched]
                 row=self._readonly_research('O que é '+name,automatic=True)
+                research_check()
                 return row.get('sources',[]) if row.get('status')=='SOURCES_FOUND' else []
             def research_infer(stage,prompt):
+                research_check()
+                backend_stage={'relation_plan':'plan','relation_audit':'audit'}.get(stage,stage)
                 output=self._budgeted_conversation(prompt,return_result=True,
-                    vehicle_stage='research_'+stage,intent_schema=research_schema(stage))
+                    vehicle_stage='research_'+backend_stage,intent_schema=research_schema(stage))
+                research_check()
                 if output.finish_reason in ('length','max_tokens','timeout_partial'):
                     raise ValueError('RESEARCH_TRUNCATED')
                 return output.text
@@ -4849,10 +4870,18 @@ class BrainnetBridge:
                 # chat prose or operational data is needed to resolve this query.
                 history=[r['text'][:180] for r in getattr(self,'_chat_history',[])[-12:]
                          if isinstance(r,dict) and r.get('role')=='user' and public_question(r.get('text'))]
-                researched=planned_research(question,research_term(question),history,
-                    research_lookup,research_infer,budget.check_active,research_event)
+                if research_pair:
+                    researched=run_relation(question,research_pair,history,meta.get('association_state',{}),
+                        research_lookup,research_infer,research_check,research_event)
+                    research_check()
+                    if not researched['claims']:
+                        meta['path']='RELATION_RESEARCH_INCOMPLETE'
+                        return result('INCOMPLETE',render_research(researched),semantic_learning_blocked=True,research_plan=researched)
+                else:
+                    researched=planned_research(question,research_term(question),history,
+                        research_lookup,research_infer,research_check,research_event)
                 if researched['claims']:
-                    meta['path']='PLANNED_PUBLIC_RESEARCH'
+                    meta['path']='PLANNED_RELATION_RESEARCH' if research_pair else 'PLANNED_PUBLIC_RESEARCH'
                     meta['research_sources']=len(researched['sources'])
                     meta['research_claims']=len(researched['claims'])
                     meta['research_rejected']=researched.get('rejected_claims',0)
@@ -4860,7 +4889,7 @@ class BrainnetBridge:
                     if scope and getattr(self,'_active_workspace_chat',None)==scope:
                         research_event('learn','Registrando proposições revisadas no índice conceitual existente.')
                         for i,source in enumerate(researched['sources'],1):
-                            budget.check_active()
+                            research_check()
                             approved=[{k:c[k] for k in ('facet','value','claim','evidence')}
                                       for c in researched['claims'] if c['source']==i]
                             if not approved:continue
@@ -4871,13 +4900,34 @@ class BrainnetBridge:
                                 learned+=int((stored or {}).get('added',0))
                             except (ValueError,TypeError,OSError,sqlite3.Error,RuntimeError):
                                 continue
+                    research_check()
                     research_event('learn','Unidades candidatas novas no H-MEM: '+str(learned)+'.')
+                    if research_pair and scope:
+                        # Re-evaluate the original objective after admission; an
+                        # expanded identity is a hypothesis, never a stored alias.
+                        try:
+                            from concept_association import evaluate,state_summary
+                            from moac_conceptual_memory import ConceptualIndex
+                            import workspace_chat_archive as archive
+                            memory=getattr(self._kernel,'_kiwix_hmem',None)
+                            path=Path(memory.conceptual_index.db_path) if memory is not None else Path(__file__).resolve().with_name('hmem_memory.db')
+                            if path.is_file() and archive.concept_scope_available(scope):
+                                updated=evaluate(ConceptualIndex(path,read_only=True),scope,*research_pair,research_check,research_event)
+                                researched['association_after_learning']=state_summary(updated)
+                                research_event('reevaluate','Memória após aquisição: '+updated['status']+'.')
+                        except (ValueError,TypeError,OSError,sqlite3.Error):
+                            research_event('reevaluate','Reavaliação da memória indisponível; sem conclusão de transferência.')
+                    research_check()
                     answer=render_research(researched)+'\n\n*Aquisição conceitual: '+str(learned)+' unidades candidatas novas.*'
                     return result('CONVERSATION' if researched['status']=='SOURCE_SUPPORTED' else 'INCOMPLETE',
                         answer,semantic_learning_blocked=True,research_plan=researched)
                 research_event('fallback','Pesquisa planejada insuficiente; preservando a incerteza e tentando a rota de recuperação existente.')
             except (ValueError,TypeError,KeyError,InferenceError,sqlite3.Error,OSError) as exc:
                 research_event('fallback','Pesquisa planejada não concluída: '+type(exc).__name__+'.')
+                if research_pair:
+                    meta['path']='RELATION_RESEARCH_INCOMPLETE'
+                    return result('INCOMPLETE','A investigação da relação não foi concluída dentro dos contratos disponíveis. '
+                        'Nenhuma conexão sem suporte foi apresentada como conclusão.',semantic_learning_blocked=True)
             research=self._readonly_research(question,automatic=True)
             if research.get('status')=='SOURCE_IDENTITY_UNCONFIRMED':
                 meta['path']='RESEARCH_IDENTITY_UNRESOLVED'
