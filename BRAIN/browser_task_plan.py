@@ -128,7 +128,6 @@ def _unique_json(raw):
 
 def parse_plan(raw,request):
     from situated_web_intent import valid_composed_query,normalized_words,ordinal_values
-    from intent_translation import literal_span
     from browser_composer_goal import valid_composition_text
     if not isinstance(raw,str) or len(raw)>1800:return None
     try:p=_unique_json(raw)
@@ -142,7 +141,10 @@ def parse_plan(raw,request):
         if op in seen:return None
         if op in ('open_service','search','write'):
             if not isinstance(v,str) or not v or len(v)>300 or v not in request or v!=v.strip():return None
-            if op!='write' and literal_span(request,v)!=v:return None
+            if op!='write' and not any(request.startswith(v,i)
+                    and (i==0 or not request[i-1].isalnum())
+                    and (i+len(v)==len(request) or not request[i+len(v)].isalnum())
+                    for i in range(len(request)-len(v)+1)):return None
             if op=='write':
                 if not valid_composition_text(v):return None
             elif not valid_composed_query(v) or any(c in v for c in '/:@'):return None

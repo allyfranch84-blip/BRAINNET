@@ -107,3 +107,33 @@ def test_no_grant_no_implicit_click(monkeypatch):
     assert result['task_plan']['continuation']=='UNAVAILABLE'
     assert b._browser_task_plan is None
     assert h.effects==[]
+
+
+@pytest.mark.parametrize('request_text',REQUESTS)
+def test_unseen_phrasings_reach_semantic_route(request_text):
+    assert planner.candidate_request(request_text)
+    assert not planner.grounded_fast_path(request_text)
+
+def test_literal_compound_keeps_k02_fast_path():
+    assert planner.grounded_fast_path('abra o navegador e pesquise Wikipédia, clique no primeiro link')
+
+def test_confirm_is_distinct_from_resume():
+    assert planner.confirmation_request('Execute o plano!')
+    assert planner.resume_request('continue o plano')
+    assert not planner.confirmation_request('continue o plano')
+    assert not planner.confirmation_request('execute o plano?')
+
+def test_long_literal_query_keeps_existing_limit():
+    query=' '.join(['história da astronomia']*9)
+    assert 160<len(query)<=300
+    request='Localize '+query+' e abra o primeiro resultado'
+    decision={'route':'web','recipient':'','steps':[{'op':'search','value':query},{'op':'follow_result','value':1}]}
+    assert planner.parse_decision(json.dumps(decision,ensure_ascii=False),request)==decision
+
+def test_public_receipt_does_not_retain_literal_query_or_url(monkeypatch):
+    b,t,h,ctx,budget,r=setup(monkeypatch)
+    confirm(b,ctx,budget)
+    t.observe('status','tab',{'ok':True,'visible':True,'status':'LOADED','url':URL,'generation':2})
+    wait_worker(b)
+    serialized=json.dumps(b._browser_task_progress['receipts'])
+    assert 'https://' not in serialized and 'fixture' not in serialized
