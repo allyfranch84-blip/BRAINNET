@@ -89,7 +89,7 @@ class WaveMonitor:
                 "source": "kernel.vsa", "clock": "monotonic", "axis": "dimension_index",
                 "channels": channels, "timeline": self.timeline.snapshot(),
                 "temporal": self.temporal.snapshot(), "active": self.active.snapshot(samples=self._samples),
-                "shadow_recall": self.shadow_recall.snapshot(), "scoped": self.scoped.snapshot(), "attention": self.attention.snapshot()}
+                "shadow_recall": self.shadow_recall.snapshot(), "scoped": self.scoped.snapshot(), "attention": self.attention.snapshot(), "scoped_projection": self.scoped.latest_projection()}
 
 def harmonic_encode(components):
     """Lossless in exact arithmetic; real multipolar channels, final axis."""

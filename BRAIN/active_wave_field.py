@@ -104,18 +104,21 @@ class ActiveWaveField:
     def snapshot(self, samples=96):
         slots, seq, dimension = self._active()
         channels, pairs, composite = [], [], None
+        indices = np.linspace(0, dimension-1, min(dimension, max(1, min(128, int(samples)))), dtype=int) if slots else None
         for name, source_seq, age, vector in slots:
             weight = self._weight(age)
-            channels.append({'operation': name, 'sequence': source_seq,
-                             'age_ms': age*1000, 'activation': weight})
             contribution = vector * weight
+            projected = contribution[indices] * (math.sqrt(dimension)/len(OPERATIONS))
+            channels.append({'operation': name, 'sequence': source_seq,
+                             'age_ms': age*1000, 'activation': weight,
+                             'indices': indices.tolist(), 'real': projected.real.tolist(),
+                             'imag': projected.imag.tolist(), 'rms': float(weight/len(OPERATIONS))})
             composite = contribution if composite is None else composite + contribution
         for i, (a, _, _, av) in enumerate(slots):
             for b, _, _, bv in slots[i+1:]:
                 pairs.append({'a': a, 'b': b, 'cosine': self._correlation(av, bv)})
         field = None
         if composite is not None:
-            indices = np.linspace(0, dimension-1, min(dimension, max(1, min(128, int(samples)))), dtype=int)
             # RMS-normalized source vectors, then divide by maximum channel count.
             # Do not divide by current total activation: that would hide decay.
             composite = composite * (math.sqrt(dimension)/len(OPERATIONS))

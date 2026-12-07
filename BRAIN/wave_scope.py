@@ -111,6 +111,30 @@ class ScopedWaveField:
             return None
         return np.sum(parts, axis=0) / len(PRODUCERS)
 
+    def latest_projection(self):
+        """One latest retained task only; no identifiers or full vectors leave the field."""
+        from wave_multipolar import encode, probe
+        with self._lock:
+            self._expire(self.clock())
+            if not self._fields:
+                return {'status':'EMPTY'}
+            task = next(reversed(self._fields))[0]
+            parts = {producer:f.context_vector() for (t,producer),(f,_,_) in self._fields.items() if t == task}
+        parts = {k:v for k,v in parts.items() if v is not None}
+        if not parts or any(v.shape != next(iter(parts.values())).shape for v in parts.values()):
+            return {'status':'EMPTY'}
+        names = sorted(parts)
+        out = {'status':'EXPERIMENTAL','scope':'latest_retained_task','producers':[
+            {'producer':k,'rms':float(np.linalg.norm(parts[k]))} for k in names]}
+        if len(names) >= 2:
+            a = np.stack([parts[k] for k in names])
+            coeff = encode(a)
+            energy = np.sum(np.abs(coeff)**2,axis=1)
+            total = float(energy.sum())
+            out['harmonics'] = [{'mode':i,'energy_fraction':float(e/total) if total>0 else None} for i,e in enumerate(energy)]
+            out['compression'] = probe(a,1)
+        return out
+
     def snapshot(self):
         with self._lock:
             self._expire(self.clock())

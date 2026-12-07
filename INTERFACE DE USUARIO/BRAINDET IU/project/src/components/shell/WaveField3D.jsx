@@ -88,7 +88,7 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
     if(ts-last<interval)return;const dt=last?Math.min(.1,(ts-last)/1000):0;last=ts;
     if(!c.paused&&!reduce.matches){elapsed+=dt*c.speed;if(c.autoOrbit&&!drag.current)camera.current.yaw+=dt*.095*c.speed;}
     const realJoined=c.mode==='observed'&&c.domain==='activity'&&c.scope==='terrain';
-    const fhrrJoined=c.mode==='observed'&&c.domain==='fhrr'&&c.scope==='terrain';
+    const fhrrJoined=c.mode==='observed'&&(c.domain==='fhrr'&&c.scope==='terrain'||c.domain==='active'&&c.scope!=='overlay');
     const joined=realJoined||fhrrJoined||(c.mode==='demo'&&(c.scope==='all'||c.scope==='overlay'||c.scope==='terrain'));
     const nx=low?56:c.quality==='high'?128:96,nz=joined?(low?33:c.quality==='high'?97:65):(low?18:c.quality==='high'?64:40);
     if(!topology||topology.nx!==nx||topology.nz!==nz){
@@ -110,7 +110,7 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
      if(!entry){entry={buffer:gl.createBuffer(),normal:gl.createBuffer(),values:null};buffers.set(v.id,entry);}
      const center=overlay?0:(j-(count-1)/2)*spacing;
      const baseY=overlay?(j-(count-1)/2)*.25:0;
-     const key=[c.mode,c.domain,v.sequence,nx,nz,c.part,center,baseY,c.smoothing,c.gain,overlay,count,commonScale,c.smoothTime,realJoined?v.profiles.map(p=>p.id+':'+p.real.join(',')).join(';'):fhrrJoined?v.profiles.map(p=>p.id+':'+p.sequence).join(';'):activity?v.real.join(','):''].join(':');
+     const key=[c.mode,c.domain,v.sequence,nx,nz,c.part,center,baseY,c.smoothing,c.gain,overlay,count,commonScale,c.smoothTime,realJoined?v.profiles.map(p=>p.id+':'+p.real.join(',')).join(';'):fhrrJoined?v.profiles.map(p=>p.id+':'+(p.revision??p.sequence)).join(';'):activity?v.real.join(','):''].join(':');
      // Sample changes drive interpolation; the measured source is not animated synthetically.
      if(entry.key!==key||c.mode==='demo'){
       entry.target=realJoined?realTerrain(v.profiles,{nx,nz,gain:c.gain,commonScale,smoothTime:c.smoothTime}):joined?makeDemoTerrain(v.profiles,{nx,nz,part:c.part,smooth:c.smoothing,gain:c.gain}):makeSurface(v.real,v.imag,{nx,nz,part:c.part,center,baseY,depth:count===1?3.1:overlay?2.6:Math.max(.18,spacing*.88),smooth:activity?0:c.smoothing,gain:c.gain,activity,commonScale});
