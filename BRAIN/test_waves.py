@@ -58,5 +58,20 @@ class WavesTests(unittest.TestCase):
         m.timeline.bridge_event("aios:reasoning", {"kind":"model_selected"})
         self.assertEqual(m.snapshot()["timeline"]["events"][0]["group"], "reasoning")
 
+    def test_monitor_active_field_uses_full_vector_and_decay(self):
+        now = [10.]
+        m = WaveMonitor(samples=8, clock=lambda: now[0])
+        z = np.ones(10000, dtype=np.complex64)
+        self.assertIs(m.observe("binding", z), z)
+        s = m.snapshot()["active"]
+        self.assertEqual(s["dimensions"], 10000)
+        self.assertEqual(s["retained_bytes"], 80000)
+        self.assertEqual(len(s["field"]["real"]), 8)
+        self.assertAlmostEqual(s["field"]["rms"], .2, places=6)
+        now[0] += 2
+        self.assertAlmostEqual(m.snapshot()["active"]["field"]["rms"], .1, places=6)
+        now[0] += 11
+        self.assertEqual(m.snapshot()["active"]["status"], "EMPTY")
+
 if __name__ == "__main__":
     unittest.main()
