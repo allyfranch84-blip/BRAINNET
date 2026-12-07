@@ -35,13 +35,15 @@ def _receipt(status):
 
 
 def _profiles(state, scope, allowed, guard):
-    if (not isinstance(state, dict) or state.get('schema') != 'mcoa.association.v1'
+    if (not isinstance(state, dict) or state.get('schema') not in ('mcoa.association.v1','waves.scope_review.v1')
             or state.get('objective') != 'RELATE_CONCEPTS'
             or any(state.get(k) is not False for k in FLAGS)):
         raise _Rejected('INVALID_REQUEST')
     if state.get('status') == 'BLOCKED_EVIDENCE':
         raise _Rejected('BLOCKED_EVIDENCE')
-    if state.get('status') not in ('NO_CONNECTION', 'CONNECTION_CANDIDATES', 'INSUFFICIENT_COVERAGE'):
+    allowed_status = (('REVIEW_WINDOW',) if state.get('schema')=='waves.scope_review.v1'
+                      else ('NO_CONNECTION','CONNECTION_CANDIDATES','INSUFFICIENT_COVERAGE'))
+    if state.get('status') not in allowed_status:
         raise _Rejected('INVALID_REQUEST')
     profiles = state.get('profiles')
     if not isinstance(profiles, list) or len(profiles) != 2:
@@ -75,7 +77,8 @@ def _profiles(state, scope, allowed, guard):
             if not isinstance(e, dict) or e.get('kind') not in ('relation', 'facet'):
                 raise _Rejected('INVALID_REQUEST')
             space = e.get('scope')
-            if space not in (scope, PUBLIC_SCOPE) or not allowed(space):
+            if (space not in (scope, PUBLIC_SCOPE) or not allowed(space)
+                    or state.get('schema')=='waves.scope_review.v1' and space!=scope):
                 raise _Rejected('SCOPE_REJECTED')
             if e['kind'] == 'facet':
                 continue
