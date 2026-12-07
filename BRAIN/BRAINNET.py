@@ -4305,7 +4305,25 @@ class BrainnetBridge:
                     if path.is_file() and archive.concept_scope_available(scope):
                         started=time.perf_counter()
                         index=ConceptualIndex(path,read_only=True)
-                        learned=recall(index,scope,topic or pair[0],budget.check_active,other=pair[1] if pair else None)
+                        if pair:
+                            from concept_association import associate,render as render_association
+                            def association_event(stage,message):
+                                self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'H-MEM',
+                                    'kind':stage,'state':'PROCESSING','timestamp':time.time(),'summary':message})
+                            integrated=associate(index,scope,pair[0],pair[1],budget.check_active,association_event)
+                            if integrated:
+                                budget.check_active()
+                                return {'status':'CONVERSATION','reply':render_association(integrated),
+                                        'logs':[],'dispatched':False,'goal_verified':False,
+                                        'semantic_learning_blocked':True,'concept_association':integrated,
+                                        'chat_vehicle':{'mode':mode,'path':'CONCEPT_INTEGRATED_ASSOCIATION',
+                                            'retrieved_paths':len(integrated['paths']),
+                                            'retrieval_s':time.perf_counter()-started}}
+                            # An inconclusive integrated search must not be
+                            # overridden by the older, less guarded shortcut.
+                            learned=None
+                        else:
+                            learned=recall(index,scope,topic,budget.check_active)
                         if learned:
                             return {'status':'CONVERSATION','reply':render(learned),'logs':[],'dispatched':False,
                                     'goal_verified':False,'semantic_learning_blocked':True,'concept_recall':learned,
