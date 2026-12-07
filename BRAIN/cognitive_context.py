@@ -379,6 +379,23 @@ def shared_public_entity_memory(bridge, request, check=lambda: None):
     return result
 
 
+def conversational_working_context(bridge, request):
+    memory=getattr(bridge,'_cognitive_context',None)
+    scope=getattr(bridge,'_active_workspace_chat',None)
+    empty={'turns':[],'evidence':[],'facts_verified':False,'action_authorized':False}
+    if not isinstance(scope,str) or memory is None:return empty
+    history=getattr(bridge,'_chat_history',None)
+    if not isinstance(history,list):return empty
+    try:
+        result=memory.working_context(scope,list(history),request)
+        # Discard on chat change; source text never crosses a scope boundary.
+        if getattr(bridge,'_active_workspace_chat',None)!=scope or getattr(bridge,'_cognitive_context',None) is not memory:
+            return empty
+        return result
+    except (ValueError,TypeError,AttributeError):
+        return empty
+
+
 def deliberation_context(bridge, request, browser, check=lambda: None, *, snapshot=None, entity_lookup=False):
     """Shared read-only evidence for existing planners, not a new world store.
 
