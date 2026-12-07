@@ -147,8 +147,9 @@ def run(bridge_type):
     for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type)),('p623_submission',lambda:test_message_submission(bridge_type)),('p624_dialogue',lambda:test_dialogue_context(bridge_type)),('p625_plan_contract',test_pragmatic_plan_contract),('p626_deliberation',test_deliberation_contract),('p626_typed_queue',test_typed_queue),('cog01_visual_source',test_cog01_visual_source),('cog01_long_source',test_cog01_long_source),('cog02_working_context',test_cog02_working_context)):
         started=time.perf_counter()
         try:
-            fn()
+            diagnostic=fn()
             row={'case':case,'status':'PASS'}
+            if case=='cog02_working_context' and isinstance(diagnostic,dict):row['retention']=diagnostic
         except Exception as exc:
             row={'case':case,'status':'FAIL','error':type(exc).__name__}
         row['elapsed_ms']=round((time.perf_counter()-started)*1000,2)
@@ -575,7 +576,18 @@ def test_cog02_working_context():
     require(not m.working_context('chat-one',[{**source,'text':text+' editado'}],'restrição')['turns'])
     bridge=SimpleNamespace(_cognitive_context=m,_active_workspace_chat='chat-one',_chat_history=history)
     require(conversational_working_context(bridge,'restrição')['evidence'][0]['quote']==quote)
-    for i in range(12):
+    for i in range(48):
         row={'role':'user','id':'new-'+str(i),'text':'Nova mensagem'}
+        history.append(row)
         require(m.remember_cognitive_turn('chat-one','new-'+str(i),row,{'status':'CONVERSATION'}))
-    require(not m.working_context('chat-one',history,'restrição')['turns'])
+    stats=m.working_stats('chat-one')
+    require(stats=={'turns':12,'anchored_turns':1,'evictions':38,'anchor_evictions':0})
+    recalled=m.working_context('chat-one',history,'restrição')
+    require(recalled['evidence'][0]['quote']==quote)
+    require(recalled['objective_candidates'][0]['status']=='HISTORICAL_UNCONFIRMED')
+    require(not m.working_context('chat-one',history[1:],'restrição')['evidence'])
+    # A changed source cannot confer knowledge or resurrect authority.
+    require(not m.working_context('chat-one',[{**source,'text':text+' editado'},*history[1:]],'restrição')['evidence'])
+    return {'routine_turns':48,'retained_anchor':True,'retained_turns':stats['turns'],
+            'evictions':stats['evictions'],'anchor_evictions':stats['anchor_evictions'],
+            'facts_verified':False,'transfer_tested':False}
