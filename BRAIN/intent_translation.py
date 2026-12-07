@@ -137,6 +137,19 @@ def translate(bridge,text,budget,context=None,*,recovery=False):
             after=snapshot()
             if after.get('inference_calls_used',0)>before.get('inference_calls_used',0):
                 receipt['model']=after.get('selected_model')
+    if decision and decision['effect']=='access':
+        from entity_resolution import resolve_access
+        original=decision['kind']
+        try:
+            kind,resolution=resolve_access(bridge,decision,budget,state)
+        except Exception as exc:
+            budget.check_active()
+            kind='unknown'
+            resolution={'status':'RESOLUTION_'+type(exc).__name__.upper(),
+                        'initial_kind':original,'review_kind':None,'evidence':[],
+                        'source_titles':[],'identity_verified':False,'action_authorized':False}
+        receipt['entity_resolution']=resolution
+        decision={**decision,'kind':kind}
     receipt['elapsed_ms']=round((time.monotonic()-started)*1000,1)
     if decision:
         receipt.update(effect=decision['effect'],kind=decision['kind'])
@@ -149,4 +162,6 @@ def diagnostic(receipt):
             +' | tokens: '+str(receipt.get('output_tokens'))
             +' | caracteres: '+str(receipt.get('output_chars'))
             +' | contexto: '+str(receipt.get('context'))
-            +' | '+str(receipt.get('elapsed_ms'))+' ms')
+            +' | '+str(receipt.get('elapsed_ms'))+' ms'
+            +('\\nEntidade: '+json.dumps(receipt['entity_resolution'],ensure_ascii=False)
+              if receipt.get('entity_resolution') else ''))
