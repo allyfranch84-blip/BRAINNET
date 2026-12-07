@@ -35,7 +35,7 @@ def test_mixed_association_and_trace(tmp_path):
 
 def test_truncated_neighborhood_not_used():
     class Index:
-        def public_sources(self,name):return ()
+        def public_sources(self,name,**kwargs):return ()
         def recall_evidenced(self,*a,**k):return {'truncated':True,'candidates':[]}
     events=[]
     assert associate(Index(),'chat-a','Nera','Luma',lambda:None,lambda s,m:events.append(s)) is None
