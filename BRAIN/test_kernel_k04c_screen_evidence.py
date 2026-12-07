@@ -1,0 +1,73 @@
+"""K04c: real readout logic over synthetic pixels, no physical capture."""
+from types import SimpleNamespace as NS
+from unittest.mock import Mock
+from PIL import Image
+import pytest
+from foveal_readout import sample_visible_text,deduplicate_fragments,screen_evidence,format_readout
+from browser_context_read import interpretation_prompt,parse_interpretation
+
+RECT=(1920,0,3520,900)
+def vision():
+    return NS(capture_screen_region=Mock(return_value=Image.new('RGB',(1600,900))),
+              extrair_texto_e_coordenadas=Mock(return_value=[{'texto':'Mensagem','x':5,'y':5,'w':100,'h':20,'confianca':.99}]))
+
+def run(v,**kw):
+    return sample_visible_text(v,RECT,revalidate=kw.pop('revalidate',lambda:True),authorized=True,**kw)
+
+def test_single_frame_and_bounded_ocr():
+    v=vision();r=run(v)
+    v.capture_screen_region.assert_called_once_with(RECT)
+    assert r['frame_count']==1 and r['pixels']==1600*900
+    assert r['ocr_calls']==8 and r['regions']==8
+    assert r['ocr_pixels']==8*960*400
+    assert 0<r['coverage_percent']<=100
+    assert all(1920<=x['rect'][0]<x['rect'][2]<=3520 for x in r['rows'])
+    assert r['action_authorized'] is False
+    assert 'um quadro' in format_readout('DISPLAY2',r)
+
+def fragment(text,box,edge=False,confidence=.9):
+    return {'text':text,'rect':box,'x':box[0],'y':box[1],'edge_clipped':edge,'confidence':confidence}
+
+def test_duplicate_and_partial_line_not_synthesized():
+    a=fragment('Pergunte ao ChatGPT',(100,20,260,42))
+    b=fragment('Pergunte aoChatGPT',(102,20,259,42),True)
+    c=fragment('gunte ao ChatGPT',(127,20,260,42),True)
+    d=fragment('Pergunte ao ChatGPT',(100,120,260,142))
+    assert deduplicate_fragments([b,c,d,a])==[a,d]
+
+def test_conflicting_text_not_silently_corrected():
+    a=fragment('Enviar mensagem',(100,20,240,42))
+    b=fragment('Editar mensagem',(100,20,240,42))
+    assert len(deduplicate_fragments([a,b]))==2
+
+def test_context_change_discards_frame_evidence():
+    v=vision();checks=iter([True,True,True,False])
+    r=run(v,revalidate=lambda:next(checks))
+    assert r['status']=='TARGET_CHANGED' and r['rows']==[]
+    assert r['reason']=='CONTEXT_CHANGED_DURING_OCR'
+    assert screen_evidence(r) is None
+
+def test_cancelled_before_capture():
+    v=vision();r=run(v,cancelled=lambda:True)
+    assert r['status']=='CANCELLED'
+    v.capture_screen_region.assert_not_called()
+
+def test_oversized_frame_not_captured():
+    v=vision()
+    r=sample_visible_text(v,(0,0,5000,5000),revalidate=lambda:True,authorized=True)
+    assert r['reason']=='FRAME_AREA_LIMIT'
+    v.capture_screen_region.assert_not_called()
+
+def test_read_only_semantic_contract():
+    e=screen_evidence(run(vision()))
+    assert e['source']=='OCR_MONITOR' and not e['window_attribution_verified']
+    prompt=interpretation_prompt('O que está na tela?',e)
+    assert 'não atribua fragmentos a uma janela' in prompt and 'Mensagem' in prompt
+    good='{"answer":"Há texto de mensagem visível.","situation":"other","evidence_ids":["1"]}'
+    assert parse_interpretation(good,e)['evidence_ids']==['1']
+    assert parse_interpretation(good.replace('"1"','"999"'),e) is None
+
+def test_invalid_authorization_no_capture():
+    v=vision()
+    with pytest.raises(PermissionError):sample_visible_text(v,RECT,revalidate=lambda:True)
+    v.capture_screen_region.assert_not_called()

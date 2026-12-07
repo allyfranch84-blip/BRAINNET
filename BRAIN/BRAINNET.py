@@ -2792,8 +2792,34 @@ class BrainnetBridge:
         if not isinstance(result,dict):
             return {'status':'PERCEPTION_INCOMPLETE','reply':'A leitura do monitor observado não foi confirmada.',
                     'observation_surface':'WINDOWS_MONITOR','logs':[],'dispatched':False}
-        return {**result,'observation_surface':'WINDOWS_MONITOR','observed_monitor':number,
+        result={**result,'observation_surface':'WINDOWS_MONITOR','observed_monitor':number,
                 'dispatched':False,'goal_verified':False}
+        # Explicit /visao commands remain extractive. Generic screen questions
+        # may interpret the same captured evidence using the local model.
+        from foveal_readout import screen_evidence
+        evidence=screen_evidence(result.get('visual_sample'))
+        if evidence is not None:
+            from browser_context_read import interpretation_prompt,parse_interpretation
+            from adaptive_resource_controller import current_task_budget
+            from inference_backend import InferenceError
+            budget=current_task_budget.get()
+            if budget is not None:
+                import time
+                if not budget.cancellation_event.is_set() and budget.deadline_monotonic-time.monotonic()>=5:
+                    try:
+                        budget.check_active()
+                        output=self._budgeted_conversation(interpretation_prompt(question,evidence),return_result=True,structured_intent=True)
+                        budget.check_active()
+                        if getattr(output,'finish_reason',None) not in ('length','max_tokens','timeout_partial'):
+                            parsed=parse_interpretation(output.text,evidence)
+                            if parsed is not None and parsed['situation']=='other':
+                                excerpts=[b for b in evidence['blocks'] if b['id'] in parsed['evidence_ids']]
+                                result['screen_interpretation']={'status':'HYPOTHESIS','evidence_ids':parsed['evidence_ids'],
+                                    'local_model_used':True,'window_attribution_verified':False,'action_authorized':False}
+                                result['reply']='**Interpretação da amostra (hipótese do modelo local):** '+parsed['answer']+'\\n\\n'+result['reply']
+                    except (InferenceError,ValueError,RuntimeError,AttributeError):
+                        pass
+        return result
 
     def _describe_unbound_field_surface(self,question=None):
         """Resolve a visible own composer only, or preserve ambiguity."""

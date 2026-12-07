@@ -1,0 +1,54 @@
+name: Kernel K04c coherent screen evidence
+on:
+  push:
+    branches: [review/kernel-k04c]
+permissions:
+  contents: read
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install pinned dependencies
+        shell: pwsh
+        run: |
+          python -c "from pathlib import Path; import subprocess,sys; names={'pytest','numpy','pillow','opencv-python'}; data=Path('requirements.txt').read_bytes(); pins=[s.strip() for s in data.decode('utf-16' if data.startswith((bytes([255,254]),bytes([254,255]))) else 'utf-8-sig').splitlines() if s.split('==',1)[0].lower() in names]; assert len(pins)==len(names); subprocess.check_call([sys.executable,'-m','pip','install','--only-binary=:all:',*pins])"
+          exit $LASTEXITCODE
+      - name: Compile and test
+        shell: pwsh
+        run: |
+          python -m py_compile BRAIN/BRAINNET.py BRAIN/browser_task_plan.py BRAIN/browser_goal_planner.py BRAIN/test_kernel_k01_browser_plan.py BRAIN/browser_task_continuation.py BRAIN/execution_authority.py BRAIN/native_browser_authority.py BRAIN/control_affordance.py BRAIN/browser_composer_goal.py BRAIN/browser_context_read.py BRAIN/shell_composer_focus.py BRAIN/perceptual_present.py BRAIN/foveal_readout.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pytest -q -p no:cacheprovider BRAIN/test_kernel_k01_browser_plan.py BRAIN/test_browser_task_lifecycle.py BRAIN/test_browser_task_authority_integration.py BRAIN/test_browser_composed_context.py BRAIN/test_d2_neural_relation.py BRAIN/test_native_browser_authority.py BRAIN/test_kernel_k02_continuation.py BRAIN/test_kernel_k03_semantic_plan.py BRAIN/test_p0_semantic_deliberation.py BRAIN/test_p0_intent_translation.py BRAIN/test_functional_field.py BRAIN/test_browser_described_field.py BRAIN/test_browser_draft_effect.py BRAIN/test_p59_browser_composer_goal.py BRAIN/test_p59_browser_compose_text.py BRAIN/test_kernel_k04_functional_evidence.py BRAIN/test_kernel_k04_surface_routing.py BRAIN/test_kernel_k04b_foreground.py BRAIN/test_perceptual_present.py BRAIN/test_kernel_k04c_screen_evidence.py
+          exit $LASTEXITCODE
+
+  gui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: INTERFACE DE USUARIO/BRAINDET IU/project
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - run: npm run build
