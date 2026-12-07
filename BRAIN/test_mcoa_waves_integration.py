@@ -33,7 +33,7 @@ def run(idx,state,**kw):
     return review(idx,state,SCOPE,**opts)
 
 def test_real_four_premises_no_write_and_no_direct_connection(tmp_path):
-    idx,reader=fixture(tmp_path);before=hashlib.sha256(idx.db_path.read_bytes()).digest()
+    idx,reader=fixture(tmp_path);before=hashlib.sha256(Path(idx.db_path).read_bytes()).digest()
     state=working(reader)
     assert state['status']=='NO_CONNECTION' and associate(reader,SCOPE,'lapis','pincel',lambda:None) is None
     receipt=run(reader,state)
@@ -42,7 +42,7 @@ def test_real_four_premises_no_write_and_no_direct_connection(tmp_path):
     assert 'private-other' not in str(receipt)
     assert not receipt['facts_verified'] and not receipt['next_check_executed'] and not receipt['action_authorized']
     assert len(selected_units(dict(status='CONVERSATION',chat_vehicle={'path':'WAVES_ROLE_ANALOGY'},wave_review=receipt),SCOPE))==4
-    assert hashlib.sha256(idx.db_path.read_bytes()).digest()==before
+    assert hashlib.sha256(Path(idx.db_path).read_bytes()).digest()==before
 
 def test_scope_cancel_stale_and_opposition(tmp_path,monkeypatch):
     idx,reader=fixture(tmp_path);state=working(reader)
