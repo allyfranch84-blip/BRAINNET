@@ -1050,6 +1050,7 @@ class BrainnetBridge:
                         remembered=command_cognitive_context.remember_cognitive_turn(command_chat_scope,task_budget.task_id,source_row,result)
                         if remembered:
                             result['working_memory']={'status':'RECORDED','source_id':source_row['id'],
+                                **command_cognitive_context.working_stats(command_chat_scope),
                                 'facts_verified':False,'action_authorized':False}
                     except (ValueError,TypeError,AttributeError) as exc:
                         logger.warning('[COG02] receipt not recorded: %s',type(exc).__name__)
