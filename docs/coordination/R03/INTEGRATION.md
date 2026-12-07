@@ -1,0 +1,15 @@
+# R03 — integração conjunta
+Base d52e1c4bc259f34fa15c58ee26d58fc41ca90e71. Três entregas encerradas, 11 arquivos distintos sem sobreposição antes deste relatório. PR40 (2dcd91c) e PR41 (2330e19) mescladas na branch de integração. Se este relatório estiver na operacional, o corte de código foi publicado. RUNTIME_VERIFIED pendente.
+
+## Incrementos
+- Chat1 (1c8fbae): motor_sequence reaproveita GoalFrame; diferencia observação, efeito verificado e INPUT_SENT. Interrompe etapas dependentes quando o efeito não foi confirmado. Não repete entrada implicitamente. completed_steps conta pós-condições confirmadas, input_only_steps registra entradas sem confirmação. A rota existente do Kernel consome o executor; não cria planejador paralelo.
+- Chat2 (a135a48): comparação estrutural de dois conceitos contextuais escolhidos pelo host, por âncoras positivas, binding FHRR e hipóteses com origem. Sem persistência, seleção automática de identidade, calibração independente ou consumidor operacional novo.
+- Chat3 (c7107f5): comparação temporal de ROI autorizada no VisualAttentionManager, com 32x32 células de luminância, revalidação de contexto e limite nominal de cinco tentativas/s. Não é rastreamento semântico, vídeo contínuo, nem prova de 60 FPS. Consumidor deve limpar referência ao terminar/cancelar; nenhum worker novo ou captura automática.
+- Novas APIs dos Chats2/3 permanecem disponíveis, sem ativação automática até existir consumidor confiável e autorizado. Não ampliar permissões nem inferir fatos a partir de propostas. Preservar memória e configuração locais.
+
+## Validação
+- Confirmados base comum, HEADs, ausência de sobreposição e identidade dos sete blobs de código/testes após merge.
+- Chat1: execução direta nesta sessão de nove testes pytest (9 passed in 0.05s), arquivos completos motor_sequence.py e test_motor_sequence.py reconstruídos com blobs idênticos ao GitHub, recortes de GoalFrame/validate_plan/parse_response e adaptadores simulados. git ls-remote falhou por DNS. Chat2: 11 testes isolados reportados (NumPy FHRR 10000D e memória sintética); Chat3: 7 testes isolados reportados (PIL e captura simulada). Não representam regressão do checkout integral.
+- Reproduzir em checkout isolado: PowerShell $env:PYTHONPATH='BRAIN'; python -m pytest -q BRAIN/test_motor_sequence.py benchmarks/memory/test_r03_structural_analogy.py BRAIN/test_visual_temporal.py . Repetir regressões R01/R02 e planejamento desktop/navegador. Não executar em bancos de produção.
+- Regressão conjunta, H-MEM real, wrapper perceptivo em execução, Windows e atualização/reinício local não confirmados. Publicação incremental restrita autorizada; sem force push, main, mudança de supervisor, dados ou permissões.
+- R04: Chat1 verificação factual e reobservação após entrada sem repetição implícita; Chat2 memória reconstrutiva reaproveitando MEM/H-MEM; Chat3 percepção auditiva local, limitada e explicitamente autorizada. Usar HEAD operacional publicado, não a base R03. Não iniciar antes de confirmação.
