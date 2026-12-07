@@ -837,6 +837,17 @@ class BrainnetBridge:
                         getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
                     result=propose(self,text,task_budget,observed_context)
                 if result is None:result = self._send_command_impl(text)
+                # A failed local resolution can be reconsidered as a proposal
+                # only when the adapter explicitly says it did not dispatch.
+                if (getattr(kernel,'minimal_mode',False) and result.get('dispatched') is False
+                        and result.get('code') in ('APP_NOT_ENUMERATED','OPEN_APP_NOT_GROUNDED',
+                            'SITUATED_GOAL_UNCONFIRMED','MOTOR_PLAN_UNSUPPORTED','BROWSER_CONTEXT_UNCONFIRMED')):
+                    from browser_task_plan import propose_named_discovery
+                    from situated_web_intent import situation
+                    observed_context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),
+                        getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
+                    pending=propose_named_discovery(self,text,task_budget,observed_context,reason=result['code'])
+                    if pending is not None:result=pending
                 if profile is not None:
                     profile['handler_ms'] = (time.perf_counter()-handler_started)*1000
                 if _conversation_finish_reason.get() in ('length', 'max_tokens', 'timeout_partial') and not result.get('status'):
