@@ -215,3 +215,23 @@ def test_public_recall_never_creates_or_initializes_memory(monkeypatch, tmp_path
     before=path.read_bytes()
     assert bridge._moac_durable_public('recall','v2-chat','sinapse','candidate:test') == ()
     assert path.read_bytes()==before
+
+
+def test_d1_pair_gap_reaches_existing_specialist(monkeypatch,tmp_path):
+    """Full bridge with controlled model; never use the operational database."""
+    from types import SimpleNamespace
+    import workspace_chat_archive
+    from moac_conceptual_memory import ConceptualIndex
+    from test_concept_association import public_study
+    b=setup_bridge(monkeypatch)
+    path=tmp_path/'d1.db'
+    index=ConceptualIndex(path)
+    public_study(index)
+    b._kernel._kiwix_hmem=SimpleNamespace(conceptual_index=index)
+    monkeypatch.setattr(workspace_chat_archive,'concept_scope_available',lambda scope:scope=='v2-chat')
+    b._budgeted_conversation=Mock(return_value=InferenceResult("x","local","Resposta proposta.","ollama",12,40,"stop"))
+    result=b.send_command("Qual a relação entre Nera e Zota?")
+    assert result['chat_vehicle']['association_state']['status']=='INSUFFICIENT_COVERAGE'
+    assert result['chat_vehicle']['association_context_used']
+    assert any('Nera auxilia a programação.' in str(call.args[0]) for call in b._budgeted_conversation.call_args_list)
+    assert not result['dispatched']

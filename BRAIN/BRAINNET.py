@@ -4257,6 +4257,7 @@ class BrainnetBridge:
         budget=current_task_budget.get()
         scope=getattr(self,'_active_workspace_chat',None)
         mode=getattr(self,'_vehicle_chat_mode','auto')
+        association_state=None
         self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'MOAC','kind':'memory_strategy',
             'state':'PROCESSING','timestamp':time.time(),'summary':'Modo '+mode+': avaliando rotas de memória e geração disponíveis.'})
         from moac_discourse import mechanism_request,explicit_depth
@@ -4306,19 +4307,55 @@ class BrainnetBridge:
                         started=time.perf_counter()
                         index=ConceptualIndex(path,read_only=True)
                         if pair:
-                            from concept_association import associate,render as render_association
+                            from concept_association import evaluate,state_summary,render as render_association
                             def association_event(stage,message):
                                 self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'H-MEM',
                                     'kind':stage,'state':'PROCESSING','timestamp':time.time(),'summary':message})
-                            integrated=associate(index,scope,pair[0],pair[1],budget.check_active,association_event)
+                            association_state=evaluate(index,scope,pair[0],pair[1],budget.check_active,association_event)
+                            budget.check_active()
+                            if getattr(self,'_active_workspace_chat',None)!=scope or not archive.concept_scope_available(scope):
+                                return {'status':'UNAVAILABLE','reply':'O contexto da consulta mudou; recuperação descartada.',
+                                        'logs':[],'dispatched':False,'goal_verified':False,'semantic_learning_blocked':True}
+                            integrated=association_state['association']
                             if integrated:
                                 budget.check_active()
                                 return {'status':'CONVERSATION','reply':render_association(integrated),
                                         'logs':[],'dispatched':False,'goal_verified':False,
                                         'semantic_learning_blocked':True,'concept_association':integrated,
+                                        'cognitive_matrix':state_summary(association_state),
                                         'chat_vehicle':{'mode':mode,'path':'CONCEPT_INTEGRATED_ASSOCIATION',
                                             'retrieved_paths':len(integrated['paths']),
                                             'retrieval_s':time.perf_counter()-started}}
+                            # D2 experiment: a gap can cause actual public acquisition
+                            # before the specialist, without another LLM planning call.
+                            if (os.getenv('BRAINNET_MCOA_GAP_RESEARCH')=='1'
+                                    and _load_app_config().get('research_auto',True) is True):
+                                from mcoa_gap_research import resolve_gaps,incomplete_reply
+                                def live():
+                                    return (getattr(self,'_active_workspace_chat',None)==scope
+                                            and current_task_budget.get() is budget
+                                            and archive.concept_scope_available(scope))
+                                def store_gap(source,candidates):
+                                    budget.check_active()
+                                    if not live():return None
+                                    return self._moac_durable_public('store',scope,source,candidates)
+                                association_state,gap_receipt,gap_sources=resolve_gaps(
+                                    question,association_state,index,scope,
+                                    lookup=lambda name:self._readonly_research('O que é '+name+'?',automatic=True),
+                                    store=store_gap,live=live,check=budget.check_active,emit=association_event)
+                                if not live() or gap_receipt['status']=='CONTEXT_CHANGED':
+                                    return {'status':'UNAVAILABLE','reply':'O contexto da investigação mudou; resultado descartado.',
+                                            'logs':[],'dispatched':False,'goal_verified':False,'semantic_learning_blocked':True}
+                                if gap_receipt['status']!='NOT_ELIGIBLE':
+                                    integrated=association_state['association']
+                                    return {'status':'CONVERSATION' if integrated else 'INCOMPLETE',
+                                            'reply':render_association(integrated) if integrated else incomplete_reply(gap_sources,gap_receipt),
+                                            'logs':[],'dispatched':False,'goal_verified':False,
+                                            'semantic_learning_blocked':True,
+                                            'cognitive_matrix':state_summary(association_state),
+                                            'gap_research':gap_receipt,
+                                            'chat_vehicle':{'mode':mode,'path':'MCOA_GAP_RESEARCH',
+                                                'retrieval_s':time.perf_counter()-started}}
                             # An inconclusive integrated search must not be
                             # overridden by the older, less guarded shortcut.
                             learned=None
@@ -4336,6 +4373,9 @@ class BrainnetBridge:
             from workspace_note_chat import relevant_note_memories
             notes=relevant_note_memories(question,notes)
         meta={'mode':mode,'path':'LLM_DIRECT'}
+        if association_state is not None:
+            from concept_association import state_summary
+            meta['association_state']=state_summary(association_state)
         benchmark_limit=getattr(self,'_vehicle_benchmark_limit',None) if cold else None
         if benchmark_limit:
             import moac_benchmark as benchmark
@@ -4873,6 +4913,15 @@ class BrainnetBridge:
         # Independent explanations do not need the unrelated browser
         # inventory or prior answer text; avoid contaminating the prompt.
         prompt=conversation_prompt(question,[] if cold or independent else getattr(self,'_chat_history',[]),effort=_effort_for_command.get())
+        if association_state is not None:
+            from concept_association import specialist_context
+            if getattr(self,'_active_workspace_chat',None)!=scope or not archive.concept_scope_available(scope):
+                meta.pop('association_state',None)
+                return result('UNAVAILABLE','O contexto da consulta mudou; recuperação descartada.',semantic_learning_blocked=True)
+            projected=specialist_context(association_state)
+            if projected:
+                prompt+=projected
+                meta['association_context_used']=True
         from conversation_router import add_reply_context
         prompt=add_reply_context(prompt,settings=self.get_conversation_status() if not cold and not independent else None,
             notes=notes if not cold else (),procedural=procedural)
@@ -4894,7 +4943,7 @@ class BrainnetBridge:
             reply=direct.text
             if procedural:
                 reply+="\n\n*Procedimento proposto pelo modelo, sem validação em fonte ou execução. Não foi aprendido como habilidade.*"
-            return result(status,reply,semantic_learning_blocked=procedural)
+            return result(status,reply,semantic_learning_blocked=procedural or association_state is not None)
         except InferenceError as exc:
             return result('UNAVAILABLE','Modelo de conversa indisponível ('+type(exc).__name__+'). Nenhuma ação executada.')
 
