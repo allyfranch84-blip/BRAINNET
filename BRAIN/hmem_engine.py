@@ -180,6 +180,11 @@ class HMemEngine:
         return recall_shared_episode(self, scope, cues, pdag=pdag, skill_concept=skill_concept,
                                      limit=limit, render_visual=render_visual)
 
+    def wave_derivatives(self, catalog, *, scope_allowed):
+        """Explicit host adapter for source-validated persistent representations."""
+        from wave_source_memory import SourceWaveMemory
+        return SourceWaveMemory(self.db_path, self.vsa, catalog, scope_allowed=scope_allowed)
+
     @observe_memory("hmem_record", result_kind="record")
     @attributed('hmem')
     def record_episodic_node(
