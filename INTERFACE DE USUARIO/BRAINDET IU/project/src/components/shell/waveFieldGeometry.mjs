@@ -37,3 +37,10 @@ export function normals(vertices,nx,nz){
   const i=(z*nx+x)*3,xx=vy*uz-vz*uy,yy=vz*ux-vx*uz,zz=vx*uy-vy*ux,n=Math.hypot(xx,yy,zz)||1;result[i]=xx/n;result[i+1]=yy/n;result[i+2]=zz/n;
  }return result;
 }
+
+export function projectPoint(x,y,z,camera,aspect){
+ const cy=Math.cos(camera.yaw),sy=Math.sin(camera.yaw),cp=Math.cos(camera.pitch),sp=Math.sin(camera.pitch);
+ const px=cy*x-sy*z,pz=sy*x+cy*z,py=cp*y-sp*pz,zz=sp*y+cp*pz,d=8.5-zz,f=3.35*camera.zoom*Math.max(1,aspect/1.65);
+ if(d<=0)return null;
+ return {x:(1+px*f/aspect/d)*50,y:(1-py*f/d)*50};
+}

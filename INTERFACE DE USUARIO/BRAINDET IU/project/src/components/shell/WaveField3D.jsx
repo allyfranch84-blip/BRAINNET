@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {makeSurface,makeTopology,normals} from './waveFieldGeometry.mjs';
+import {makeSurface,makeTopology,normals,projectPoint} from './waveFieldGeometry.mjs';
 
 const vertex=`
 attribute vec3 position,normal;
@@ -29,7 +29,7 @@ varying vec3 shade;
 varying float fog;
 void main(){
  if(points>0.5 && length(gl_PointCoord-0.5)>0.5)discard;
- gl_FragColor=vec4(shade,opacity*fog);
+ gl_FragColor=vec4(mix(vec3(0.025,0.037,0.075),shade,fog),opacity);
 }`;
 // WebGL point size is set explicitly for the point-cloud style.
 const vertexSource=vertex.replace('float d=distance-p.z;','gl_PointSize=1.65; float d=distance-p.z;');
@@ -49,12 +49,12 @@ function programFor(gl){
  }finally{shaders.forEach(s=>gl.deleteShader(s));}
 }
 const initialCamera=()=>({yaw:-.27,pitch:.56,zoom:1});
-export default function WaveField3D({channels,mode,scope,group,selected,part,paused,lite,style,quality,autoOrbit,speed,smoothing,gain,demoChannels,colors,surfaceOpacity,wireOpacity,domain,onFallback}){
- const canvas=useRef(null),camera=useRef(initialCamera()),drag=useRef(null),state=useRef({}),[failure,setFailure]=useState('');
- state.current={channels,mode,scope,group,selected,part,paused,lite,style,quality,autoOrbit,speed,smoothing,gain,demoChannels,colors,surfaceOpacity,wireOpacity,domain};
+export default function WaveField3D({channels,mode,scope,group,selected,part,paused,lite,style,quality,autoOrbit,speed,smoothing,gain,demoChannels,colors,surfaceOpacity,wireOpacity,domain,showPeaks,onPeak,onFallback}){
+ const canvas=useRef(null),camera=useRef(initialCamera()),drag=useRef(null),state=useRef({}),[failure,setFailure]=useState(''),[markers,setMarkers]=useState([]);
+ state.current={channels,mode,scope,group,selected,part,paused,lite,style,quality,autoOrbit,speed,smoothing,gain,demoChannels,colors,surfaceOpacity,wireOpacity,domain,showPeaks};
  useEffect(()=>{
   const el=canvas.current;let gl,program,raf,ro;const buffers=new Map();let topology=null;let stopped=false;let lost=false;
-  const fail=()=>{stopped=true;cancelAnimationFrame(raf);setFailure('WebGL indisponível ou contexto perdido. Selecione 2D para continuar.');};
+  const fail=()=>{stopped=true;cancelAnimationFrame(raf);setMarkers([]);setFailure('WebGL indisponível ou contexto perdido. Selecione 2D para continuar.');};
   const onLost=e=>{e.preventDefault();lost=true;fail();};
   const onWheel=e=>{e.preventDefault();camera.current.zoom=clamp(camera.current.zoom*Math.exp(-e.deltaY*.001),.55,1.7);};
   const reduce=window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -76,7 +76,7 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
    }
    ro=new ResizeObserver(resize);ro.observe(el);resize();
    el.addEventListener('webglcontextlost',onLost);el.addEventListener('wheel',onWheel,{passive:false});
-   let last=0,elapsed=0;
+   let last=0,elapsed=0,lastMarkers=0;
    function draw(ts){
     if(stopped)return;raf=requestAnimationFrame(safeDraw);
     const c=state.current;const low=c.lite||c.quality==='low';const interval=low?66:33;
@@ -93,17 +93,18 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
     resize();let list=c.mode==='demo'?c.demoChannels(elapsed):c.channels;
     if(c.scope==='group')list=list.filter(v=>v.group===c.group);
     if(c.scope==='single')list=list.filter(v=>v.id===c.selected);
+    list=[...list].sort((a,b)=>a.group.localeCompare(b.group)||a.id.localeCompare(b.id));
     const count=list.length,overlay=c.scope==='overlay',spacing=count>1?Math.min(.85,3/count):0,active=new Set();
     const activity=c.mode==='observed'&&c.domain==='activity',commonScale=activity?Math.max(1,...c.channels.flatMap(v=>v.real)):1;
     const objects=list.map((v,j)=>{
      active.add(v.id);let entry=buffers.get(v.id);
      if(!entry){entry={buffer:gl.createBuffer(),normal:gl.createBuffer(),values:null};buffers.set(v.id,entry);}
      const center=overlay?0:(j-(count-1)/2)*spacing;
-     const baseY=overlay?(j-(count-1)/2)*.25:(j-(count-1)/2)*.10;
+     const baseY=overlay?(j-(count-1)/2)*.25:0;
      const key=[c.mode,c.domain,v.sequence,nx,nz,c.part,center,baseY,c.smoothing,c.gain,overlay,count,commonScale,activity?v.real.join(','):''].join(':');
      // Sample changes drive interpolation; the measured source is not animated synthetically.
      if(entry.key!==key||c.mode==='demo'){
-      entry.target=makeSurface(v.real,v.imag,{nx,nz,part:c.part,center,baseY,depth:count===1?3.1:overlay?2.6:1.25,smooth:activity?Math.min(1,c.smoothing):c.smoothing,gain:c.gain,activity,commonScale});
+      entry.target=makeSurface(v.real,v.imag,{nx,nz,part:c.part,center,baseY,depth:count===1?3.1:overlay?2.6:Math.max(.18,spacing*.88),smooth:activity?0:c.smoothing,gain:c.gain,activity,commonScale});
       entry.key=key;if(!entry.values||entry.values.length!==entry.target.length||entry.mode!==c.mode||c.mode==='demo'||reduce.matches){entry.values=entry.target.slice();}entry.mode=c.mode;entry.dirty=true;
      }
      if(entry.dirty){
@@ -111,7 +112,7 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
       for(let i=0;i<entry.values.length;i++){const d=entry.target[i]-entry.values[i];entry.values[i]+=d*a;delta=Math.max(delta,Math.abs(d));}
       gl.bindBuffer(gl.ARRAY_BUFFER,entry.buffer);gl.bufferData(gl.ARRAY_BUFFER,entry.values,gl.DYNAMIC_DRAW);gl.bindBuffer(gl.ARRAY_BUFFER,entry.normal);gl.bufferData(gl.ARRAY_BUFFER,normals(entry.values,nx,nz),gl.DYNAMIC_DRAW);entry.dirty=delta>.001;
      }
-     return {entry,color:rgb(c.colors[v.id]),center};
+     return {entry,color:rgb(c.colors[v.id]),center,channel:v};
     });
     for(const [id,b] of buffers)if(!active.has(id)){gl.deleteBuffer(b.buffer);gl.deleteBuffer(b.normal);buffers.delete(id);}
     gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);const cam=camera.current;
@@ -131,6 +132,15 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
      for(const o of objects){bind(o);gl.drawElements(gl.LINES,topology.lineCount,gl.UNSIGNED_SHORT,0);}
      gl.depthMask(true);
     }
+    if(ts-lastMarkers>100){
+     lastMarkers=ts;const next=[];
+     if(activity&&c.showPeaks){for(const o of objects){const v=o.channel;for(const peak of (v.peaks||[]).slice(0,count===1?12:1)){
+      const i=(Math.floor(nz/2)*nx+Math.round(peak.index/(v.real.length-1||1)*(nx-1)))*3;
+      const a=o.entry.values,pt=projectPoint(a[i],a[i+1],a[i+2],cam,Math.max(.65,el.width/el.height));
+      if(pt&&pt.x>=3&&pt.x<=97&&pt.y>=8&&pt.y<=91)next.push({...pt,id:v.id,label:v.label,peak,color:c.colors[v.id]});
+     }}}
+     setMarkers(prev=>prev.length||next.length?next:prev);
+    }
    }
    function safeDraw(ts){try{draw(ts);}catch{fail();}}
    raf=requestAnimationFrame(safeDraw);
@@ -139,6 +149,7 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
  },[]);
  const move=e=>{if(!drag.current)return;const dx=e.clientX-drag.current.x,dy=e.clientY-drag.current.y;camera.current.yaw+=dx*.006;camera.current.pitch=clamp(camera.current.pitch+dy*.005,-1.25,1.25);drag.current={x:e.clientX,y:e.clientY};};
  return <div className="bn-wave-field3d"><canvas ref={canvas} aria-label="Superfícies de fasores em espaço tridimensional" tabIndex={0} onPointerDown={e=>{drag.current={x:e.clientX,y:e.clientY};e.currentTarget.setPointerCapture(e.pointerId);}} onPointerMove={move} onPointerUp={()=>drag.current=null} onPointerCancel={()=>drag.current=null} onLostPointerCapture={()=>drag.current=null} onKeyDown={e=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','+','-','Home'].includes(e.key)){e.preventDefault();if(e.key==='Home')camera.current=initialCamera();else if(e.key==='ArrowLeft')camera.current.yaw-=.1;else if(e.key==='ArrowRight')camera.current.yaw+=.1;else if(e.key==='ArrowUp')camera.current.pitch=clamp(camera.current.pitch-.1,-1.25,1.25);else if(e.key==='ArrowDown')camera.current.pitch=clamp(camera.current.pitch+.1,-1.25,1.25);else camera.current.zoom=clamp(camera.current.zoom*(e.key==='+'?1.1:.9),.55,1.7);}}}/>
+ {!failure&&markers.map(m=><button key={m.id+':'+m.peak.index} className="bn-wave-peak-marker" style={{left:m.x+'%',top:m.y+'%',borderColor:m.color}} title={m.label+' · '+m.peak.value+' evento(s)'} aria-label={m.label+' · '+m.peak.value+' evento(s)'} onClick={()=>onPeak(m)}><i style={{background:m.color}}/>{m.peak.value}</button>)}
  {failure?<div className="bn-wave-empty"><p role="status">{failure}</p><button onClick={onFallback}>Abrir 2D analítico</button></div>:<div className="bn-wave-camera"><span>Arraste para orbitar · roda para zoom</span><button onClick={()=>{camera.current=initialCamera();}}>Centralizar</button></div>}
  </div>;
 }

@@ -7,3 +7,6 @@ test("missing and expired data never generate a wave",()=>{check(buildActivity({
 test("timeline provenance is separate",()=>{const a=buildActivity({timeline:{events:[{group:'reasoning',kind:'model_selected',age_ms:10}]}},catalog);check(a[0].source==='bridge_events'&&a[0].group==='reasoning','provenance');});
 test("smooth normals for a plane are vertical",()=>{const n=normals(new Float32Array([0,0,0,1,0,0,0,0,1,1,0,1]),2,2);check(n.every((x,i)=>Math.abs(x-(i%3===1?1:0))<1e-6),'normal');});
 test("sloping surface normals unit length",()=>{const n=normals(new Float32Array([0,0,0,1,1,0,0,0,1,1,1,1]),2,2);check(Math.abs(Math.hypot(...n.slice(0,3))-1)<1e-6&&n[0]<0,'normal');});
+
+import {projectPoint} from './waveFieldGeometry.mjs';
+test('marker projection center and positive X',()=>{const cam={yaw:0,pitch:0,zoom:1};const p=projectPoint(0,0,0,cam,1.65);check(p.x===50&&p.y===50&&projectPoint(1,0,0,cam,1.65).x>50,'projection');});
