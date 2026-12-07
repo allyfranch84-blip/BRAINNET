@@ -18,9 +18,10 @@ class IndexedSnapshot:
     representation_version: int = 1
 
 class SituationFHRRIndex:
-    def __init__(self, engine, *, max_bytes=1048576, clock=time.time):
+    def __init__(self, engine, *, max_bytes=1048576, clock=time.time, present_reader=None):
         if max_bytes <= 0: raise ValueError('invalid index budget')
         self.engine=engine;self.max_bytes=max_bytes;self.clock=clock;self._items=OrderedDict()
+        self.present_reader=present_reader;self._present_anchors={}
 
     @staticmethod
     def _text(fields):
@@ -43,9 +44,19 @@ class SituationFHRRIndex:
         import copy
         key=(record.task_id,record.snapshot_id)
         self._items.pop(key,None)
+        self._present_anchors.pop(key,None)
         while self._items and sum(v.nbytes for _,v in self._items.values())+vector.nbytes>self.max_bytes:
-            self._items.popitem(last=False)
+            removed,_=self._items.popitem(last=False)
+            self._present_anchors.pop(removed,None)
         self._items[key]=(copy.deepcopy(record),vector.copy())
+        if self.present_reader is not None:
+            try:
+                monitor=self.engine.wave_monitor
+                anchor=monitor.auxiliary.session().run(monitor.present_recall.capture,self.present_reader,record.task_id)
+                if anchor is not None and len(self._present_anchors)<64:
+                    self._present_anchors[key]=anchor
+            except Exception:
+                pass
 
     def search(self, task_id, text, *, exact_snapshot_id=None, limit=5):
         if limit <= 0: return []
@@ -75,6 +86,14 @@ class SituationFHRRIndex:
             if query.shape!=(self.engine.dim,) or not np.isfinite(query).all(): raise ValueError('invalid query')
             ranked=sorted(((float(self.engine.similarity(query,v)),r) for r,v in valid),key=lambda x:x[0],reverse=True)
             if not all(np.isfinite(score) for score,_ in ranked): raise ValueError('invalid similarity')
+            if self.present_reader is not None:
+                try:
+                    monitor=self.engine.wave_monitor
+                    run(monitor.present_recall.compare,self.present_reader,task_id,self.engine,
+                        [score for score,_ in ranked],
+                        [self._present_anchors.get((r.task_id,r.snapshot_id)) for _,r in ranked])
+                except Exception:
+                    pass
             if context is not None and shadow is not None:
                 try:
                     by_record={id(r):v for r,v in valid}

@@ -237,7 +237,8 @@ class BrainnetKernel:
             from situation_memory import SituationMemory
             from situation_fhrr_index import SituationFHRRIndex
             self.situation_memory = SituationMemory(enabled=True, max_bytes=65536)
-            self.situation_index = SituationFHRRIndex(self.vsa, max_bytes=1048576)
+            self.situation_index = SituationFHRRIndex(self.vsa, max_bytes=1048576,
+                present_reader=lambda: self.perceptual_present.snapshot() if self.perceptual_present is not None else None)
         self.router = AdaptiveInferenceRouter(vsa_engine=self.vsa)
         self.hdc = HDCProjector(dimension=10_000)
         
