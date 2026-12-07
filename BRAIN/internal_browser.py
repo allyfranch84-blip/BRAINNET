@@ -347,15 +347,22 @@ def explicit_external_navigation(text):
     return navigation_target(match[1].strip())
 
 
-def contextual_site_intent(text):
-    """Recognize direct known website names or explicit HTTPS/domain targets.
-    Do not consume generic application names, questions or compound commands.
-    """
-    import unicodedata
+def literal_open_target(text):
+    """Extract only the existing opening syntax; never infer identity or authority."""
     if not isinstance(text,str) or len(text)>1900 or any(ord(c)<32 for c in text):return None
     match=re.fullmatch(r'(?:abra|abrir|acesse|acessar|navegue para|v[aá] para)\s+(?:(?:o|a)\s+)?(.+?)[.!]?',text.strip(),re.I)
     if not match:return None
-    value=match[1].strip()
+    return match[1].strip()
+
+
+def contextual_site_intent(text):
+    """Recognize direct known website names or explicit HTTPS/domain targets.
+
+    Do not consume generic application names, questions or compound commands.
+    """
+    import unicodedata
+    value=literal_open_target(text)
+    if value is None:return None
     name=' '.join(''.join(c for c in unicodedata.normalize('NFKD',value.casefold()) if not unicodedata.combining(c)).split())
     if name in ('google','duckduckgo','dukdukgo','wikipedia','wikihow','youtube','ibge'):
         return navigation_target(value)
