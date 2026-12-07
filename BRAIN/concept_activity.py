@@ -19,9 +19,13 @@ def selected_units(result,scope):
     path=(result.get('chat_vehicle') or {}).get('path')
     if path=='CONCEPT_ACQUISITION_RECALL':
         rows=(result.get('concept_recall') or {}).get('edges',[])
-    elif path=='CONCEPT_INTEGRATED_ASSOCIATION':
+    elif path in ('CONCEPT_INTEGRATED_ASSOCIATION','MCOA_GAP_RESEARCH'):
         rows=[e for p in (result.get('concept_association') or {}).get('paths',[])[:3]
               for e in p.get('edges',[])[:2] if e.get('kind')=='relation']
+    elif path=='WAVES_ROLE_ANALOGY':
+        review=result.get('wave_review') or {}
+        if review.get('status')!='REVIEW_READY' or review.get('literal_revalidated')!=4:return []
+        rows=review.get('premises',[])
     else:return []
     refs=[]
     for row in rows[:MAX_REFS]:
