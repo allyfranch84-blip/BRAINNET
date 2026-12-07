@@ -17,3 +17,7 @@ Validação prática da R04.2 falhou. Chat 1 conectou tradutor compacto de efeit
 
 ## P0 — memória e fundamentação de entidades (branch de revisão)
 Chat especialista em memória: M-P0-01/03, base ba57b2d, log P0_MEMORY_INTEGRATION.md. Recuperação pública de candidatos antes da primeira inferência, sem inicializar H-MEM. 8 testes em recortes com SQLite real e backend controlado; RUNTIME_VERIFIED pendente. Hotfix R04.4 independente, reconciliar ambos os logs na integração; não declarar P0 resolvido. Chats 1/2/3 devem consultar o novo log.
+
+
+## Publicação autorizada — memória P0 (06/12/2026)
+Usuário autorizou atualização do branch operacional review/moac-integracao-cotidiana. Incremento M-P0-01/03 da PR44, commit e6317ad303af0789198bdfd5f2c1b0d2b74846a6, publicado por avanço sem force. O hotfix R04.4 (6e8975690111310ca08c3b1167333b43ba01ee84) permanece separado e preservado; não implica integração ou validação conjunta. Evidência anterior: 8 testes focalizados aprovados com SQLite real e backend controlado; não reexecutados nesta publicação. RUNTIME_VERIFIED pendente. Nenhum reinício, banco real ou main alterado. Chat 1: partir do novo HEAD operacional e reconciliar o hotfix, mantendo ambos os registros.
