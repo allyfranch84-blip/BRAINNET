@@ -17,3 +17,19 @@ O Kernel chama begin_grounded_search a partir da rota composta existente. GoalFr
 ## Validação e próximos passos
 Workflow focal proposto para Linux/Windows com dependências fixadas e sem input físico. Resultado a consultar no SHA candidato; não presumir aprovação, instalação ou reinício. Clone no ambiente do chat bloqueado por resolução DNS github.com. Testes usam autoridade real e adaptadores nativos simulados, não provam interação com WebView2.
 K02: criar concessão de tarefa restrita na autoridade central (em coordenação com P63), prazo, contexto, cancelamento, ação única, revalidação e consumidor real; testar sem ampliar autoridade do shell. K03: continuação automática, evidências e verificação do destino inclusive carregamento posterior, sem repetição. K04-K07: integração e contratos de evidência, sem modificar memória. Nenhum deploy local confirmado.
+
+## Auditoria complementar do Kernel (base 94f434a)
+| Ponto | Classe | Encaminhamento |
+|---|---|---|
+| Inicialização 195–228 | existente não inicializado / escolha de recursos | P-DAG, REM, ontologia, router, situação e registry; K06, preservar escopo do chat de memória |
+| start 430–474 | opcional / recursos | observação adaptativa e presente perceptual por flag; telemetria/REM ausentes no mínimo |
+| 759–830, 895–1093, 5245–5454 | rotas existentes condicionais / orçamento | inferência e geração local já existem no mínimo; mensagem histórica de inferência não inicializada não é inventário atual |
+| 1965–2460 | capacidades parciais / segurança | motor semântico e propostas físicas por flags; MINIMAL_ROUTE_UNRESOLVED protege rotas sem contrato; não remover globalmente |
+| 6359 | não inicializado | skill_loader indisponível no mínimo |
+| 6374, 6898 | segurança | confirmação física limitada ao perfil/flags |
+| 7601–7685 | legado de ciclo de vida / isolamento | porta, título e shutdown mínimo; não alterar nesta rodada |
+| UIA/VLM/DOM | integração parcial | K04 verificar papel funcional e evidência do alvo; K06 ativação sob demanda |
+| BrowserGoalSequence | existente não integrado, proteção necessária | reavaliar após K02, não conceder autoridade via polling |
+Inventário focal do arquivo principal, não prova auditoria de todas as dependências do repositório. Nenhuma hipótese é permissão.
+## Evidência da primeira revisão
+SHA 6470c5702ec22db1b73e11cda771153ccdb502b4: workflow 47942068800, 40 testes + 4 subtestes aprovados em cada runner Linux/Windows, compile passou. Sem import completo do Kernel Windows, hardware, UI, LLM real ou teste do supervisor. Segunda revisão adiciona proteção contra substituição concorrente antes de resume, revogação durante construção, declaração explícita goal_verified=false, teste de pesquisa previamente carregada e teste do método de proteção extraído do código real por AST. Resultado da segunda revisão deve ser consultado independentemente.

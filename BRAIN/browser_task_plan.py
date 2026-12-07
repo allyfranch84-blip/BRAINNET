@@ -462,16 +462,28 @@ def begin_grounded_search(bridge,parsed,context,budget):
     # unrelated navigation links. Never skip a blocked first result.
     steps=[{'op':'search','value':query},
            {'op':'follow_result','value':rank,'rank_scope':scope,'results_only':True}]
-    bridge._browser_task_plan={'steps':steps,'frames':goal_frames(steps,'',origin='USER_LITERAL'),
+    plan={'steps':steps,'frames':goal_frames(steps,'',origin='USER_LITERAL'),
         'recipient':'','index':0,'chat':chat,'expires':time.monotonic()+240,'phase':'PROPOSED',
         'context':dict(context) if context else None,'receipts':[],'search_engine':engine,
         'task_id':uuid4().hex}
-    return resume(bridge,context,budget)
+    bridge._browser_task_plan=plan
+    try:
+        # A stop racing with construction must not leave a resumable plan.
+        budget.check_active()
+        require_action_allowed('BROWSER_NAVIGATE')
+        result=resume(bridge,context,budget,expected_plan=plan)
+        result['goal_verified']=False
+        return result
+    except BaseException:
+        if getattr(bridge,'_browser_task_plan',None) is plan:cancel_browser_task(bridge)
+        raise
 
 
-def resume(bridge,context,budget):
+def resume(bridge,context,budget,*,expected_plan=None):
     """Single consumer of one plan. An interrupted attempt is never replayed."""
     p=getattr(bridge,'_browser_task_plan',None)
+    if expected_plan is not None and p is not expected_plan:
+        return {'status':'TARGET_CHANGED','reply':'O plano original foi substituído.','logs':[],'dispatched':False}
     if not p:
         return {'status':'TARGET_REQUIRED','reply':'Não há plano válido nesta conversa.','logs':[],'dispatched':False}
     # One consumer per bridge, including replacement plans. This is not

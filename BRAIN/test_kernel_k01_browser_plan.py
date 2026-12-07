@@ -27,7 +27,7 @@ def fixture(text='abra o navegador e pesquise Wikipédia, clique no primeiro lin
         out=begin_grounded_search(b,parsed,ctx,budget)
     assert out['task_plan']['completed']==0
     assert out['task_plan']['total']==2
-    assert out['goal_verified'] is False if 'goal_verified' in out else True
+    assert out['goal_verified'] is False
     return b,budget,tracker,ctx,out
 
 def observed(b,tracker,ctx):
@@ -111,3 +111,66 @@ def test_unverified_or_choice_never_replays(status):
     assert result['task_plan']['completed']==1
     assert result['goal_verified'] is False
     assert b._situated_web_request.call_count==1
+
+def test_original_command_cannot_consume_replacement_plan():
+    b,budget,tracker,ctx,_=fixture()
+    old=b._browser_task_plan
+    new={**old,'task_id':'replacement'}
+    b._browser_task_plan=new
+    with authorization_scope(threading.Event()):
+        assert resume(b,ctx,budget,expected_plan=old)['status']=='TARGET_CHANGED'
+    assert b._browser_task_plan is new
+    b._situated_web_request.assert_not_called()
+
+def test_revocation_during_construction_does_not_leave_resumable_work(monkeypatch):
+    import browser_task_plan
+    b,budget,tracker,ctx,_=fixture()
+    cancel_browser_task(b)
+    b._contextual_site_navigation.reset_mock()
+    token=threading.Event()
+    original=browser_task_plan.goal_frames
+    def revoke(*args,**kwargs):
+        token.set()
+        return original(*args,**kwargs)
+    monkeypatch.setattr(browser_task_plan,'goal_frames',revoke)
+    with authorization_scope(token),pytest.raises(PermissionError):
+        begin_grounded_search(b,internal_browser_sequence('abra o navegador e pesquise Wikipédia, clique no primeiro link'),ctx,budget)
+    assert b._browser_task_plan is None
+    b._contextual_site_navigation.assert_not_called()
+
+def test_already_loaded_search_can_consume_ordinal_with_same_live_command():
+    b,budget,tracker,ctx,_=fixture()
+    query=b._contextual_site_navigation.call_args.args[0]
+    cancel_browser_task(b)
+    b._contextual_site_navigation=Mock(return_value={'status':'OBSERVED','reply':'Já carregado',
+        'browser_goal':{'method':'ALREADY_LOADED','verification':'DESTINATION_LOADED'}})
+    with authorization_scope(threading.Event()):
+        r=begin_grounded_search(b,internal_browser_sequence('abra o navegador e pesquise Wikipédia, clique no primeiro link'),
+            {**ctx,'url':query},budget)
+    assert r['status']=='PLAN_COMPLETED'
+    assert r['task_plan']['completed']==2
+    assert r['goal_verified'] is False
+    b._situated_web_request.assert_called_once()
+
+def test_direct_navigation_guard_is_unchanged():
+    """Execute the actual navigation method body without importing Windows drivers."""
+    import ast
+    from pathlib import Path
+    from contextvars import ContextVar
+    from adaptive_resource_controller import current_task_budget
+    from browser_goal_planner import WebGoal
+    module=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8-sig'))
+    cls=next(n for n in module.body if isinstance(n,ast.ClassDef) and n.name=='BrainnetBridge')
+    method=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=='_contextual_site_navigation')
+    namespace={'_shell_browser_for_command':ContextVar('test_shell',default=None)}
+    exec(compile(ast.Module(body=[method],type_ignores=[]),'BRAINNET.py:isolated_method','exec'),namespace)
+    b=NS(_embedded_browser=Mock())
+    marker=current_task_budget.set(NS(check_active=Mock()))
+    try:
+        with authorization_scope(threading.Event()):
+            r=namespace[method.name](b,'https://example.org/',goal=WebGoal('https://example.org/','search','fixture'),
+                ordinal_intent={'action':'follow_result','rank':1})
+    finally:current_task_budget.reset(marker)
+    assert r['code']=='ASYNC_AUTHORITY_REQUIRED'
+    assert r['goal_verified'] is False
+    b._embedded_browser.call.assert_not_called()
