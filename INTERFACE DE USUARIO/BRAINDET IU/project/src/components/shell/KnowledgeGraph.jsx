@@ -57,7 +57,7 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
  }
  useEffect(()=>{setData(null);setSelected(null);load();return()=>{++generation.current;};},[kind,scopeKey,scopeMode,kernel.call]);
  useEffect(()=>{if(kind!=='notes')return;const f=()=>load();window.addEventListener('aios:notes_changed',f);return()=>window.removeEventListener('aios:notes_changed',f);},[kind,kernel.call]);
- const [maintenance,setMaintenance]=useState(null),[maintenanceBusy,setMaintenanceBusy]=useState(false),[allowResearch,setAllowResearch]=useState(false),[maintenanceError,setMaintenanceError]=useState('');
+ const [maintenance,setMaintenance]=useState(null),[maintenanceBusy,setMaintenanceBusy]=useState(false),[allowResearch,setAllowResearch]=useState(false),[studySeed,setStudySeed]=useState(''),[maintenanceError,setMaintenanceError]=useState('');
  const changeRef=useRef(null);
  useEffect(()=>{
    if(kind!=='concept')return;
@@ -81,7 +81,7 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
    if(!maintenance||maintenanceBusy)return;
    setMaintenanceBusy(true);setMaintenanceError('');
    try{
-     const r=await kernel.call('workspace_memory_maintenance',maintenance.running?'pause':'start',allowResearch);
+     const r=await kernel.call('workspace_memory_maintenance',maintenance.running?'pause':'start',allowResearch,allowResearch&&studySeed.trim()&&!maintenance.running?studySeed.trim():null);
      if(!r?.ok)throw Error(r?.error||'Operação indisponível');
      setMaintenance(r);
    }catch(e){setMaintenanceError(String(e.message||e));}
@@ -164,6 +164,7 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
    {kind==='concept'&&<section className="bn-map-controls" aria-label="Organização contínua da memória pública" style={{flexWrap:'wrap',gap:10}}>
      <button type="button" disabled={!maintenance||maintenanceBusy||maintenance.stopping||kernel.bridge!=='pywebview'} aria-pressed={!!maintenance?.running} onClick={toggleMaintenance}>{maintenance?.stopping?'Pausando…':maintenance?.running?'Pausar conexões':'Iniciar conexões'}</button>
      <label><input type="checkbox" checked={allowResearch} disabled={!!maintenance?.running||!!maintenance?.stopping||maintenanceBusy} onChange={e=>setAllowResearch(e.target.checked)}/> Pesquisar novos conceitos públicos na internet</label>
+     {allowResearch&&<input aria-label="Tema público inicial" placeholder="Tema inicial público (opcional)" maxLength={80} value={studySeed} disabled={!!maintenance?.running||!!maintenance?.stopping||maintenanceBusy} onChange={e=>setStudySeed(e.target.value)}/>}
      <span role="status">{maintenanceLabels[maintenance?.status]||'Indisponível'} · {maintenance?.level==='normal'?'Normal':'Reduzido'} · {maintenance?.counts?.added||0} conexões novas · {maintenance?.counts?.pruned||0} podadas · {maintenance?.counts?.duplicates||0} redundâncias evitadas · {maintenance?.counts?.learned||0} relações adquiridas</span>
      <small>Unidades examinadas: {maintenance?.counts?.scanned||0} · elegíveis: {maintenance?.counts?.eligible||0} · categorias examinadas: {maintenance?.counts?.categories||0} · hipóteses de transferência: {maintenance?.counts?.experiments||0} · pesquisas: {maintenance?.counts?.searches||0}. {!maintenance?.research&&maintenance?.running?'Pesquisa externa desligada.':''}</small>
      {maintenance?.token_cache&&<div style={{display:'flex',gap:10,flexWrap:'wrap',width:'100%'}}>
