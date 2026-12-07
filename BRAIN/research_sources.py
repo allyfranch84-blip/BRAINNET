@@ -90,7 +90,7 @@ def _redirect_article(term,*,timeout,opener=None):
     pages=query_data.get("pages",[])
     if not isinstance(pages,list) or len(pages)!=1:return None
     page=pages[0]
-    if not isinstance(page,dict) or page.get("missing") or "disambiguation" in (page.get("pageprops") or {}):return None
+    if not isinstance(page,dict) or page.get("ns",0)!=0 or page.get("missing") or "disambiguation" in (page.get("pageprops") or {}):return None
     target=entity_key(term)
     redirects=query_data.get("redirects",[])
     if not isinstance(redirects,list) or len(redirects)>8:return None
