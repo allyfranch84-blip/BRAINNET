@@ -97,7 +97,7 @@ class Maintenance:
             def guard():
                 self._check()
                 if self.clock()-start>.12:raise Deferred('SLICE_LIMIT')
-            result=step(ConceptualIndex(self.path),self._cursor,self._prune_cursor,cap=cap,check=guard)
+            result=step(ConceptualIndex(self.path),self._cursor,self._prune_cursor,cap=cap,excluded_topics=self._attempted,check=guard)
             self._cursor=result['cursor'];self._prune_cursor=result['prune_cursor']
             for k in ('scanned','added','duplicates','pruned','overflow','errors'):
                 self._counts[k]+=result[k]
