@@ -1866,6 +1866,15 @@ class BrainnetBridge:
             check=self._send_command_impl('/checkup')
             context=self._send_command_impl('/context')
             return {'status':context['status'],'reply':check['reply']+'\n\n'+context['reply'],'logs':[]}
+        if not physical_lab and (p_norm in ('/memory reconstruct','/memoria reconstruir')
+                                 or p_norm.startswith(('/memory reconstruct ','/memoria reconstruir '))):
+            from episode_chat_recall import reconstruct_chat
+            import workspace_chat_archive as archive
+            from pathlib import Path
+            parts=prompt_raw.split(maxsplit=2)
+            return reconstruct_chat(self,parts[2] if len(parts)==3 else '',
+                                    default_path=Path(__file__).resolve().with_name('hmem_memory.db'),
+                                    scope_available=archive.concept_scope_available)
         if p_norm.startswith('/memory recall '):
             from pathlib import Path
             from memory_recall import recall

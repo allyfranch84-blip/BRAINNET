@@ -1,0 +1,109 @@
+"""Explicit scoped episode recall from the existing chat command path."""
+from contextlib import closing, nullcontext
+from pathlib import Path
+import sqlite3
+
+ROLES = frozenset(('subject', 'object', 'subject_label', 'object_label'))
+USAGE = 'Use /memoria reconstruir porta ou /memoria reconstruir subject=porta :: object=eixo.'
+
+
+def parse_cues(argument):
+    if not isinstance(argument, str) or len(argument) > 1100:
+        raise ValueError('INVALID_CUES')
+    cues = []
+    for part in argument.split('::'):
+        role, sep, value = part.strip().partition('=')
+        if not sep:
+            role, value = 'subject_label', role
+        role, value = role.strip().lower(), value.strip()
+        if role not in ROLES or not 1 <= len(value) <= 256 or any(ord(c) < 32 for c in value):
+            raise ValueError('INVALID_CUE')
+        cues.append((role, value))
+    if not 1 <= len(cues) <= 4:
+        raise ValueError('INVALID_CUES')
+    return cues
+
+
+class ScopedEpisodeReader:
+    """Read only the selected scope and metadata; never load raw episode payloads."""
+    def __init__(self, path, scope):
+        from moac_conceptual_memory import ConceptualIndex, PUBLIC_SCOPE
+        if not isinstance(scope, str) or not 1 <= len(scope) <= 80 or scope == PUBLIC_SCOPE:
+            raise ValueError('INVALID_SCOPE')
+        self.scope = scope
+        self.path = Path(path)
+        self.index = ConceptualIndex(self.path, read_only=True)
+
+    def get_episodic_node(self, episode_id):
+        if not isinstance(episode_id, str) or not 1 <= len(episode_id) <= 128:
+            raise ValueError('INVALID_EPISODE')
+        with closing(sqlite3.connect(self.path.resolve().as_uri()+'?mode=ro', uri=True, timeout=.5)) as con:
+            con.execute('PRAGMA query_only=ON')
+            row = con.execute('SELECT node_id,session_id,context_tuple FROM hmem_nodes WHERE node_id=? AND session_id=?',
+                              (episode_id,self.scope)).fetchone()
+        return {'node_id':row[0],'session_id':row[1],'context':row[2]} if row else None
+
+    def recall_concept(self, scope, value, *, role, limit=8, source_kind=None):
+        if scope != self.scope:
+            raise ValueError('SCOPE_MISMATCH')
+        return self.index.recall_evidenced(scope,value,role=role,limit=limit,source_kind=source_kind)
+
+    def recall_episode_concepts(self, scope, value, *, role, limit=8):
+        receipt = self.recall_concept(scope,value,role=role,limit=limit,source_kind='document')
+        rows = []
+        for row in receipt['candidates']:
+            ep = row['roles'].get('episode')
+            if not isinstance(ep,str) or row['reference'] != 'episode:'+ep:
+                continue
+            if not self.get_episodic_node(ep):
+                raise ValueError('EPISODE_UNAVAILABLE')
+            rows.append(row)
+        return {**receipt,'candidates':rows,'status':'TRUNCATED' if receipt['truncated'] else 'CANDIDATES' if rows else 'NO_MATCH'}
+
+
+def _reply(status, text):
+    return {'status':status,'reply':text,'logs':[],'dispatched':False}
+
+
+def reconstruct_chat(host, argument, *, default_path, scope_available):
+    """Existing lifecycle lock guards chat scope, including deletion and switching."""
+    try:
+        cues = parse_cues(argument)
+    except ValueError:
+        return _reply('TARGET_REQUIRED',USAGE)
+    kernel = host._kernel
+    lock = getattr(kernel,'_runtime_task_lock',None)
+    scope = getattr(host,'_active_workspace_chat',None)
+    if not isinstance(scope,str) or not scope:
+        return _reply('TARGET_REQUIRED','Selecione uma conversa ativa antes de recuperar um episódio.')
+    try:
+        with lock if lock is not None else nullcontext():
+            if getattr(host,'_active_workspace_chat',None) != scope or not scope_available(scope):
+                return _reply('UNAVAILABLE','Escopo da conversa indisponível.')
+            memory = getattr(kernel,'_kiwix_hmem',None)
+            path = Path(memory.db_path if memory is not None else default_path)
+            if not path.is_file():
+                return _reply('UNAVAILABLE','Memória episódica indisponível; nenhum banco foi criado.')
+            from shared_episode_recall import recall_shared_episode
+            result = recall_shared_episode(ScopedEpisodeReader(path,scope),scope,cues,limit=8)
+            if getattr(host,'_active_workspace_chat',None) != scope or not scope_available(scope):
+                return _reply('UNAVAILABLE','Escopo da conversa indisponível.')
+    except Exception:
+        return _reply('UNAVAILABLE','Não foi possível recuperar evidências consistentes da conversa ativa.')
+    status=result['status']
+    if status != 'RECALLED_PROPOSALS':
+        messages={'AMBIGUOUS':'Mais de um episódio corresponde às pistas. Acrescente outra pista.',
+                  'NO_MATCH':'Nenhum episódio indexado corresponde às pistas desta conversa.',
+                  'SEARCH_INCOMPLETE':'A busca atingiu o limite de evidências; refine as pistas.'}
+        return _reply(status,messages.get(status,'Recuperação inconclusiva.'))
+    ep=result['episode']; related=result['related']
+    lines=['Episódio recuperado da conversa ativa; excertos e relações são registros/propostas, não fatos verificados.']
+    if ep['multimodal']['conceptual']['status']=='CONFLICTING_PROPOSALS':
+        lines.append('Atenção: há propostas conceituais conflitantes neste episódio.')
+    for row in ep['semantic']:
+        excerpt=row['text'][:400]
+        lines.append('Trecho armazenado: '+excerpt+(' [limitado]' if len(row['text'])>400 else ''))
+        lines.append('Referência da unidade: '+row['unit_id'])
+    lines.append('Propostas relacionadas no MOAC: '+related['status']+' ('+str(len(related['references']))+').')
+    lines.append('Visual: não solicitado. Áudio: não reconstruído. Procedimentos: não solicitados. Nenhuma ação executada.')
+    return _reply(status,'\n'.join(lines))
