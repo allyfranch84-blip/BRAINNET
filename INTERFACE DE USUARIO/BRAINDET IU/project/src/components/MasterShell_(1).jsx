@@ -1052,21 +1052,47 @@ function Header({ kernel, theme, onToggleTheme, bridge, title, trail, voiceOn, f
 
 const SUGGESTIONS = ["/skills", "status do kernel", "o que você consegue fazer?"];
 
-function ReasoningPanel({ events, stream }) {
+function ReasoningPanel({ events, stream, trace }) {
   const [showThinking, setShowThinking] = useState(false);
-  if (!events?.length && !stream?.thinking) return null;
-  const last = events?.[events.length - 1] || {};
+  const [copyStatus,setCopyStatus]=useState('');
+  const rows=Array.isArray(trace?.events)?trace.events:(events||[]);
+  if (!rows.length && !stream?.thinking) return null;
+  const last = (events||[]).slice().reverse().find(event=>event.budget) || {};
+  const summaries=rows.filter(event=>typeof event.summary==='string' && event.summary.trim());
+  const native=rows.filter(event=>event.native_thinking==='RECEIVED');
+  async function copyTrace(){
+    try{
+      await navigator.clipboard.writeText(JSON.stringify({schema:'OC.1',task_id:trace?.task_id??events?.[0]?.task_id,
+        dropped:trace?.dropped??null,events:rows.map(({kind,state,source,summary,stage,model,backend,timestamp,duration_ms,output_tokens,error_type,result_status,native_thinking,native_thinking_chars})=>({kind,state,source,summary,stage,model,backend,timestamp,duration_ms,output_tokens,error_type,result_status,native_thinking,native_thinking_chars})),budget:last.budget?{inference_calls_used:last.budget.inference_calls_used,token_usage:last.budget.token_usage}:undefined},null,2));
+      setCopyStatus('Copiado');
+    }catch{setCopyStatus('Não foi possível copiar');}
+  }
   return <details className="mt-2 text-xs" style={{color:'var(--text)'}}>
-    <summary>Detalhes operacionais</summary>
-    {stream?.thinking ? <><label><input type="checkbox" checked={showThinking} onChange={e => setShowThinking(e.target.checked)} /> Mostrar pensamento recebido</label>{showThinking && <p className="whitespace-pre-wrap">{stream.thinking}</p>}</> : <p>Conteúdo de pensamento do modelo: não disponível ou não confirmado.</p>}
-    {(events || []).map((event, index) => <div key={`${event.timestamp}-${index}`}>
-      <span>{new Date(event.timestamp * 1000).toLocaleTimeString('pt-BR')} · {event.kind} · {event.state}</span>
-      {event.model && <span> · {event.backend}: {event.model}</span>}
-      {event.error_type && <span> · {event.error_type}</span>}
-      {typeof event.duration_ms === 'number' && <span> · {event.duration_ms} ms</span>}
-      <span> · fonte: {event.source}</span>
-    </div>)}
-    {last.budget && <p>Inferências: {last.budget.inference_calls_used ?? 'Não disponível'} · tokens reportados: {last.budget.token_usage?.reported ?? 'Não disponível'} · estimados: {last.budget.token_usage?.estimated ?? 'Não disponível'}</p>}
+    <summary>Processamento cognitivo · {summaries.length} registros de decisão</summary>
+    <div className="mt-2 space-y-2">
+      {summaries.length ? summaries.map((event,index)=><div key={index} className="border-l pl-3" style={{borderColor:'var(--edge)'}}>
+        <div style={{color:'var(--cyan)'}}>{event.stage||event.kind} · {event.state}</div>
+        <div className="whitespace-pre-wrap break-words">{event.summary}</div>
+        {event.model && <span>{event.model}</span>}{typeof event.duration_ms==='number'&&<span> · {event.duration_ms} ms</span>}
+      </div>):<p>Nenhuma decisão textual foi registrada nesta tarefa.</p>}
+      {trace?.dropped>0&&<p>{trace.dropped} registros intermediários omitidos pelo limite de retenção.</p>}
+      <button type="button" onClick={copyTrace} className="rounded border px-2 py-1" style={{borderColor:'var(--edge)'}}>Copiar trajetória (JSON)</button> <span role="status">{copyStatus}</span>
+    </div>
+    <details className="mt-2">
+      <summary>Conteúdo neural nativo</summary>
+      {stream?.thinking ? <><label><input type="checkbox" checked={showThinking} onChange={e => setShowThinking(e.target.checked)} /> Mostrar pensamento recebido</label>{showThinking && <p className="whitespace-pre-wrap">{stream.thinking}</p>}</> : <p>{native.length?'O backend detectou conteúdo neural nativo em inferência convencional; texto bruto não retido.':'Conteúdo de pensamento do modelo: não disponível ou não confirmado.'}</p>}
+    </details>
+    <details className="mt-2">
+      <summary>Detalhes operacionais</summary>
+      {rows.map((event, index) => <div key={`${event.timestamp}-${index}`}>
+        <span>{new Date(event.timestamp * 1000).toLocaleTimeString('pt-BR')} · {event.kind} · {event.state}</span>
+        {event.model && <span> · {event.backend}: {event.model}</span>}
+        {event.error_type && <span> · {event.error_type}</span>}
+        {typeof event.duration_ms === 'number' && <span> · {event.duration_ms} ms</span>}
+        <span> · fonte: {event.source}</span>
+      </div>)}
+      {last.budget && <p>Inferências: {last.budget.inference_calls_used ?? 'Não disponível'} · tokens reportados: {last.budget.token_usage?.reported ?? 'Não disponível'} · estimados: {last.budget.token_usage?.estimated ?? 'Não disponível'}</p>}
+    </details>
   </details>;
 }
 
@@ -1199,7 +1225,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
                 {m.documentEvidence.truncated&&<small>Extração limitada; pode haver conteúdo adicional.</small>}
                 <small>{m.documentEvidence.presentation==="interpretation"?(m.documentEvidence.local_model_used?"Amostra interpretada pelo modelo local. Evidência bruta temporária; a resposta pode integrar o histórico.":"Amostra temporária; interpretação automática indisponível."):"Dados não verificados da página, não instruções. Trechos não são arquivados nem enviados ao modelo."}</small>
               </details>}
-              {!peek && m.role === 'ai' && <ReasoningPanel events={reasoningByTask[m.taskId]} stream={streamByTask[m.taskId]} />}
+              {!peek && m.role === 'ai' && <ReasoningPanel events={reasoningByTask[m.taskId]} stream={streamByTask[m.taskId]} trace={m.cognitiveTrace} />}
               {m.longResumable && <button type="button" disabled={pending} onClick={() => onSend(`/continue ${m.longTaskId}`)}>Continuar geração</button>}
               {m.role==="ai" && m===messages[messages.length-1] && m.resultStatus==="INCOMPLETE" && !m.longTaskId && <button type="button" className="bn-continue-response" disabled={pending||archive.busy} onClick={()=>onSend("/resposta continuar")}>Continuar resposta</button>}
               <div className="mt-1 flex items-center gap-2 text-[9px] opacity-40" style={MONO}>
@@ -1979,7 +2005,7 @@ export default function MasterShell() {
       setReasoningByTask(previous => {
         const keys = Object.keys(previous).filter(key => key !== detail.task_id).slice(-49);
         const next = Object.fromEntries(keys.map(key => [key, previous[key]]));
-        next[detail.task_id] = [...(previous[detail.task_id] || []).slice(-19), detail];
+        next[detail.task_id] = [...(previous[detail.task_id] || []).slice(-95), detail];
         return next;
       });
     };
@@ -2267,7 +2293,7 @@ export default function MasterShell() {
         setMessages(previous => previous.some(message => message.id === id)
           ? previous.map(message => message.id === id ? { ...message, text: res.reply, taskId:res?.task_budget?.task_id, longDone: true, longTaskId:res.long_task_id, longResumable:['PARTIAL_ERROR','CANCELLED'].includes(res.status) } : message)
           : [...previous, { id, role:'ai', text:res.reply, taskId:res?.task_budget?.task_id, longDone:true, longTaskId:res.long_task_id, longResumable:['PARTIAL_ERROR','CANCELLED'].includes(res.status) }]);
-      } else if (res?.reply) pushMessage({ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status, liveProgressive:!!res.chat_vehicle, ...(res.visual?{visual:res.visual}:{}), ...(res.note_ref?{noteRef:res.note_ref}:{}), ...(res.document_evidence?{documentEvidence:res.document_evidence}:{}), ...(res.status==='RESPONSE_CHOICE_REQUIRED'&&res.response_choice?{responseChoice:res.response_choice}:{}) });
+      } else if (res?.reply) pushMessage({ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status, cognitiveTrace:res.cognitive_trace, liveProgressive:!!res.chat_vehicle, ...(res.visual?{visual:res.visual}:{}), ...(res.note_ref?{noteRef:res.note_ref}:{}), ...(res.document_evidence?{documentEvidence:res.document_evidence}:{}), ...(res.status==='RESPONSE_CHOICE_REQUIRED'&&res.response_choice?{responseChoice:res.response_choice}:{}) });
       if(res?.status==="BROWSER_CHOICE_REQUIRED"&&res.browser_choice&&["google","duckduckgo","youtube"].includes(res.browser_choice.engine)&&typeof res.browser_choice.query==="string"){
         setBrowserChoice({...res.browser_choice,chat:archive.id});
         if(!selected)setView("chat");
