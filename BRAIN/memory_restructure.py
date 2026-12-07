@@ -6,7 +6,6 @@ W7d structural composition is reused; proposals are not learned facts.
 """
 from collections import defaultdict
 from itertools import combinations
-from math import isfinite
 from time import monotonic
 
 LIMITS={'reduced':(16,4,0.010),'normal':(48,12,0.025)}
@@ -17,7 +16,7 @@ def preferences(config):
     value=config.get('memory_restructure_mode')
     level=config.get('memory_restructure_level')
     return {'mode':value if value in MODES else 'off',
-            'level':level if level in LIMITS else 'reduced'}
+            'level':level if isinstance(level,str) and level in LIMITS else 'reduced'}
 
 
 def receipt(status, **kw):
@@ -30,7 +29,7 @@ def receipt(status, **kw):
 def review(index,scope,level,*,check,scope_allowed,clock=monotonic):
     from wave_hypothesis import propose
     from moac_conceptual_memory import PUBLIC_SCOPE,normalized
-    if level not in LIMITS or scope==PUBLIC_SCOPE or not scope_allowed(scope):
+    if not isinstance(level,str) or level not in LIMITS or scope==PUBLIC_SCOPE or not scope_allowed(scope):
         return receipt('SCOPE_REJECTED')
     cap,pair_cap,seconds=LIMITS[level]
     start=clock()
@@ -67,7 +66,7 @@ def review(index,scope,level,*,check,scope_allowed,clock=monotonic):
         names=sorted(n for n,edges in groups.items()
                      if n not in blocked and 2<=len(edges)<=16
                      and len({e['role'] for e in edges})>=2)
-        count=0; candidates=[]; partial=False
+        count=0; candidates=[]; partial=any(len(edges)>16 for n,edges in groups.items() if n not in blocked)
         for a,b in combinations(names,2):
             guard()
             # No expensive composition for clearly incompatible signatures.
@@ -89,7 +88,7 @@ def review(index,scope,level,*,check,scope_allowed,clock=monotonic):
         guard()
         # Do not return or retain underlying excerpts/IDs of unrelated units.
         # Candidate references are task-private and may be inspected locally.
-        return finish('PREVIEW_READY' if candidates else 'NO_SUPPORTED_PATTERN',
+        return finish('PREVIEW_READY' if candidates else ('PARTIAL_REVIEW' if partial else 'NO_SUPPORTED_PATTERN'),
                       units=len(rows),pairs_examined=count,candidate_count=len(candidates),
                       proposals=candidates[:6],partial_pairs=partial or len(candidates)>6)
     except TimeoutError:
