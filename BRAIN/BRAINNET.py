@@ -4349,7 +4349,7 @@ class BrainnetBridge:
                                 if gap_receipt['status']!='NOT_ELIGIBLE':
                                     integrated=association_state['association']
                                     return {'status':'CONVERSATION' if integrated else 'INCOMPLETE',
-                                            'reply':render_association(integrated) if integrated else incomplete_reply(gap_sources),
+                                            'reply':render_association(integrated) if integrated else incomplete_reply(gap_sources,gap_receipt),
                                             'logs':[],'dispatched':False,'goal_verified':False,
                                             'semantic_learning_blocked':True,
                                             'cognitive_matrix':state_summary(association_state),
@@ -4943,7 +4943,7 @@ class BrainnetBridge:
             reply=direct.text
             if procedural:
                 reply+="\n\n*Procedimento proposto pelo modelo, sem validação em fonte ou execução. Não foi aprendido como habilidade.*"
-            return result(status,reply,semantic_learning_blocked=procedural)
+            return result(status,reply,semantic_learning_blocked=procedural or association_state is not None)
         except InferenceError as exc:
             return result('UNAVAILABLE','Modelo de conversa indisponível ('+type(exc).__name__+'). Nenhuma ação executada.')
 

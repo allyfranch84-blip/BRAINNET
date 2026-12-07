@@ -62,9 +62,10 @@ def test_scope_revocation_before_admission(tmp_path):
 def test_blocked_or_conflicting_profiles_do_not_trigger_lookup(tmp_path):
     idx,reader,state,calls,run=setup(tmp_path)
     state['profiles'][1]['negative_count']=1
-    assert run()[1]['status']=='NOT_ELIGIBLE' and not calls
+    assert run()[1]['stop_reason']=='STOP_EVIDENCE_REVIEW' and not calls
     state['status']='BLOCKED_EVIDENCE'
-    assert run()[1]['status']=='NOT_ELIGIBLE' and not calls
+    state['profiles'][1]['status']='TRUNCATED'
+    assert run()[1]['stop_reason']=='STOP_TRUNCATED' and not calls
 
 
 def test_public_gate_uses_explicit_terms_not_memory_neighbors(tmp_path):
