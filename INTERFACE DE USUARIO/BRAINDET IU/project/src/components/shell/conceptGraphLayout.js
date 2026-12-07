@@ -1,5 +1,6 @@
 // Pure, bounded graph projection. No synthetic edges or domain inference.
 export const RELATION_TYPES={
+ experiment:{label:'Hipótese de transferência',color:'#f28a9e',description:'Pergunta de combinação funcional com duas premissas; não é fato nem analogia confirmada.'},
  stored:{label:'Relação armazenada',color:'#38bda7',description:'Proposição ou estrutura registrada na memória; não implica verdade verificada.'},
  mention:{label:'Menção textual',color:'#c48ceb',description:'Um conceito aparece no texto da fonte de outro.'},
  analogy:{label:'Analogia candidata',color:'#e7ae55',description:'Compartilhamento de papéis funcionais ou estruturais propostos.'},
@@ -8,6 +9,7 @@ export const RELATION_TYPES={
  target:{label:'Alvo relacional candidato',color:'#69c6bc',description:'Objeto de relação armazenada coincide com uma identidade lexical única; sentido ainda não verificado.'}
 };
 export function relationType(e){
+ if(e.status==='COMPOSITION_QUESTION')return 'experiment';
  if(e.status==='MENTION_CANDIDATE')return 'mention';
  if(e.status==='ANALOGY_CANDIDATE')return 'analogy';
  if(e.status==='SEMANTIC_NEIGHBOR_CANDIDATE')return 'neighbor';
@@ -19,7 +21,7 @@ export function allowedRelation(e,mode,enabled){
  const type=relationType(e);
  if(!enabled.includes(type))return false;
  if(mode==='direct')return ['stored','mention','target'].includes(type);
- if(mode==='abstract')return ['analogy','neighbor','abstract'].includes(type);
+ if(mode==='abstract')return ['analogy','neighbor','abstract','experiment'].includes(type);
  return true;
 }
 export function graphDomain(n){
