@@ -933,6 +933,50 @@ class BrainnetBridge:
                     from cognitive_reflection import REVIEW_CODES
                     if result.get('code') in REVIEW_CODES:
                         result=self._review_action_failure(text,result,task_budget)
+                # AC-01 acquires only original evidence, never generated replies.
+                # Reuse the current task budget; inability to learn must not
+                # replace a completed conversational/observation response.
+                if (getattr(kernel,'minimal_mode',False) and chat_mode=='auto'
+                        and isinstance(command_chat_scope,str)
+                        and getattr(self,'_active_workspace_chat',None)==command_chat_scope
+                        and getattr(self,'_cognitive_context',None) is command_cognitive_context):
+                    from concept_acquisition import source_material,acquire,schema
+                    materials=source_material(text,result)
+                    if materials:
+                        import workspace_chat_archive as archive
+                        from moac_conceptual_memory import ConceptualIndex
+                        from inference_backend import InferenceError
+                        try:
+                            task_budget.check_active()
+                            if archive.concept_scope_available(command_chat_scope):
+                                memory=getattr(kernel,'_kiwix_hmem',None)
+                                path=memory.conceptual_index.db_path if memory is not None else Path(__file__).resolve().with_name('hmem_memory.db')
+                                def teacher(prompt):
+                                    # Never open a new task or bypass exhausted budget.
+                                    if task_budget.deadline_monotonic-time.monotonic()<8:return '{"relations":[]}'
+                                    try:
+                                        out=self._budgeted_conversation(prompt,return_result=True,
+                                            vehicle_stage='ac01_extract',intent_schema=schema())
+                                        if out.finish_reason in ('length','max_tokens','timeout_partial'):return '{"relations":[]}'
+                                        return out.text
+                                    except InferenceError:
+                                        return '{"relations":[]}'
+                                def acquisition_check():
+                                    task_budget.check_active()
+                                    if getattr(self,'_active_workspace_chat',None)!=command_chat_scope:
+                                        raise ValueError('AC_SCOPE_CHANGED')
+                                result['concept_acquisition']=acquire(ConceptualIndex(path),command_chat_scope,
+                                    materials,acquisition_check,teacher)
+                                ac=result['concept_acquisition']
+                                result['semantic_learning_blocked']=True
+                                result['reply']+='\n\n*Aquisição conceitual: '+str(ac['added'])+' relações candidatas novas; '+str(ac['cached_sources'])+' fontes já indexadas. Ainda não verificadas.*'
+                        except (BudgetExhausted,ValueError,TypeError,OSError,RuntimeError) as exc:
+                            result['concept_acquisition']={'status':'INCOMPLETE','reason':type(exc).__name__,
+                                'facts_verified':False,'action_authorized':False}
+                        except Exception as exc:
+                            logger.warning('[AC01] acquisition unavailable: %s',type(exc).__name__)
+                            result['concept_acquisition']={'status':'UNAVAILABLE','reason':type(exc).__name__,
+                                'facts_verified':False,'action_authorized':False}
                 awaiting_approval = result.get('status') in ('AUTHORIZATION_REQUIRED', 'PENDING_APPROVAL') and result.get('pending_operation_id') is not None
             except BudgetExhausted as exc:
                 snapshot=task_budget.snapshot()
@@ -4200,6 +4244,31 @@ class BrainnetBridge:
                     if timings is not None:
                         recalled['experiment_recall_ms']=timings
                     return recalled
+        if mode=='auto' and not notes and isinstance(scope,str) and not discourse_request and not explicit_depth(question):
+            from moac_public_study import relation_topics
+            from concept_acquisition import recall,render
+            from moac_conceptual_memory import ConceptualIndex
+            import workspace_chat_archive as archive
+            import sqlite3
+            # Bare definitions and pair associations use indexed evidence before
+            # the teacher. No new action permission or claim of factual proof.
+            topic=definition_topic(question)
+            pair=relation_topics(question)
+            if topic or pair:
+                try:
+                    memory=getattr(self._kernel,'_kiwix_hmem',None)
+                    path=Path(memory.conceptual_index.db_path) if memory is not None else Path(__file__).resolve().with_name('hmem_memory.db')
+                    if path.is_file() and archive.concept_scope_available(scope):
+                        started=time.perf_counter()
+                        index=ConceptualIndex(path,read_only=True)
+                        learned=recall(index,scope,topic or pair[0],budget.check_active,other=pair[1] if pair else None)
+                        if learned:
+                            return {'status':'CONVERSATION','reply':render(learned),'logs':[],'dispatched':False,
+                                    'goal_verified':False,'semantic_learning_blocked':True,'concept_recall':learned,
+                                    'chat_vehicle':{'mode':mode,'path':'CONCEPT_ACQUISITION_RECALL',
+                                        'retrieved_relations':len(learned['edges']),'retrieval_s':time.perf_counter()-started}}
+                except (ValueError,TypeError,OSError,sqlite3.Error):
+                    pass
         cold=mode in ('llm','hibrido')
         if mode=='auto':
             from workspace_note_chat import relevant_note_memories
@@ -4898,6 +4967,9 @@ class BrainnetBridge:
             limits={**limits,'num_predict':1200,'num_ctx':4096,'timeout':95}
         if vehicle_stage=='public_study':
             limits={**limits,'num_predict':1024,'num_ctx':4096,'timeout':120}
+        if vehicle_stage=='ac01_extract':
+            from concept_acquisition import TEACHER_TOKENS
+            limits={**limits,'num_predict':TEACHER_TOKENS,'num_ctx':4096,'timeout':45}
         if vehicle_stage in ('cog01_extract','cog01_synthesis'):
             from cognitive_long_reading import EXTRACT_TOKENS,SYNTHESIS_TOKENS
             limits={**limits,'num_predict':EXTRACT_TOKENS if vehicle_stage=='cog01_extract' else SYNTHESIS_TOKENS,
@@ -4923,7 +4995,7 @@ class BrainnetBridge:
                         timeout=min(2,max(.001,budget.deadline_monotonic-time.monotonic()))) as response:
                     catalog=json.loads(response.read(1024*1024))
                 models=[row['name'] for row in catalog.get('models',[]) if isinstance(row,dict) and isinstance(row.get('name'),str)]
-                model=choose_model(models,'BALANCED' if (visual_generation or structured_intent or vehicle_stage in ('plan','chat_quality','public_study','chat_discourse','cog01_extract','cog01_synthesis')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
+                model=choose_model(models,'BALANCED' if (visual_generation or structured_intent or vehicle_stage in ('plan','chat_quality','public_study','chat_discourse','cog01_extract','cog01_synthesis','ac01_extract')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
                 # Only read-only conversation supplies the original question. Never
                 # route a structured motor proposal or a cold comparison by this hint.
                 if not visual_generation and not structured_intent and vehicle_stage in (None,'chat_direct','chat_quality','editor_project','editor_file'):
@@ -4984,7 +5056,7 @@ class BrainnetBridge:
             if vehicle_stage=='chat_benchmark_plan':
                 from moac_benchmark import schema as compact_schema
                 schema=compact_schema()
-            if vehicle_stage in ('chat_benchmark_plan','chat_benchmark_direct','cog01_extract','cog01_synthesis'):
+            if vehicle_stage in ('chat_benchmark_plan','chat_benchmark_direct','cog01_extract','cog01_synthesis','ac01_extract'):
                 timeout=limits['timeout']
             if visual_generation:
                 from visual_scene import visual_output_schema
@@ -4997,7 +5069,7 @@ class BrainnetBridge:
             remaining=budget.deadline_monotonic-time.monotonic()
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
-                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse','editor_project','cog01_extract'),json_schema=schema,
+                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse','editor_project','cog01_extract','ac01_extract'),json_schema=schema,
                 cancellation_event=budget.cancellation_event if structured_intent or visual_generation or vehicle_stage else None)
             if visual_generation:
                 # Structured content remains private until the whole proposal
