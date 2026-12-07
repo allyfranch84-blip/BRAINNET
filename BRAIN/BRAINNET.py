@@ -243,6 +243,7 @@ class BrainnetKernel:
             self.hdc.save_model()
 
         self.pdag = MyelinatedPDAGEngine(db_path="core1_pdag.db")
+        self.pdag.temporal_observer = lambda *args: publish_temporal(self,*args)
         self.eye = PerceptionEye(vsa_engine=self.vsa)
         self.effector = Effector()
         self.bridge = ActuatorBridge(effector_instance=self.effector, perception_instance=self.eye, max_workers=2)

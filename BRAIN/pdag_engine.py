@@ -21,6 +21,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from temporal_evidence import observe_memory
+
 logger = logging.getLogger("BRAINNET_PDAG")
 
 class MyelinatedPDAGEngine:
@@ -34,6 +36,7 @@ class MyelinatedPDAGEngine:
         self.db_path = os.path.abspath(db_path)
         self.max_nodes = max_nodes
         self.dim = dim
+        self.temporal_observer = None
 
         # --- CACHE RAM CONTIGUO ---
         self.phase_matrix: np.ndarray = np.zeros((max_nodes, dim), dtype=np.complex64)
@@ -418,6 +421,7 @@ class MyelinatedPDAGEngine:
         
         return idx
 
+    @observe_memory("pdag_recall", result_kind="recall", callback=True)
     def find_myelinated_path(self, context_key: str, vsa_engine: Optional[Any] = None, exact_only: bool = False) -> Optional[Dict[str, Any]]:
         t0 = time.perf_counter_ns()
         
@@ -580,6 +584,7 @@ class MyelinatedPDAGEngine:
         return {"formal": row[0], "telic": row[1], "agentive": json.loads(row[2]),
                 "v_conceito": np.frombuffer(row[3], dtype=np.complex64).copy()}
 
+    @observe_memory("pdag_update", result_kind="update", callback=True)
     def record_execution(
         self,
         context_key: str,
@@ -693,6 +698,7 @@ class MyelinatedPDAGEngine:
             raise RuntimeError("SQLite nao confirmou a captura humana")
         return True
 
+    @observe_memory("pdag_recall", result_kind="recall", callback=True)
     def find_taught_path(self, context_key: str) -> Optional[Dict[str, Any]]:
         with self._lock:
             if context_key not in self.id_to_index or not self.is_active[self.id_to_index[context_key]]:

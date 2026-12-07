@@ -2,6 +2,7 @@
 Metadata only: no pixels, audio, text, task identifiers, permissions or persistence.
 """
 from collections import deque
+from functools import wraps
 from math import isfinite
 from threading import Lock
 from time import monotonic
@@ -16,6 +17,10 @@ SOURCES = {
     "motor": ("HOST_COMMAND_INTERVAL", 5.0),
     "moac": ("HOST_RECALL_INTERVAL", 5.0),
     "situation": ("HOST_MEMORY_INTERVAL", 5.0),
+    "hmem_recall": ("HOST_RECALL_INTERVAL", 5.0),
+    "hmem_record": ("HOST_MEMORY_INTERVAL", 5.0),
+    "pdag_recall": ("HOST_RECALL_INTERVAL", 5.0),
+    "pdag_update": ("HOST_MEMORY_INTERVAL", 5.0),
 }
 STATES = frozenset(("OBSERVED", "PARTIAL", "UNAVAILABLE", "CONTEXT_CHANGED",
     "FOCUS_TRANSITION", "NO_EXTERNAL_FOREGROUND", "BASELINE", "CHANGED", "STABLE",
@@ -25,6 +30,20 @@ GOOD_AUDIO = {"microphone": "CAPTURED", "audio_output": "OBSERVED"}
 
 def _number(x):
     return type(x) in (int, float) and isfinite(x)
+
+METRIC_BOUNDS = {
+    "visual_roi": {"changed_fraction": (0, 1), "mean_delta": (0, 255)},
+    "audio_output": {"rms": (0, 1), "peak": (0, 1), "clipped_fraction": (0, 1)},
+}
+
+def safe_metrics(source, status, metrics):
+    if not isinstance(metrics, dict):
+        return {}
+    if not ((source == "visual_roi" and status in ("CHANGED", "STABLE"))
+            or (source == "audio_output" and status == "OBSERVED")):
+        return {}
+    return {k: float(metrics[k]) for k, (lo, hi) in METRIC_BOUNDS.get(source, {}).items()
+            if k in metrics and _number(metrics[k]) and lo <= metrics[k] <= hi}
 
 def interval_gap(a, b):
     """Distance between two host intervals, zero for overlap."""
@@ -41,7 +60,7 @@ class TemporalEvidence:
         self._evicted = dict.fromkeys(SOURCES, 0)
         self._sequence = 0
 
-    def publish(self, source, status, started, ended):
+    def publish(self, source, status, started, ended, *, metrics=None):
         if not isinstance(source,str) or source not in SOURCES:
             return False
         if not self._lock.acquire(blocking=False):
@@ -64,7 +83,8 @@ class TemporalEvidence:
             self._accepted[source] += 1
             q.append({"source":source, "status":status, "started":started,
                       "ended":ended, "received_at":now, "sequence":self._sequence,
-                      "timing_basis":SOURCES[source][0]})
+                      "timing_basis":SOURCES[source][0],
+                      "metrics":safe_metrics(source,status,metrics)})
             return True
         finally:
             self._lock.release()
@@ -107,15 +127,58 @@ class TemporalEvidence:
                         "device_sync_verified":False, "causality_verified":False})
         return {"schema":"waves.temporal.v1","clock":"monotonic_session","sequence":seq,
                 "channels":channels,"candidates":pairs,"tolerance_ms":tolerance*1000,
-                "history":{k:[{"status":e["status"],"age_ms":(now-e["ended"])*1000} for e in events] for k,events in history.items()},
+                "history":{k:[{"status":e["status"],"age_ms":(now-e["ended"])*1000,
+                               "sequence":e["sequence"], "metrics":dict(e["metrics"])}
+                              for e in events] for k,events in history.items()},
                 "action_authorized":False}
 
-def publish_temporal(owner, source, status, started, ended):
+def publish_temporal(owner, source, status, started, ended, *, metrics=None):
     """Best-effort wiring for existing producers, including isolated test doubles."""
     try:
         monitor = getattr(getattr(owner,"vsa",None),"wave_monitor",None)
         if monitor is not None:
-            return monitor.temporal.publish(source,status,started,ended)
+            return monitor.temporal.publish(source,status,started,ended,metrics=metrics)
     except Exception:
         pass
     return False
+
+def observe_memory(source, *, result_kind="recall", callback=False):
+    """Observe completed existing operations without changing result or exception.
+
+    callback=True uses the host-installed observer; otherwise use owner's VSA.
+    No content or arguments are sent to telemetry.
+    """
+    def decorate(fn):
+        @wraps(fn)
+        def wrapped(self, *args, **kwargs):
+            started = monotonic()
+            try:
+                result = fn(self, *args, **kwargs)
+            except Exception:
+                emit_for(self, "FAILED", started)
+                raise
+            else:
+                if result_kind == "record":
+                    status = "RECORDED"
+                elif result_kind == "update":
+                    status = "COMPLETED"  # not a durable commit or goal verification
+                else:
+                    status = "OBSERVED" if result else "EMPTY"
+                emit_for(self, status, started)
+                return result
+
+        def emit_for(owner, status, started):
+            try:
+                ended = monotonic()
+                if callback:
+                    observer = getattr(owner, "temporal_observer", None)
+                    if observer is not None:
+                        observer(source, status, started, ended)
+                else:
+                    publish_temporal(owner, source, status, started, ended)
+            except Exception:
+                pass
+
+        # Keep the emitter local to the call; no shared mutable execution state.
+        return wrapped
+    return decorate

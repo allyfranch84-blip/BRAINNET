@@ -1,5 +1,5 @@
 import unittest
-from temporal_evidence import TemporalEvidence, publish_temporal
+from temporal_evidence import TemporalEvidence, publish_temporal, observe_memory
 
 class TemporalEvidenceTests(unittest.TestCase):
     def setUp(self):
@@ -46,6 +46,36 @@ class TemporalEvidenceTests(unittest.TestCase):
 
     def test_missing_monitor(self):
         self.assertFalse(publish_temporal(object(),"uia","OBSERVED",1,2))
+
+    def test_metrics_allowlist_and_zero(self):
+        self.assertTrue(self.b.publish("visual_roi","STABLE",9.7,9.8,metrics={"changed_fraction":0,"mean_delta":3,"private":"secret"}))
+        self.assertTrue(self.b.publish("audio_output","OBSERVED",9.8,9.9,metrics={"rms":.5,"peak":2,"clipped_fraction":float("nan")}))
+        s=self.b.snapshot()
+        self.assertEqual(s["history"]["visual_roi"][0]["metrics"],{"changed_fraction":0.0,"mean_delta":3.0})
+        self.assertEqual(s["channels"]["audio_output"]["metrics"],{"rms":.5})
+        self.assertNotIn("secret",str(s))
+
+    def test_baseline_is_not_zero_measurement(self):
+        self.b.publish("visual_roi","BASELINE",9.7,9.8,metrics={"changed_fraction":0})
+        self.assertEqual(self.b.snapshot()["channels"]["visual_roi"]["metrics"],{})
+
+    def test_memory_wrapper_preserves_return_and_errors(self):
+        events=[]
+        class Memory:
+            temporal_observer=staticmethod(lambda *args: events.append(args))
+            @observe_memory("pdag_recall", callback=True)
+            def recall(self, value):
+                if value == "raise":
+                    raise ValueError("original")
+                return value
+        m=Memory()
+        obj={"private":"original"}
+        self.assertIs(m.recall(obj),obj)
+        self.assertIsNone(m.recall(None))
+        with self.assertRaisesRegex(ValueError,"original"):
+            m.recall("raise")
+        self.assertEqual([e[:2] for e in events],[("pdag_recall","OBSERVED"),("pdag_recall","EMPTY"),("pdag_recall","FAILED")])
+        self.assertNotIn("private",str(events))
 
 if __name__=="__main__":
     unittest.main()

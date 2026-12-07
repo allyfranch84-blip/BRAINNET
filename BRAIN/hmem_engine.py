@@ -21,6 +21,7 @@ if str(BRAIN_DIR) not in sys.path:
     sys.path.insert(0, str(BRAIN_DIR))
 
 from hyperdimensional import FHRRHyperdimensionalEngine
+from temporal_evidence import observe_memory
 
 
 class HMemEngine:
@@ -165,6 +166,7 @@ class HMemEngine:
                 "status": "TRUNCATED" if result["truncated"] else
                           ("CANDIDATES" if candidates else "NO_MATCH")}
 
+    @observe_memory("hmem_record", result_kind="record")
     def record_episodic_node(
         self,
         concept: str,
@@ -198,6 +200,7 @@ class HMemEngine:
 
         return node_id
 
+    @observe_memory("hmem_recall", result_kind="recall")
     def get_episodic_node(self, node_id: str) -> Optional[Dict[str, Any]]:
         """Retrieve one stored episode by its exact identifier."""
         if not isinstance(node_id, str) or not node_id or len(node_id) > 128:
@@ -238,6 +241,7 @@ class HMemEngine:
                       RuntimeWarning, stacklevel=2)
         return 0
 
+    @observe_memory("hmem_recall", result_kind="recall")
     def query_mode_1_sequential(self, concept_anchor: str, limit: int = 5) -> List[Dict[str, Any]]:
         """Busca Semântica Ancorada seguida de Expansão Temporal."""
         if concept_anchor == "background_observer":
@@ -330,6 +334,7 @@ class HMemEngine:
                 )
         return results
 
+    @observe_memory("hmem_recall", result_kind="recall")
     def query_mode_2_intersective(self, concept: str, days_ago: int = 0, limit: int = 5) -> List[Dict[str, Any]]:
         """Interseção Rígida: Filtra simultaneamente tempo exato e conceito."""
         dt_target = datetime.datetime.now() - datetime.timedelta(days=days_ago)

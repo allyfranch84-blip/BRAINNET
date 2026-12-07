@@ -213,7 +213,7 @@ class VisualAttentionManager:
                 authorized=authorized is True and self.allow_capture is True)
             if result.get('status') in ('BASELINE','CHANGED','STABLE'):
                 from temporal_evidence import publish_temporal
-                publish_temporal(self.kernel,'visual_roi',result['status'],started,result['observed_at'])
+                publish_temporal(self.kernel,'visual_roi',result['status'],started,result['observed_at'],metrics=result)
             elif result.get('status') not in ('RATE_LIMITED','AUTHORIZATION_REQUIRED'):
                 from temporal_evidence import publish_temporal
                 publish_temporal(self.kernel,'visual_roi','UNAVAILABLE',started,self.clock())

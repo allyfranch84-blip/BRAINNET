@@ -70,6 +70,18 @@ class TestAudioPerception(unittest.TestCase):
         self.stream.read.side_effect = OSError('private device')
         self.assertEqual(self.observe()['status'], 'CAPTURE_UNAVAILABLE')
 
+    def test_metrics_callback_only_when_authorized(self):
+        cb=MagicMock()
+        result=observe_system_audio(authorized=lambda: self.permission,backend=self.backend,
+                                    clock=lambda: self.now,on_metrics=cb)
+        self.assertEqual(result["status"],"OBSERVED")
+        self.assertEqual(cb.call_args.kwargs["metrics"]["rms"],0)
+        self.permission=False
+        cb.reset_mock()
+        observe_system_audio(authorized=lambda: self.permission,backend=self.backend,
+                             clock=lambda: self.now,on_metrics=cb)
+        cb.assert_not_called()
+
     def test_invalid_pcm(self):
         for data in (b'', b'\x00', b'\x00' * 4000):
             with self.assertRaises(ValueError):

@@ -44,6 +44,10 @@ export const catalog={
     "Memória situacional",
     "#dd9d54"
   ],
+  "hmem_recall": ["memory","HMEM · recuperação","#d8b56a"],
+  "hmem_record": ["memory","HMEM · registro","#e1a95f"],
+  "pdag_recall": ["memory","P-DAG · recuperação","#8dcfaa"],
+  "pdag_update": ["memory","P-DAG · atualização","#6ebc94"],
   "task": [
     "reasoning",
     "Tarefas",
@@ -102,4 +106,18 @@ export function buildActivity(snapshot,catalog){
   output.push({id,group,label,color,real:values,imag:Array(bins).fill(0),dimensions:bins,sequence:snapshot?.temporal?.sequence||0,age_ms:newest,metric:'events_per_500ms',axis:'time',peaks,details,source:isSensor?'temporal_receipts':'bridge_events'});
  }
  return output;
+}
+
+export const signalSpecs=[
+ {source:'visual_roi',key:'changed_fraction',label:'Visão · células alteradas',max:1,unit:'%'},
+ {source:'visual_roi',key:'mean_delta',label:'Visão · diferença média de cinza',max:255,unit:'/255'},
+ {source:'audio_output',key:'rms',label:'Áudio · RMS',max:1,unit:'FS'},
+ {source:'audio_output',key:'peak',label:'Áudio · pico PCM',max:1,unit:'FS'},
+];
+export function buildSignals(snapshot){
+ return signalSpecs.map(spec=>({...spec,points:(snapshot?.temporal?.history?.[spec.source]||[]).flatMap(e=>{
+  const value=e.metrics?.[spec.key];
+  return Number.isFinite(value)&&value>=0&&value<=spec.max&&Number.isFinite(e.age_ms)&&e.age_ms>=0&&e.age_ms<30000
+    ?[{age_ms:e.age_ms,value,status:e.status,sequence:e.sequence}]:[];
+ })}));
 }
