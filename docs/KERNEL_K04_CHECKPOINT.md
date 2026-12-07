@@ -1,0 +1,7 @@
+# K04 — evidência funcional situada (incremento 1)
+Base dcdfe64f839df6437fe31c30622d84c0dcdbf98c. Reutiliza field_probe, control_affordance, BrowserComposerGoal, cursor nativo, readback e autoridade existentes. Sem novo coordenador, seletores de serviços específicos ou memória conceitual.
+- Distingue campo de formulário simples de compositor; "submit" genérico não basta como evidência de envio. Rótulo não sobrepõe função solicitada. Ambiguidade preservada.
+- Observa aria-busy em ancestrais do campo; disponibilidade significa apenas ausência de indicação local de ocupação, não prova de prontidão da IA externa. Campo ocupado impede foco/escrita/envio. DOM confere estrutura e metadados no ponto de atuação.
+- Escrita funcional tipada e envio explícito reobservam função/identidade do controle antes do efeito; função mudou, múltiplas correspondências, indisponibilidade ou ausência de evidência bloqueiam. Inserção mantém readback independente; envio continua sujeito a autoridade humana, rascunho exato, botão inequívoco e verificação de esvaziamento, não entrega.
+- Leitura da interface apresenta hipóteses e disponibilidade sem conceder autoridade. Não transmite dados adicionais, não cria automação de chat externo e não altera memória/WAVES.
+- Regressões em CI com observações sintéticas. Não prova WebView2, UIA/VLM integrados ou funcionamento em serviços reais. K04 parcial; fusão DOM/visual/UIA e atribuição robusta de resposta ainda pendentes. K05 tratar falhas sem repetir efeitos incertos.

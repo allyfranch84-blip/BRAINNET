@@ -38,7 +38,8 @@ def describe_interface(probe,blocks=()):
            'search_query':'campo de pesquisa','document_editor':'editor de documento',
            'form_field':'campo de formulário','text_entry':'campo editável de função ainda incerta'}
     for row in scene['fields'][:8]:
-        lines.append('- '+names.get(row['concept'],'controle de função desconhecida')+(' — “'+row['label']+'”' if row['label'] else '')+'.')
+        readiness={'BUSY':'ocupado','AVAILABLE':'sem indicação local de ocupação','UNKNOWN':'disponibilidade não confirmada'}.get(row.get('readiness'),'disponibilidade não confirmada')
+        lines.append('- '+names.get(row['concept'],'controle de função desconhecida')+(' — “'+row['label']+'”' if row['label'] else '')+' ('+readiness+').')
     if not scene['fields']:lines.append('Não confirmei campos editáveis nesta amostra.')
     if scene['kind']=='conversation_interface':
         lines.append('A função de envio é uma hipótese; não cliquei, digitei nem enviei nada.')

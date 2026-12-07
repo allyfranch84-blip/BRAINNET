@@ -3463,6 +3463,7 @@ class BrainnetBridge:
             self._browser_draft_reference=None
             result=write_text_to_focused_field(host,context,payload if payload is not None else bare,
                 budget=budget,expected_field=ref['field'] if ref is not None else None,
+                expected_concept=ref.get('concept') if ref is not None else None,
                 on_composed=remember_draft if ref is not None and ref.get('concept')=='message_composer' else None)
             result['situated_intent']={'action':'compose_text','source':'REVALIDATED_FOCUS_REFERENCE' if ref is not None else 'LITERAL_PAYLOAD','surface':context['kind']}
             return result

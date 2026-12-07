@@ -51,7 +51,7 @@ def field_function(row,scene=None):
     structure=structure if isinstance(structure,dict) else {}
     form=structure.get('form_role')
     multiple=type(structure.get('editable_count')) is int and structure['editable_count']>1
-    send=bool(verbs&{'send','enviar','envie','mandar','submit'})
+    send=bool(verbs&{'send','enviar','envie','mandar'})
     conversation=bool(words&{'chat','message','mensagem','mensagens','conversation','conversa','prompt','pergunta','pergunte','peca','ask'})
     assist=bool(verbs&{'attach','anexar','anexo','microfone','microphone','voice','voz','dictate','ditar'})
     log=structure.get('conversation_log') is True
@@ -61,7 +61,7 @@ def field_function(row,scene=None):
     contact=bool(words&{'email','e-mail','nome','name','telefone','phone','contato','contact','senha','password','subject','assunto'})
     if search:return {'concept':'search_query','evidence':['text_entry','search_semantics']}
     if document:return {'concept':'document_editor','evidence':['text_entry','document_semantics']}
-    if contact or (multiple and form=='form' and not log):
+    if contact or (form=='form' and not log and (multiple or not chat_mode_evidence(scene))):
         return {'concept':'form_field','evidence':['text_entry','form_context']}
     evidence=['text_entry']
     if conversation:evidence.append('message_semantics')
@@ -96,6 +96,47 @@ def chat_mode_evidence(scene):
             if control.get('selected') is True or control.get('role') in ('button','tab'):return True
     return False
 
+def field_readiness(row):
+    """Readiness is evidence from the current local control, not its label."""
+    structure=row.get('structure') if isinstance(row,dict) else None
+    if not isinstance(structure,dict):return 'UNKNOWN'
+    busy=structure.get('busy')
+    if busy is True:return 'BUSY'
+    if busy is False:return 'AVAILABLE'
+    return 'UNKNOWN'
+
+
+def same_field_observation(a,b):
+    """Match two observations of the same control without reading its value."""
+    if not isinstance(a,dict) or not isinstance(b,dict):return False
+    if any(a.get(k)!=b.get(k) for k in ('kind','role','label','placeholder','multiline')):return False
+    x,y=a.get('box'),b.get('box')
+    return (isinstance(x,list) and isinstance(y,list) and len(x)==len(y)==4
+            and all(type(v) is int for v in x+y)
+            and all(abs(m-n)<=2 for m,n in zip(x,y)))
+
+
+def functional_target_evidence(row,probe,concept):
+    """Fresh unique control, current role, and local readiness for a typed goal.
+
+    No permission or proven function is produced by this read-only contract.
+    An ambiguous scene cannot be resolved by the first or largest candidate.
+    """
+    result={'concept':concept,'status':'UNCONFIRMED','action_authorized':False}
+    if not isinstance(probe,dict) or probe.get('ok') is not True or probe.get('status')!='OBSERVED':return result
+    fields=probe.get('fields')
+    if not isinstance(fields,list) or len(fields)>32:return result
+    matches=[f for f in fields if same_field_observation(row,f)]
+    if len(matches)!=1:return {**result,'status':'TARGET_CHANGED_OR_AMBIGUOUS'}
+    current=matches[0]
+    function=field_function(current,probe)
+    if function['concept']!=concept:return {**result,'status':'FUNCTION_CHANGED','observed_concept':function['concept']}
+    readiness=field_readiness(current)
+    if readiness=='BUSY':return {**result,'status':'BUSY','readiness':readiness}
+    if readiness!='AVAILABLE':return {**result,'status':'READINESS_UNCONFIRMED','readiness':readiness}
+    return {**result,'status':'SUPPORTED','readiness':readiness,'evidence':function['evidence']}
+
+
 def interface_hypothesis(probe):
     """Transient UI scene: separate functional object, whole interface and action."""
     if not isinstance(probe,dict) or probe.get('ok') is not True or probe.get('status')!='OBSERVED':
@@ -107,7 +148,8 @@ def interface_hypothesis(probe):
         if not isinstance(row,dict):continue
         hypothesis=field_function(row,probe)
         fields.append({'id':row.get('id'),'concept':hypothesis['concept'],'evidence':hypothesis['evidence'],
-                       'label':str(row.get('label') or row.get('placeholder') or '')[:100]})
+                       'label':str(row.get('label') or row.get('placeholder') or '')[:100],
+                       'readiness':field_readiness(row)})
     composers=[f for f in fields if f['concept']=='message_composer']
     return {'status':'OBSERVED','kind':'conversation_interface' if composers else 'interface_unclassified',
             'fields':fields,'action_authorized':False,'function_verified':False}

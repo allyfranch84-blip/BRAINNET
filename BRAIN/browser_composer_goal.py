@@ -191,12 +191,16 @@ FIELD_SCRIPT=r"""((args)=>{
      if(Array.from(region.querySelectorAll('[role=log]')).some(visible)){log=true;break;}
    }
    const structure={form_role:form?(form.matches('[role=search],search')?'search':'form'):'',
-     editable_count:form?Math.min(33,form.querySelectorAll(selector).length):null,conversation_log:log};
+     editable_count:form?Math.min(33,form.querySelectorAll(selector).length):null,conversation_log:log,
+     busy:!!e.closest('[aria-busy=true]')};
    return {kind,role:e.getAttribute('role')||'',...metadata(e),box,point,structure,
      multiline:kind==='textarea'||e.getAttribute('aria-multiline')==='true'||kind==='editable',
      nearby_controls:nearby(e)};
  }
- const same=(a,b)=>a&&b&&['kind','role','label','placeholder'].every(k=>a[k]===b[k])&&a.box.every((x,i)=>Math.abs(x-b.box[i])<=2);
+ const same=(a,b)=>a&&b&&['kind','role','label','placeholder'].every(k=>a[k]===b[k])&&
+   (!b.structure||['form_role','editable_count','conversation_log'].every(k=>a.structure[k]===b.structure[k]))&&
+   (typeof b.multiline!=='boolean'||a.multiline===b.multiline)&&
+   a.box.every((x,i)=>Math.abs(x-b.box[i])<=2);
  if(args.mode==='field_hit'){
    const e=editorAt(args.x,args.y),row=describe(e),active=document.activeElement;
    const marker=document.getElementById('__brainnet_local_cursor_v1');
@@ -237,6 +241,7 @@ FIELD_SCRIPT=r"""((args)=>{
    const matched=['field_write','field_submit','field_enter'].includes(args.mode)?same(row,args.field):
      args.field&&['kind','role','label'].every(k=>row[k]===args.field[k]);
    if(!matched)return {...receipt,field_match:false};
+   if(args.mode!=='field_verify'&&row.structure.busy)return {...receipt,field_match:true,reason:'CONTROL_BUSY'};
    if(args.mode==='field_verify')return {...receipt,field:row,field_match:true,exact:read()===args.text};
    if(args.mode==='field_submit'||args.mode==='field_enter'){
      if(read()!==args.text||editor_state!=='DRAFT_PRESENT')return {...receipt,field_match:true,dispatch_confirmed:false,reason:'DRAFT_CHANGED'};
@@ -385,6 +390,9 @@ class BrowserComposerGoal:
                 from control_affordance import field_function,functional_field_candidates
                 if literal is not None:
                     self.row=literal;self.function_evidence=field_function(literal,self.probe)
+                    if self.concept is not None and self.function_evidence['concept']!=self.concept:
+                        self.semantic_status='FUNCTION_CONFLICT'
+                        return self.finish('COMPOSER_UNCONFIRMED','O rótulo coincide, mas a função observada não corresponde ao objetivo. Não cliquei.')
                     self.semantic_status='EXACT_REFERENCE';self.stage='POSITION_COMPOSER'
                 elif self.concept is not None:
                     if self.reference is not None:
@@ -422,6 +430,10 @@ class BrowserComposerGoal:
             self.function_evidence=field_function(self.row,self.probe)
             self.semantic_status='SELECTED';self.stage='POSITION_COMPOSER'
         if self.stage=='POSITION_COMPOSER':
+            from control_affordance import field_readiness
+            if field_readiness(self.row)=='BUSY':
+                self.semantic_status='CONTROL_BUSY'
+                return self.finish('COMPOSER_UNCONFIRMED','O campo está ocupado; não cliquei.')
             box=self.row['box'];w=self.probe.get('width');h=self.probe.get('height')
             if relative_box(box,w,h) is None:return self.finish('COMPOSER_UNCONFIRMED','Geometria inválida.')
             xy=self.row.get('point') or [(box[0]+box[2])//2,(box[1]+box[3])//2]
@@ -504,7 +516,7 @@ def focus_referenced_field(host,context,reference,*,budget,infer,operation=run_l
 def valid_composition_text(text):
     return isinstance(text,str) and 1<=len(text)<=8000 and bool(text.strip()) and all(ord(ch)>=32 or ch in '\n\t' for ch in text)
 
-def write_text_to_focused_field(host,context,text,*,budget,operation=run_local_operation,expected_field=None,on_composed=None):
+def write_text_to_focused_field(host,context,text,*,budget,operation=run_local_operation,expected_field=None,expected_concept=None,on_composed=None):
     """One explicit insertion, fresh focus checks and independent readback."""
     from execution_authority import require_action_allowed
     require_action_allowed('BROWSER_NAVIGATE')
@@ -530,6 +542,12 @@ def write_text_to_focused_field(host,context,text,*,budget,operation=run_local_o
         if state=='DRAFT_PRESENT':
             return reply('TARGET_REQUIRED','Detectei conteúdo no editor. Preservei o rascunho; não escrevi nem enviei.',editor_state='DRAFT_PRESENT')
         return reply('TARGET_REQUIRED','Não confirmei que o editor está vazio. Preservei seu conteúdo; não escrevi nem enviei.',editor_state='UNCONFIRMED')
+    if expected_concept is not None:
+        from control_affordance import functional_target_evidence
+        probe=operation(host,context,'field_probe',budget=budget)
+        evidence=functional_target_evidence(active['field'],probe,expected_concept)
+        if evidence['status']!='SUPPORTED':
+            return reply('TARGET_REQUIRED','A função ou disponibilidade do campo não foi reconfirmada. Não escrevi nem enviei.',functional_receipt=evidence)
     data={'field':active['field'],'text':text}
     budget.check_active()
     write=operation(host,context,'field_write',budget=budget,data=data)
@@ -561,7 +579,7 @@ def compose_in_functional_field(host,context,request,*,budget,operation=run_loca
     live=host.call('active_context')
     if not still_matches(context,None,live):
         return {'status':'TARGET_CHANGED','reply':'A página mudou após o foco. Não inseri texto.','dispatched':False,'logs':[]}
-    result=write_text_to_focused_field(host,context,request['text'],budget=budget,operation=operation,expected_field=selected[0],on_composed=on_composed)
+    result=write_text_to_focused_field(host,context,request['text'],budget=budget,operation=operation,expected_field=selected[0],expected_concept=request['concept'],on_composed=on_composed)
     result['control_receipt']=focus.get('control_receipt',{})
     return result
 
@@ -577,6 +595,12 @@ def submit_verified_draft(host,context,ref,method,*,budget,operation=run_local_o
         return reply('TARGET_REQUIRED','Não confirmei um rascunho de mensagem nesta sessão. Não enviei.')
     if not valid_composition_text(ref.get('text')) or not isinstance(ref.get('field'),dict):
         return reply('TARGET_REQUIRED','Rascunho não confirmado. Não enviei.')
+    from control_affordance import functional_target_evidence
+    budget.check_active()
+    probe=operation(host,context,'field_probe',budget=budget)
+    evidence=functional_target_evidence(ref['field'],probe,'message_composer')
+    if evidence['status']!='SUPPORTED':
+        return reply('TARGET_REQUIRED','A função ou disponibilidade do compositor mudou ou não foi reconfirmada. Não enviei.',functional_receipt=evidence)
     data={'field':ref['field'],'text':ref['text']}
     budget.check_active()
     result=operation(host,context,'field_submit' if method=='send' else 'field_enter',budget=budget,data=data)
