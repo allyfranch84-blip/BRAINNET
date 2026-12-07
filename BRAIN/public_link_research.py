@@ -7,7 +7,8 @@ import ipaddress
 import socket
 import ssl
 import http.client
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit,unquote
+from contextlib import contextmanager
 from html.parser import HTMLParser
 from time import monotonic
 
@@ -86,8 +87,55 @@ def extract_html(html,url):
     return dict(title=title,extract=text[:MAX_TEXT],url=url,
                 truncated=len(text)>MAX_TEXT)
 
+def _wiki_title(url):
+    parts=urlsplit(url)
+    if parts.hostname!='pt.wikipedia.org' or not parts.path.startswith('/wiki/') or parts.query:return None
+    title=unquote(parts.path[len('/wiki/'):]).replace('_',' ').strip()
+    if not 1<=len(title)<=160 or any(ord(c)<32 for c in title) or any(c in title for c in '/:#?'):
+        raise ValueError('INVALID_WIKIPEDIA_TITLE')
+    return title
+
+
+def _wiki_exact(title,url,timeout,resolver,connection):
+    """Use the existing exact-title MediaWiki reader, with pinned transport.
+    The fixed API endpoint avoids reading navigation, citations and markup.
+    """
+    from research_sources import _redirect_article
+    @contextmanager
+    def opener(request,timeout):
+        parsed=urlsplit(request.full_url)
+        if parsed.scheme!='https' or parsed.netloc!='pt.wikipedia.org' or parsed.path!='/w/api.php':
+            raise ValueError('INVALID_WIKIPEDIA_ENDPOINT')
+        started=monotonic();ip=resolver(parsed.hostname)
+        if not public_ip(ip):raise ValueError('NON_PUBLIC_HOST')
+        left=timeout-(monotonic()-started)
+        if left<=0:raise TimeoutError('FETCH_DEADLINE')
+        conn=connection(parsed.hostname,ip,left)
+        try:
+            conn.request('GET',parsed.path+'?'+parsed.query,headers={'Accept':'application/json',
+                'Accept-Encoding':'identity','User-Agent':'BRAINNET/9.8 (local user research)','Connection':'close'})
+            response=conn.getresponse()
+            if response.status!=200:raise ValueError('HTTP_STATUS_'+str(response.status))
+            if response.headers.get_content_type()!='application/json' or response.headers.get('Content-Encoding','identity').lower()!='identity':
+                raise ValueError('UNSUPPORTED_CONTENT')
+            yield response
+            if monotonic()-started>timeout:raise TimeoutError('FETCH_DEADLINE')
+        except http.client.HTTPException as exc:
+            raise OSError('HTTP_PROTOCOL_ERROR') from exc
+        finally:conn.close()
+    row=_redirect_article(title,timeout=timeout,opener=opener)
+    if row is None:raise ValueError('WIKIPEDIA_IDENTITY_UNCONFIRMED')
+    row['requested_url']=url
+    row['reader']='MEDIAWIKI_EXACT_INTRO'
+    # The provider limits introduction extraction; this is not a full article.
+    row['truncated']=True
+    return row
+
+
 def fetch_public_link(url,*,timeout=5,resolver=_resolve,connection=_PinnedHTTPS):
     if not public_reference(url):raise ValueError('INVALID_PUBLIC_HTTPS')
+    title=_wiki_title(url)
+    if title is not None:return _wiki_exact(title,url,timeout,resolver,connection)
     parsed=urlsplit(url);host=parsed.hostname
     start=monotonic();ip=resolver(host)
     if not public_ip(ip):raise ValueError('NON_PUBLIC_HOST')
