@@ -31,7 +31,7 @@ jobs:
       - name: Focal contract and existing budget tests
         shell: pwsh
         run: |
-          python -m pytest -q -p no:cacheprovider BRAIN/test_wave_hypothesis.py BRAIN/test_wave_auxiliary_budget.py
+          python -m pytest -q -p no:cacheprovider BRAIN/test_wave_hypothesis.py BRAIN/test_wave_hypothesis_attention.py BRAIN/test_wave_auxiliary_budget.py BRAIN/test_wave_perceptual_attention.py
           exit $LASTEXITCODE
       - name: Checkout pinned D1 producer in separate test tree
         uses: actions/checkout@v4
@@ -43,6 +43,7 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item BRAIN/wave_hypothesis.py w7d-d1-checkout/BRAIN/
+          Copy-Item BRAIN/wave_hypothesis_attention.py w7d-d1-checkout/BRAIN/
           Copy-Item BRAIN/wave_hypothesis_d1_probe.py w7d-d1-checkout/BRAIN/
           python w7d-d1-checkout/BRAIN/wave_hypothesis_d1_probe.py
           exit $LASTEXITCODE
