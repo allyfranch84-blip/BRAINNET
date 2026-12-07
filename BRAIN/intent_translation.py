@@ -163,5 +163,5 @@ def diagnostic(receipt):
             +' | caracteres: '+str(receipt.get('output_chars'))
             +' | contexto: '+str(receipt.get('context'))
             +' | '+str(receipt.get('elapsed_ms'))+' ms'
-            +('\\nEntidade: '+json.dumps(receipt['entity_resolution'],ensure_ascii=False)
+            +('\nEntidade: '+json.dumps(receipt['entity_resolution'],ensure_ascii=False)
               if receipt.get('entity_resolution') else ''))
