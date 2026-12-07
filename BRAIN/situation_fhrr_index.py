@@ -3,6 +3,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 import numpy as np
 import time
+from wave_scope import indexed_task
 
 @dataclass(frozen=True)
 class IndexedSnapshot:
@@ -35,7 +36,8 @@ class SituationFHRRIndex:
             raise ValueError('snapshot not currently valid')
         text=self._text(record.fields)
         if not text: raise ValueError('empty index text')
-        vector=np.asarray(self.engine.text_to_hypervector(text),dtype=np.complex64)
+        with indexed_task(record.task_id):
+            vector=np.asarray(self.engine.text_to_hypervector(text),dtype=np.complex64)
         if vector.shape != (self.engine.dim,) or not np.isfinite(vector).all() or vector.nbytes > self.max_bytes:
             raise ValueError('invalid or oversized vector')
         import copy
@@ -55,11 +57,12 @@ class SituationFHRRIndex:
             monitor=getattr(self.engine,'wave_monitor',None)
             if monitor is not None:
                 shadow=monitor.shadow_recall
-                context=shadow.capture(monitor.active,len(valid))
+                context=shadow.capture(monitor.scoped,len(valid),task_id=task_id)
         except Exception:
             pass
         try:
-            query=np.asarray(self.engine.text_to_hypervector(text),dtype=np.complex64)
+            with indexed_task(task_id):
+                query=np.asarray(self.engine.text_to_hypervector(text),dtype=np.complex64)
             if query.shape!=(self.engine.dim,) or not np.isfinite(query).all(): raise ValueError('invalid query')
             ranked=sorted(((float(self.engine.similarity(query,v)),r) for r,v in valid),key=lambda x:x[0],reverse=True)
             if not all(np.isfinite(score) for score,_ in ranked): raise ValueError('invalid similarity')

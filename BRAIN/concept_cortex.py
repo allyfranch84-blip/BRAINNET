@@ -33,6 +33,7 @@ except ImportError:
     HAS_WIN32 = False
 
 from hyperdimensional import FHRRHyperdimensionalEngine
+from wave_scope import attributed
 from causal_trajectory import WindowsAppResolver
 
 logger = logging.getLogger("BRAINNET_ConceptCortex")
@@ -261,6 +262,7 @@ class ConceptCortex:
             bindings.update(APP_ALVO=app, SLOT_APP=app)
         return substitute_slots(pipeline_mielinizado, bindings)
 
+    @attributed('vision')
     def hash_visual_para_fhrr(self, img_roi) -> np.ndarray:
         """dHash geometrico distribuido: bits proximos geram FHRRs proximos, sem avalanche."""
         from PIL import Image
@@ -342,6 +344,7 @@ class ConceptCortex:
         return result("SHAPE_CANDIDATE", bbox=box, similarity=score,
                       coordinate_space="roi_local", uniqueness_scope="examined_regions_only")
 
+    @attributed('reasoning')
     def deduzir_funcao_visual(self, descricao: str, objetivo: str, contexto: str) -> Dict[str, Any]:
         """Similaridade associativa e hipotese funcional, nunca prova de execucao."""
         if not all(isinstance(text, str) and text.strip() for text in (descricao, objetivo, contexto)):
@@ -374,6 +377,7 @@ class ConceptCortex:
         template = {"passos": steps, "meta_primitive": "OPEN_APP", "slot_roles": route["slot_roles"], "professor_verified": True}
         return {"template": template, "pipeline": substitute_slots(template, {"APP_ALVO": app}), "bindings": {"APP_ALVO": app}}
 
+    @attributed('reasoning')
     def _build_intent_phasor(self, roles: Dict[str, Any], context: str) -> np.ndarray:
         return self.hdc.encode_compositional(
             action=roles["action"], target=roles["target"],
@@ -385,6 +389,7 @@ class ConceptCortex:
             raise ValueError("ROLE_TARGET exige valor explicito")
         return self.hdc.bind(self.hdc.role_target, self.hdc.text_to_hypervector(target))
 
+    @attributed('reasoning')
     def parse_and_route(self, intent_phasor: np.ndarray, target_text: Optional[str] = None, raw_text: str = "", context: str = "", roles: Optional[Dict[str, Any]] = None, pdag_engine: Any = None) -> Dict[str, Any]:
         goals = parse_objectives(raw_text)
         if len(goals) == 1 and goals[0]["kind"] == "CLICK_TEXT":

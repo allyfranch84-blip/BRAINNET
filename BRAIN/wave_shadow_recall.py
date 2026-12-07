@@ -19,7 +19,7 @@ class ShadowRecall:
         with self._lock:
             self._counts[key] += 1
 
-    def capture(self, active, candidate_count):
+    def capture(self, active, candidate_count, *, task_id=None):
         """Take context before encoding the query, not after it."""
         if candidate_count < 2:
             self._count('insufficient')
@@ -33,7 +33,7 @@ class ShadowRecall:
                 self._counts['throttled'] += 1
                 return None
             self._last_capture = now
-        context = active.context_vector()
+        context = active.context_vector(task_id=task_id) if task_id is not None else active.context_vector()
         if context is None or not np.any(context):
             self._count('no_context')
             return None

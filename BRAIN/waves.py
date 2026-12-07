@@ -7,6 +7,7 @@ from time import monotonic
 from temporal_evidence import TemporalEvidence
 from active_wave_field import ActiveWaveField
 from wave_shadow_recall import ShadowRecall
+from wave_scope import ScopedWaveField, producer_scope
 import numpy as np
 
 GROUPS = {
@@ -26,6 +27,7 @@ class WaveMonitor:
         self.temporal = TemporalEvidence(clock=clock)
         self.active = ActiveWaveField(clock=clock)
         self.shadow_recall = ShadowRecall(clock=clock)
+        self.scoped = ScopedWaveField(clock=clock, interval=self._interval)
 
     def observe(self, operation, vector):
         # Instrumentation never changes the output or blocks a competing producer.
@@ -33,6 +35,7 @@ class WaveMonitor:
             return vector
         try:
             now = self._clock()
+            self.scoped.observe(operation, vector)
             previous = self._channels.get(operation)
             if previous and now - previous["captured_at"] < self._interval:
                 return vector
@@ -46,6 +49,7 @@ class WaveMonitor:
             self._seq += 1
             self._channels[operation] = {
                 "id": operation, "group": GROUPS[operation],
+                "producer": producer_scope.get(),
                 "captured_at": now, "sequence": self._seq, "dimensions": int(a.size),
                 "indices": indices.tolist(),
                 "real": sample.real.astype(float).tolist(),
@@ -69,7 +73,7 @@ class WaveMonitor:
                 "source": "kernel.vsa", "clock": "monotonic", "axis": "dimension_index",
                 "channels": channels, "timeline": self.timeline.snapshot(),
                 "temporal": self.temporal.snapshot(), "active": self.active.snapshot(samples=self._samples),
-                "shadow_recall": self.shadow_recall.snapshot()}
+                "shadow_recall": self.shadow_recall.snapshot(), "scoped": self.scoped.snapshot()}
 
 def harmonic_encode(components):
     """Lossless in exact arithmetic; real multipolar channels, final axis."""

@@ -22,6 +22,7 @@ if str(BRAIN_DIR) not in sys.path:
 
 from hyperdimensional import FHRRHyperdimensionalEngine
 from temporal_evidence import observe_memory
+from wave_scope import attributed
 
 
 class HMemEngine:
@@ -167,6 +168,7 @@ class HMemEngine:
                           ("CANDIDATES" if candidates else "NO_MATCH")}
 
     @observe_memory("hmem_record", result_kind="record")
+    @attributed('hmem')
     def record_episodic_node(
         self,
         concept: str,
@@ -201,6 +203,7 @@ class HMemEngine:
         return node_id
 
     @observe_memory("hmem_recall", result_kind="recall")
+    @attributed('hmem')
     def get_episodic_node(self, node_id: str) -> Optional[Dict[str, Any]]:
         """Retrieve one stored episode by its exact identifier."""
         if not isinstance(node_id, str) or not node_id or len(node_id) > 128:
@@ -213,6 +216,7 @@ class HMemEngine:
         return {'node_id': row[0], 'timestamp': row[1], 'session_id': row[2],
                 'concept': row[3], 'payload': json.loads(row[4]), 'context': row[5]}
 
+    @attributed('hmem')
     def preserve_episodes_to_schema(self, concept: str, keep_last: int = 3) -> int:
         """Experimental consolidation: stores source IDs and never removes episodes."""
         import uuid
@@ -242,6 +246,7 @@ class HMemEngine:
         return 0
 
     @observe_memory("hmem_recall", result_kind="recall")
+    @attributed('hmem')
     def query_mode_1_sequential(self, concept_anchor: str, limit: int = 5) -> List[Dict[str, Any]]:
         """Busca Semântica Ancorada seguida de Expansão Temporal."""
         if concept_anchor == "background_observer":
@@ -335,6 +340,7 @@ class HMemEngine:
         return results
 
     @observe_memory("hmem_recall", result_kind="recall")
+    @attributed('hmem')
     def query_mode_2_intersective(self, concept: str, days_ago: int = 0, limit: int = 5) -> List[Dict[str, Any]]:
         """Interseção Rígida: Filtra simultaneamente tempo exato e conceito."""
         dt_target = datetime.datetime.now() - datetime.timedelta(days=days_ago)

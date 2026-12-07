@@ -154,7 +154,7 @@ logger.addHandler(ring_handler)
 # KERNEL PRINCIPAL (O ORGANISMO VIVO)
 # ------------------------------------------------------------------------------
 
-_situation_task = ContextVar('situation_task', default=None)
+from wave_scope import task_scope as _situation_task
 from temporal_evidence import publish_temporal
 
 class BrainnetKernel:

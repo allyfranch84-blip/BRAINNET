@@ -8,7 +8,7 @@ class Engine:
     dim=2
     def __init__(self):
         self.context=np.array([0,1],dtype=np.complex64)
-        self.wave_monitor=SimpleNamespace(active=SimpleNamespace(context_vector=lambda:self.context.copy()),shadow_recall=ShadowRecall())
+        self.wave_monitor=SimpleNamespace(scoped=SimpleNamespace(context_vector=lambda *, task_id:self.context.copy() if task_id=="task" else None),shadow_recall=ShadowRecall())
     def text_to_hypervector(self,text):
         if text=='query':
             self.context=np.array([1,0],dtype=np.complex64)

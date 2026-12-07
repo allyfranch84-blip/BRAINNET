@@ -1,0 +1,127 @@
+"""Explicit producer attribution and bounded, task-isolated FHRR context."""
+from collections import OrderedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import wraps
+from threading import Lock
+from time import monotonic
+import numpy as np
+from active_wave_field import ActiveWaveField, OPERATIONS
+
+PRODUCERS = frozenset(('situation', 'hmem', 'interface', 'vision', 'reasoning'))
+task_scope = ContextVar('situation_task', default=None)
+producer_scope = ContextVar('waves_producer', default='unknown')
+
+
+def valid_task(task):
+    return isinstance(task, str) and 0 < len(task) <= 128
+
+
+@contextmanager
+def wave_origin(producer):
+    token = producer_scope.set(producer if producer in PRODUCERS else 'unknown')
+    try:
+        yield
+    finally:
+        producer_scope.reset(token)
+
+
+def attributed(producer):
+    def decorate(fn):
+        @wraps(fn)
+        def wrapped(*args, **kwargs):
+            with wave_origin(producer):
+                return fn(*args, **kwargs)
+        return wrapped
+    return decorate
+
+
+@contextmanager
+def indexed_task(task):
+    current = task_scope.get()
+    token = task_scope.set(task if valid_task(task) and current in (None, task) else None)
+    try:
+        with wave_origin('situation'):
+            yield
+    finally:
+        task_scope.reset(token)
+
+
+class ScopedWaveField:
+    """At most eight task/producer fields, each with five operation slots.
+
+    Task identifiers remain in volatile keys, never in the public snapshot.
+    No unscoped or unknown producer is eligible for shadow recall.
+    """
+    def __init__(self, *, clock=monotonic, interval=.25, ttl=12., max_fields=8):
+        self.clock = clock
+        self.interval = max(.05, float(interval))
+        self.ttl = max(.1, min(12., float(ttl)))
+        self.max_fields = max(1, min(8, int(max_fields)))
+        self._lock = Lock()
+        self._fields = OrderedDict()
+        self._sequence = 0
+        self._evicted = 0
+
+    def _expire(self, now):
+        for key, (_, last, _) in list(self._fields.items()):
+            if now-last > self.ttl:
+                del self._fields[key]
+
+    def observe(self, operation, vector):
+        task, producer = task_scope.get(), producer_scope.get()
+        if not valid_task(task) or producer not in PRODUCERS or operation not in OPERATIONS:
+            return False
+        if not self._lock.acquire(blocking=False):
+            return False
+        try:
+            now = self.clock()
+            self._expire(now)
+            key = (task, producer)
+            field, _, times = self._fields.get(key, (None, None, {}))
+            if operation in times and now-times[operation] < self.interval:
+                return False
+            if field is None:
+                field = ActiveWaveField(clock=self.clock, ttl=self.ttl)
+            seq = self._sequence+1
+            if not field.ingest(operation, vector, sequence=seq, captured_at=now):
+                return False
+            self._sequence = seq
+            times[operation] = now
+            self._fields[key] = (field, now, times)
+            self._fields.move_to_end(key)
+            while len(self._fields) > self.max_fields:
+                self._fields.popitem(last=False)
+                self._evicted += 1
+            return True
+        finally:
+            self._lock.release()
+
+    def context_vector(self, *, task_id):
+        if not valid_task(task_id) or task_scope.get() not in (None, task_id):
+            return None
+        with self._lock:
+            self._expire(self.clock())
+            parts = [f.context_vector() for (task, _), (f, _, _) in self._fields.items() if task == task_id]
+        parts = [v for v in parts if v is not None]
+        if not parts or any(v.shape != parts[0].shape for v in parts):
+            return None
+        return np.sum(parts, axis=0) / len(PRODUCERS)
+
+    def snapshot(self):
+        with self._lock:
+            self._expire(self.clock())
+            fields = list(self._fields.items())
+            seq, evicted = self._sequence, self._evicted
+        groups = {}
+        for (_, producer), (field, _, _) in fields:
+            s = field.snapshot(samples=1)
+            if not s['channels']:
+                continue
+            row = groups.setdefault(producer, {'operations': 0, 'retained_bytes': 0, 'max_activation': 0.})
+            row['operations'] += len(s['channels'])
+            row['retained_bytes'] += s['retained_bytes']
+            row['max_activation'] = max(row['max_activation'], *(c['activation'] for c in s['channels']))
+        return {'schema':'waves.scoped.v1', 'status':'EXPERIMENTAL' if groups else 'EMPTY',
+                'sequence':seq, 'evicted_fields':evicted, 'retained_fields':len(fields),
+                'producers':groups, 'action_authorized':False}

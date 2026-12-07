@@ -22,6 +22,7 @@ if str(BRAIN_DIR) not in sys.path:
     sys.path.insert(0, str(BRAIN_DIR))
 
 from hyperdimensional import FHRRHyperdimensionalEngine
+from wave_scope import attributed
 
 try:
     import uiautomation as auto
@@ -230,6 +231,7 @@ class PerceptionEye:
             process_name = ""
         return f"{process_name}|{title.value[:30]}"
 
+    @attributed('interface')
     def _observed_affordance(self, element: str, context: str) -> str:
         suffix = f"|{context}|{element}"
         latest = next((key for key in reversed(self.vsa.cleanup_keys) if key.endswith(suffix)), None)
