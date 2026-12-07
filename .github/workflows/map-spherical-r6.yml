@@ -1,0 +1,24 @@
+name: Spherical concept map R6
+on:
+  push:
+    branches: [review/map-spherical-r6]
+permissions:
+  contents: read
+jobs:
+  gui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: INTERFACE DE USUARIO/BRAINDET IU/project
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/mapSphericalR6.test.js
+      - run: npm ci --ignore-scripts
+      - run: npm run build
