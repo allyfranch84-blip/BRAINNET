@@ -167,6 +167,12 @@ class HMemEngine:
                 "status": "TRUNCATED" if result["truncated"] else
                           ("CANDIDATES" if candidates else "NO_MATCH")}
 
+    def reconstruct_episode(self, scope, cues, *, limit=16, render_visual=False):
+        """Explicit host read: recover evidence views, optionally render a stored controlled scene."""
+        from episode_reconstruction import recover_episode
+        return recover_episode(self, scope, cues, limit=limit, include_views=True,
+                               render_visual=render_visual)
+
     @observe_memory("hmem_record", result_kind="record")
     @attributed('hmem')
     def record_episodic_node(

@@ -35,7 +35,7 @@ def _read(memory, scope, role, value, limit):
     return rows
 
 
-def recover_episode(memory, scope, cues, *, limit=16):
+def recover_episode(memory, scope, cues, *, limit=16, include_views=False, render_visual=False):
     """Intersect episode IDs from up to four exact role/value cues.
 
     Cues apply at episode level, not necessarily to the same relation.
@@ -79,10 +79,17 @@ def recover_episode(memory, scope, cues, *, limit=16):
     node = memory.get_episodic_node(episode_id)
     if not node or node["session_id"] != scope or node["node_id"] != episode_id:
         raise ValueError("EPISODE_UNAVAILABLE")
-    return _result("RECALLED_PROPOSALS", episode_id=episode_id,
+    result = _result("RECALLED_PROPOSALS", episode_id=episode_id,
                    semantic=[{"text": row["evidence"], "unit_id": row["unit_id"],
                               "source_id": row["source_id"]} for row in rows],
                    conceptual=[{"roles": dict(row["roles"]), "unit_id": row["unit_id"],
                                 "source_id": row["source_id"]} for row in rows],
                    visual={"status": "CODEC_REFERENCE_ONLY" if node["context"] == "moac-contours-1"
                            else "UNAVAILABLE"}, audio={"status": "NOT_RECONSTRUCTED"})
+    if include_views or render_visual:
+        from episode_multimodal import assemble_views
+        views = assemble_views(node, rows, scope=scope, episode_id=episode_id, render_visual=render_visual)
+        result['visual'] = views.pop('visual')
+        result['audio'] = views.pop('audio')
+        result['multimodal'] = views
+    return result
