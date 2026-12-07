@@ -3692,6 +3692,11 @@ class BrainnetBridge:
         if method=='CAPABILITY_UNCONFIRMED':
             return reply('Identifiquei um objetivo web. Não consegui confirmar a disponibilidade do host interno nem uma aba utilizável.','TARGET_REQUIRED',code='BROWSER_CONTEXT_UNCONFIRMED')
         if method=='ALREADY_LOADED':
+            if reserved_tab_id and goal.kind=='search':
+                # The current active_context is a native observation, not a
+                # shell assertion; the worker still revalidates the document.
+                track(ctx['tab_id'])
+                self._browser_goal_tracker.observe('status',ctx['tab_id'],{**ctx,'visible':True})
             plan['verification']='DESTINATION_LOADED'
             plan['goal_verified']=goal.kind=='open'
             return reply('A pesquisa já está aberta; o site de destino ainda precisa ser localizado.' if goal.kind=='discover'

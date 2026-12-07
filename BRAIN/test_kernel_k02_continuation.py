@@ -133,6 +133,7 @@ class Host:
         self.context={'ok':True,'scope':'INTERNAL_BROWSER','tab_id':'tab',
                       'url':URL,'generation':2,'status':'LOADED'}
         self.mode=None;self.effects=[];self.last=None
+        self.sponsored=False;self.new_tab=False
     def call(self,action,key=None,payload=None):
         if action=='active_context':return dict(self.context)
         assert key=='tab'
@@ -142,7 +143,7 @@ class Host:
         if action=='local_motor_poll':
             if self.mode=='link_probe':
                 row={'url':DEST,'label':'Fixture','box':[10,10,30,30],'point':[20,20],
-                     'same_tab':True,'sponsored':False,'structural_role':'heading_link'}
+                     'same_tab':not self.new_tab,'sponsored':self.sponsored,'structural_role':'heading_link'}
                 return {'ok':True,'status':'OBSERVED','links':[row],'scroll':[0,0]}
             assert self.mode=='viewport'
             return {'ok':True,'status':'OBSERVED','url':URL,'width':100,'height':100}
@@ -160,17 +161,22 @@ class Host:
             return {'ok':True,'status':'EVENT_DISPATCHED'}
         raise AssertionError(action)
 
-def automatic_fixture():
+def automatic_fixture(*,already_loaded=False,sponsored=False,new_tab=False):
     from browser_goal_planner import BrowserGoalTracker
     from browser_task_plan import begin_grounded_search
     from situated_web_intent import internal_browser_sequence
     host=Host();tracker=BrowserGoalTracker()
+    host.sponsored=sponsored;host.new_tab=new_tab
     bridge=NS(_active_workspace_chat='chat',_embedded_browser=host,_browser_goal_tracker=tracker,
               _browser_goal_sequence=None)
-    initial={**CTX,'generation':1,'url':'https://example.net/'}
+    initial=dict(CTX) if already_loaded else {**CTX,'generation':1,'url':'https://example.net/'}
     budget=NS(check_active=lambda:None)
     def navigate(url,*,goal,semantic_context,complete_discovery,reserved_tab_id):
         assert url==URL and reserved_tab_id.startswith('web-')
+        if already_loaded:
+            tracker.request(goal,'ALREADY_LOADED',tab_id='tab')
+            tracker.observe('status','tab',{'ok':True,'visible':True,'status':'LOADED','url':URL,'generation':2})
+            return {'status':'OBSERVED','reply':'Pesquisa carregada.','browser_goal':{'method':'ALREADY_LOADED','verification':'DESTINATION_LOADED'}}
         tracker.request(goal,'NAVIGATE_ACTIVE',tab_id='tab',previous_generation=1)
         return {'status':'BROWSER_REQUESTED','reply':'Pesquisa solicitada.'}
     bridge._contextual_site_navigation=navigate
@@ -228,3 +234,56 @@ def test_pointer_job_records_dispatch_not_only_claim(grant):
     job.tick()
     assert grant.click_dispatch_observed()
     assert job.core.CallDevToolsProtocolMethodAsync.call_count==2
+
+
+def test_already_loaded_uses_same_grant_and_native_verification():
+    b,t,host=automatic_fixture(already_loaded=True)
+    wait_worker(b)
+    assert host.effects==['pointer_path','pointer_event']
+    assert b._browser_task_progress['status']=='PLAN_COMPLETED'
+
+@pytest.mark.parametrize('sponsored,new_tab',[(True,False),(False,True)])
+def test_worker_blocks_sensitive_result_without_substituting(sponsored,new_tab):
+    b,t,host=automatic_fixture(sponsored=sponsored,new_tab=new_tab)
+    t.observe('status','tab',{'ok':True,'visible':True,'status':'LOADED','url':URL,'generation':2})
+    wait_worker(b)
+    assert host.effects==[]
+    assert b._browser_task_progress['status']=='CONFIRMATION_REQUIRED'
+
+def test_unregistered_grant_is_not_native_authority():
+    from execution_authority import BrowserResultGrant
+    g=BrowserResultGrant('task','chat','tab',URL,1,'all',time.monotonic()+60)
+    assert not native_authority_live(g)
+    with pytest.raises(PermissionError):
+        with browser_result_scope(g):pass
+
+def test_scope_cannot_inherit_generic_authority(grant):
+    with authorization_scope(threading.Event()),pytest.raises(PermissionError):
+        with browser_result_scope(grant):pass
+
+def test_actual_navigation_method_reserves_new_tab_and_observes_loaded_search():
+    import ast
+    from pathlib import Path
+    from contextvars import ContextVar
+    from adaptive_resource_controller import current_task_budget
+    from browser_goal_planner import WebGoal
+    source=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8-sig'))
+    cls=next(n for n in source.body if isinstance(n,ast.ClassDef) and n.name=='BrainnetBridge')
+    method=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=='_contextual_site_navigation')
+    ns={'_shell_browser_for_command':ContextVar('test_shell',default=None)}
+    exec(compile(ast.Module(body=[method],type_ignores=[]),'BRAINNET.py:method','exec'),ns)
+    navigate=ns[method.name];reserved='web-01234567-0123-4567-89ab-0123456789ab'
+    b=NS(_window=object(),_embedded_browser=Mock(),_browser_goal_tracker=None)
+    token=current_task_budget.set(NS(check_active=Mock()))
+    try:
+        with authorization_scope(threading.Event()):
+            b._embedded_browser.call.return_value={'ok':True,'scope':'NONE'}
+            result=navigate(b,URL,goal=WebGoal(URL,'search','fixture'),reserved_tab_id=reserved)
+            assert result['browser_tab']['tab_id']==reserved
+            assert b._browser_goal_tracker.bound_tab()==reserved
+            b._embedded_browser.call.return_value={'ok':True,'scope':'INTERNAL_BROWSER','tab_id':'tab','generation':2,'url':URL,'status':'LOADED'}
+            result=navigate(b,URL,goal=WebGoal(URL,'search','fixture'),semantic_context=CTX,reserved_tab_id=reserved)
+            assert result['status']=='OBSERVED'
+            assert b._browser_goal_tracker.summary()['tab_id']=='tab'
+            assert b._browser_goal_tracker.summary()['status']=='DESTINATION_LOADED'
+    finally:current_task_budget.reset(token)

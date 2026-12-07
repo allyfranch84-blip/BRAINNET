@@ -714,7 +714,7 @@ def _resume_locked(bridge,context,budget,p,*,task_grant=None):
             # new navigation receipt or human continuation. Ordinal discovery
             # still requires a separately verified destination.
             observed=r.get('browser_goal') or {}
-            if (op=='search' and r.get('status')=='OBSERVED'
+            if (op=='search' and not p.get('reserved_tab_id') and r.get('status')=='OBSERVED'
                     and observed.get('method')=='ALREADY_LOADED'
                     and observed.get('verification')=='DESTINATION_LOADED'
                     and context and context.get('kind')=='NATIVE_TAB'

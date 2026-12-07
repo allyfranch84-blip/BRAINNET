@@ -66,6 +66,8 @@ def command_authority(function):
 def require_action_allowed(action, is_background=False):
     if str(action).upper() in ("READ", "INSPECT", "CAPTURE_SCREEN", "EMERGENCY_STOP"):
         return
+    if _browser_task_scope.get() is not None:
+        raise PermissionError('BROWSER_TASK_NO_GENERIC_AUTHORITY')
     if is_background or _background.get():
         message = "BLOQUEIO_DE_SEGURANCA: Ação de escrita em background"
         logger.error("%s: %s", message, action)
@@ -353,7 +355,8 @@ class BrowserResultGrant:
         self._dispatch_observed = False
 
     def live(self):
-        return not self.cancellation_event.is_set() and time.monotonic() < self.deadline_monotonic
+        if self.cancellation_event.is_set() or time.monotonic() >= self.deadline_monotonic:return False
+        with _commands_lock:return self in _browser_task_grants and not self.cancellation_event.is_set()
 
     def check_active(self):
         if not self.live():
@@ -464,8 +467,8 @@ def current_browser_result_grant():
 
 @contextmanager
 def browser_result_scope(grant):
-    if type(grant) is not BrowserResultGrant:
-        raise PermissionError('BROWSER_TASK_GRANT_REQUIRED')
+    if type(grant) is not BrowserResultGrant or current_authorization() is not None:
+        raise PermissionError('BROWSER_TASK_ISOLATED_GRANT_REQUIRED')
     with _commands_lock:
         if grant not in _browser_task_grants:
             raise PermissionError('BROWSER_TASK_GRANT_UNREGISTERED')
