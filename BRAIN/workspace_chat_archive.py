@@ -55,11 +55,12 @@ def _merge_working_anchors(rows, prior_rows, pending):
             old.setdefault(key(row),[]).append(row)
     users=[r for r in rows if r.get('role')=='user' and key(r)]
     ids={}; digests={}
+    wanted={r.get('source_sha256') for r in pending[:12] if isinstance(r,dict)}
     for row in users:
         ids.setdefault(key(row),[]).append(row)
-        if len(row['text'])<=32000:
+        if wanted and len(row['text'])<=32000:
             digest=hashlib.sha256(row['text'].encode('utf-8')).hexdigest()
-            digests.setdefault(digest,[]).append(row)
+            if digest in wanted:digests.setdefault(digest,[]).append(row)
     for row in users:
         previous=old.get(key(row),[])
         if len(ids[key(row)])==len(previous)==1:
@@ -128,9 +129,12 @@ def save(chat_id, messages, *, working_pending=()):
         bound=_merge_working_anchors(rows,prior_rows,working_pending)
         raw=json.dumps(rows,ensure_ascii=False)
         if len(raw.encode('utf-8'))>16*1024*1024:
-            raise ValueError("Conversa excede 16 MiB com metadados; crie outra")
+            # Never reject otherwise valid user history merely to retain a hint.
+            for row in rows:row.pop('workingAnchor',None)
+            raw=json.dumps(rows,ensure_ascii=False)
+            bound=[]
         if prior and prior_rows == rows:
-            return {"ok":True,"title":prior[0],"changed":False,"working_bound":bound}
+            return {"ok":True,"title":prior[0],"changed":False,**({"working_bound":bound} if bound else {})}
         # Only an empty draft or the shell's single synthetic welcome is
         # suppressed. Assistant-only substantive records are valid archive data.
         welcome_only = (len(rows)==1 and rows[0]["role"]=="ai"
@@ -140,7 +144,7 @@ def save(chat_id, messages, *, working_pending=()):
         if prior and meta and meta[1]:
             title = prior[0]
         con.execute("INSERT INTO chats VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,messages=excluded.messages,updated=excluded.updated", (chat_id,title,raw,time()))
-    return {"ok":True,"title":title,"changed":True,"working_bound":bound}
+    return {"ok":True,"title":title,"changed":True,**({"working_bound":bound} if bound else {})}
 
 def listing():
     with closing(_db()) as con, con:
