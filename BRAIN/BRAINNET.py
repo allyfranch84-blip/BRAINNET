@@ -818,6 +818,12 @@ class BrainnetBridge:
         if long_reading_request:
             task_deadline=max(task_deadline,600)
             chat_extra=max(chat_extra,MAX_CHUNKS*EXTRACT_TOKENS+SYNTHESIS_TOKENS)
+        from conversation_policy import public_question
+        if (getattr(self._kernel,'minimal_mode',False) and chat_mode=='auto'
+                and public_question(text) and _load_app_config().get('research_auto',True) is True):
+            from cognitive_research import PLAN_TOKENS as RP, EXPLAIN_TOKENS as RE, AUDIT_TOKENS as RA
+            chat_extra=max(chat_extra,RP+RE+RA)
+            task_deadline=max(task_deadline,300)
         from conversation_policy import task_token_limit
         task_budget = SharedTaskBudget(uuid.uuid4().hex, effective, time.monotonic() + task_deadline,
                                        current_authorization(), ExecutionLimits(8, MAX_CHUNKS+1 if long_reading_request else 8, limits['visual_steps'],
@@ -4618,7 +4624,66 @@ class BrainnetBridge:
                 from research_sources import format_research
                 return result('INCOMPLETE','Fonte preservada; interpretação ainda não concluída.\n\n'+format_research(list(archived)))
         if mode=='auto' and not notes and _load_app_config().get('research_auto',True) is True and public_question(question):
+            # New research path: explicit plan, bounded evidence acquisition,
+            # claim-level review and attributable learning. Existing fast
+            # memory routes above still avoid unnecessary teacher calls.
+            from cognitive_research import run as planned_research, render as render_research, schema as research_schema
+            from research_sources import research_term
+            import sqlite3
+            def research_event(stage,message):
+                self._push_event('aios:reasoning',{'task_id':budget.task_id,
+                    'source':'Pesquisa: '+message,'kind':'research_'+stage,
+                    'summary':message,'text':message,'state':'PROCESSING','timestamp':time.time()})
+            def research_lookup(name):
+                budget.check_active()
+                row=self._readonly_research('O que é '+name,automatic=True)
+                return row.get('sources',[]) if row.get('status')=='SOURCES_FOUND' else []
+            def research_infer(stage,prompt):
+                output=self._budgeted_conversation(prompt,return_result=True,
+                    vehicle_stage='research_'+stage,intent_schema=research_schema(stage))
+                if output.finish_reason in ('length','max_tokens','timeout_partial'):
+                    raise ValueError('RESEARCH_TRUNCATED')
+                return output.text
+            try:
+                # Only earlier public-topic questions are context; no private
+                # chat prose or operational data is needed to resolve this query.
+                history=[r['text'][:180] for r in getattr(self,'_chat_history',[])[-12:]
+                         if isinstance(r,dict) and r.get('role')=='user' and public_question(r.get('text'))]
+                researched=planned_research(question,research_term(question),history,
+                    research_lookup,research_infer,budget.check_active,research_event)
+                if researched['claims']:
+                    meta['path']='PLANNED_PUBLIC_RESEARCH'
+                    meta['research_sources']=len(researched['sources'])
+                    meta['research_claims']=len(researched['claims'])
+                    meta['research_rejected']=researched.get('rejected_claims',0)
+                    learned=0
+                    if scope and getattr(self,'_active_workspace_chat',None)==scope:
+                        research_event('learn','Registrando proposições revisadas no índice conceitual existente.')
+                        for i,source in enumerate(researched['sources'],1):
+                            budget.check_active()
+                            approved=[{k:c[k] for k in ('facet','value','claim','evidence')}
+                                      for c in researched['claims'] if c['source']==i]
+                            if not approved:continue
+                            try:
+                                candidates,_=source_candidates([source],'candidate:planned-research')
+                                learned+=int(self._moac_durable_public('store',scope,source,candidates) or 0)
+                                stored=self._moac_durable_public('study',scope,source,approved)
+                                learned+=int((stored or {}).get('added',0))
+                            except (ValueError,TypeError,OSError,sqlite3.Error,RuntimeError):
+                                continue
+                    research_event('learn','Unidades candidatas novas no H-MEM: '+str(learned)+'.')
+                    answer=render_research(researched)+'\n\n*Aquisição conceitual: '+str(learned)+' unidades candidatas novas.*'
+                    return result('CONVERSATION' if researched['status']=='SOURCE_SUPPORTED' else 'INCOMPLETE',
+                        answer,semantic_learning_blocked=True,research_plan=researched)
+                research_event('fallback','Pesquisa planejada insuficiente; preservando a incerteza e tentando a rota de recuperação existente.')
+            except (ValueError,TypeError,KeyError,InferenceError,sqlite3.Error,OSError) as exc:
+                research_event('fallback','Pesquisa planejada não concluída: '+type(exc).__name__+'.')
             research=self._readonly_research(question,automatic=True)
+            if research.get('status')=='SOURCE_IDENTITY_UNCONFIRMED':
+                meta['path']='RESEARCH_IDENTITY_UNRESOLVED'
+                return result('INCOMPLETE','Não consegui confirmar a identidade do assunto em fontes utilizáveis. '
+                    'Informe o contexto ou o significado pretendido; resultados desconexos não foram usados nem aprendidos.',
+                    semantic_learning_blocked=True)
             meta['path']='PUBLIC_SOURCE'
             if topic and research.get('status')=='SOURCES_FOUND':
                 # A new source is studied once under the normal inference budget.
@@ -4971,6 +5036,10 @@ class BrainnetBridge:
             limits={**limits,'num_predict':1200,'num_ctx':4096,'timeout':95}
         if vehicle_stage=='public_study':
             limits={**limits,'num_predict':1024,'num_ctx':4096,'timeout':120}
+        if vehicle_stage in ('research_plan','research_explain','research_audit'):
+            from cognitive_research import PLAN_TOKENS, EXPLAIN_TOKENS, AUDIT_TOKENS
+            limits={**limits,'num_predict':{'research_plan':PLAN_TOKENS,'research_explain':EXPLAIN_TOKENS,'research_audit':AUDIT_TOKENS}[vehicle_stage],
+                    'num_ctx':8192 if vehicle_stage!='research_plan' else 4096,'timeout':90}
         if vehicle_stage=='ac01_extract':
             from concept_acquisition import TEACHER_TOKENS
             limits={**limits,'num_predict':TEACHER_TOKENS,'num_ctx':4096,'timeout':45}
@@ -4999,7 +5068,7 @@ class BrainnetBridge:
                         timeout=min(2,max(.001,budget.deadline_monotonic-time.monotonic()))) as response:
                     catalog=json.loads(response.read(1024*1024))
                 models=[row['name'] for row in catalog.get('models',[]) if isinstance(row,dict) and isinstance(row.get('name'),str)]
-                model=choose_model(models,'BALANCED' if (visual_generation or structured_intent or vehicle_stage in ('plan','chat_quality','public_study','chat_discourse','cog01_extract','cog01_synthesis','ac01_extract')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
+                model=choose_model(models,'BALANCED' if (visual_generation or structured_intent or vehicle_stage in ('plan','chat_quality','public_study','chat_discourse','cog01_extract','cog01_synthesis','ac01_extract','research_plan','research_explain','research_audit')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
                 # Only read-only conversation supplies the original question. Never
                 # route a structured motor proposal or a cold comparison by this hint.
                 if not visual_generation and not structured_intent and vehicle_stage in (None,'chat_direct','chat_quality','editor_project','editor_file'):
@@ -5060,7 +5129,7 @@ class BrainnetBridge:
             if vehicle_stage=='chat_benchmark_plan':
                 from moac_benchmark import schema as compact_schema
                 schema=compact_schema()
-            if vehicle_stage in ('chat_benchmark_plan','chat_benchmark_direct','cog01_extract','cog01_synthesis','ac01_extract'):
+            if vehicle_stage in ('chat_benchmark_plan','chat_benchmark_direct','cog01_extract','cog01_synthesis','ac01_extract','research_plan','research_explain','research_audit'):
                 timeout=limits['timeout']
             if visual_generation:
                 from visual_scene import visual_output_schema
@@ -5073,7 +5142,7 @@ class BrainnetBridge:
             remaining=budget.deadline_monotonic-time.monotonic()
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
-                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse','editor_project','cog01_extract','ac01_extract'),json_schema=schema,
+                context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse','editor_project','cog01_extract','ac01_extract','research_plan','research_explain','research_audit'),json_schema=schema,
                 cancellation_event=budget.cancellation_event if structured_intent or visual_generation or vehicle_stage else None)
             if visual_generation:
                 # Structured content remains private until the whole proposal
