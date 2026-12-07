@@ -683,7 +683,7 @@ class ConceptualIndex:
             if len(keys)>limit:return {'status':'SEARCH_INCOMPLETE','keys':[]}
             return {'status':'SPELLING_CANDIDATES' if keys else 'NO_MATCH','keys':keys}
 
-    def public_sources(self,subject):
+    def public_sources(self,subject,*,strict=False):
         """Exact indexed source retrieval, independent of extracted relations.
         Read only; old databases without the new index remain readable.
         """
@@ -705,12 +705,18 @@ class ConceptualIndex:
                 base+=" AND s.label=? COLLATE NOCASE"
                 args.append(subject)
             rows=con.execute("SELECT "+cols+base+" ORDER BY s.created DESC LIMIT 5",args).fetchall()
-            if len(rows)>4:return ()
+            if len(rows)>4:
+                if strict:raise ValueError('PUBLIC_SOURCE_WINDOW_LIMIT')
+                return ()
             out=[]
             for sid,url,label,data,digest,chars,nbytes in rows:
-                if not PUBLIC_URL.fullmatch(url):continue
+                if not PUBLIC_URL.fullmatch(url):
+                    if strict:raise ValueError('PUBLIC_SOURCE_EVIDENCE_INVALID')
+                    continue
                 try:body=_source_text(data,digest,chars,nbytes)
-                except (ValueError,TypeError,zlib.error):continue
+                except (ValueError,TypeError,zlib.error):
+                    if strict:raise ValueError('PUBLIC_SOURCE_EVIDENCE_INVALID')
+                    continue
                 units=con.execute("SELECT roles,gloss,start,end FROM hmem_concept_units WHERE scope=? AND source_id=? AND kind='state' ORDER BY ordinal LIMIT 12",(PUBLIC_SCOPE,sid)).fetchall()
                 claims=[]
                 for raw,gloss,start,end in units:
