@@ -39,7 +39,10 @@ def grounded_fast_path(text):
     from situated_web_intent import internal_browser_sequence,scoped_composition,message_submission_intent,functional_field_request,direct_relation_intent
     from browser_dialogue_context import read_dialogue_intent
     from browser_discovery import generic_browser_request
-    from internal_browser import browser_open_intent,scoped_search_goal,natural_internal_navigation
+    from internal_browser import browser_open_intent,scoped_search_goal,natural_internal_navigation,contextual_search_intent
+    from situated_web_intent import valid_composed_query
+    literal_search=contextual_search_intent(text)
+    if literal_search is not None and valid_composed_query(literal_search[1]):return True
     for f in (internal_browser_sequence,scoped_composition,message_submission_intent,functional_field_request,direct_relation_intent,read_dialogue_intent,generic_browser_request,browser_open_intent,scoped_search_goal,natural_internal_navigation):
         value=f(text)
         if value is not None and value is not False:return True
@@ -217,8 +220,9 @@ def named_opening_candidate(text):
 
 def propose_named_discovery(bridge,text,budget,context,*,reason,semantic_target=None):
     """Preserve an unresolved opening goal in the existing single-use plan."""
-    target=(semantic_entity_target(text,semantic_target) if semantic_target is not None
-            else named_opening_candidate(text))
+    # The failed literal fallback cannot establish whether a name is digital.
+    # Only a semantically proposed target is eligible for confirmation.
+    target=semantic_entity_target(text,semantic_target) if semantic_target is not None else None
     if target is None or budget is None:return None
     budget.check_active()
     chat=getattr(bridge,'_active_workspace_chat',None)
@@ -255,8 +259,7 @@ def propose(bridge,text,budget,context=None,*,recovery=False):
         failure='INVALID_INTENT_SCHEMA'
     budget.check_active()
     if decision is None:
-        fallback=propose_named_discovery(bridge,text,budget,context,reason=failure)
-        return fallback or {**blocked('Não confirmei uma estrutura válida de intenção. Nenhuma ação executada.'),'code':failure}
+        return {**blocked('A interpretação do plano web não foi confirmada ('+failure+'). Nenhuma ação executada.'),'code':failure}
     if decision['route']=='entity':
         from intent_grounding import canonical_app
         # A registered local identity belongs to the existing local route,
@@ -278,7 +281,7 @@ def propose(bridge,text,budget,context=None,*,recovery=False):
         return None
     if decision['route']=='other':return None
     if decision['route']=='uncertain':
-        return propose_named_discovery(bridge,text,budget,context,reason='MODEL_ABSTAINED') or blocked('Ainda não identifiquei o objetivo e o alvo de forma suficiente. Nenhuma ação executada.')
+        return blocked('Ainda não identifiquei o objetivo e o alvo de forma suficiente. Nenhuma ação executada.')
     steps=decision['steps'];recipient=decision['recipient'];frames=goal_frames(steps,recipient)
     nav=steps[0]['op'] in ('open_service','search')
     if not nav and (not context or context.get('kind')!='NATIVE_TAB' or context.get('status')!='LOADED'):
@@ -301,6 +304,64 @@ def propose(bridge,text,budget,context=None,*,recovery=False):
             '\nConfirme com “execute o plano”.','logs':[],'dispatched':False,
             'task_plan':{'steps':steps,'phase':'PROPOSED','completed':0}}
     return resume(bridge,context,budget)
+
+def deliberate(bridge,text,budget,context=None,*,answer=None,recovery=False,diagnostic_only=False):
+    """Translate the desired effect before selecting the existing specialist.
+
+    No synthetic commands, no lexical opening fallback, no model-generated
+    destination. An unknown service is a confirmation, not a web action.
+    """
+    from intent_translation import translate,diagnostic
+    decision,receipt=translate(bridge,text,budget,context,recovery=recovery)
+    def reply(status,message,**extra):
+        return {'status':status,'reply':message,'logs':[],'dispatched':False,
+                'goal_verified':False,'intent_translation':receipt,**extra}
+    def attach(result):
+        if result is not None:
+            result['intent_translation']=receipt
+        return result
+    if diagnostic_only:
+        return reply('OBSERVED' if decision else 'CLARIFICATION_REQUIRED',
+                     (json.dumps(decision,ensure_ascii=False)+'\n' if decision else '')+diagnostic(receipt),
+                     semantic_proposal=decision)
+    if decision is None:
+        return reply('CLARIFICATION_REQUIRED','A tradução da intenção não foi concluída. Nenhuma ação executada.\n'+diagnostic(receipt),code=receipt['code'])
+    effect,kind,target=(decision[k] for k in ('effect','kind','target'))
+    if recovery and not (effect=='access' and kind=='digital'):
+        return None
+    if effect=='no_action':
+        return reply('CONVERSATION','Entendido. Não executarei essa ação.')
+    if effect=='answer' or (effect=='access' and kind=='abstract'):
+        return attach(answer()) if callable(answer) else None
+    if effect=='specialist' or (effect=='access' and kind=='physical'):
+        return None
+    if effect=='web_plan':
+        return attach(propose(bridge,text,budget,context))
+    if effect=='uncertain':
+        return reply('CLARIFICATION_REQUIRED','Ainda não identifiquei o efeito desejado. O que você quer que aconteça? Nenhuma ação executada.')
+    if effect=='access':
+        if kind=='unknown':
+            return reply('CLARIFICATION_REQUIRED','Interpretei que você quer acessar “'+target+'”, mas ainda não identifiquei o tipo de entidade. É um serviço web, um aplicativo ou outra coisa?')
+        from intent_grounding import canonical_app
+        if canonical_app(target):
+            return None if not recovery else reply('TARGET_REQUIRED','Reconheci um aplicativo local, mas a capacidade de abri-lo não foi confirmada.')
+        result=propose_named_discovery(bridge,text,budget,context,reason='COMPACT_SEMANTIC_GOAL',semantic_target=target)
+        return attach(result) if result is not None else reply('CLARIFICATION_REQUIRED','Interpretei um objetivo de acesso, mas não confirmei um alvo seguro e literal. Nenhuma ação executada.')
+    if effect=='search':
+        # A semantic query may involve private data or an ambiguous surface.
+        # Use the existing explicit confirmation plan, never a new transport.
+        target=semantic_entity_target(text,target)
+        chat=getattr(bridge,'_active_workspace_chat',None)
+        if not target or not isinstance(chat,str) or not chat:
+            return reply('CLARIFICATION_REQUIRED','Interpretei um objetivo de pesquisa, mas ainda preciso confirmar a consulta e o contexto.')
+        steps=[{'op':'search','value':target}]
+        bridge._browser_task_plan={'steps':steps,'frames':goal_frames(steps,''),'recipient':'',
+            'index':0,'chat':chat,'expires':time.monotonic()+240,'phase':'PROPOSED','tab':None,
+            'context':dict(context) if context else None,'receipts':[]}
+        return reply('PLAN_PROPOSED','Interpretei que você quer pesquisar “'+target+'” no navegador interno. Confirme com “execute o plano”. Nenhuma pesquisa foi enviada.',
+                     task_plan={'steps':steps,'phase':'PROPOSED','completed':0,'reason':'COMPACT_SEMANTIC_GOAL'})
+    return reply('CLARIFICATION_REQUIRED','Objetivo ainda sem encaminhamento confirmado.')
+
 
 def draft_readback_verified(result):
     """Trust only the existing adapter's explicit readback, not a status alone.
@@ -483,6 +544,23 @@ def _resume_locked(bridge,context,budget,p):
         if op not in READ_ONLY:require_action_allowed('BROWSER_NAVIGATE')
         if getattr(bridge,'_browser_task_plan',None) is not p:return finish('TARGET_CHANGED','O plano foi substituído antes da etapa.')
         if op in ('open_service','search'):
+            if op=='open_service' and len(p['steps'])==1:
+                from internal_browser import navigation_target
+                try:
+                    direct=navigation_target(step['value'])
+                except ValueError:
+                    return finish('TARGET_REQUIRED','O endereço direto não passou pela política de navegação.')
+                if direct!=search_url('google',step['value']):
+                    # Only registered names or literal validated domains can
+                    # produce a direct address. Never use a generated URL.
+                    budget.check_active()
+                    require_action_allowed('BROWSER_NAVIGATE')
+                    if getattr(bridge,'_browser_task_plan',None) is not p:
+                        return finish('TARGET_CHANGED','O plano foi substituído; não naveguei.')
+                    bridge._browser_task_plan=None
+                    r=bridge._contextual_site_navigation(direct,goal=WebGoal(direct),semantic_context=context)
+                    r['task_plan']={'phase':'DIRECT_NAVIGATION_REQUESTED','completed':0,'total':1}
+                    return r
             if op=='open_service' and service_matches(context,step['value']):
                 if len(p['steps'])==1:
                     return finish('OBSERVED','A aba atual está em '+urlsplit(context['url']).hostname+
