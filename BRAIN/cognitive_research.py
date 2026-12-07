@@ -233,7 +233,7 @@ def run_relation(question,pair,history,memory_state,lookup,infer,check,emit):
         receipt['reason']=reason
         step('complete',reason)
         return receipt
-    if tuple(pair)!=relation_question(question):
+    if not isinstance(pair,(tuple,list)) or len(pair)!=2 or tuple(pair)!=relation_question(question):
         return finish('Consulta relacional não admitida para pesquisa pública.')
     resolved={};attempted=set()
     step('plan','Objetivo: explicar a relação solicitada; a recuperação local não foi suficiente.')
