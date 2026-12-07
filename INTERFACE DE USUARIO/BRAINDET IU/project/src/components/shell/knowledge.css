@@ -36,3 +36,10 @@
 .bn-map-metrics summary{cursor:pointer}
 .bn-concept-map .bn-graph-detail{z-index:2}
 .bn-concept-map button[aria-expanded=true]{border-color:var(--cyan)}
+
+/* Cellular projection only: no animated CSS transform that could detach
+   the nodes from their corresponding evidence edges. */
+.bn-concept-map .bn-graph-stage{background:var(--bg-b);background-image:none}
+.bn-concept-map .bn-cell-label{font-weight:400;paint-order:stroke;stroke:var(--bg-b);stroke-width:2px;stroke-linejoin:round;pointer-events:none}
+.bn-concept-map [data-map-node]:focus-visible{outline:none}
+.bn-concept-map [data-map-node]:focus-visible>circle:first-child{stroke:var(--text);stroke-width:2.5}
