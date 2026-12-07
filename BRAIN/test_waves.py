@@ -1,6 +1,6 @@
 import unittest
 import numpy as np
-from waves import WaveMonitor, harmonic_encode, harmonic_decode, evolve_phasors
+from waves import WaveMonitor, WaveTimeline, harmonic_encode, harmonic_decode, evolve_phasors
 
 class WavesTests(unittest.TestCase):
     def test_sample_and_throttle(self):
@@ -36,6 +36,27 @@ class WavesTests(unittest.TestCase):
         z = np.array([1+0j, 2j])
         np.testing.assert_allclose(evolve_phasors(z, [1,2], .25), [1j,-2j], atol=1e-12)
         np.testing.assert_allclose(np.abs(evolve_phasors(z, [1,2], .123)), np.abs(z))
+
+    def test_timeline_privacy_bounds_and_clock(self):
+        now = [5.]
+        t = WaveTimeline(clock=lambda: now[0], capacity=2)
+        t.bridge_event("aios:stream", {"source":"MOACMemory","state":"STREAMING","text":"private","task_id":"secret"})
+        t.bridge_event("aios:stream", {"source":"unknown","state":"STREAMING"})
+        t.bridge_event("aios:task", {"phase":"PROCESSING"})
+        t.record("interface", "scene_observed", started_at=4.5)
+        s = t.snapshot()
+        self.assertEqual(s["sequence"], 3)
+        self.assertEqual(len(s["events"]), 2)
+        self.assertEqual(s["events"][-1]["duration_ms"], 500)
+        self.assertNotIn("private", str(s))
+        self.assertNotIn("secret", str(s))
+        now[0] += 31
+        self.assertEqual(t.snapshot()["events"], [])
+
+    def test_monitor_exposes_timeline(self):
+        m = WaveMonitor()
+        m.timeline.bridge_event("aios:reasoning", {"kind":"model_selected"})
+        self.assertEqual(m.snapshot()["timeline"]["events"][0]["group"], "reasoning")
 
 if __name__ == "__main__":
     unittest.main()

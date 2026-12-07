@@ -338,6 +338,7 @@ class BrainnetKernel:
         if not required and os.getenv('BRAINNET_UI_SCENE_OBSERVE') != '1':
             return {'status': 'DISABLED'}
         from ui_scene_graph import build_scene_graph
+        wave_scene_started = time.monotonic()
         before = self.context_engine.capture_foreground_context() or {}
         hwnd, pid = before.get('hwnd'), before.get('pid')
         if not hwnd or not pid:
@@ -357,6 +358,12 @@ class BrainnetKernel:
             'window_rect': before.get('window_rect'), 'dpi': 'UNKNOWN'}, uia=rows,
             dom=dom, ocr=ocr, visual=visual)
         result = {'status': 'OBSERVED', 'scene': graph.to_dict()}
+        try:
+            monitor = getattr(self.vsa, 'wave_monitor', None)
+            if monitor is not None:
+                monitor.timeline.record('interface', 'scene_observed', started_at=wave_scene_started)
+        except Exception:
+            pass  # Observability must not change the observation result.
         if target is not None:
             result['target_assessment'] = graph.assess_target(target)
         return result
@@ -520,6 +527,12 @@ class BrainnetBridge:
             logger.error(f"Falha ao acionar voz neural: {e}")
 
     def _push_event(self, name: str, detail: Any) -> None:
+        try:
+            monitor = getattr(getattr(self._kernel, 'vsa', None), 'wave_monitor', None)
+            if monitor is not None:
+                monitor.timeline.bridge_event(name, detail)
+        except Exception:
+            pass  # Observability must not change bridge semantics.
         # Existing task lifecycle is a cheap wake signal, independent of the GUI.
         # No prompt, payload, inference, action or authority crosses this boundary.
         if name == 'aios:task':

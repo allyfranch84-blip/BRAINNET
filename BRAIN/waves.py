@@ -1,6 +1,7 @@
 """Bounded, read-only FHRR observation and experimental multipolar primitives.
 No background workers, persistence, actuator access, or inference.
 """
+from collections import deque
 from threading import Lock
 from time import monotonic
 import numpy as np
@@ -18,6 +19,7 @@ class WaveMonitor:
         self._lock = Lock()
         self._channels = {}
         self._seq = 0
+        self.timeline = WaveTimeline(clock=clock)
 
     def observe(self, operation, vector):
         # Instrumentation never changes the output or blocks a competing producer.
@@ -57,7 +59,7 @@ class WaveMonitor:
                         for v in self._channels.values()]
         return {"ok": True, "schema": "waves.v1", "status": "OBSERVED" if channels else "EMPTY",
                 "source": "kernel.vsa", "clock": "monotonic", "axis": "dimension_index",
-                "channels": channels}
+                "channels": channels, "timeline": self.timeline.snapshot()}
 
 def harmonic_encode(components):
     """Lossless in exact arithmetic; real multipolar channels, final axis."""
@@ -80,3 +82,59 @@ def evolve_phasors(initial, frequency_hz, elapsed_s):
     if not np.all(np.isfinite(z)) or not np.all(np.isfinite(f)) or not np.isfinite(t):
         raise ValueError("nonfinite wave")
     return z * np.exp(2j*np.pi*f*t)
+
+# Event clock is receipt/processing time, NOT a sensor acquisition timestamp.
+# Fixed categories only; never retain task IDs, text, model prompts or raw payloads.
+_EVENT_RULES = {
+    "aios:task": ("task", "phase", frozenset(("PROCESSING","FINISHED","ERROR","PENDING","INCOMPLETE","WAITING_AUTHORIZATION","CANCEL_REQUESTED"))),
+    "aios:reasoning": ("reasoning", "kind", frozenset(("task_started","task_finished","model_selected","inference_completed","inference_error"))),
+    "aios:voice_state": ("audio_lifecycle", "state", frozenset(("STARTING","LISTENING","STOPPING","STOPPED","ERROR","FAILED"))),
+}
+_STREAM_SOURCES = {"MOACMemory": "memory_expression", "MOACVehicle": "procedural_expression",
+                   "HTTPInferenceBackend": "model_expression"}
+
+class WaveTimeline:
+    """Small bounded event timeline; not an oscillator or raw sensory signal."""
+    def __init__(self, clock=monotonic, capacity=256):
+        self._clock = clock
+        self._events = deque(maxlen=max(1, min(256, int(capacity))))
+        self._lock = Lock()
+        self._sequence = 0
+
+    def record(self, group, kind, *, started_at=None):
+        if not self._lock.acquire(blocking=False):
+            return
+        try:
+            now = self._clock()
+            self._sequence += 1
+            event = {"group": group, "kind": kind, "sequence": self._sequence,
+                     "received_at": now}
+            if started_at is not None and np.isfinite(started_at) and started_at <= now:
+                event["duration_ms"] = (now-started_at)*1000
+            self._events.append(event)
+        finally:
+            self._lock.release()
+
+    def bridge_event(self, name, detail):
+        if not isinstance(detail, dict):
+            return
+        rule = _EVENT_RULES.get(name)
+        if rule:
+            group, field, allowed = rule
+            kind = detail.get(field)
+            if isinstance(kind, str) and kind in allowed:
+                self.record(group, kind)
+        elif name == "aios:stream":
+            source = detail.get("source")
+            group = _STREAM_SOURCES.get(source) if isinstance(source, str) else None
+            state = detail.get("state")
+            if group and isinstance(state, str) and state in ("STREAMING","FINISHED","ERROR","CANCEL_REQUESTED"):
+                self.record(group, state)
+
+    def snapshot(self):
+        with self._lock:
+            now = self._clock()
+            return {"clock": "monotonic_receipt", "window_ms": 30000,
+                    "events": [{**e, "age_ms": max(0, (now-e["received_at"])*1000)}
+                               for e in self._events if 0 <= now-e["received_at"] <= 30],
+                    "sequence": self._sequence}

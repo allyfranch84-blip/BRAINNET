@@ -1,5 +1,16 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import './waveViewer.css';
+const timelineLabels={task:'Tarefa',reasoning:'Raciocínio / inferência',memory_expression:'Expressão de memória',procedural_expression:'Expressão procedural',model_expression:'Expressão do modelo',audio_lifecycle:'Estado do microfone',interface:'Cena de interface'};
+const timelineColors=['#d0d8ff','#a58cff','#6ed8d3','#6eaaff','#e7a0d5','#f2ce91','#90b9f0'];
+function EventTimeline({snapshot}){
+ const events=Array.isArray(snapshot?.timeline?.events)?snapshot.timeline.events.filter(e=>Object.hasOwn(timelineLabels,e?.group)&&Number.isFinite(e.age_ms)&&e.age_ms>=0&&e.age_ms<=30000).slice(-256):[];
+ return <section className="bn-wave-timeline"><header><div><h3>Sincronização · últimos 30 s</h3><small>Eventos recebidos pelo relógio monotônico — não aquisição sensorial.</small></div><span>{events.length} eventos</span></header>
+ <svg viewBox="0 0 800 180" role="img" aria-label="Linha temporal de eventos cognitivos" preserveAspectRatio="xMidYMid meet">
+ {Object.entries(timelineLabels).map(([key,label],i)=><g key={key}><text x="8" y={17+i*22} fill="#acb9df" fontSize="10">{label}</text><line x1="153" x2="790" y1={14+i*22} y2={14+i*22} stroke="#35405c"/>{events.filter(e=>e.group===key).map(e=><circle key={e.sequence} cx={790-e.age_ms/30000*637} cy={14+i*22} r="3" fill={timelineColors[i]}><title>{e.kind} · {Math.round(e.age_ms)} ms atrás{Number.isFinite(e.duration_ms)?' · duração '+Math.round(e.duration_ms)+' ms':''}</title></circle>)}</g>)}
+ {[30,20,10,0].map(t=><text key={t} x={790-t/30*637} y="178" fill="#aab5d4" fontSize="10" textAnchor={t===0?'end':'start'}>{t===0?'agora':('-'+t+' s')}</text>)}</svg>
+ {!events.length&&<small>Nenhum evento observado na janela. Isto não significa ausência de processamento.</small>}
+ </section>;
+}
 const labels={generation:'Geração',binding:'Associação',unbinding:'Recuperação',bundling:'Superposição',phase:'Fase'};
 const groups={encoding:'Codificação',association:'Associação',composition:'Composição',phase:'Transformação'};
 const colors={generation:'#79b9ff',binding:'#9b8bff',unbinding:'#58d9d7',bundling:'#c3caff',phase:'#ee9ada'};
@@ -38,7 +49,7 @@ export default function WaveViewer({kernel,lite=false}){
   let raf,last=0,elapsed=0,previous=0;const current=new Map();
   function draw(ts){
    raf=requestAnimationFrame(draw);const c=config.current;
-   if(ts-last<(c.lite?66:33))return;const dt=previous?Math.min(.1,(ts-previous)/1000):0;previous=ts;last=ts;if(!c.paused)elapsed+=dt;
+   if(ts-last<(c.lite?66:33))return;const dt=previous?Math.min(.1,(ts-previous)/1000):0;previous=ts;last=ts;if(!c.paused&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches)elapsed+=dt;
    let list=c.mode==='demo'?demoChannels(elapsed):source.current;
    if(c.scope==='group')list=list.filter(v=>v.group===c.group);
    if(c.scope==='single')list=list.filter(v=>v.id===c.selected);
@@ -48,12 +59,12 @@ export default function WaveViewer({kernel,lite=false}){
    for(let i=0;i<=10;i++){const x=24+(w-48)*i/10;ctx.beginPath();ctx.moveTo(x,18);ctx.lineTo(x,h-30);ctx.stroke();}
    for(let i=0;i<=8;i++){const y=18+(h-48)*i/8;ctx.beginPath();ctx.moveTo(24,y);ctx.lineTo(w-24,y);ctx.stroke();}
    if(!list.length){ctx.fillStyle='#afbbd6';ctx.font='13px sans-serif';ctx.textAlign='center';ctx.fillText('Nenhuma amostra para esta seleção',w/2,h/2);return;}
-   const band=(h-60)/list.length, is3=c.projection==='3d';
+   const overlay=c.scope==='overlay', band=(h-60)/(overlay?1:list.length), is3=c.projection==='3d';
    list.forEach((v,j)=>{
     const key=c.mode+':'+v.id+':'+c.part, target=v.real.map((r,i)=>c.part==='imag'?v.imag[i]:c.part==='amplitude'?Math.hypot(r,v.imag[i]):r);
     let values=current.get(key);if(!values||values.length!==target.length){values=target.slice();current.set(key,values);}
-    if(!c.paused)for(let i=0;i<values.length;i++)values[i]+=(target[i]-values[i])*(c.mode==='demo'?1:Math.min(1,dt*10));
-    const color=colors[v.id], mid=30+band*(j+.5), amp=Math.min(band*.32,h*.18), layers=is3&&!c.lite?11:is3?5:1;
+    if(!c.paused)for(let i=0;i<values.length;i++)values[i]+=(target[i]-values[i])*(c.mode==='demo'||window.matchMedia('(prefers-reduced-motion: reduce)').matches?1:Math.min(1,dt*10));
+    const color=colors[v.id], mid=30+band*(overlay?.5:j+.5), amp=Math.min(band*.32,h*.18), layers=is3&&!c.lite?11:is3?5:1;
     const scale=Math.max(1,...values.map(Math.abs));
     for(let layer=layers-1;layer>=0;layer--){
      const depth=is3?layer/(layers-1||1):0;
@@ -61,18 +72,18 @@ export default function WaveViewer({kernel,lite=false}){
      const points=values.map((a,i)=>[26+i/(values.length-1||1)*(w-64-depth*36)+depth*24,mid-depth*Math.min(20,band*.24)-a/scale*amp*(1-depth*.20)]);
      ctx.moveTo(...points[0]);for(let i=1;i<points.length-1;i++){const a=points[i],b=points[i+1];ctx.quadraticCurveTo(a[0],a[1],(a[0]+b[0])/2,(a[1]+b[1])/2);}if(points.length>1)ctx.lineTo(...points[points.length-1]);ctx.stroke();
     }
-    ctx.globalAlpha=1;ctx.fillStyle=color;ctx.font='11px monospace';ctx.textAlign='left';ctx.fillText(labels[v.id],28,Math.max(14,mid-band*.38));
+    ctx.globalAlpha=1;ctx.fillStyle=color;ctx.font='11px monospace';ctx.textAlign='left';ctx.fillText(labels[v.id],28,overlay?28+j*15:Math.max(14,mid-band*.38));
    });
    ctx.fillStyle='#8f9cbb';ctx.font='11px monospace';ctx.textAlign='right';ctx.fillText(c.mode==='demo'?'posição simulada':'índice de dimensão amostrada',w-24,h-10);
   }
   raf=requestAnimationFrame(draw);return()=>cancelAnimationFrame(raf);
  },[size]);
- const visible=scope==='all'?actual:scope==='group'?actual.filter(c=>c.group===group):actual.filter(c=>c.id===selected);
+ const visible=(scope==='all'||scope==='overlay')?actual:scope==='group'?actual.filter(c=>c.group===group):actual.filter(c=>c.id===selected);
  return <section className="bn-waves">
   <header><div><small>COGNIÇÃO / FHRR</small><h2>Campo de ondas</h2><p>Inspeção de fasores e operações hiperdimensionais</p></div><span className="bn-wave-status">{mode==='demo'?'SIMULADO':paused?'PAUSADO':error?'INDISPONÍVEL':snapshot?.status||'AGUARDANDO'}</span></header>
   <div className="bn-wave-controls">
    <label>Fonte<select value={mode} onChange={e=>{setPaused(false);setMode(e.target.value);}}><option value="observed">Kernel · amostras reais</option><option value="demo">Demonstração matemática</option></select></label>
-   <label>Escopo<select value={scope} onChange={e=>setScope(e.target.value)}><option value="all">Todas</option><option value="group">Grupo delimitado</option><option value="single">Isolada</option></select></label>
+   <label>Escopo<select value={scope} onChange={e=>setScope(e.target.value)}><option value="all">Todas · camadas</option><option value="overlay">Todas · sobrepostas</option><option value="group">Grupo delimitado</option><option value="single">Isolada</option></select></label>
    {scope==='group'&&<label>Grupo<select value={group} onChange={e=>setGroup(e.target.value)}>{Object.entries(groups).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>}
    {scope==='single'&&<label>Canal<select value={selected} onChange={e=>setSelected(e.target.value)}>{Object.entries(labels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>}
    <label>Vista<select value={projection} onChange={e=>setProjection(e.target.value)}><option value="3d">3D · perspectiva</option><option value="2d">2D · traços</option></select></label>
@@ -81,6 +92,7 @@ export default function WaveViewer({kernel,lite=false}){
   </div>
   <div className="bn-wave-stage"><canvas ref={canvas} aria-label="Traços das componentes complexas"/></div>
   <div className="bn-wave-meta"><strong>{mode==='demo'?'DEMONSTRAÇÃO — não representa atividade do Kernel':error||'Amostras FHRR reais por operação; não são frequências temporais.'}</strong><span>Perspectiva 3D e suavização são recursos gráficos, não medições adicionais.</span></div>
+  {mode==='observed'&&<EventTimeline snapshot={snapshot}/>}
   {mode==='observed'&&<div className="bn-wave-channels">{visible.map(c=><article key={c.id}><i style={{background:colors[c.id]}}/><b>{labels[c.id]}</b><span>{c.dimensions} dimensões · {c.real.length} amostras</span><small>{Math.round(c.age_ms)} ms na última leitura · seq {c.sequence}{c.age_ms>3000?' · histórico':''}</small></article>)}</div>}
  </section>;
 }
