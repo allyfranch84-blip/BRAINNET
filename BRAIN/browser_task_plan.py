@@ -43,6 +43,8 @@ def grounded_fast_path(text):
         return True
     from situated_web_intent import internal_browser_sequence,scoped_composition,message_submission_intent,functional_field_request,direct_relation_intent
     from browser_dialogue_context import read_dialogue_intent
+    from browser_context_read import read_surface_request
+    if read_surface_request(text) is not None:return True
     from browser_discovery import generic_browser_request
     from internal_browser import browser_open_intent,scoped_search_goal,natural_internal_navigation,contextual_search_intent
     from situated_web_intent import valid_composed_query
@@ -414,6 +416,10 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,recovery=False,diag
     if effect=='no_action':
         return reply('CONVERSATION','Entendido. Não executarei essa ação.')
     if effect=='observe':
+        from browser_context_read import read_surface_request
+        situated_reader=getattr(bridge,'_read_situated_interface',None)
+        if read_surface_request(text) is not None and callable(situated_reader):
+            return attach(situated_reader(text))
         if not context or context.get('kind') not in ('NATIVE_TAB','SELECTED_TAB_UNCONFIRMED'):
             return reply('PERCEPTION_INCOMPLETE','Entendi a pergunta como observação da página, mas não confirmei uma aba atual. Nenhuma navegação realizada.')
         reader=getattr(bridge,'_read_contextual_browser',None)

@@ -1867,7 +1867,9 @@ class BrainnetBridge:
             if (getattr(self,'_browser_editable_reference',None) is not None and contextual_composition(prompt_raw) is not None):
                 return self._situated_web_request(prompt_raw) or {'status':'TARGET_REQUIRED','reply':'A referência do campo não está mais disponível. Confirme o foco novamente.','logs':[],'dispatched':False}
             if scoped_composition(prompt_raw) is not None or functional_field_request(prompt_raw) is not None or described_field_reference(prompt_raw) is not None:
-                return self._situated_web_request(prompt_raw) or {'status':'TARGET_REQUIRED','reply':'Não confirmei uma página interna para localizar o campo descrito.','logs':[],'dispatched':False}
+                result=self._situated_web_request(prompt_raw)
+                if result is not None:return result
+                return self._describe_unbound_field_surface()
             if anaphoric_click(prompt_raw):
                 return self._situated_web_request(prompt_raw) or {'status':'TARGET_REQUIRED','reply':'Não confirmei uma página interna para recuperar essa referência.','logs':[],'dispatched':False}
         search_goal=scoped_search_goal(prompt_raw) if not physical_lab else None
@@ -1932,18 +1934,9 @@ class BrainnetBridge:
         if search_intent is not None:
             contextual=self._contextual_browser_search(*search_intent)
             if contextual is not None:return contextual
-        from browser_context_read import visible_read_intent,interface_read_intent
-        if interface_read_intent(prompt_raw):
-            observation=self._read_contextual_browser(prompt_raw,interface_only=True)
-            if observation is not None:return observation
-            return {'status':'TARGET_REQUIRED','reply':'Não confirmei a interface interna ativa. Para observar outra janela ou monitor, indique o alvo.','logs':[],'dispatched':False}
-        if visible_read_intent(prompt_raw):
-            # Direct inspection is not a question about how browsers work.
-            explicit_internal=bool(re.fullmatch(r'o que (?:esta|tem|ha) no navegador interno',focus_query))
-            observation=self._read_contextual_browser(prompt_raw,extractive_only=explicit_internal) if explicit_internal else self._read_contextual_browser(prompt_raw)
-            if observation is not None:return observation
-            if explicit_internal:
-                return {'status':'TARGET_REQUIRED','reply':'Não confirmei uma página interna ativa para observar. Abra ou selecione uma aba interna.','logs':[],'dispatched':False}
+        from browser_context_read import read_surface_request
+        if not physical_lab and read_surface_request(prompt_raw) is not None:
+            return self._read_situated_interface(prompt_raw)
         if focus_query in ('/foco', 'o que esta em foco', 'oque esta em foco', 'qual janela esta em foco'):
             from perceptual_present import describe_focus
             present = getattr(self._kernel, 'perceptual_present', None)
@@ -2760,6 +2753,51 @@ class BrainnetBridge:
                 'uia_browser_fusion':'NOT_INTEGRATED',
                 'commands':['/navegador','/navegador observar','/pagina ler'],
                 'content_observed_for_this_turn':False}
+
+    def _read_situated_interface(self,question):
+        """Resolve read-only surface before selecting a sensor; no motor fallback."""
+        from browser_context_read import read_surface_request,interface_read_intent,observed_monitor_number
+        from situated_web_intent import situation
+        scope=read_surface_request(question)
+        shell=_shell_browser_for_command.get()
+        host=getattr(self,'_embedded_browser',None)
+        ctx=situation(shell,host,getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
+        if scope=='BROWSER' or (ctx and ctx.get('kind')=='NATIVE_TAB' and ctx.get('status')=='LOADED'):
+            # Revalidate the observed document in the existing reader. A failed
+            # explicit page read is not permission to inspect another surface.
+            result=self._read_contextual_browser(question,semantic_context=ctx if ctx and ctx.get('kind')=='NATIVE_TAB' else None,
+                    interface_only=interface_read_intent(question),extractive_only=scope=='BROWSER')
+            if isinstance(result,dict):
+                return {**result,'observation_surface':'INTERNAL_BROWSER'}
+            return {'status':'TARGET_REQUIRED','reply':'Não confirmei uma página interna ativa. Abra ou selecione a aba desejada.',
+                    'observation_surface':'INTERNAL_BROWSER','logs':[],'dispatched':False}
+        if scope!='VISIBLE_SURFACE':
+            return {'status':'TARGET_REQUIRED','reply':'Não confirmei a superfície solicitada.','logs':[],'dispatched':False}
+        present=getattr(self._kernel,'perceptual_present',None)
+        snapshot=present.snapshot() if present is not None else {}
+        number=observed_monitor_number(snapshot)
+        if number is None:
+            return {'status':'PERCEPTION_INCOMPLETE','reply':'Não confirmei uma aba carregada nem um monitor único da janela em foco. Indique o monitor (por exemplo, /visao monitor 1). Não presumi que a tela esteja vazia.',
+                    'observation_surface':'UNCONFIRMED','logs':[],'dispatched':False}
+        result=self._read_visible_content(number=number)
+        if not isinstance(result,dict):
+            return {'status':'PERCEPTION_INCOMPLETE','reply':'A leitura do monitor observado não foi confirmada.',
+                    'observation_surface':'WINDOWS_MONITOR','logs':[],'dispatched':False}
+        return {**result,'observation_surface':'WINDOWS_MONITOR','observed_monitor':number,
+                'dispatched':False,'goal_verified':False}
+
+    def _describe_unbound_field_surface(self):
+        """Describe observed focus, not a substitute target or permission."""
+        from perceptual_present import describe_focus
+        present=getattr(self._kernel,'perceptual_present',None)
+        snapshot=present.snapshot() if present is not None else {}
+        focus=describe_focus(snapshot)
+        detail=focus.get('reply','Foco não confirmado.')
+        return {'status':'TARGET_REQUIRED','code':'FIELD_SURFACE_UNCONFIRMED',
+                'reply':'Reconheci o pedido sobre um campo editável, mas não confirmei uma página interna para agir. '+detail+
+                        ' Indique se o campo pertence à própria BRAINNET ou a qual aplicativo/janela. Não cliquei nem digitei.',
+                'surface_observation':{'focus_status':focus.get('status','UNAVAILABLE'),'action_authorized':False},
+                'logs':[],'dispatched':False,'goal_verified':False}
 
     def _read_contextual_browser(self,question,*,semantic_context=None,extractive_only=False,interface_only=False):
         from adaptive_resource_controller import current_task_budget, BudgetExhausted

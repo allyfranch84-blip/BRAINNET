@@ -19,6 +19,49 @@ def interface_read_intent(text):
         if not unicodedata.combining(c)).split()).rstrip('?.!')
     return bool(re.fullmatch(r'o que (?:esta|tem|ha) (?:na tela|na pagina|nesta aba|no navegador(?: interno)?)|(?:descreva|explique) (?:a tela|a interface|a pagina|o navegador(?: interno)?)|o que (?:voce (?:esta vendo|ve)|estou vendo)(?: (?:aqui|na tela|na pagina))?',normalized))
 
+def read_surface_request(text):
+    """Classify scope of an existing read-only intent, not an action."""
+    if not (interface_read_intent(text) or visible_read_intent(text)):return None
+    from situated_web_intent import normalized_words
+    tokens=set(normalized_words(text))
+    return 'BROWSER' if tokens & {'pagina','aba','navegador'} else 'VISIBLE_SURFACE'
+
+
+def observed_monitor_number(snapshot):
+    """Choose only a uniquely observed display; no assumption DISPLAY1."""
+    from monitor_navigation import monitor_number
+    if not isinstance(snapshot,dict):return None
+    channels=snapshot.get('channels',{})
+    spatial=channels.get('spatial',{})
+    if spatial.get('status')!='OBSERVED':return None
+    value=spatial.get('value') or {}
+    if value.get('monitor_status')!='OBSERVED':return None
+    monitors=value.get('monitors',[])
+    if not isinstance(monitors,list) or not monitors:return None
+    def valid(m):
+        rect=m.get('rect') if isinstance(m,dict) else None
+        return (isinstance(rect,(list,tuple)) and len(rect)==4
+                and all(type(v) is int for v in rect) and rect[0]<rect[2] and rect[1]<rect[3]
+                and monitor_number(m.get('device')) is not None)
+    if not all(valid(m) for m in monitors):return None
+    numbers=[monitor_number(m['device']) for m in monitors]
+    if len(set(numbers))!=len(numbers):return None
+    if len(monitors)==1:return numbers[0]
+    if snapshot.get('focus_state')!='OBSERVED' or channels.get('windows',{}).get('status') not in ('OBSERVED','PARTIAL'):return None
+    foreground=snapshot.get('foreground')
+    if type(foreground) is not int or foreground<=0:return None
+    windows=[w for w in snapshot.get('windows',[]) if w.get('hwnd')==foreground and w.get('minimized') is False]
+    if len(windows)!=1:return None
+    rect=windows[0].get('rect')
+    if (not isinstance(rect,(tuple,list)) or len(rect)!=4 or any(type(v) is not int for v in rect)
+            or rect[0]>=rect[2] or rect[1]>=rect[3]):return None
+    # A spanning window is ambiguous; do not silently sample a different monitor.
+    hits=[n for n,m in zip(numbers,monitors) if
+        max(rect[0],m['rect'][0])<min(rect[2],m['rect'][2]) and
+        max(rect[1],m['rect'][1])<min(rect[3],m['rect'][3])]
+    return hits[0] if len(hits)==1 else None
+
+
 def describe_interface(probe,blocks=()):
     from control_affordance import interface_hypothesis,functional_words
     scene=interface_hypothesis(probe)
