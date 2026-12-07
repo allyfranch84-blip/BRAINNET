@@ -12,7 +12,7 @@ void main(){
  vec3 p=vec3(cy*position.x-sy*position.z,position.y,sy*position.x+cy*position.z);
  p=vec3(p.x,cp*p.y-sp*p.z,sp*p.y+cp*p.z);
  float d=distance-p.z;
- float f=2.15*zoom;
+ float f=3.35*zoom*max(1.0,aspect/1.65);
  gl_Position=vec4(p.x*f/aspect,p.y*f,1.04*d-0.65,d);
  float light=clamp(0.58+0.19*position.y+0.12*sin(position.x*1.6+position.z),0.32,1.0);
  shade=mix(tint,vec3(0.86,0.94,1.0),light*light*0.65);
@@ -74,7 +74,7 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
    el.addEventListener('webglcontextlost',onLost);el.addEventListener('wheel',onWheel,{passive:false});
    let last=0,elapsed=0;
    function draw(ts){
-    if(stopped)return;raf=requestAnimationFrame(draw);
+    if(stopped)return;raf=requestAnimationFrame(safeDraw);
     const c=state.current;const low=c.lite||c.quality==='low';const interval=low?66:33;
     if(ts-last<interval)return;const dt=last?Math.min(.1,(ts-last)/1000):0;last=ts;
     if(!c.paused&&!reduce.matches){elapsed+=dt*c.speed;if(c.autoOrbit&&!drag.current)camera.current.yaw+=dt*.095*c.speed;}
@@ -122,7 +122,8 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,topology.lines);
     for(const o of objects){bind(o);if(c.style==='points')gl.drawArrays(gl.POINTS,0,nx*nz);else gl.drawElements(gl.LINES,topology.lineCount,gl.UNSIGNED_SHORT,0);}
    }
-   raf=requestAnimationFrame(draw);
+   function safeDraw(ts){try{draw(ts);}catch{fail();}}
+   raf=requestAnimationFrame(safeDraw);
   }catch{fail();}
   return clean;
  },[]);
