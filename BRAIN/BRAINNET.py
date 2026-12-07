@@ -831,22 +831,31 @@ class BrainnetBridge:
                             # A literal request for an explanation is read-only,
                             # even when its subject happens to name an action.
                             result=self._vehicle_chat(text,())
+                deliberated=False
                 if result is None and candidate_request(text) and not grounded_fast_path(text):
                     from situated_web_intent import situation
                     observed_context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),
                         getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
+                    deliberated=True
                     result=propose(self,text,task_budget,observed_context)
                 if result is None:result = self._send_command_impl(text)
                 # A failed local resolution can be reconsidered as a proposal
                 # only when the adapter explicitly says it did not dispatch.
                 if (getattr(kernel,'minimal_mode',False) and result.get('dispatched') is False
                         and result.get('code') in ('APP_NOT_ENUMERATED','OPEN_APP_NOT_GROUNDED',
-                            'SITUATED_GOAL_UNCONFIRMED','MOTOR_PLAN_UNSUPPORTED','BROWSER_CONTEXT_UNCONFIRMED')):
+                            'SITUATED_GOAL_UNCONFIRMED','MOTOR_PLAN_UNSUPPORTED','BROWSER_CONTEXT_UNCONFIRMED',
+                            'MINIMAL_ROUTE_UNRESOLVED')):
                     from browser_task_plan import propose_named_discovery
                     from situated_web_intent import situation
                     observed_context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),
                         getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
                     pending=propose_named_discovery(self,text,task_budget,observed_context,reason=result['code'])
+                    if pending is None and deliberated and candidate_request(text):
+                        # One fresh interpretation after an explicit no-dispatch
+                        # failure. Recovery only proposes, never changes effects.
+                        task_budget.check_active()
+                        if task_budget.deadline_monotonic-time.monotonic()>5:
+                            pending=propose(self,text,task_budget,observed_context,recovery=True)
                     if pending is not None:result=pending
                 if profile is not None:
                     profile['handler_ms'] = (time.perf_counter()-handler_started)*1000
@@ -4704,7 +4713,7 @@ class BrainnetBridge:
         attempts=draft['generation_attempts']
         return reply('EDITOR_PROJECT_DRAFT',f'Preparei solution.py e test_solution.py no editor local com {draft["model"]}, em {len(attempts)} inferências. Sintaxe e estrutura dos testes verificadas; testes não executados. Revise os arquivos e confirme a criação.',editor_draft_id=draft['id'],editor_model=draft['model'],editor_generation=attempts)
 
-    def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False, structured_intent=False, visual_kind=None, vehicle_stage=None, vehicle_model=None, vehicle_progress=None, benchmark_limit=None, specialist_question=None):
+    def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False, structured_intent=False, visual_kind=None, vehicle_stage=None, vehicle_model=None, vehicle_progress=None, benchmark_limit=None, specialist_question=None, intent_schema=None):
         """Main conversational inference; no retry or implicit backend fallback."""
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from inference_backend import HTTPInferenceBackend, InferenceRequest, InferenceResult, InvalidResponse, ConfigurationError
@@ -4795,7 +4804,7 @@ class BrainnetBridge:
             timeout=extended['timeout'] if extended else (conversation_seconds(budget.reasoning_mode) if getattr(self._kernel,'minimal_mode',False) else limits['timeout'])
             remaining=budget.deadline_monotonic-time.monotonic()
             budget.check_active()
-            schema=None
+            schema=intent_schema
             if vehicle_stage in ('plan','baseline','chat_plan'):
                 timeout=limits['timeout']
             if vehicle_stage in ('plan','chat_plan'):
@@ -4832,7 +4841,7 @@ class BrainnetBridge:
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
                 context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse','editor_project'),json_schema=schema,
-                cancellation_event=budget.cancellation_event if visual_generation or vehicle_stage else None)
+                cancellation_event=budget.cancellation_event if structured_intent or visual_generation or vehicle_stage else None)
             if visual_generation:
                 # Structured content remains private until the whole proposal
                 # passes the compiler. Report operational progress, not JSON.
