@@ -145,6 +145,12 @@ class BrowserGoalTracker:
             elif (type(state.get('generation')) is not int or state['generation']<0
                     or (p['previous_generation'] is not None and state['generation']<=p['previous_generation'])):
                 return None
+            elif p['kind']=='discover':
+                # The search engine may add regional/transport parameters.
+                # Keep the requested query, trusted search origin and document
+                # identity checks; a search never confirms a service identity.
+                from browser_goal_sequence import same_search
+                status='SEARCH_LOADED' if same_search(state.get('url'),p['url']) else 'DESTINATION_UNCONFIRMED'
             elif not same_destination(state.get('url'),p['url']):
                 status='DESTINATION_UNCONFIRMED'
             else:
