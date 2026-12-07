@@ -4295,6 +4295,7 @@ class BrainnetBridge:
         budget=current_task_budget.get()
         scope=getattr(self,'_active_workspace_chat',None)
         mode=getattr(self,'_vehicle_chat_mode','auto')
+        association_state=None;wave_review_attempt=None
         self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'MOAC','kind':'memory_strategy',
             'state':'PROCESSING','timestamp':time.time(),'summary':'Modo '+mode+': avaliando rotas de memória e geração disponíveis.'})
         from moac_discourse import mechanism_request,explicit_depth
@@ -4344,18 +4345,80 @@ class BrainnetBridge:
                         started=time.perf_counter()
                         index=ConceptualIndex(path,read_only=True)
                         if pair:
-                            from concept_association import associate,render as render_association
+                            from concept_association import evaluate,state_summary,render as render_association
                             def association_event(stage,message):
                                 self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'H-MEM',
                                     'kind':stage,'state':'PROCESSING','timestamp':time.time(),'summary':message})
-                            integrated=associate(index,scope,pair[0],pair[1],budget.check_active,association_event)
+                            def live():
+                                return (getattr(self,'_active_workspace_chat',None)==scope
+                                        and current_task_budget.get() is budget
+                                        and archive.concept_scope_available(scope))
+                            def context_changed():
+                                return {'status':'UNAVAILABLE','reply':'O contexto da consulta mudou; recuperação descartada.',
+                                        'logs':[],'dispatched':False,'goal_verified':False,'semantic_learning_blocked':True}
+                            association_state=evaluate(index,scope,pair[0],pair[1],budget.check_active,association_event)
+                            budget.check_active()
+                            if not live():return context_changed()
+                            integrated=association_state['association']
+                            gap_receipt=None;gap_sources=[]
+                            # D2 retains its explicit opt-in and the existing
+                            # public research permission; no new dispatcher.
+                            if not integrated and (os.getenv('BRAINNET_MCOA_GAP_RESEARCH')=='1'
+                                    and _load_app_config().get('research_auto',True) is True):
+                                from mcoa_gap_research import resolve_gaps,incomplete_reply
+                                def store_gap(source,candidates):
+                                    budget.check_active()
+                                    if not live():return None
+                                    return self._moac_durable_public('store',scope,source,candidates)
+                                association_state,gap_receipt,gap_sources=resolve_gaps(
+                                    question,association_state,index,scope,
+                                    lookup=lambda name:self._readonly_research('O que é '+name+'?',automatic=True),
+                                    store=store_gap,live=live,check=budget.check_active,emit=association_event)
+                                if not live() or gap_receipt['status']=='CONTEXT_CHANGED':return context_changed()
+                                integrated=association_state['association']
                             if integrated:
                                 budget.check_active()
+                                if not live():return context_changed()
                                 return {'status':'CONVERSATION','reply':render_association(integrated),
                                         'logs':[],'dispatched':False,'goal_verified':False,
                                         'semantic_learning_blocked':True,'concept_association':integrated,
-                                        'chat_vehicle':{'mode':mode,'path':'CONCEPT_INTEGRATED_ASSOCIATION',
+                                        'cognitive_matrix':state_summary(association_state),
+                                        **({'gap_research':gap_receipt} if gap_receipt else {}),
+                                        'chat_vehicle':{'mode':mode,'path':'MCOA_GAP_RESEARCH' if gap_receipt else 'CONCEPT_INTEGRATED_ASSOCIATION',
                                             'retrieved_paths':len(integrated['paths']),
+                                            'retrieval_s':time.perf_counter()-started}}
+                            # W7e: only the existing explicit relational route
+                            # and a complete D1 no-connection state. Exact
+                            # structural proposals are read-only; optional
+                            # FHRR remains shadow, never chooses the reply.
+                            if (association_state['status']=='NO_CONNECTION'
+                                    and os.getenv('BRAINNET_WAVES_ROLE_REVIEW','1')=='1'):
+                                from wave_hypothesis_consumer import review as review_wave
+                                engine=auxiliary=None
+                                if os.getenv('BRAINNET_WAVES_ROLE_SHADOW')=='1':
+                                    engine=getattr(self._kernel,'vsa',None)
+                                    gate=getattr(getattr(engine,'wave_monitor',None),'auxiliary',None)
+                                    if gate is not None:auxiliary=gate.session()
+                                    else:engine=None
+                                wave_result=review_wave(index,association_state,scope,live=live,
+                                    check=budget.check_active,engine=engine,auxiliary=auxiliary)
+                                budget.check_active()
+                                if not live():return context_changed()
+                                wave_review_attempt={k:wave_result[k] for k in ('status','elapsed_ms')}
+                                association_event('wave_role_review','Revisão estrutural: '+wave_result['status']+'.')
+                                if wave_result['status']=='REVIEW_READY':
+                                    wave_reply=wave_result.pop('reply')
+                                    return {'status':'CONVERSATION','reply':wave_reply,'logs':[],
+                                            'dispatched':False,'goal_verified':False,'semantic_learning_blocked':True,
+                                            'cognitive_matrix':state_summary(association_state),'wave_review':wave_result,
+                                            **({'gap_research':gap_receipt} if gap_receipt else {}),
+                                            'chat_vehicle':{'mode':mode,'path':'WAVES_ROLE_ANALOGY',
+                                                'retrieval_s':time.perf_counter()-started}}
+                            if gap_receipt and gap_receipt['status']!='NOT_ELIGIBLE':
+                                return {'status':'INCOMPLETE','reply':incomplete_reply(gap_sources,gap_receipt),
+                                        'logs':[],'dispatched':False,'goal_verified':False,'semantic_learning_blocked':True,
+                                        'cognitive_matrix':state_summary(association_state),'gap_research':gap_receipt,
+                                        'chat_vehicle':{'mode':mode,'path':'MCOA_GAP_RESEARCH',
                                             'retrieval_s':time.perf_counter()-started}}
                             # An inconclusive integrated search must not be
                             # overridden by the older, less guarded shortcut.
@@ -4374,6 +4437,10 @@ class BrainnetBridge:
             from workspace_note_chat import relevant_note_memories
             notes=relevant_note_memories(question,notes)
         meta={'mode':mode,'path':'LLM_DIRECT'}
+        if association_state is not None:
+            from concept_association import state_summary
+            meta['association_state']=state_summary(association_state)
+        if wave_review_attempt is not None:meta['wave_review_attempt']=wave_review_attempt
         benchmark_limit=getattr(self,'_vehicle_benchmark_limit',None) if cold else None
         if benchmark_limit:
             import moac_benchmark as benchmark
@@ -4401,6 +4468,7 @@ class BrainnetBridge:
         def result(status,reply,**extra):
             out={'status':status,'reply':reply,'logs':[],'dispatched':False,
                  'goal_verified':False,'chat_vehicle':dict(meta),**extra}
+            if association_state is not None:out['semantic_learning_blocked']=True
             if cold:out['moac_diagnostic']=True
             return out
         # Do not present a context-dependent task as an independent benchmark.
@@ -4911,6 +4979,16 @@ class BrainnetBridge:
         # Independent explanations do not need the unrelated browser
         # inventory or prior answer text; avoid contaminating the prompt.
         prompt=conversation_prompt(question,[] if cold or independent else getattr(self,'_chat_history',[]),effort=_effort_for_command.get())
+        if association_state is not None:
+            from concept_association import specialist_context
+            budget.check_active()
+            if not live():
+                meta.pop('association_state',None)
+                return result('UNAVAILABLE','O contexto da consulta mudou; recuperação descartada.',semantic_learning_blocked=True)
+            projected=specialist_context(association_state)
+            if projected:
+                prompt+=projected
+                meta['association_context_used']=True
         from conversation_router import add_reply_context
         prompt=add_reply_context(prompt,settings=self.get_conversation_status() if not cold and not independent else None,
             notes=notes if not cold else (),procedural=procedural)
@@ -4932,7 +5010,7 @@ class BrainnetBridge:
             reply=direct.text
             if procedural:
                 reply+="\n\n*Procedimento proposto pelo modelo, sem validação em fonte ou execução. Não foi aprendido como habilidade.*"
-            return result(status,reply,semantic_learning_blocked=procedural)
+            return result(status,reply,semantic_learning_blocked=procedural or association_state is not None)
         except InferenceError as exc:
             return result('UNAVAILABLE','Modelo de conversa indisponível ('+type(exc).__name__+'). Nenhuma ação executada.')
 
