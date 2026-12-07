@@ -50,7 +50,7 @@ def _topic(value):
     # Only bounded public search terms, never a URL or instructions.
     from conversation_policy import public_question
     return (_text(value,100) and all(c.isalpha() or c in ' -()' for c in value)
-            and public_question('O que é '+value+'?'))
+            and public_question('O que é '+value.replace('(',' ').replace(')',' ')+'?'))
 
 def _selected(term,rows):
     selected=select_article(term,rows)
