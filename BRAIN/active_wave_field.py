@@ -77,6 +77,16 @@ class ActiveWaveField:
             slots = [(k, seq, now-t, a) for k, (t, seq, a) in self._slots.items() if 0 <= now-t <= self.ttl]
             return slots, self._sequence, self._dimension
 
+    def context_vector(self):
+        """Independent bounded composite retaining absolute temporal decay."""
+        slots, _, _ = self._active()
+        if not slots:
+            return None
+        result = np.zeros_like(slots[0][3])
+        for _, _, age, vector in slots:
+            result += vector * self._weight(age)
+        return result / len(OPERATIONS)
+
     def rank(self, query):
         """Compare plain signed cosine and recency-weighted signed cosine."""
         q = self._normalize(query)

@@ -49,11 +49,26 @@ class SituationFHRRIndex:
         if limit <= 0: return []
         import copy
         now=self.clock(); valid=[(r,v) for r,v in self._items.values() if r.task_id==task_id and r.timestamp<=now<r.valid_until and r.schema_version==1 and r.representation_version==1 and v.shape==(self.engine.dim,) and np.isfinite(v).all()]
+        # Capture before encoding the query. Shadow failure never enters exact fallback.
+        shadow=None; context=None
+        try:
+            monitor=getattr(self.engine,'wave_monitor',None)
+            if monitor is not None:
+                shadow=monitor.shadow_recall
+                context=shadow.capture(monitor.active,len(valid))
+        except Exception:
+            pass
         try:
             query=np.asarray(self.engine.text_to_hypervector(text),dtype=np.complex64)
             if query.shape!=(self.engine.dim,) or not np.isfinite(query).all(): raise ValueError('invalid query')
             ranked=sorted(((float(self.engine.similarity(query,v)),r) for r,v in valid),key=lambda x:x[0],reverse=True)
             if not all(np.isfinite(score) for score,_ in ranked): raise ValueError('invalid similarity')
+            if context is not None and shadow is not None:
+                try:
+                    by_record={id(r):v for r,v in valid}
+                    shadow.compare([score for score,_ in ranked],[by_record[id(r)] for _,r in ranked],context)
+                except Exception:
+                    pass
             return [{'snapshot':copy.deepcopy(r),'similarity':score,'match':'associative'} for score,r in ranked[:limit]]
         except Exception:
             return [{'snapshot':copy.deepcopy(r),'similarity':None,'match':'exact'} for r,_ in valid if exact_snapshot_id and r.snapshot_id==exact_snapshot_id][:limit]

@@ -6,6 +6,7 @@ from threading import Lock
 from time import monotonic
 from temporal_evidence import TemporalEvidence
 from active_wave_field import ActiveWaveField
+from wave_shadow_recall import ShadowRecall
 import numpy as np
 
 GROUPS = {
@@ -24,6 +25,7 @@ class WaveMonitor:
         self.timeline = WaveTimeline(clock=clock)
         self.temporal = TemporalEvidence(clock=clock)
         self.active = ActiveWaveField(clock=clock)
+        self.shadow_recall = ShadowRecall(clock=clock)
 
     def observe(self, operation, vector):
         # Instrumentation never changes the output or blocks a competing producer.
@@ -66,7 +68,8 @@ class WaveMonitor:
         return {"ok": True, "schema": "waves.v1", "status": "OBSERVED" if channels else "EMPTY",
                 "source": "kernel.vsa", "clock": "monotonic", "axis": "dimension_index",
                 "channels": channels, "timeline": self.timeline.snapshot(),
-                "temporal": self.temporal.snapshot(), "active": self.active.snapshot(samples=self._samples)}
+                "temporal": self.temporal.snapshot(), "active": self.active.snapshot(samples=self._samples),
+                "shadow_recall": self.shadow_recall.snapshot()}
 
 def harmonic_encode(components):
     """Lossless in exact arithmetic; real multipolar channels, final axis."""
