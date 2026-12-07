@@ -747,6 +747,7 @@ class BrainnetBridge:
         profile = {} if os.getenv('BRAINNET_MOAC_EXPERIMENT') == '1' else None
         command_chat_scope=getattr(self,'_active_workspace_chat',None)
         command_cognitive_context=getattr(self,'_cognitive_context',None)
+        command_history=getattr(self,'_chat_history',None)
         p4_requested = getattr(getattr(self, '_kernel', None), 'minimal_mode', False) and os.getenv('BRAINNET_P4_PHYSICAL_PROPOSALS') == '1' and text.strip().casefold() == '/mouse fisico mova o mouse em qualquer direção'
         semantic_motor = getattr(self._kernel, 'minimal_mode', False) and os.getenv('BRAINNET_MOTOR_SEMANTIC') == '1' and not text.strip().startswith('/')
         task_deadline = 60 if semantic_motor else (180 if p4_requested else limits['timeout'])
@@ -1033,8 +1034,9 @@ class BrainnetBridge:
         if history_command.startswith('/'):history_command='/'+history_command[1:].lstrip()
         if (not history_command.startswith(('/copy', '/copie'))
                 and getattr(self,'_active_workspace_chat',None)==command_chat_scope
-                and getattr(self,'_cognitive_context',None) is command_cognitive_context):
-            history = getattr(self, '_chat_history', None)
+                and getattr(self,'_cognitive_context',None) is command_cognitive_context
+                and getattr(self,'_chat_history',None) is command_history):
+            history = command_history
             if history is not None:
                 # Keep source bytes identical to COG-01 offsets/hash.
                 source_row={'role':'user','text':text if 'cog01' in result else text.strip(),
