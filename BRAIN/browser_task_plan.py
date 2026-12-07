@@ -230,12 +230,23 @@ def propose_named_discovery(bridge,text,budget,context,*,reason,semantic_target=
         return {'status':'CLARIFICATION_REQUIRED','code':'OPEN_IDENTITY_UNCONFIRMED',
                 'reply':'Identifiquei o alvo “'+target+'”, mas não confirmei se é aplicativo ou serviço web. Se for público, diga “abra o site de '+target+'”.',
                 'logs':[],'dispatched':False}
+    from internal_browser import navigation_target,search_url
+    try:
+        known=navigation_target(target)!=search_url('google',target)
+    except ValueError:
+        return {'status':'TARGET_REQUIRED','reply':'O alvo não passou pela política de endereço.',
+                'logs':[],'dispatched':False,'goal_verified':False}
     steps=[{'op':'open_service','value':target}]
     bridge._browser_task_plan={'steps':steps,'frames':goal_frames(steps,''),'recipient':'',
         'index':0,'chat':chat,'expires':time.monotonic()+240,'phase':'PROPOSED',
         'tab':None,'context':dict(context) if context else None,'receipts':[]}
+    explanation=('Interpretei um pedido para acessar “'+target+'”. Há um endereço direto reconhecido. '
+                 'Diga “execute o plano” para solicitar a navegação.' if known else
+                 'Interpretei um possível pedido para acessar “'+target+'”, mas a identidade digital ainda não está confirmada. '
+                 'Se for um serviço público, diga “execute o plano” para autorizar a pesquisa. '
+                 'Se tiver outro significado, esclareça. Nenhuma pesquisa foi enviada.')
     return {'status':'PLAN_PROPOSED','code':'OPEN_IDENTITY_UNCONFIRMED',
-            'reply':'Identifiquei o alvo “'+target+'”, mas ainda não confirmei sua identidade ou se é um aplicativo local. Posso pesquisar esse nome como serviço público no navegador interno. Diga “execute o plano” para autorizar a pesquisa; se for aplicativo local, especifique isso. Nenhuma pesquisa foi enviada.',
+            'reply':explanation,
             'logs':[],'dispatched':False,'goal_verified':False,
             'task_plan':{'steps':steps,'phase':'PROPOSED','completed':0,'reason':reason}}
 
