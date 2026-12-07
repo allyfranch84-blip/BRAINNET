@@ -64,6 +64,8 @@ class InferenceResult:
     output_tokens: Optional[int] = None
     input_tokens: Optional[int] = None
     finish_reason: Optional[str] = None
+    native_thinking_status: str = 'NOT_CAPTURED'
+    native_thinking_chars: int = 0
 
 
 def validate_model_artifacts(model_path: str, projector_path: Optional[str] = None,
@@ -329,7 +331,10 @@ class HTTPInferenceBackend(InferenceBackend):
                         output_tokens = count(data.get('eval_count') if self.kind == 'ollama' else usage.get('completion_tokens'))
                         input_tokens = count(data.get('prompt_eval_count') if self.kind == 'ollama' else usage.get('prompt_tokens'))
                         reason = data.get('done_reason') if self.kind == 'ollama' else (data.get('choices', [{}])[0].get('finish_reason') if chat else data.get('stop_type'))
-                        yield InferenceResult(rid, model, text, self.kind, output_tokens, input_tokens, reason if isinstance(reason, str) else None)
+                        native=(data.get('message',{}).get('thinking') if chat else data.get('thinking')) if self.kind=='ollama' else (data.get('choices',[{}])[0].get('message',{}).get('reasoning_content') if chat else None)
+                        native_chars=len(native) if isinstance(native,str) else 0
+                        yield InferenceResult(rid, model, text, self.kind, output_tokens, input_tokens, reason if isinstance(reason, str) else None,
+                            'RECEIVED' if native_chars else 'NOT_PROVIDED',native_chars)
             except (HTTPError, URLError, OSError) as exc:
                 self._check(rid, event, deadline)
                 self._http_error(exc, rid)
