@@ -100,3 +100,31 @@ def test_scene_readiness_is_not_authority():
     s=interface_hypothesis(scene(ROW))
     assert s['fields'][0]['readiness']=='AVAILABLE'
     assert s['action_authorized'] is False and s['function_verified'] is False
+
+
+def test_probe_script_contains_no_editor_value_or_effect_paths():
+    from browser_composer_goal import field_script
+    script=field_script('field_probe',CTX['url'],{'mode':'field_write','url':'https://other.example/'})
+    for forbidden in ('e.value','execCommand','button.click()','dispatchEvent','editorState('):
+        assert forbidden not in script
+    assert '"mode": "field_probe"' in script and '"url": "'+CTX['url']+'"' in script
+
+def test_effect_scripts_still_contain_independent_guards():
+    from browser_composer_goal import field_script
+    hit=field_script('field_hit',CTX['url'],{})
+    write=field_script('field_write',CTX['url'],{})
+    assert '!row.structure.busy' in hit
+    assert "reason:'CONTROL_BUSY'" in write
+    assert "document.execCommand('insertText'" in write
+    assert "editor_state!=='EMPTY'" in write
+
+def test_generated_field_scripts_are_valid_javascript(tmp_path):
+    import shutil
+    import subprocess
+    from browser_composer_goal import field_script
+    node=shutil.which('node')
+    if not node:pytest.skip('Node unavailable for syntax check')
+    for mode in ('field_probe','field_hit','field_active','field_write','field_verify','field_submit','field_enter','field_submit_verify'):
+        path=tmp_path/(mode+'.js')
+        path.write_text(field_script(mode,CTX['url'],{}),encoding='utf-8')
+        subprocess.run([node,'--check',str(path)],check=True,capture_output=True)

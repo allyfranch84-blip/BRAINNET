@@ -210,7 +210,7 @@ FIELD_SCRIPT=r"""((args)=>{
      previous={x:Math.round((r.left+r.right)/2),y:Math.round((r.top+r.bottom)/2),width:innerWidth,height:innerHeight};
    }
    return {status:'OBSERVED',url:location.href,width:innerWidth,height:innerHeight,previous,
-     field_match:!!same(row,args.field),focused:!!(e&&(active===e||e.contains(active)))};
+     field_match:!!(same(row,args.field)&&!row.structure.busy),focused:!!(e&&(active===e||e.contains(active)))};
  }
  // Explicit insertion only. No submit, Enter, replacement of existing drafts,
  // or transmission of the field's previous content to the bridge.
@@ -305,7 +305,15 @@ FIELD_SCRIPT=r"""((args)=>{
 })(__ARGS__)"""
 
 def field_script(mode,url,data):
-    return FIELD_SCRIPT.replace('__ARGS__',json.dumps({'mode':mode,'url':url,**data},ensure_ascii=True))
+    # The read-only probe contains no editor-value or mutation code, even
+    # in an unreachable branch. Keep the shared structural discovery logic.
+    script=FIELD_SCRIPT
+    if mode=='field_probe':
+        start=script.index(' // Explicit insertion only.')
+        end=script.index(' const found=new Set(),fields=[];',start)
+        script=script[:start]+script[end:]
+        script=script.replace(EDITOR_STATE_SCRIPT,'',1)
+    return script.replace('__ARGS__',json.dumps({**data,'mode':mode,'url':url},ensure_ascii=True))
 
 def composer_prompt(target,probe):
     return ('Objetivo: disponibilizar a interface de conversa do serviço solicitado. '
