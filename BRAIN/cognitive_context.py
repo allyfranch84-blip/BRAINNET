@@ -119,7 +119,19 @@ class CognitiveContext:
                     'anchored_turns':sum(bool(r['anchors']) for r in self._working_turns),
                     'evictions':self._working_evictions,'anchor_evictions':self._working_anchor_evictions}
 
-    def working_context(self, scope, history, request):
+    def pending_working_anchors(self, scope):
+        with self._lock:
+            if self._working_scope!=scope:return []
+            return deepcopy([r for r in self._working_turns if r['anchors']])
+
+    def acknowledge_working_anchors(self, scope, source_ids):
+        # Archive becomes authoritative for successfully bound sources.
+        with self._lock:
+            if self._working_scope!=scope:return
+            bound=set(source_ids)
+            self._working_turns=deque((r for r in self._working_turns if r['source_id'] not in bound),maxlen=12)
+
+    def working_context(self, scope, history, request, *, archived=()):
         """Retrieve literal evidence from current chat only. No replay."""
         import hashlib
         import re
@@ -130,10 +142,21 @@ class CognitiveContext:
         empty={'turns':[],'evidence':[],'facts_verified':False,'action_authorized':False,'objective_candidates':[]}
         if not isinstance(scope,str) or not isinstance(request,str):return empty
         with self._lock:
-            if self._working_scope!=scope:return empty
+            if self._working_scope not in (None,scope):return empty
             rows=deepcopy(list(self._working_turns))
         sources={r.get('id'):r.get('text') for r in history[-120:]
                  if isinstance(r,dict) and r.get('role')=='user' and isinstance(r.get('id'),str) and isinstance(r.get('text'),str)}
+        # Durable rows are resolved against the archive's current text, not
+        # a truncated history projection. Never use archive data as authority.
+        durable=[]
+        for source,meta in archived[-32:]:
+            source_id=source['id']
+            if any(r['source_id']==source_id for r in rows):continue
+            sources[source_id]=source['text']
+            durable.append({'source_id':source_id,'source_sha256':meta['source_sha256'],
+                            'anchors':meta['anchors'],'status':'ARCHIVED_SOURCE',
+                            'effect_candidate':None,'at':0.0})
+        rows=durable+rows
         query=words(request)
         valid=[]
         for row in rows:
@@ -413,7 +436,13 @@ def conversational_working_context(bridge, request):
     history=getattr(bridge,'_chat_history',None)
     if not isinstance(history,list):return empty
     try:
-        result=memory.working_context(scope,list(history),request)
+        import workspace_chat_archive as archive
+        import sqlite3
+        try:
+            archived=archive.working_sources(scope)
+        except (ValueError,OSError,sqlite3.Error):
+            archived=[]
+        result=memory.working_context(scope,list(history),request,archived=archived)
         # Discard on chat change; source text never crosses a scope boundary.
         if getattr(bridge,'_active_workspace_chat',None)!=scope or getattr(bridge,'_cognitive_context',None) is not memory:
             return empty
