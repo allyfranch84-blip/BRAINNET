@@ -261,6 +261,7 @@ def projected_edges(index,nodes,limit=48):
                 out.append(dict(source=node(part),target=node(purpose),
                     label='Investigar transferência: '+part['o']+' → '+purpose['o'],
                     status='COMPOSITION_QUESTION',origin='PUBLIC_MAINTENANCE_EXPERIMENT',
+                    composition_id='derived:'+key,composition_label=(part['o']+' → '+purpose['o'])[:256],
                     layer='derived',reference=part['url'],target_reference=purpose['url'],
                     evidence=part['evidence'],target_evidence=purpose['evidence'],
                     evidence_id=part['uid'],target_evidence_id=purpose['uid'],
