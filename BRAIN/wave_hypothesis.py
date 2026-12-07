@@ -192,7 +192,9 @@ def _wave_similarity(engine, guard):
             guard()
             if len(keys) >= 32:
                 raise ValueError('KEY_LIMIT')
-            v = np.asarray(engine.generate_vector(label), dtype=np.complex64)
+            from wave_scope import wave_origin
+            with wave_origin('unknown'):
+                v = np.asarray(engine.generate_vector(label), dtype=np.complex64)
             if (v.shape != (dim,) or not np.isfinite(v).all()
                     or not np.allclose(np.abs(v), 1., atol=1e-4, rtol=0)):
                 raise ValueError('INVALID_PHASOR')
@@ -223,7 +225,7 @@ def _wave_similarity(engine, guard):
 
 
 def propose(state, *, scope, scope_allowed, check, engine=None,
-            auxiliary=None, clock=monotonic):
+            auxiliary=None, clock=monotonic, temporal_context=None):
     """Exact proposals by default, optional FHRR shadow on same candidates.
 
     Scope policy and check are required host callbacks; check raises on
@@ -267,6 +269,15 @@ def propose(state, *, scope, scope_allowed, check, engine=None,
                 if experimental is not None and clock() - start < .025:
                     receipt.update(comparison='SHADOW_COMPARED',
                                    shadow_proposals=_project(experimental, names))
+        if temporal_context is not None and auxiliary is not None:
+            from wave_hypothesis_attention import compare
+            temporal = auxiliary.run(compare, exact, context=temporal_context,
+                                     scope=scope, names=names, engine=engine,
+                                     guard=guard, clock=clock)
+            live()
+            if temporal is not None and clock() - start < .025:
+                receipt['time_context'] = temporal['status']
+                receipt['temporal_comparison'] = temporal
         live()
         # Revalidate every source scope used by either ranking; revocation
         # of public access must also invalidate results with public premises.
