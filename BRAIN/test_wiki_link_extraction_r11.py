@@ -18,7 +18,7 @@ URL='https://pt.wikipedia.org/wiki/Software'
 BODY=('Software [1] (pronúncia em inglês) é um conjunto ou sequência de programas. '
       'Software é o termo usado para se referir a uma sequência de instruções '
       'executadas em uma máquina. Software pode conter erros.')
-def conn_factory(seen,body=BODY,title='Software',**page_kw):
+def conn_factory(seen,body=BODY,title='Software',full=False,**page_kw):
     class Conn:
         def __init__(self,host,ip,timeout):
             assert host=='pt.wikipedia.org' and ip=='8.8.8.8'
@@ -26,7 +26,9 @@ def conn_factory(seen,body=BODY,title='Software',**page_kw):
             assert method=='GET'
             parsed=urlsplit(path);params=parse_qs(parsed.query)
             assert parsed.path=='/w/api.php' and params['titles']==['Software']
-            assert params['explaintext']==['1'] and params['exintro']==['1']
+            assert params['explaintext']==['1']
+            if full:assert 'exintro' not in params and 'exchars' not in params
+            else:assert params['exintro']==['1']
             assert 'Cookie' not in headers
             seen.append(path)
         def getresponse(self):
@@ -55,8 +57,8 @@ def test_reject_nonmatching_or_ambiguous_article(kw):
         fetch_public_link(URL,resolver=lambda host:'8.8.8.8',connection=conn_factory([],**kw))
 
 def test_queue_reports_read_extract_and_duplicate(tmp_path,monkeypatch):
-    def link(url,timeout):
-        return fetch_public_link(url,timeout=timeout,resolver=lambda host:'8.8.8.8',connection=conn_factory([]))
+    def link(url,timeout,**kwargs):
+        return fetch_public_link(url,timeout=timeout,resolver=lambda host:'8.8.8.8',connection=conn_factory([],full=kwargs.get('full',False)),**kwargs)
     monkeypatch.setattr('public_link_research.fetch_public_link',link)
     now=[1000]
     w=Maintenance(host(),tmp_path/'hmem.db',lambda:{},resource=lambda:True,clock=lambda:now[0])
@@ -64,7 +66,7 @@ def test_queue_reports_read_extract_and_duplicate(tmp_path,monkeypatch):
     assert w.enqueue([URL])['ok'] and w._queue_cycle()
     row=w.status()['queue'][0]
     assert row['added']==2 and row['candidates']==2 and row['text_chars']==len(BODY)
-    assert row['reader']=='MEDIAWIKI_EXACT_INTRO' and row['detail']=='NEW_RELATIONS'
+    assert row['reader']=='MEDIAWIKI_EXACT_DOCUMENT' and row['detail']=='NEW_RELATIONS'
     reader=ConceptualIndex(tmp_path/'hmem.db',read_only=True)
     stored=reader.public_sources('software')
     assert len(stored)==1 and stored[0]['extract']==BODY
