@@ -540,6 +540,9 @@ class BrainnetBridge:
             logger.error(f"Falha ao acionar voz neural: {e}")
 
     def _push_event(self, name: str, detail: Any) -> None:
+        if name=='aios:reasoning' and isinstance(detail,dict):
+            from cognitive_trace import record
+            record(detail)
         try:
             monitor = getattr(getattr(self._kernel, 'vsa', None), 'wave_monitor', None)
             if monitor is not None:
@@ -842,11 +845,14 @@ class BrainnetBridge:
                 registry[task_budget.task_id] = task_budget
         if profile is not None:
             profile['preparation_ms'] = (time.perf_counter()-command_started)*1000
+        from cognitive_trace import begin as trace_begin, end as trace_end, snapshot as trace_snapshot
+        cognitive_trace,trace_token=trace_begin(task_budget.task_id)
         self._push_event('aios:task', {'phase': 'PROCESSING', 'configured': configured, 'effective': effective,
                                       'budget': task_budget.snapshot()})
         self._push_event('aios:reasoning', {'task_id': task_budget.task_id, 'source': 'BrainnetBridge.send_command',
                          'timestamp': time.time(), 'state': 'PROCESSING', 'kind': 'task_started',
-                         'configured_mode': configured, 'effective_mode': effective})
+                         'configured_mode': configured, 'effective_mode': effective,
+                         'summary':'Solicitação recebida. Selecionando rota compatível com o contexto e o orçamento.'})
         budget_token = current_task_budget.set(task_budget)
         token = _effort_for_command.set(effective)
         conversation_token = _conversation_for_command.set({**self.get_conversation_status(), 'extended_generation':extended_generation})
@@ -905,6 +911,9 @@ class BrainnetBridge:
                                 or discourse_request or (chat_mode!='auto' and independent_question(text))):
                             # A literal request for an explanation is read-only,
                             # even when its subject happens to name an action.
+                            self._push_event('aios:reasoning',{'task_id':task_budget.task_id,'source':'BrainnetBridge.router',
+                                'kind':'route_decision','state':'PROCESSING','timestamp':time.time(),
+                                'summary':'Solicitação explicativa reconhecida; encaminhando à conversa e à memória, sem ação motora.'})
                             result=self._vehicle_chat(text,())
                 deliberated=False
                 if result is None and candidate_request(text) and not grounded_fast_path(text):
@@ -913,7 +922,11 @@ class BrainnetBridge:
                         getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
                     deliberated=True
                     result=deliberate(self,text,task_budget,observed_context,answer=semantic_answer)
-                if result is None:result = self._send_command_impl(text)
+                if result is None:
+                    self._push_event('aios:reasoning',{'task_id':task_budget.task_id,'source':'BrainnetBridge.router',
+                        'kind':'route_decision','state':'PROCESSING','timestamp':time.time(),
+                        'summary':'Rota inicial não produziu resultado; consultando o roteador operacional existente.'})
+                    result = self._send_command_impl(text)
                 # A failed local resolution can be reconsidered as a proposal
                 # only when the adapter explicitly says it did not dispatch.
                 if (getattr(kernel,'minimal_mode',False) and result.get('dispatched') is False
@@ -1004,6 +1017,7 @@ class BrainnetBridge:
             _shell_browser_for_command.reset(shell_token)
             record_inference_intervals(kernel,task_budget)
             current_task_budget.reset(budget_token)
+            trace_end(trace_token)
             if registry is not None and registry_lock is not None:
                 with registry_lock:
                     if not awaiting_approval:
@@ -1066,6 +1080,20 @@ class BrainnetBridge:
         self._push_event('aios:reasoning', {'task_id': task_budget.task_id, 'source': 'BrainnetBridge.send_command',
                          'timestamp': time.time(), 'state': task_phase, 'kind': 'task_finished',
                          'result_status': result.get('status'), 'budget': result['task_budget']})
+        final_meta=result.get('chat_vehicle') or {}
+        ac=result.get('concept_acquisition') or {}
+        summary=('Resultado: '+str(result.get('status','UNKNOWN'))+
+                 '; rota: '+str(final_meta.get('path','não registrada'))+
+                 '; despacho: '+str(result.get('dispatched','não informado'))+
+                 '; novas unidades AC-01: '+str(ac.get('added','não informado'))+'.')
+        final_event={'task_id':task_budget.task_id,'source':'BrainnetBridge.result',
+            'kind':'task_outcome','state':task_phase,'timestamp':time.time(),'summary':summary}
+        # The context has already been reset; append to its own trace only.
+        if len(cognitive_trace['events'])>=96:
+            cognitive_trace['events'].pop(1);cognitive_trace['dropped']+=1
+        cognitive_trace['events'].append({k:v for k,v in final_event.items() if k!='task_id'})
+        result['cognitive_trace']=trace_snapshot(cognitive_trace)
+        self._push_event('aios:reasoning',final_event)
         result['effort'] = {'configured': configured, 'effective': effective,
                             'budget': {**_EFFORT_LIMITS[effective], **(extended_generation or {})},
                             'scope': 'conversation_and_visual_steps', 'thinking': 'não confirmado'}
@@ -3447,6 +3475,10 @@ class BrainnetBridge:
                 if observation_only(text):return {'route':'CONVERSATION'}
                 return reply('TARGET_REQUIRED','A interpretação contextual ainda não foi confirmada ('+interpretation_status+'). Nenhuma ação foi executada.',code='SITUATED_INTENT_UNCONFIRMED',interpretation_status=interpretation_status)
         action=intent['action']
+        if budget is not None:
+            self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'situated_web_intent',
+                'kind':'situated_decision','state':'PROCESSING','timestamp':time.time(),
+                'summary':'Proposta contextual: '+str(action)+'; origem: '+relation_source+'. Ainda sujeita às guardas de execução.'})
         # A direct observation query has no motor path, including when the
         # semantic classifier mistakes a question for a follow operation.
         if action in ('inspect_results','inspect_links','describe_result','describe_link'):
@@ -4225,6 +4257,8 @@ class BrainnetBridge:
         budget=current_task_budget.get()
         scope=getattr(self,'_active_workspace_chat',None)
         mode=getattr(self,'_vehicle_chat_mode','auto')
+        self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'MOAC','kind':'memory_strategy',
+            'state':'PROCESSING','timestamp':time.time(),'summary':'Modo '+mode+': avaliando rotas de memória e geração disponíveis.'})
         from moac_discourse import mechanism_request,explicit_depth
         discourse_request=mechanism_request(question) if mode=='auto' else None
         # Explicit laboratory opt-in; normal chat questions reuse taught
@@ -4516,6 +4550,9 @@ class BrainnetBridge:
             started=time.monotonic()
             rows=self._get_moac_focus().recall_candidates(canonical(name),scope,include_origin=True)
             publish_temporal(self._kernel,'moac','OBSERVED' if rows else 'EMPTY',started,time.monotonic())
+            self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'MOAC','kind':'memory_recall',
+                'state':'OBSERVED' if rows else 'EMPTY','timestamp':time.time(),
+                'summary':'Recuperação conceitual: '+str(len(rows or ()))+' relação(ões) candidata(s).'})
             return rows
 
         def composed(name,rows,*,wave_question=None,wave_cue=None,wave_reader=None):
@@ -5099,11 +5136,14 @@ class BrainnetBridge:
                 logger.warning('[CONVERSATION] Catálogo indisponível; modelo configurado mantido.')
         if settings['profile'] == 'LIVRE':
             prompt = ('Responda de forma direta e completa; indique incertezas e não afirme ações ou fatos sem evidência.\n' + prompt)
+        from cognitive_trace import purpose
+        cognitive_stage,cognitive_purpose=purpose(vehicle_stage,structured_intent,visual_generation)
         budget.record_inference('ollama', model, 'INFERENCE_RUNNING')
         self._push_event('aios:reasoning', {'task_id': budget.task_id, 'source': 'BrainnetBridge._budgeted_conversation',
                          'timestamp': time.time(), 'state': 'INFERENCE_RUNNING', 'kind': 'model_selected',
                          'model': model, 'backend': 'ollama', 'native_thinking': 'UNKNOWN',
-                         'specialist_role':specialist_role,'residency_before':residency_before})
+                         'specialist_role':specialist_role,'residency_before':residency_before,
+                         'stage':cognitive_stage,'summary':cognitive_purpose})
         backend = HTTPInferenceBackend(OLLAMA_GENERATE_URL.removesuffix('/api/generate'), model, 'ollama')
         inference_started = time.perf_counter()
         message_id = None
@@ -5307,7 +5347,8 @@ class BrainnetBridge:
             budget.record_inference('ollama', model, 'INFERENCE_FAILED')
             self._push_event('aios:reasoning', {'task_id': budget.task_id, 'source': 'BrainnetBridge._budgeted_conversation',
                              'timestamp': time.time(), 'state': 'INFERENCE_FAILED', 'kind': 'inference_error',
-                             'error_type': type(exc).__name__})
+                             'error_type': type(exc).__name__,'stage':cognitive_stage,
+                             'summary':'Inferência não concluída nesta etapa: '+cognitive_purpose})
             from inference_backend import InferenceTimeout
             if not return_result and chunks and isinstance(exc, (InferenceTimeout,BudgetExhausted)):
                 _conversation_finish_reason.set('timeout_partial')
@@ -5323,7 +5364,10 @@ class BrainnetBridge:
                          'timestamp': time.time(), 'state': 'INFERENCE_FINISHED', 'kind': 'inference_completed',
                          'model': result.model, 'backend': result.backend,
                          'duration_ms': round((time.perf_counter()-inference_started)*1000, 1),
-                         'output_tokens': getattr(result, 'output_tokens', None)})
+                         'output_tokens': getattr(result, 'output_tokens', None),
+                         'stage':cognitive_stage,'summary':'Saída recebida; término: '+str(result.finish_reason or 'não informado')+'. A validação depende da etapa consumidora.',
+                         'native_thinking':getattr(result,'native_thinking_status','NOT_CAPTURED'),
+                         'native_thinking_chars':getattr(result,'native_thinking_chars',0)})
         if return_result:
             return result
         text = result.text.strip()
