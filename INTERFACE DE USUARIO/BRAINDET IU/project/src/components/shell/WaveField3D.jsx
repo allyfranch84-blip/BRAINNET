@@ -18,11 +18,11 @@ void main(){
  vec3 n=normalize(normal);
  float diffuse=max(0.0,dot(n,normalize(vec3(-0.45,0.82,0.56))));
  float rim=pow(1.0-abs(n.y),2.0);
- float h=clamp(0.5+position.y/(2.0*max(heightScale,0.01)),0.0,1.0);
+ float h=clamp(terrain>1.5?position.y/max(heightScale,0.01):0.5+position.y/(2.0*max(heightScale,0.01)),0.0,1.0);
  vec3 relief=mix(vec3(0.08,0.25,0.58),vec3(0.14,0.74,0.55),smoothstep(0.0,0.48,h));
  relief=mix(relief,vec3(0.94,0.77,0.26),smoothstep(0.45,0.76,h));
  relief=mix(relief,vec3(0.92,0.30,0.18),smoothstep(0.74,1.0,h));
- vec3 base=mix(tint,relief,terrain);
+ vec3 base=mix(tint,relief,step(0.5,terrain));
  shade=mix(base*(0.38+0.65*diffuse),vec3(1.0,0.96,0.94),0.19*diffuse+0.25*rim);
  shade=mix(shade,vec3(0.94,0.96,1.0),wire*0.65);
  fog=clamp(1.23-d*0.045,0.35,1.0);
@@ -120,16 +120,16 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
       for(let i=0;i<entry.values.length;i++){const d=entry.target[i]-entry.values[i];entry.values[i]+=d*a;delta=Math.max(delta,Math.abs(d));}
       gl.bindBuffer(gl.ARRAY_BUFFER,entry.buffer);gl.bufferData(gl.ARRAY_BUFFER,entry.values,gl.DYNAMIC_DRAW);gl.bindBuffer(gl.ARRAY_BUFFER,entry.normal);gl.bufferData(gl.ARRAY_BUFFER,normals(entry.values,nx,nz),gl.DYNAMIC_DRAW);entry.dirty=delta>.001;
      }
-     return {entry,color:joined?[0.4,0.6,0.5]:rgb(c.colors[v.id]),center,channel:v,terrain:joined};
+     return {entry,color:joined?[0.4,0.6,0.5]:rgb(c.colors[v.id]),center,channel:v,terrain:realJoined?2:joined?1:0};
     });
     for(const [id,b] of buffers)if(!active.has(id)){gl.deleteBuffer(b.buffer);gl.deleteBuffer(b.normal);buffers.delete(id);}
     gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);const cam=camera.current;
     gl.uniform1f(uniform.yaw,cam.yaw);gl.uniform1f(uniform.pitch,cam.pitch);gl.uniform1f(uniform.distance,8.5);gl.uniform1f(uniform.aspect,Math.max(.65,el.width/el.height));gl.uniform1f(uniform.zoom,cam.zoom);
     objects.sort((a,b)=>(a.center-b.center)*Math.cos(cam.yaw));
-    const bind=o=>{gl.bindBuffer(gl.ARRAY_BUFFER,o.entry.buffer);gl.vertexAttribPointer(position,3,gl.FLOAT,false,0,0);gl.bindBuffer(gl.ARRAY_BUFFER,o.entry.normal);gl.vertexAttribPointer(normal,3,gl.FLOAT,false,0,0);gl.uniform3fv(uniform.tint,o.color);gl.uniform1f(uniform.terrain,o.terrain?1:0);gl.uniform1f(uniform.heightScale,c.gain);};
+    const bind=o=>{gl.bindBuffer(gl.ARRAY_BUFFER,o.entry.buffer);gl.vertexAttribPointer(position,3,gl.FLOAT,false,0,0);gl.bindBuffer(gl.ARRAY_BUFFER,o.entry.normal);gl.vertexAttribPointer(normal,3,gl.FLOAT,false,0,0);gl.uniform3fv(uniform.tint,o.color);gl.uniform1f(uniform.terrain,o.terrain);gl.uniform1f(uniform.heightScale,c.gain);};
     // Polygon surface is primary. Lines are only an independent optional overlay.
     gl.uniform1f(uniform.wire,0);gl.uniform1f(uniform.points,0);
-    gl.depthMask(c.surfaceOpacity>=.98);gl.uniform1f(uniform.opacity,c.surfaceOpacity);
+    gl.depthMask(joined||c.surfaceOpacity>=.98);gl.uniform1f(uniform.opacity,c.surfaceOpacity);
     gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1,1);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,topology.faces);
     for(const o of objects){bind(o);gl.drawElements(gl.TRIANGLES,topology.faceCount,gl.UNSIGNED_SHORT,0);}
