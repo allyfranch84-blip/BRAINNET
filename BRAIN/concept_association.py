@@ -5,6 +5,7 @@ converted to an asserted predicate. No new facts, aliases, vectors or writes.
 """
 import json
 from moac_semantic import canonical,valid_public_record,PUBLIC_URL
+from public_document_study import valid_document
 from moac_conceptual_memory import PUBLIC_SCOPE
 from moac_public_study import escaped
 
@@ -42,7 +43,7 @@ def evaluate(index,scope,left,right,check,emit=lambda stage,message:None):
             emit('association_rejected','Identidade ou versão de fonte ambígua; associação integrada não selecionada.')
             return blocked(name,'AMBIGUOUS_SOURCE')
         out=[]
-        if len(sources)==1 and valid_public_record(sources[0]):
+        if len(sources)==1 and valid_document(sources[0]):
             source=sources[0]
             # Only exact title/redirect already in the public index; never
             # treat a spelling guess as a confirmed semantic identity.
