@@ -483,6 +483,9 @@ class ConceptualIndex:
             hubs,hub_edges=shared_facet_hubs(profiles)
             for n in hubs:nodes[n['id']]=n
             edges.extend(hub_edges)
+        if scope==PUBLIC_SCOPE:
+            from memory_maintenance import projected_edges
+            edges.extend(projected_edges(ConceptualIndex(self.db_path,read_only=True),list(nodes.values())))
         return {'nodes':list(nodes.values()),'edges':edges,
                 'truncated':len(rows)>limit or association_truncated or mention_limited,
                 'scope':'active_chat','facts_verified':False,'store_state':'READY',
