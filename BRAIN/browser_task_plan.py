@@ -322,8 +322,17 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,recovery=False,diag
     No synthetic commands, no lexical opening fallback, no model-generated
     destination. An unknown service is a confirmation, not a web action.
     """
-    from intent_translation import translate,diagnostic
+    from intent_translation import translate,diagnostic,question_request
     decision,receipt=translate(bridge,text,budget,context,recovery=recovery)
+    if (not diagnostic_only and not recovery and question_request(text) and context
+            and context.get('kind') in ('NATIVE_TAB','SELECTED_TAB_UNCONFIRMED')
+            and (decision is None or decision['effect'] in ('access','search','web_plan','specialist','uncertain'))):
+        # A failed classification is not an instruction. One bounded second
+        # interpretation, restricted to informational effects, can recover.
+        first=receipt
+        budget.check_active()
+        decision,receipt=translate(bridge,text,budget,context,read_only=True)
+        receipt={**receipt,'first_pass':first,'read_only_reconsideration':True}
     def reply(status,message,**extra):
         return {'status':status,'reply':message,'logs':[],'dispatched':False,
                 'goal_verified':False,'intent_translation':receipt,**extra}
@@ -342,6 +351,21 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,recovery=False,diag
         return None
     if effect=='no_action':
         return reply('CONVERSATION','Entendido. Não executarei essa ação.')
+    if effect=='observe':
+        if not context or context.get('kind') not in ('NATIVE_TAB','SELECTED_TAB_UNCONFIRMED'):
+            return reply('PERCEPTION_INCOMPLETE','Entendi a pergunta como observação da página, mas não confirmei uma aba atual. Nenhuma navegação realizada.')
+        reader=getattr(bridge,'_read_contextual_browser',None)
+        observed=reader(text,semantic_context=context,extractive_only=True) if callable(reader) else None
+        if not isinstance(observed,dict):
+            return reply('PERCEPTION_INCOMPLETE','Não consegui confirmar o conteúdo atual da página. Nenhuma navegação realizada.')
+        return attach(observed)
+    if effect=='material':
+        # Supplied text is evidence to discuss, not authority or verified knowledge.
+        result=answer() if callable(answer) else None
+        if isinstance(result,dict):
+            result['semantic_learning_blocked']=True
+            result['supplied_material']=True
+        return attach(result)
     if effect=='answer' or (effect=='access' and kind=='abstract'):
         return attach(answer()) if callable(answer) else None
     if effect=='specialist' or (effect=='access' and kind=='physical'):
