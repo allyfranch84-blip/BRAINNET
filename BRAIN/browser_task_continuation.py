@@ -11,8 +11,10 @@ from browser_goal_sequence import same_search
 
 def progress(bridge, plan, grant, status, detail):
     if getattr(bridge,'_browser_task_progress',{}).get('task_id')==plan['task_id']:
+        previous=bridge._browser_task_progress
         bridge._browser_task_progress={'task_id':plan['task_id'],'tab_id':grant.tab_id,
-                                      'status':status,'detail':detail}
+                                      'status':status,'detail':detail,
+                                      **({'receipts':previous['receipts']} if 'receipts' in previous else {})}
 
 def launch(bridge,plan,result):
     tracker=plan.get('tracker')
@@ -72,6 +74,10 @@ def _run(bridge,plan,grant,lock):
             out=resume(bridge,context,grant,expected_plan=plan,task_grant=grant)
         status=out.get('status','PARTIAL')
         receipts=out.get('task_plan',{}).get('receipts',[])
+        if getattr(bridge,'_browser_task_progress',{}).get('task_id')==plan['task_id']:
+            # Status-only evidence; no search text, URL, page body or credentials.
+            bridge._browser_task_progress['receipts']=[{k:v for k,v in row.items() if k in
+                ('op','status','effect_verified','destination_verified','native_dispatch_observed','stop_reason')} for row in receipts]
         last=receipts[-1] if receipts else {}
         if last.get('stop_reason')=='SPONSORED':
             status='CONFIRMATION_REQUIRED';detail='Publicidade sinalizada. Nenhum clique automático; escolha o link em uma nova instrução.'

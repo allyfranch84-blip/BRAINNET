@@ -1590,13 +1590,13 @@ class BrainnetBridge:
         if not physical_lab and message_submission_intent(prompt_raw) is not None:
             return self._situated_web_request(prompt_raw) or {'status':'TARGET_REQUIRED','reply':'Não confirmei uma aba interna e um rascunho. Não enviei.','logs':[],'dispatched':False}
         if not physical_lab:
-            from browser_task_plan import resume_request,candidate_request,propose,resume
+            from browser_task_plan import resume_request,confirmation_request,candidate_request,propose,resume
             from adaptive_resource_controller import current_task_budget
             if resume_request(prompt_raw):
                 from situated_web_intent import situation
                 context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),
                     getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
-                return resume(self,context,current_task_budget.get())
+                return resume(self,context,current_task_budget.get(),confirmed=confirmation_request(prompt_raw))
         p_low = prompt_raw.lower()
         p_norm = re.sub(r"\s+", " ", p_low).strip()
         if p_norm in ('/supervisor-cursor-test','/supervisor-cursor-test 1','/supervisor-cursor-test 2'):

@@ -1,7 +1,8 @@
 """Bounded pragmatic planning over existing browser competencies.
 
 Model output is a proposal, never command authority. No code, URL guessing,
-autonomous replies, new actuator, or permission surviving a user command.
+autonomous replies or new actuator. Only the central K02 grant may survive
+an explicitly confirmed user command.
 """
 import json
 import time
@@ -13,6 +14,10 @@ READ_ONLY=('read_reply','identify')
 POST={'open_service':'service_observed','search':'search_loaded','follow_result':'destination_observed','focus':'composer_focus_verified','write':'draft_readback_verified','send':'dispatch_observed','read_reply':'response_observed','identify':'identity_observed'}
 def resume_request(text):
     return ' '.join(text.casefold().strip().rstrip('.!').split()) in ('execute o plano','continue o plano','continuar o plano')
+
+def confirmation_request(text):
+    return isinstance(text,str) and ' '.join(text.casefold().strip().rstrip('.!').split())=='execute o plano'
+
 
 def words(text):
     import unicodedata
@@ -95,6 +100,9 @@ def proposal_prompt(text,state=None,*,recovery=False):
         'route=web quando o objetivo está claramente vinculado ao navegador ou a um serviço web; '
         'recipient é o nome literal do interlocutor ou vazio. Operações: open_service (nome), search (consulta), '
         'follow_result (posição inteira explícita), focus (compositor), write (texto literal), send, read_reply, identify. '
+        'Se a pessoa quer pesquisar e abrir um resultado ordinal, use recipient vazio e as etapas search e follow_result, '
+        'mesmo que ela descreva a navegação indiretamente. Abrir o navegador é um pré-requisito da busca, não open_service. '
+        'Não invente posição, não descarte etapas posteriores e não presuma que resultado orgânico equivale a qualquer resultado. '
         'Falar com um serviço sem uma mensagem explícita não autoriza escrever ou enviar nada: localize a interface. '
         'route=other para conversa, objetivos físicos, desktop, código, visual ou outros especialistas; '
         'route=uncertain se falta informação essencial. Ambos usam recipient e steps vazios. '
@@ -108,11 +116,22 @@ def proposal_prompt(text,state=None,*,recovery=False):
         +json.dumps({'state':state or {},'request':text},ensure_ascii=False))
 
 
+def _unique_json(raw):
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result:raise ValueError('duplicate field')
+            result[key]=value
+        return result
+    return json.loads(raw,object_pairs_hook=unique)
+
+
 def parse_plan(raw,request):
     from situated_web_intent import valid_composed_query,normalized_words,ordinal_values
+    from intent_translation import literal_span
     from browser_composer_goal import valid_composition_text
     if not isinstance(raw,str) or len(raw)>1800:return None
-    try:p=json.loads(raw)
+    try:p=_unique_json(raw)
     except (ValueError,TypeError):return None
     if not isinstance(p,dict) or set(p)!={'steps'} or not isinstance(p['steps'],list) or not 1<=len(p['steps'])<=6:return None
     steps=p['steps'];seen=[]
@@ -123,6 +142,7 @@ def parse_plan(raw,request):
         if op in seen:return None
         if op in ('open_service','search','write'):
             if not isinstance(v,str) or not v or len(v)>300 or v not in request or v!=v.strip():return None
+            if op!='write' and literal_span(request,v)!=v:return None
             if op=='write':
                 if not valid_composition_text(v):return None
             elif not valid_composed_query(v) or any(c in v for c in '/:@'):return None
@@ -139,7 +159,7 @@ def parse_plan(raw,request):
 
 def parse_decision(raw,request):
     if not isinstance(raw,str) or len(raw)>3000:return None
-    try:d=json.loads(raw)
+    try:d=_unique_json(raw)
     except (ValueError,TypeError):return None
     if not isinstance(d,dict) or set(d)!={'route','recipient','steps'} or d['route'] not in ('web','entity','other','uncertain'):return None
     if d['route']=='entity':
@@ -155,6 +175,31 @@ def parse_decision(raw,request):
         services=[s['value'] for s in steps if s['op']=='open_service']
         if services and words(services[0])!=words(recipient):return None
     return {'route':'web','recipient':recipient,'steps':steps}
+
+def semantic_ordinal_plan(steps,recipient,request,context,chat):
+    """Compile only the capability actually implemented by K02.
+
+    The model supplies arguments, not permission. No inferred URL or
+    arbitrary dependency is consumed; the user confirms the complete plan.
+    """
+    from uuid import uuid4
+    from internal_browser import REGISTERED_SEARCH_ENGINES
+    if recipient or [s['op'] for s in steps]!=['search','follow_result']:
+        return None
+    if not isinstance(chat,str) or not chat:return None
+    # Engine and result filtering have operational consequences. Do not
+    # silently reinterpret a different explicitly named engine as Google.
+    tokens=set(words(request))
+    if tokens & (set(REGISTERED_SEARCH_ENGINES)-{'google'}):return None
+    if tokens & {'externo','externa','patrocinado','patrocinada','organico','organica','anuncio','anuncios'}:return None
+    compiled=[dict(steps[0]),{**steps[1],'rank_scope':'all','results_only':True}]
+    frames=goal_frames(compiled,'',origin='SEMANTIC_PROPOSAL')
+    return {'steps':compiled,'frames':frames,'recipient':'','index':0,'chat':chat,
+        'expires':time.monotonic()+240,'phase':'PROPOSED','context':dict(context) if context else None,
+        'receipts':[],'search_engine':'google','task_id':uuid4().hex,
+        'semantic_confirmation':(compiled[0]['value'],compiled[1]['value'],'all'),
+        'dependencies':((0,1),)}
+
 
 def describe(steps):
     names={'open_service':'Localizar e abrir serviço','search':'Pesquisar','follow_result':'Abrir resultado na posição',
@@ -299,6 +344,21 @@ def propose(bridge,text,budget,context=None,*,recovery=False):
         return blocked('Compreendi o objetivo, mas não confirmei uma página carregada para a etapa necessária.')
     if recipient and not nav and not service_matches(context,recipient):
         return blocked('O interlocutor nomeado não corresponde ao host observado. Não escrevi nem enviei.')
+    if steps[0]['op']=='search' and any(s['op']=='follow_result' for s in steps):
+        plan=semantic_ordinal_plan(steps,recipient,text,context,getattr(bridge,'_active_workspace_chat',None))
+        if plan is None:
+            return blocked('Entendi uma pesquisa com seleção, mas o plano completo não cabe na continuação verificada disponível. Indique a busca e o resultado em um objetivo separado. Nenhuma ação executada.')
+        budget.check_active()
+        bridge._browser_task_plan=plan
+        try:budget.check_active()
+        except BaseException:
+            if getattr(bridge,'_browser_task_plan',None) is plan:cancel_browser_task(bridge)
+            raise
+        return {'status':'PLAN_PROPOSED','reply':'Proposta de execução no navegador interno (Google):\\n'+describe(plan['steps'])+
+            '\\nApós verificar o carregamento da pesquisa, selecionarei apenas o resultado indicado. Confirme com “execute o plano”.',
+            'logs':[],'dispatched':False,'goal_verified':False,
+            'task_plan':{'task_id':plan['task_id'],'steps':[dict(s) for s in plan['steps']],
+                'dependencies':[[0,1]],'phase':'PROPOSED','completed':0,'reason':'SEMANTIC_SCOPED_SEARCH'}}
     bridge._browser_task_plan={'steps':steps,'frames':frames,'recipient':recipient,'index':0,'chat':getattr(bridge,'_active_workspace_chat',None),
         'expires':time.monotonic()+240,'phase':'PROPOSED','tab':None,'context':dict(context) if context else None,'receipts':[]}
     # A name alone is not permission to disclose it to a search provider.
@@ -486,7 +546,7 @@ def begin_grounded_search(bridge,parsed,context,budget,*,automatic=False):
         raise
 
 
-def resume(bridge,context,budget,*,expected_plan=None,task_grant=None):
+def resume(bridge,context,budget,*,expected_plan=None,task_grant=None,confirmed=False):
     """Single consumer of one plan. An interrupted attempt is never replayed."""
     p=getattr(bridge,'_browser_task_plan',None)
     if expected_plan is not None and p is not expected_plan:
@@ -498,14 +558,41 @@ def resume(bridge,context,budget,*,expected_plan=None,task_grant=None):
     lock=vars(bridge).setdefault('_browser_task_resume_lock',Lock())
     if not lock.acquire(blocking=False):
         return {'status':'PLAN_WAITING','reply':'Uma execução deste plano já está em andamento.','logs':[],'dispatched':False}
+    start_automatic=False
     try:
         if getattr(bridge,'_browser_task_plan',None) is not p:
             return {'status':'TARGET_CHANGED','reply':'O plano foi substituído.','logs':[],'dispatched':False}
+        if p.get('semantic_confirmation') is not None and task_grant is None:
+            if p['phase']=='PROPOSED':
+                if not confirmed:
+                    return {'status':'PLAN_PROPOSED','reply':'Confirme a proposta atual com “execute o plano”. Nenhuma ação executada.',
+                            'logs':[],'dispatched':False,'goal_verified':False}
+                from execution_authority import require_action_allowed
+                from uuid import uuid4
+                expected=p['semantic_confirmation']
+                steps=p['steps']
+                if ([s.get('op') for s in steps]!=['search','follow_result']
+                        or (steps[0].get('value'),steps[1].get('value'),steps[1].get('rank_scope'))!=expected
+                        or p['search_engine']!='google' or p['recipient']!=''
+                        or p['frames']!=goal_frames(steps,'',origin='SEMANTIC_PROPOSAL')):
+                    raise PermissionError('SEMANTIC_PLAN_CHANGED')
+                if budget is None or p['chat']!=getattr(bridge,'_active_workspace_chat',None) or time.monotonic()>=p['expires'] or p['context']!=context:
+                    cancel_browser_task(bridge)
+                    return {'status':'TARGET_CHANGED','reply':'A proposta expirou ou o contexto mudou. Refaça o pedido.',
+                            'logs':[],'dispatched':False,'goal_verified':False}
+                budget.check_active()
+                require_action_allowed('BROWSER_NAVIGATE')
+                p['reserved_tab_id']='web-'+str(uuid4())
+                p['confirmed']=True
+                start_automatic=True
+            else:
+                return {'status':'PLAN_WAITING','reply':'A tarefa confirmada já foi encaminhada. Nenhum novo gesto solicitado.',
+                        'logs':[],'dispatched':False,'goal_verified':False}
         if p.get('grant') is not None and task_grant is not p['grant']:
             return {'status':'PLAN_WAITING','reply':'A tarefa autorizada já está em continuidade automática.','logs':[],'dispatched':False}
         if task_grant is not None and (p.get('grant') is not task_grant or p['phase']!='NAVIGATION' or budget is not task_grant):
             raise PermissionError('BROWSER_TASK_SCOPE_MISMATCH')
-        return _resume_locked(bridge,context,budget,p,task_grant=task_grant)
+        result=_resume_locked(bridge,context,budget,p,task_grant=task_grant)
     except BaseException:
         # An adapter may have acted before raising. Do not retry implicitly.
         if getattr(bridge,'_browser_task_plan',None) is p:
@@ -513,6 +600,17 @@ def resume(bridge,context,budget,*,expected_plan=None,task_grant=None):
         raise
     finally:
         lock.release()
+    if start_automatic and result.get('task_plan',{}).get('phase')=='NAVIGATION':
+        from browser_task_continuation import launch
+        launch(bridge,p,result)
+        if result['task_plan'].get('continuation')!='AUTOMATIC_SCOPED':
+            # The search may already be requested; never downgrade this
+            # confirmed plan to an unverified/manual click implicitly.
+            if getattr(bridge,'_browser_task_plan',None) is p:cancel_browser_task(bridge)
+            result['reply']=result['reply'].split('\\nPlano preservado.')[0]+' A concessão de continuidade não foi criada. Nenhum clique adicional solicitado.'
+            result['task_plan']['continuation']='UNAVAILABLE'
+            result['goal_verified']=False
+    return result
 
 
 def review_discovery_destination(bridge,context,budget,plan):
@@ -573,6 +671,7 @@ def _resume_locked(bridge,context,budget,p,*,task_grant=None):
     def finish(status,message,**extra):
         info={'phase':p['phase'],'completed':p['index'],'total':len(p['steps']),'receipts':list(p['receipts'])}
         if p.get('task_id'):info['task_id']=p['task_id']
+        if p.get('dependencies'):info['dependencies']=[list(edge) for edge in p['dependencies']]
         if status not in ('PLAN_WAITING','PLAN_PROPOSED') and getattr(bridge,'_browser_task_plan',None) is p:bridge._browser_task_plan=None
         return reply(status,message,task_plan=info,goal_verified=False,**extra)
     if p['phase']=='PROPOSED' and p['context']!=context:return finish('TARGET_CHANGED','O contexto mudou desde a interpretação. Refaça o pedido para replanejar.')
