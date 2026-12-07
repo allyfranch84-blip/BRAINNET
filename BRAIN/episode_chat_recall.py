@@ -70,6 +70,26 @@ class ScopedEpisodeReader:
                     node['payload_status']='INVALID_STORED_SCENE'
         return node
 
+    def read_episode_positions(self, episode_id, timestamp):
+        """Return only bounded metadata from the selected conversation."""
+        from wave_episode_timeline import WINDOW_SECONDS, MAX_RECORDS, stored_time
+        if not isinstance(episode_id,str) or not 1<=len(episode_id)<=128 or not stored_time(timestamp):
+            raise ValueError('INVALID_EPISODE_POSITION')
+        with closing(sqlite3.connect(self.path.resolve().as_uri()+'?mode=ro',uri=True,timeout=.5)) as con:
+            con.execute('PRAGMA query_only=ON')
+            # Bound VM work as well as result count; this is not a hard I/O deadline.
+            remaining=1000
+            def progress():
+                nonlocal remaining
+                remaining-=1
+                return remaining<=0
+            con.set_progress_handler(progress,1000)
+            return con.execute("""SELECT node_id,timestamp,step_idx FROM hmem_nodes
+                WHERE session_id=? AND timestamp BETWEEN ? AND ?
+                AND EXISTS (SELECT 1 FROM hmem_nodes WHERE node_id=? AND session_id=? AND timestamp=?)
+                ORDER BY timestamp,node_id LIMIT ?""",(self.scope,timestamp-WINDOW_SECONDS,
+                timestamp+WINDOW_SECONDS,episode_id,self.scope,timestamp,MAX_RECORDS+1)).fetchall()
+
     def recall_concept(self, scope, value, *, role, limit=8, source_kind=None):
         if scope != self.scope:
             raise ValueError('SCOPE_MISMATCH')
@@ -120,7 +140,8 @@ def reconstruct_chat(host, argument, *, default_path, scope_available):
             if os.getenv('BRAINNET_WAVES_MULTIMODAL_RECALL')=='1' and result['status']=='RECALLED_PROPOSALS':
                 from wave_multimodal_recall import reconstruct_views
                 reconstruction=reconstruct_views(reader,result['episode'],scope,
-                    render_outline=os.getenv('BRAINNET_WAVES_MEMORY_OUTLINE')=='1')
+                    render_outline=os.getenv('BRAINNET_WAVES_MEMORY_OUTLINE')=='1',
+                    include_timeline=os.getenv('BRAINNET_WAVES_EPISODE_TIMELINE')=='1')
             if getattr(host,'_active_workspace_chat',None) != scope or not scope_available(scope):
                 return _reply('UNAVAILABLE','Escopo da conversa indisponível.')
     except Exception:
@@ -160,6 +181,12 @@ def reconstruct_chat(host, argument, *, default_path, scope_available):
         lines.append('Posição episódica armazenada: passo '+str(temporal['step_index'])+'; sequência sensorial não reconstruída.')
     else:
         lines.append('Posição episódica indisponível.')
+    timeline=reconstruction.get('timeline')
+    if timeline is not None:
+        lines.append('Vizinhança cronológica de registros: '+timeline['status']+'. Não comprova sequência sensorial nem mesma experiência.')
+        for group in timeline['records']:
+            steps=', '.join(str(e['step_index'])+(' (episódio selecionado)' if e['selected'] else '') for e in group['entries'])
+            lines.append(f"Horário relativo ao registro selecionado: {group['offset_seconds']:+.3f} s; passos {steps}.")
     lines.append('Áudio: não reconstruído. Modalidades são proveniência de propostas. Nenhuma ação executada.')
     return {**_reply(status,'\n'.join(lines)), 'reconstruction':reconstruction,
             **({'visual':outline} if outline is not None else {})}

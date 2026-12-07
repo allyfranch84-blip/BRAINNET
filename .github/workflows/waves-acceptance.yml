@@ -1,5 +1,7 @@
 name: WAVES checkout acceptance
 on:
+  push:
+    branches: [review/waves-memory-outline-w7c2]
   pull_request:
     branches: [review/moac-integracao-cotidiana]
     types: [opened, synchronize, reopened, ready_for_review]
@@ -7,7 +9,7 @@ permissions:
   contents: read
 jobs:
   waves:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'review/waves-integration-w7c'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/review/waves-memory-outline-w7c2') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'review/waves-integration-w7c')
     strategy:
       fail-fast: false
       matrix:
@@ -17,11 +19,11 @@ jobs:
     env:
       PYTHONDONTWRITEBYTECODE: '1'
       PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
-      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
