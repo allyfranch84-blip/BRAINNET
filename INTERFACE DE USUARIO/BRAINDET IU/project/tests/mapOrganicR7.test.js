@@ -41,7 +41,9 @@ test('real layouts use affinity and retain stable finite coordinates',()=>{
  const edges=ids.slice(2,8).flatMap(n=>[edge(ids[0],n),edge(ids[1],n)]);
  for(const [layout,d] of [[organicLayout,2],[sphericalLayout,3]]){
    const baseline=layout(nodes,edges,new Map(),false),withAffinity=layout(nodes,edges,new Map(),true);
-   assert.ok(dist(withAffinity.get(ids[0]),withAffinity.get(ids[1]),d)<dist(baseline.get(ids[0]),baseline.get(ids[1]),d));
+   const before=dist(baseline.get(ids[0]),baseline.get(ids[1]),d),after=dist(withAffinity.get(ids[0]),withAffinity.get(ids[1]),d);
+   console.log('AFFINITY_DISTANCE',d,before,after);
+   assert.ok(after<before, 'dimensions='+d+' baseline='+before+' affinity='+after);
    assert.equal(withAffinity.size,nodes.length);
    for(const p of withAffinity.values())assert.ok(p.every(Number.isFinite));
    assert.deepEqual(withAffinity,layout(nodes,edges,new Map(),true));
