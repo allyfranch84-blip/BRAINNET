@@ -18,11 +18,11 @@ class Maintenance:
         self.lookup=lookup;self.resource=resource or self._resources;self.clock=clock
         self._lock=Lock();self._stop=Event();self._thread=None
         self._phase='PAUSED';self._research=False;self._level='reduced'
-        self._cursor='';self._prune_cursor='';self._exploration_cursor='';self._attempted=set()
+        self._cursor='';self._prune_cursor='';self._exploration_cursor='';self._review_cursor='';self._attempted=set()
         self._next_search=0.;self._next_codec=0.;self._seed=None;self._events=deque(maxlen=32)
         self._cache_receipt=None
         self._counts=dict(batches=0,scanned=0,added=0,duplicates=0,pruned=0,
-                          overflow=0,errors=0,stored=0,searches=0,learned=0,eligible=0,categories=0,experiments=0,
+                          overflow=0,errors=0,stored=0,searches=0,learned=0,eligible=0,categories=0,experiments=0,reviews=0,review_mentions=0,review_no_match=0,network_errors=0,
                           cache_evicted=0,cache_released_bytes=0,cache_codec_trials=0)
 
     def _event(self,status):
@@ -124,7 +124,7 @@ class Maintenance:
         from research_sources import wikipedia_extracts,select_article
         term=self._seed
         if (not term or not self._research or self.preferences().get('research_auto',True) is not True
-                or self.clock()<self._next_search):
+                or self.clock()<self._next_search or self._counts['searches']>=240):
             return False
         def reserve():
             self._check()
@@ -133,7 +133,12 @@ class Maintenance:
             self._next_search=self.clock()+(120 if self._level=='reduced' else 60)
             self._event('RESEARCHING')
         self._transaction(reserve)
-        source=select_article(term,(self.lookup or wikipedia_extracts)(term,timeout=5))
+        try:source=select_article(term,(self.lookup or wikipedia_extracts)(term,timeout=5))
+        except (OSError,ValueError,TypeError):
+            with self._lock:
+                if not self._stop.is_set():self._seed=term
+                self._attempted.discard(term);self._counts['network_errors']+=1;self._event('RESEARCH_RETRY_LATER')
+            return True
         if source is None:
             with self._lock:self._event('NO_EXACT_SOURCE' if not self._stop.is_set() else 'PAUSING')
             return True
@@ -143,6 +148,42 @@ class Maintenance:
             result=admit_seed(ConceptualIndex(self.path),term,source,check=self._check)
             self._counts['learned']+=result['added']
             self._event('SOURCE_ADMITTED' if result['added'] else 'NO_NEW_RELATION')
+        self._transaction(admit)
+        return True
+
+    def _investigation_cycle(self):
+        from moac_conceptual_memory import ConceptualIndex
+        from memory_hypothesis_review import nominate,investigate
+        from research_sources import wikipedia_extracts
+        if (not self._research or self.preferences().get('research_auto',True) is not True
+                or self.clock()<self._next_search or self._counts['searches']>=240):
+            return False
+        def reserve():
+            self._check()
+            job,cursor=nominate(ConceptualIndex(self.path,read_only=True),self._review_cursor,check=self._check)
+            self._review_cursor=cursor
+            if job:
+                self._counts['searches']+=1
+                self._next_search=self.clock()+(120 if self._level=='reduced' else 60)
+                self._event('INVESTIGATING_HYPOTHESIS')
+            return job
+        job=self._transaction(reserve)
+        if job is None:return False
+        try:rows=(self.lookup or wikipedia_extracts)(job['query'],timeout=5)
+        except (OSError,ValueError,TypeError):
+            with self._lock:
+                self._counts['network_errors']+=1;self._event('RESEARCH_RETRY_LATER')
+            return True
+        def admit():
+            self._check()
+            if self.preferences().get('research_auto',True) is not True:raise Deferred('RESEARCH_DISABLED')
+            result=investigate(ConceptualIndex(self.path),job,rows,check=self._check)
+            status=result['status']
+            self._counts['learned']+=result['added']
+            if status in ('CO_MENTION_UNVERIFIED','NO_MATCH_IN_RETURNED_EXCERPTS'):
+                self._counts['reviews']+=1
+                self._counts['review_mentions' if status=='CO_MENTION_UNVERIFIED' else 'review_no_match']+=1
+            self._event(status)
         self._transaction(admit)
         return True
 
@@ -169,8 +210,9 @@ class Maintenance:
             return result
         result=self._transaction(batch)
         term,unit=result['topic'],result['topic_unit']
+        if (not term or self._counts['searches']%2==1) and self._investigation_cycle():return
         if (not term or not self._research or self.preferences().get('research_auto',True) is not True
-                or self.clock()<self._next_search or len(self._attempted)>=240 or term in self._attempted):
+                or self.clock()<self._next_search or self._counts['searches']>=240 or term in self._attempted):
             return
         def reserve():
             self._check()
@@ -180,7 +222,11 @@ class Maintenance:
         self._transaction(reserve)
         # No task registry or state lock while waiting on the network.
         from research_sources import wikipedia_extracts,select_article
-        rows=(self.lookup or wikipedia_extracts)(term,timeout=5)
+        try:rows=(self.lookup or wikipedia_extracts)(term,timeout=5)
+        except (OSError,ValueError,TypeError):
+            with self._lock:
+                self._attempted.discard(term);self._counts['network_errors']+=1;self._event('RESEARCH_RETRY_LATER')
+            return
         source=select_article(term,rows)
         if source is None:
             with self._lock:self._event('NO_EXACT_SOURCE' if not self._stop.is_set() else 'PAUSING')
