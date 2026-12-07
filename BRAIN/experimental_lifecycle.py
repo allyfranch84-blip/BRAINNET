@@ -73,17 +73,26 @@ class ExperimentalLifecycle:
                 return {'status':'OTHER_KERNEL_ACTIVE'}
         if len(os.getenv('BRAINNET_SUPERVISOR_TOKEN',''))<32:
             return {'status':'LOCAL_PAIRING_REQUIRED'}
-        # Pin the observed branch HEAD; the Git helper revalidates fast-forward.
+        # A single network budget for the complete startup sync, including
+        # an approved second fetch. Local service startup has its own budget.
+        deadline=time.monotonic()+30.0
+        kwargs=dict(startup_deadline=deadline,offline_fallback=True)
         if automatic_updates_enabled():
-            update = inspect_update(restore_startup_document=True)
+            update = inspect_update(restore_startup_document=True,**kwargs)
             if (update.get('status')=='UPDATE_AVAILABLE' and update.get('branch')==BRANCH
                     and update.get('dirty') is False and update.get('ahead')==0
                     and update_authorized(update.get('remote'),approved_update_sha())):
-                update = inspect_update(reviewed_sha=update['remote'])
-            if update.get('status') not in ('UPDATED','CURRENT_OR_AHEAD') or update.get('ahead')!=0 or update.get('branch')!=BRANCH:
+                update = inspect_update(reviewed_sha=update['remote'],**kwargs)
+            if update.get('status')!='OFFLINE_LOCAL_READY' and (
+                    update.get('status') not in ('UPDATED','CURRENT_OR_AHEAD')
+                    or update.get('ahead')!=0 or update.get('branch')!=BRANCH):
                 return {'status':'GIT_START_PRECONDITION_FAILED','git':update}
         else:
-            update = inspect_update(reviewed_sha=approved_update_sha(), restore_startup_document=True)
+            update = inspect_update(reviewed_sha=approved_update_sha(),restore_startup_document=True,**kwargs)
+        if update.get('status')=='OFFLINE_LOCAL_READY':
+            logging.getLogger('experimental-lifecycle').info('[STARTUP] local checkout, remote unavailable; no update applied')
+        if update.get('status') not in ('OFFLINE_LOCAL_READY','UPDATED','CURRENT_OR_AHEAD','UPDATE_AVAILABLE') or update.get('branch')!=BRANCH:
+            return {'status':'GIT_START_PRECONDITION_FAILED','git':update}
         if (update.get('status')=='UPDATED' and os.getenv('BRAINNET_CONTROL_RELOAD_PROTOCOL')=='1'
                 and self.controller_version!=update.get('local')):
             return {'status':'UPDATED_RELOAD_PENDING','git':update}
@@ -108,6 +117,8 @@ class ExperimentalLifecycle:
             env['BRAINNET_SUPERVISOR_GOAL']='/supervisor-cursor-test'
         self.version = subprocess.check_output(
             ['git','-C',str(ROOT),'rev-parse','HEAD'],text=True,timeout=5).strip()
+        if self.version!=update.get('local'):
+            return {'status':'GIT_START_PRECONDITION_FAILED','git':update,'reason':'LOCAL_HEAD_CHANGED'}
         with (self.scratch/'kernel.log').open('ab') as log:
             self.process = subprocess.Popen([sys.executable,str(SCRIPT)],cwd=self.scratch,
                                             env=env,stdout=log,stderr=log)
