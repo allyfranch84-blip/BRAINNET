@@ -173,6 +173,13 @@ class HMemEngine:
         return recover_episode(self, scope, cues, limit=limit, include_views=True,
                                render_visual=render_visual)
 
+    def reconstruct_shared_episode(self, scope, cues, *, pdag=None, skill_concept=None,
+                                   limit=8, render_visual=False):
+        """Explicit host read of related MOAC units and nominated P-DAG references."""
+        from shared_episode_recall import recall_shared_episode
+        return recall_shared_episode(self, scope, cues, pdag=pdag, skill_concept=skill_concept,
+                                     limit=limit, render_visual=render_visual)
+
     @observe_memory("hmem_record", result_kind="record")
     @attributed('hmem')
     def record_episodic_node(
