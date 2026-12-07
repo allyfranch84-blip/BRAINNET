@@ -1,7 +1,6 @@
-# BRAINNET — coordenação R03
-Estado: R03_INTEGRATED_CANDIDATE; se este arquivo estiver na operacional, o corte está publicado. RUNTIME_VERIFIED pendente. Base comum d52e1c4bc259f34fa15c58ee26d58fc41ca90e71.
-- Chat 1: 1c8fbae4db34165880e6f09003d279597c76773b
-- Chat 2: a135a48943ff6e02c6f4b81d442172e469d3feef (PARTIAL, incremento encerrado)
-- Chat 3: c7107f5ba2b59c785afe70f1125df413ac90ab7e
-- PR40/41 mescladas na round/R03/integration. Logs: R03/CHAT1.md, CHAT2.md, CHAT3.md, INTEGRATION.md. R01/R02 preservadas.
-- Próxima rodada: R04 somente após confirmação; base comum é HEAD operacional após publicação R03. Chat1 execução e verificação factual, com reobservação de efeito após entrada e sem repetição implícita. Chat2 memória reconstrutiva, reutilizando MEM e H-MEM. Chat3 percepção auditiva local e limitada com autorização explícita. Contratos de origem e tempo compartilhados. Sem novos efeitos, main/force push, dados reais, permissões ou reinício não confirmado.
+# BRAINNET — coordenação R04
+Estado: OPEN. Base comum 81eec6075c4dec8e935362404403932b72fe0dc2. R03 publicada, Windows pendente. Branches round/R04/chat-1, round/R04/chat-2, round/R04/chat-3 partem da mesma base.
+- Chat1: execução/verificação/reobservação, Kernel, motor_sequence e coordenação.
+- Chat2: memória reconstrutiva, H-MEM e pistas; sem editar Kernel.
+- Chat3: percepção auditiva local e limitada, autorizada; sem editar Kernel ou memória.
+- Logs exclusivos R04/CHAT1.md, CHAT2.md, CHAT3.md. Chat1 consolida após três entregas encerradas, por fast-forward na operacional, sem main/force push ou dados reais. Não iniciar R05 antes do corte.
