@@ -72,8 +72,8 @@ class CognitiveContext:
         digest=hashlib.sha256(text.encode('utf-8')).hexdigest()
         receipt=result.get('cog01')
         records=[]
-        if isinstance(receipt,dict) and receipt.get('source_sha256')==digest:
-            for entry in receipt.get('records',[])[:48]:
+        if isinstance(receipt,dict) and receipt.get('source_sha256')==digest and isinstance(receipt.get('records'),list):
+            for entry in receipt['records'][:48]:
                 if not isinstance(entry,dict):continue
                 start,end=entry.get('start'),entry.get('end')
                 quote=entry.get('quote')
@@ -124,6 +124,9 @@ class CognitiveContext:
         selected=[valid[-1]]
         older=[v for v in valid[:-1] if v[2]>0]
         if older:selected.append(max(older,key=lambda v:(v[2],v[0]['at'])))
+        else:
+            anchored=[v for v in valid[:-1] if v[0]['anchors']]
+            if anchored:selected.append(anchored[-1])
         turns=[];evidence=[]
         for row,source,_ in selected:
             turns.append({'source_id':row['source_id'],'status':row['status'],
