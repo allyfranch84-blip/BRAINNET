@@ -1057,7 +1057,7 @@ function ReasoningPanel({ events, stream, trace }) {
   const [copyStatus,setCopyStatus]=useState('');
   const rows=Array.isArray(trace?.events)?trace.events:(events||[]);
   if (!rows.length && !stream?.thinking) return null;
-  const last = (events||[]).slice().reverse().find(event=>event.budget) || {};
+  const last = trace?.budget?{budget:trace.budget}:((events||[]).slice().reverse().find(event=>event.budget) || {});
   const summaries=rows.filter(event=>typeof event.summary==='string' && event.summary.trim());
   const native=rows.filter(event=>event.native_thinking==='RECEIVED');
   async function copyTrace(){
