@@ -4326,6 +4326,36 @@ class BrainnetBridge:
                                         'chat_vehicle':{'mode':mode,'path':'CONCEPT_INTEGRATED_ASSOCIATION',
                                             'retrieved_paths':len(integrated['paths']),
                                             'retrieval_s':time.perf_counter()-started}}
+                            # D2 experiment: a gap can cause actual public acquisition
+                            # before the specialist, without another LLM planning call.
+                            if (os.getenv('BRAINNET_MCOA_GAP_RESEARCH')=='1'
+                                    and _load_app_config().get('research_auto',True) is True):
+                                from mcoa_gap_research import resolve_gaps,incomplete_reply
+                                def live():
+                                    return (getattr(self,'_active_workspace_chat',None)==scope
+                                            and current_task_budget.get() is budget
+                                            and archive.concept_scope_available(scope))
+                                def store_gap(source,candidates):
+                                    budget.check_active()
+                                    if not live():return None
+                                    return self._moac_durable_public('store',scope,source,candidates)
+                                association_state,gap_receipt,gap_sources=resolve_gaps(
+                                    question,association_state,index,scope,
+                                    lookup=lambda name:self._readonly_research('O que é '+name+'?',automatic=True),
+                                    store=store_gap,live=live,check=budget.check_active,emit=association_event)
+                                if not live() or gap_receipt['status']=='CONTEXT_CHANGED':
+                                    return {'status':'UNAVAILABLE','reply':'O contexto da investigação mudou; resultado descartado.',
+                                            'logs':[],'dispatched':False,'goal_verified':False,'semantic_learning_blocked':True}
+                                if gap_receipt['status']!='NOT_ELIGIBLE':
+                                    integrated=association_state['association']
+                                    return {'status':'CONVERSATION' if integrated else 'INCOMPLETE',
+                                            'reply':render_association(integrated) if integrated else incomplete_reply(gap_sources),
+                                            'logs':[],'dispatched':False,'goal_verified':False,
+                                            'semantic_learning_blocked':True,
+                                            'cognitive_matrix':state_summary(association_state),
+                                            'gap_research':gap_receipt,
+                                            'chat_vehicle':{'mode':mode,'path':'MCOA_GAP_RESEARCH',
+                                                'retrieval_s':time.perf_counter()-started}}
                             # An inconclusive integrated search must not be
                             # overridden by the older, less guarded shortcut.
                             learned=None

@@ -33,10 +33,10 @@ jobs:
       - name: Compile changed Python files
         shell: pwsh
         run: |
-          python -c "from pathlib import Path; files=['BRAIN/BRAINNET.py','BRAIN/concept_association.py','BRAIN/test_association_working_state.py','BRAIN/test_moac_chat_vehicle.py']; [compile(Path(p).read_bytes(),p,'exec') for p in files]"
+          python -c "from pathlib import Path; files=['BRAIN/BRAINNET.py','BRAIN/concept_association.py','BRAIN/test_association_working_state.py','BRAIN/test_moac_chat_vehicle.py','BRAIN/mcoa_gap_research.py','BRAIN/test_mcoa_gap_research.py']; [compile(Path(p).read_bytes(),p,'exec') for p in files]"
           exit $LASTEXITCODE
       - name: Real HMEM index focal tests
         shell: pwsh
         run: |
-          python -m pytest -q -p no:cacheprovider BRAIN/test_concept_association.py BRAIN/test_concept_acquisition.py BRAIN/test_association_working_state.py
+          python -m pytest -q -p no:cacheprovider BRAIN/test_concept_association.py BRAIN/test_concept_acquisition.py BRAIN/test_association_working_state.py BRAIN/test_mcoa_gap_research.py
           exit $LASTEXITCODE
