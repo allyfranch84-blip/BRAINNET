@@ -354,7 +354,7 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,recovery=False,diag
         return reply('CLARIFICATION_REQUIRED','Ainda não identifiquei o efeito desejado. O que você quer que aconteça? Nenhuma ação executada.')
     if effect=='access':
         if kind=='unknown':
-            return reply('CLARIFICATION_REQUIRED','Entendi o objetivo de acessar “'+target+'”, mas a natureza da entidade ainda não foi confirmada. Você se refere a uma interface/serviço digital ou a outra entidade? Nenhuma ação executada.\\n'+diagnostic(receipt),code='ENTITY_KIND_UNCONFIRMED')
+            return reply('CLARIFICATION_REQUIRED','Entendi o objetivo de acessar “'+target+'”, mas a natureza da entidade ainda não foi confirmada. Você se refere a uma interface/serviço digital ou a outra entidade? Nenhuma ação executada.\n'+diagnostic(receipt),code='ENTITY_KIND_UNCONFIRMED')
         from intent_grounding import canonical_app
         if canonical_app(target):
             return None if not recovery else reply('TARGET_REQUIRED','Reconheci um aplicativo local, mas a capacidade de abri-lo não foi confirmada.')
