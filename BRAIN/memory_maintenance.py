@@ -7,7 +7,7 @@ import json
 import sqlite3
 from contextlib import closing
 from moac_conceptual_memory import PUBLIC_SCOPE, _source_text, normalized, _json, _sha, _unit
-from moac_semantic import PUBLIC_URL
+from moac_semantic import PUBLIC_URL, public_value_kind, PUBLIC_QUALIFIED
 
 MAX_LINKS=4096
 TABLE="hmem_public_derived_links"
@@ -46,8 +46,9 @@ def _row(raw):
     body=_source_text(blob,digest,chars,nbytes)
     unit=_unit(dict(kind=kind,roles=roles,gloss=gloss,start=start,end=end),body)
     if sid!=_sha(_json(['public',url,digest])) or uid!=_sha(_json([sid,unit])):return None
-    return dict(uid=uid,sid=sid,s=s,p=p,o=o,url=url,label=label,
-                evidence=body[start:end])
+    span=body[start:end]
+    if public_value_kind(p,o)=='description' or PUBLIC_QUALIFIED.search(span):return None
+    return dict(uid=uid,sid=sid,s=s,p=p,o=o,url=url,label=label,evidence=span)
 
 
 def _key(a,b):
@@ -80,7 +81,7 @@ def _derived_valid(a,b,key):
 
 def _topic(a):
     if not a or a['p'] not in {'has_part','is_a','part_of','facet:domain','facet:structure',
-                                  'facet:mechanism','facet:participant','facet:function'}:
+                                  'facet:mechanism','facet:participant'}:
         return None
     from moac_semantic import canonical
     term=canonical(a['o'])
@@ -234,7 +235,8 @@ def admit_research(index,term,unit,source,*,check):
         if con.execute("SELECT 1 FROM hmem_public_source_keys WHERE scope=? AND lookup_key=? LIMIT 1",
                        (PUBLIC_SCOPE,term)).fetchone():return 0
     candidates,_=source_candidates([source],PUBLIC_SCOPE)
-    if not candidates:return 0
+    # Preserve an exact, valid source even when no usable relation was found.
+    # Its title remains an archived source, not a learned factual concept.
     check()
     return index.ingest_public(PUBLIC_SCOPE,source,candidates,
                                origin_scope='public-maintenance')['added']
