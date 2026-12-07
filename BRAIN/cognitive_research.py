@@ -83,6 +83,15 @@ def run(question,term,history,lookup,infer,check,emit):
         return finish('Não consegui identificar um assunto público com segurança.')
     if len(plan['facets'])>2:raise ValueError('PLAN_FACETS')
     corrected=entity_key(proposed)!=entity_key(term)
+    if corrected:
+        from difflib import SequenceMatcher
+        # Generic spelling nomination only, not identity verification. A
+        # parenthetical title qualifier may disambiguate the same name.
+        base=entity_key(proposed.split('(',1)[0])
+        original=entity_key(term)
+        if (not base or not original or
+                SequenceMatcher(None,original,base,autojunk=False).ratio()<.72):
+            return finish('A hipótese de identidade não preserva suficientemente o assunto solicitado.')
     receipt['topic']=proposed;receipt['identity_hypothesis']=corrected
     step('identity','Assunto proposto: '+proposed+(' (interpretação a confirmar)' if corrected else ''))
     step('lookup','Consultando fonte principal sobre '+proposed+'.')
