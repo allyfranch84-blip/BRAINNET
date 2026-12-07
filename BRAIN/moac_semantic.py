@@ -112,6 +112,70 @@ def source_subject_matches(subject,forms):
     # already grounded in the article identity or redirect.
     return all(canonical(x) in forms for x in re.split(r"\s+ou\s+",subject,flags=re.I))
 
+
+# Public extraction is a bounded grammar, not unrestricted POS analysis.
+# Unknown or descriptive expressions remain evidence, not search entities.
+_PUBLIC_PHRASE=re.compile(r"[^\W\d_]+(?:[- ][^\W\d_]+)*",re.UNICODE)
+_PUBLIC_BOUNDARY=frozenset("a o as os um uma uns umas de da do das dos em no na nos nas por para com e ou que qual quais como mais menos muito muitas muitos toda todo todos todas das dos".split())
+_PUBLIC_FRAGMENT=frozenset("interpretada interpretado interpretadas interpretados responsável responsáveis capaz capazes importante importantes utilizado utilizada usados usadas conhecido conhecida considerado considerada formada formado composta composto identificada identificado aplicada aplicado reguladora regulador".split())
+PUBLIC_QUALIFIED=re.compile(r"\b(?:não|nem|exceto|salvo|talvez|geralmente|normalmente|frequentemente|ocasionalmente|possivelmente|supostamente|quando|caso|apenas|somente|às vezes|em alguns casos|em certas condições|pode|podem|poderia|poderiam|deve|devem)\b",re.I)
+_PUBLIC_RELATIVE=re.compile(r"\b(?:que|cujo|cuja|cujos|cujas|onde|sendo|incluindo|inclui|por exemplo|tais como|bem como)\b",re.I)
+
+def public_value_kind(predicate,value):
+    """Conservative lexical role gate shared by map and autonomous review.
+
+    A category candidate is not a verified class or a resolved entity.
+    Descriptions stay available as original evidence, not as new study topics.
+    """
+    if not isinstance(value,str):return 'description'
+    val=canonical(value);words=val.split()
+    if (not words or len(val)>100 or not _PUBLIC_PHRASE.fullmatch(val)
+            or words[0] in _PUBLIC_BOUNDARY|_PUBLIC_FRAGMENT|UNRESOLVED
+            or words[-1] in _PUBLIC_BOUNDARY or any(w in ('e','ou') for w in words)
+            or PUBLIC_QUALIFIED.search(val) or _PUBLIC_RELATIVE.search(val)):
+        return 'description'
+    if predicate in ('is_a','facet:domain'):
+        if len(words)>5 or words[0] in ('tipo','espécie','classe','grupo') and len(words)==1:
+            return 'description'
+        return 'category' if predicate=='is_a' else 'domain'
+    if predicate in ('has_part','part_of','facet:structure','facet:mechanism','facet:participant'):
+        return 'component' if len(words)<=6 else 'description'
+    if predicate in ('has_function','enables','facet:function','causes','facet:effect','facet:property'):
+        return 'function' if len(words)<=8 else 'description'
+    return 'description'
+
+def _public_class(complement,verb):
+    """Only explicit copular classification; keep longer definitions intact.
+
+    A relative clause after a short explicitly introduced noun phrase is
+    preserved in the evidence; no claims are extracted from the clause.
+    """
+    obj=complement.strip()
+    typed=re.match(r"^(?:um|uma) tipo de (.+)$",obj,re.I)
+    if typed and public_value_kind('is_a',typed.group(1))=='category':
+        return typed.group(1)
+    article=re.match(r"^(?:um|uma|uns|umas) (.+)$",obj,re.I)
+    if not article and verb.casefold()!='são':return None
+    phrase=article.group(1) if article else obj
+    head=re.split(r"\s+que\s+",phrase,maxsplit=1,flags=re.I)[0]
+    if head!=phrase and public_value_kind('is_a',head)=='category':
+        return head
+    # Preserve older long descriptive definitions as literal is_a proposals;
+    # public_value_kind decides whether they can be used as a category.
+    if canonical(phrase).split() and canonical(phrase).split()[0] in _PUBLIC_FRAGMENT:return None
+    return obj if len(obj)<=256 and len(obj.split())<=40 and not any(x in obj for x in ':;') else None
+
+def _public_parts(obj,enumerated=False):
+    if enumerated:
+        names=[n.strip() for n in re.split(r",\s*|\s+e\s+",obj)]
+    else:
+        # Split only an explicit repeated determiner; don't split a compound
+        # phrase merely because it contains a conjunction.
+        names=[n.strip() for n in re.split(r",\s*(?=(?:o|a|os|as|um|uma|uns|umas)\s)|\s+e\s+(?=(?:o|a|os|as|um|uma|uns|umas)\s)",obj,flags=re.I)]
+    if not 1<=len(names)<=8:return ()
+    if any(public_value_kind('has_part',n)!='component' for n in names):return ()
+    return tuple(names)
+
 def source_candidates(rows, scope):
     """Bounded, attributable extraction from retrieved article records only.
 
@@ -169,48 +233,52 @@ def source_candidates(rows, scope):
             plain=source_plain(span).rstrip(".").strip()
             if re.match(r'^(?:ele|ela|eles|elas|isso|isto)\b',plain,re.I):
                 counters['unresolved']+=1;continue
-            if not plain or EXCLUDED.search(plain):
+            if not plain or EXCLUDED.search(plain) or PUBLIC_QUALIFIED.search(span):
                 counters["filtered"]+=1;continue
-            # Exact article-subject match; optional introductory article.
-            defn=re.fullmatch(rf"({SUBJECT}) (?:é|são) (.+)",plain,re.I)
-            if defn and source_subject_matches(defn.group(1),forms):
-                obj=defn.group(2)
-                # Do not turn subordinate clauses or qualifications into
-                # independent assertions. Store the complete description.
-                if len(obj)<=256 and len(obj.split())<=40 and ":" not in obj and ";" not in obj:
-                    append(sid,"is_a",obj,span,title,url,alias)
-                    continue
-            parts=re.fullmatch(rf"(?:[^,:]{{1,100}}, )?({SUBJECT}) (?:é composta por|é composto por|consiste em|possui|contém) (?:[^:;]{{1,100}}): (.+)",plain,re.I)
+            # Composition comes BEFORE generic copula. Otherwise "é composto
+            # por" was incorrectly indexed as a taxonomic category.
+            parts=re.fullmatch(rf"(?:[^,:]{{1,100}}, )?({SUBJECT}) (?:é composta por|é composto por|é constituída por|é constituído por|é formada por|é formado por|consiste em|possui|contém) (?:[^:;]{{1,100}}): (.+)",plain,re.I)
             if parts and source_subject_matches(parts.group(1),forms):
-                names=[x.strip() for x in re.split(r",\s*| e ",parts.group(2))]
-                if 2<=len(names)<=8 and all(re.fullmatch(r"[^\W\d_]+(?:[- ][^\W\d_]+)*",n) and len(n)<=100 for n in names):
+                names=_public_parts(parts.group(2),enumerated=True)
+                if len(names)>=2:
                     for name in names:append(sid,"has_part",name,span,title,url,alias)
-                    continue
-            # A neutral, explicit containment construction can be
-            # aligned to the same conceptual predicate as possui/possuem.
-            contains=re.fullmatch(rf"({SUBJECT}) (?:contém|contêm|possuem) ({COMPLEMENT})",plain,re.I)
-            if contains and source_subject_matches(contains.group(1),forms):
-                append(sid,"has_part",contains.group(2),span,title,url,alias)
+                else:counters["unsupported"]+=1
                 continue
-            # Explicit non-enumerated composition, retaining all qualifications.
-            # A relative clause is never detached into an unconditional fact.
-            composition=re.fullmatch(rf"({SUBJECT}) (?:consiste(?: basicamente)? em|é constituída por|é constituído por|é composta por|é composto por) (.+)",plain,re.I)
+            composition=re.fullmatch(rf"({SUBJECT}) (?:é composta por|é composto por|é constituída por|é constituído por|é formada por|é formado por|consiste em|possui|possuem|contém|contêm) (.+)",plain,re.I)
             if composition and source_subject_matches(composition.group(1),forms):
-                obj=composition.group(2)
-                if len(obj)<=160 and not any(x in obj for x in ':;'):
-                    append(sid,'has_part',obj,span,title,url,alias)
-                    continue
-            # Existing explicit-clause extractor remains reusable.
+                names=_public_parts(composition.group(2))
+                if names:
+                    for name in names:append(sid,"has_part",name,span,title,url,alias)
+                else:counters["unsupported"]+=1
+                continue
+            function=re.fullmatch(rf"({SUBJECT}) (?:tem como função|tem a função de|têm como função|têm a função de|serve para|servem para) (.+)",plain,re.I)
+            if function and source_subject_matches(function.group(1),forms):
+                obj=function.group(2)
+                if public_value_kind('has_function',obj)=='function':
+                    append(sid,'has_function',obj,span,title,url,alias)
+                else:counters["unsupported"]+=1
+                continue
+            defn=re.fullmatch(rf"({SUBJECT}) (é|são) (.+)",plain,re.I)
+            if defn and source_subject_matches(defn.group(1),forms):
+                obj=_public_class(defn.group(3),defn.group(2))
+                if obj is not None:append(sid,"is_a",obj,span,title,url,alias)
+                else:counters["unsupported"]+=1
+                continue
+            # Reuse remaining explicit predicates, with an independent
+            # short-role gate. Never fall back to a generic copular parse.
             rows2,_=extraction_report(plain+".",scope)
-            supported=[c for c in rows2 if c.relation.subject in forms]
+            supported=[c for c in rows2 if c.relation.subject in forms and c.relation.predicate!='is_a']
             if supported:
                 for c in supported:
-                    if c.relation.negative:
-                        continue # negative source adapter not yet normalized
+                    if c.relation.negative or public_value_kind(c.relation.predicate,c.object_surface)=='description':
+                        counters["filtered"]+=1
+                        continue
                     append(sid,c.relation.predicate,c.object_surface,span,title,url,alias)
             else:counters["unsupported"]+=1
             if len(out)>=MAX_CANDIDATES:break
-    counters['entities']=len({c.relation.subject for c in out}|{c.relation.object for c in out})
+    counters['category_candidates']=sum(public_value_kind(c.relation.predicate,c.relation.object)=='category' for c in out)
+    counters['descriptive_values']=sum(public_value_kind(c.relation.predicate,c.relation.object)=='description' for c in out)
+    counters['entities']=len({c.relation.subject for c in out}|{c.relation.object for c in out if public_value_kind(c.relation.predicate,c.relation.object) in ('category','component','domain')})
     return tuple(out), {"reason":"SOURCE_EXTRACTED" if out else "SOURCE_NO_SUPPORTED_CLAUSE",**counters}
 
 def public_source_batches(rows, scope):
