@@ -96,7 +96,7 @@ SOURCE_ORIGIN="PUBLIC_SOURCE_UNVERIFIED"
 
 def source_plain(span):
     """Remove balanced parenthetical material for parsing, not evidence."""
-    plain=span
+    plain=re.sub(r'\[\d{1,5}\]',' ',span)
     for _ in range(8):
         new=re.sub(r"\([^()]*\)"," ",plain)
         if new==plain:break
@@ -160,7 +160,7 @@ def _public_class(complement,verb):
     article=re.match(r"^(?:um|uma|uns|umas) (.+)$",obj,re.I)
     if not article and verb.casefold()!='são':return None
     phrase=article.group(1) if article else obj
-    head=re.split(r"\s+que\s+",phrase,maxsplit=1,flags=re.I)[0]
+    head=re.split(r"\s+(?:que\s+|executad[oa]s?\s+(?:em|por)\s+)",phrase,maxsplit=1,flags=re.I)[0]
     if head!=phrase and public_value_kind('is_a',head)=='category':
         return head
     # Preserve older long descriptive definitions as literal is_a proposals;
@@ -244,6 +244,12 @@ def source_candidates(rows, scope):
             plain=source_plain(span).rstrip(".").strip()
             if re.match(r'^(?:ele|ela|eles|elas|isso|isto)\b',plain,re.I):
                 counters['unresolved']+=1;continue
+            # Lexical definition wrappers are not conditional uses of 'se'.
+            # Rewrite only the exact title-anchored construction for parsing;
+            # Candidate.source_span remains the untouched source sentence.
+            definition=re.fullmatch(rf"({SUBJECT}) é (?:o termo usado|o termo utilizado|a expressão usada|a expressão utilizada) para se referir a (.+)",plain,re.I)
+            if definition and source_subject_matches(definition.group(1),forms):
+                plain=definition.group(1)+' é '+definition.group(2)
             if not plain or EXCLUDED.search(plain) or PUBLIC_QUALIFIED.search(span):
                 counters["filtered"]+=1;continue
             # Composition comes BEFORE generic copula. Otherwise "é composto
