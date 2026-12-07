@@ -398,7 +398,8 @@ class ConceptualIndex:
                     if row is None:continue
                     try:bodies[sid]=_source_text(*row)
                     except (ValueError,TypeError,zlib.error):body_errors+=1
-        nodes={};edges=[];subjects={};profiles={};explicit=[]
+        nodes={};edges=[];subjects={};profiles={};explicit=[];category_groups={}
+        from moac_semantic import public_value_kind, PUBLIC_QUALIFIED
         def node(value,kind,namespace=None):
             identity=[scope,kind,normalized(value)]
             if namespace is not None:identity.append(namespace)
@@ -416,13 +417,19 @@ class ConceptualIndex:
                     nodes[s].update({'status':'SOURCE_SENSE_CANDIDATE','source_id':sid})
                     if roles['predicate']=='is_a':
                         nodes[s].setdefault('definition',roles['object'])
-                        categories=nodes[s].setdefault('category_candidates',[])
-                        if roles['object'] not in categories:categories.append(roles['object'])
+                        span=bodies[sid][start:end] if sid in bodies and 0<=start<end<=len(bodies[sid]) else ''
+                        if (span and roles.get('polarity','positive')=='positive' and not roles.get('qualifier')
+                                and not PUBLIC_QUALIFIED.search(span) and public_value_kind('is_a',roles['object'])=='category'):
+                            categories=nodes[s].setdefault('category_candidates',[])
+                            if roles['object'] not in categories:categories.append(roles['object'])
+                            category_groups.setdefault(roles['object'],{}).setdefault(normalized(label),(s,sid,uid,reference,span))
                     if sid in bodies:
                         subjects[s]={'subject':roles['subject'],'alias':roles.get('alias',''),
                                      'source_id':sid,'reference':reference,'label':label}
                         if 0<=start<end<=len(bodies[sid]):
-                            explicit.append((s,roles['object'],roles['predicate'],uid,bodies[sid][start:end]))
+                            span=bodies[sid][start:end]
+                            if public_value_kind(roles['predicate'],roles['object'])!='description' and not PUBLIC_QUALIFIED.search(span) and roles.get('polarity','positive')=='positive' and not roles.get('qualifier'):
+                                explicit.append((s,roles['object'],roles['predicate'],uid,span))
                 else:
                     s=node(roles['subject'],'concept');o=node(roles['object'],'concept')
                 edges.append({'source':s,'target':o,'label':roles['predicate'],'status':'PROPOSED',
@@ -478,6 +485,20 @@ class ConceptualIndex:
                     'evidence_id':uid,'reference':subjects[source]['reference'],
                     'target_reference':subjects[target]['reference'],'evidence':span,'facts_verified':False})
                 if len(targets)>=48:break
+        # A shared explicit class is a candidate grouping, not identity.
+        # Derived on read from separate original source units; no new store.
+        for value,group in sorted(category_groups.items(),key=lambda item:(-len(item[1]),item[0]))[:24]:
+            members=list(group.values())[:12]
+            if len({m[1] for m in members})<2:continue
+            hub='category:'+_sha(_json([PUBLIC_SCOPE,value]))
+            nodes[hub]={'id':hub,'label':value,'kind':'shared_facet_candidate','layer':'derived',
+                        'status':'CATEGORY_CANDIDATE','definition':'Categoria explícita compartilhada; não é identidade verificada.',
+                        'facts_verified':False,'support_count':len(members)}
+            for subject,sid,uid,reference,span in members:
+                edges.append({'source':subject,'target':hub,'label':'categoria candidata',
+                              'status':'SHARED_FACET_CANDIDATE','layer':'derived',
+                              'origin':'PUBLIC_CATEGORY_SHARED','reference':reference,
+                              'evidence_id':uid,'evidence':span,'facts_verified':False})
         associations=[];hubs=[]
         if profiles:
             from moac_public_study import map_associations,shared_facet_hubs
