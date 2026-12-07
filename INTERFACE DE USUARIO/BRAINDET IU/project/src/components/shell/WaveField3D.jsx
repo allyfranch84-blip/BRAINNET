@@ -1,11 +1,11 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {makeSurface,makeTopology,normals,projectPoint} from './waveFieldGeometry.mjs';
+import {makeSurface,makeTopology,normals,projectPoint,makeDemoTerrain} from './waveFieldGeometry.mjs';
 
 const vertex=`
 attribute vec3 position,normal;
 uniform float yaw,pitch,distance,aspect,zoom;
 uniform vec3 tint;
-uniform float wire;
+uniform float wire,terrain,heightScale;
 varying vec3 shade;
 varying float fog;
 void main(){
@@ -18,7 +18,12 @@ void main(){
  vec3 n=normalize(normal);
  float diffuse=max(0.0,dot(n,normalize(vec3(-0.45,0.82,0.56))));
  float rim=pow(1.0-abs(n.y),2.0);
- shade=mix(tint*(0.38+0.65*diffuse),vec3(1.0,0.96,0.94),0.19*diffuse+0.25*rim);
+ float h=clamp(0.5+position.y/(2.0*max(heightScale,0.01)),0.0,1.0);
+ vec3 relief=mix(vec3(0.08,0.25,0.58),vec3(0.14,0.74,0.55),smoothstep(0.0,0.48,h));
+ relief=mix(relief,vec3(0.94,0.77,0.26),smoothstep(0.45,0.76,h));
+ relief=mix(relief,vec3(0.92,0.30,0.18),smoothstep(0.74,1.0,h));
+ vec3 base=mix(tint,relief,terrain);
+ shade=mix(base*(0.38+0.65*diffuse),vec3(1.0,0.96,0.94),0.19*diffuse+0.25*rim);
  shade=mix(shade,vec3(0.94,0.96,1.0),wire*0.65);
  fog=clamp(1.23-d*0.045,0.35,1.0);
 }`;
@@ -67,7 +72,7 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
    if(!gl)throw Error('WebGL indisponível');
    program=programFor(gl);gl.useProgram(program);
    const position=gl.getAttribLocation(program,'position'),normal=gl.getAttribLocation(program,'normal');gl.enableVertexAttribArray(position);gl.enableVertexAttribArray(normal);
-   const uniform={};for(const name of ['yaw','pitch','distance','aspect','zoom','tint','opacity','points','wire'])uniform[name]=gl.getUniformLocation(program,name);
+   const uniform={};for(const name of ['yaw','pitch','distance','aspect','zoom','tint','opacity','points','wire','terrain','heightScale'])uniform[name]=gl.getUniformLocation(program,name);
    gl.enable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.clearColor(.025,.037,.075,1);
    function resize(){
     const c=state.current,dpr=Math.min(window.devicePixelRatio||1,c.lite||c.quality==='low'?1:1.5);
@@ -82,7 +87,8 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
     const c=state.current;const low=c.lite||c.quality==='low';const interval=low?66:33;
     if(ts-last<interval)return;const dt=last?Math.min(.1,(ts-last)/1000):0;last=ts;
     if(!c.paused&&!reduce.matches){elapsed+=dt*c.speed;if(c.autoOrbit&&!drag.current)camera.current.yaw+=dt*.095*c.speed;}
-    const nx=low?56:c.quality==='high'?128:96,nz=low?18:c.quality==='high'?64:40;
+    const joined=c.mode==='demo'&&(c.scope==='all'||c.scope==='overlay');
+    const nx=low?56:c.quality==='high'?128:96,nz=joined?(low?33:c.quality==='high'?97:65):(low?18:c.quality==='high'?64:40);
     if(!topology||topology.nx!==nx||topology.nz!==nz){
      if(topology){gl.deleteBuffer(topology.faces);gl.deleteBuffer(topology.lines);}
      const t=makeTopology(nx,nz),faces=gl.createBuffer(),lines=gl.createBuffer();
@@ -94,6 +100,7 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
     if(c.scope==='group')list=list.filter(v=>v.group===c.group);
     if(c.scope==='single')list=list.filter(v=>v.id===c.selected);
     list=[...list].sort((a,b)=>a.group.localeCompare(b.group)||a.id.localeCompare(b.id));
+    if(joined&&list.length)list=[{id:'demo_terrain',group:'demo',sequence:0,profiles:list}];
     const count=list.length,overlay=c.scope==='overlay',spacing=count>1?Math.min(.85,3/count):0,active=new Set();
     const activity=c.mode==='observed'&&c.domain==='activity',commonScale=activity?Math.max(1,...c.channels.flatMap(v=>v.real)):1;
     const objects=list.map((v,j)=>{
@@ -104,7 +111,7 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
      const key=[c.mode,c.domain,v.sequence,nx,nz,c.part,center,baseY,c.smoothing,c.gain,overlay,count,commonScale,activity?v.real.join(','):''].join(':');
      // Sample changes drive interpolation; the measured source is not animated synthetically.
      if(entry.key!==key||c.mode==='demo'){
-      entry.target=makeSurface(v.real,v.imag,{nx,nz,part:c.part,center,baseY,depth:count===1?3.1:overlay?2.6:Math.max(.18,spacing*.88),smooth:activity?0:c.smoothing,gain:c.gain,activity,commonScale});
+      entry.target=joined?makeDemoTerrain(v.profiles,{nx,nz,part:c.part,smooth:c.smoothing,gain:c.gain}):makeSurface(v.real,v.imag,{nx,nz,part:c.part,center,baseY,depth:count===1?3.1:overlay?2.6:Math.max(.18,spacing*.88),smooth:activity?0:c.smoothing,gain:c.gain,activity,commonScale});
       entry.key=key;if(!entry.values||entry.values.length!==entry.target.length||entry.mode!==c.mode||c.mode==='demo'||reduce.matches){entry.values=entry.target.slice();}entry.mode=c.mode;entry.dirty=true;
      }
      if(entry.dirty){
@@ -112,13 +119,13 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
       for(let i=0;i<entry.values.length;i++){const d=entry.target[i]-entry.values[i];entry.values[i]+=d*a;delta=Math.max(delta,Math.abs(d));}
       gl.bindBuffer(gl.ARRAY_BUFFER,entry.buffer);gl.bufferData(gl.ARRAY_BUFFER,entry.values,gl.DYNAMIC_DRAW);gl.bindBuffer(gl.ARRAY_BUFFER,entry.normal);gl.bufferData(gl.ARRAY_BUFFER,normals(entry.values,nx,nz),gl.DYNAMIC_DRAW);entry.dirty=delta>.001;
      }
-     return {entry,color:rgb(c.colors[v.id]),center,channel:v};
+     return {entry,color:joined?[0.4,0.6,0.5]:rgb(c.colors[v.id]),center,channel:v,terrain:joined};
     });
     for(const [id,b] of buffers)if(!active.has(id)){gl.deleteBuffer(b.buffer);gl.deleteBuffer(b.normal);buffers.delete(id);}
     gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);const cam=camera.current;
     gl.uniform1f(uniform.yaw,cam.yaw);gl.uniform1f(uniform.pitch,cam.pitch);gl.uniform1f(uniform.distance,8.5);gl.uniform1f(uniform.aspect,Math.max(.65,el.width/el.height));gl.uniform1f(uniform.zoom,cam.zoom);
     objects.sort((a,b)=>(a.center-b.center)*Math.cos(cam.yaw));
-    const bind=o=>{gl.bindBuffer(gl.ARRAY_BUFFER,o.entry.buffer);gl.vertexAttribPointer(position,3,gl.FLOAT,false,0,0);gl.bindBuffer(gl.ARRAY_BUFFER,o.entry.normal);gl.vertexAttribPointer(normal,3,gl.FLOAT,false,0,0);gl.uniform3fv(uniform.tint,o.color);};
+    const bind=o=>{gl.bindBuffer(gl.ARRAY_BUFFER,o.entry.buffer);gl.vertexAttribPointer(position,3,gl.FLOAT,false,0,0);gl.bindBuffer(gl.ARRAY_BUFFER,o.entry.normal);gl.vertexAttribPointer(normal,3,gl.FLOAT,false,0,0);gl.uniform3fv(uniform.tint,o.color);gl.uniform1f(uniform.terrain,o.terrain?1:0);gl.uniform1f(uniform.heightScale,c.gain);};
     // Polygon surface is primary. Lines are only an independent optional overlay.
     gl.uniform1f(uniform.wire,0);gl.uniform1f(uniform.points,0);
     gl.depthMask(c.surfaceOpacity>=.98);gl.uniform1f(uniform.opacity,c.surfaceOpacity);

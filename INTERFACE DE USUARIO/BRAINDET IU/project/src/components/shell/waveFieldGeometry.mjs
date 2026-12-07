@@ -44,3 +44,24 @@ export function projectPoint(x,y,z,camera,aspect){
  if(d<=0)return null;
  return {x:(1+px*f/aspect/d)*50,y:(1-py*f/d)*50};
 }
+
+export function makeDemoTerrain(channels,{nx=96,nz=65,part='real',smooth=3,gain=1.8,width=5.5,depth=3.7}={}){
+ if(!channels.length||nx<2||nz<2||nx*nz>65535)throw Error('Invalid demo terrain');
+ const profiles=channels.map(c=>{
+  const r=smoothSamples(c.real,smooth),q=smoothSamples(c.imag,smooth);
+  return {r,q};
+ });
+ const vertices=new Float32Array(nx*nz*3);
+ const value=(p,u)=>{
+  const a=interpolate(p.r,u),b=interpolate(p.q,u);
+  return part==='imag'?b:part==='amplitude'?Math.hypot(a,b):part==='phase'?Math.atan2(b,a)/Math.PI:a;
+ };
+ for(let z=0;z<nz;z++){
+  const v=z/(nz-1),position=v*(profiles.length-1),i=Math.min(profiles.length-1,Math.floor(position)),j=Math.min(profiles.length-1,i+1),f=position-i,t=f*f*(3-2*f);
+  for(let x=0;x<nx;x++){
+   const u=x/(nx-1),a=value(profiles[i],u),b=value(profiles[j],u),h=a+(b-a)*t;
+   const k=(z*nx+x)*3;vertices[k]=(u-.5)*width;vertices[k+1]=h*gain;vertices[k+2]=(v-.5)*depth;
+  }
+ }
+ return vertices;
+}

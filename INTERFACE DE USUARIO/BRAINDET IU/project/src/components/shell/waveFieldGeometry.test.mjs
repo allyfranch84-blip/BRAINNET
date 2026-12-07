@@ -6,3 +6,12 @@ test("depth really varies",()=>{const v=makeSurface([1,1],[0,0],{nx:3,nz:3,depth
 test("zero input has flat elevation",()=>{const v=makeSurface([0,0],[0,0],{nx:3,nz:3,baseY:2});check(v.filter((_,i)=>i%3===1).every(x=>x===2),"flat") });
 test("index topology stays inside grid",()=>{const t=makeTopology(96,40);check(t.faces.length===95*39*6&&t.faces.every(i=>i<3840)&&t.lines.every(i=>i<3840),"indices") });
 test("all four projections finite",()=>{for(const part of ['real','imag','amplitude','phase'])check(makeSurface([0,1,-1],[1,0,0],{part}).every(Number.isFinite),part) });
+
+import {makeDemoTerrain} from './waveFieldGeometry.mjs';
+import {normals as terrainNormals} from './waveFieldGeometry.mjs';
+test('demo terrain joins channels on a single rectangular grid',()=>{
+ const profiles=[{real:[-1,-1],imag:[0,0]},{real:[0,0],imag:[0,0]},{real:[1,1],imag:[0,0]}];
+ const p=makeDemoTerrain(profiles,{nx:5,nz:9,smooth:0,gain:1,depth:4});
+ assert.equal(p.length,135);assert.equal(p[1],-1);assert.equal(p[(4*5)*3+1],0);assert.equal(p[(8*5)*3+1],1);
+ assert.ok(p.every(Number.isFinite));assert.ok(terrainNormals(p,5,9).every(Number.isFinite));
+});
