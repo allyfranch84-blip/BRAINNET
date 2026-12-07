@@ -914,7 +914,7 @@ class BrainnetBridge:
                     profile['handler_ms'] = (time.perf_counter()-handler_started)*1000
                 if _conversation_finish_reason.get() in ('length', 'max_tokens', 'timeout_partial') and not result.get('status'):
                     result['status'] = 'INCOMPLETE'
-                if result.get('status')=='CONVERSATION' and not result.get('visual'):
+                if result.get('status')=='CONVERSATION' and not result.get('visual') and 'cog01' not in result:
                     from visual_scene import extract_optional_visual
                     result['reply'],spec=extract_optional_visual(result.get('reply',''))
                     if spec is not None:result['visual']=spec
