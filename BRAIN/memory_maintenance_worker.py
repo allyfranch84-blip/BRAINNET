@@ -19,7 +19,7 @@ class Maintenance:
         self._lock=Lock();self._stop=Event();self._thread=None
         self._phase='PAUSED';self._research=False;self._level='reduced'
         self._cursor='';self._prune_cursor='';self._exploration_cursor='';self._attempted=set()
-        self._next_search=0.;self._next_codec=0.;self._events=deque(maxlen=32)
+        self._next_search=0.;self._next_codec=0.;self._seed=None;self._events=deque(maxlen=32)
         self._cache_receipt=None
         self._counts=dict(batches=0,scanned=0,added=0,duplicates=0,pruned=0,
                           overflow=0,errors=0,stored=0,searches=0,learned=0,eligible=0,categories=0,experiments=0,
@@ -41,13 +41,17 @@ class Maintenance:
     def status(self):
         with self._lock:return self._snapshot()
 
-    def start(self,level,research):
+    def start(self,level,research,seed=None):
         if level not in ('reduced','normal') or type(research) is not bool:
             return {'ok':False,'error':'Opção inválida'}
+        if seed is not None:
+            from memory_maintenance import public_seed
+            seed=public_seed(seed)
+            if not research or not seed:return {'ok':False,'error':'Informe um tema público curto e autorize a pesquisa.'}
         with self._lock:
             if self._thread and self._thread.is_alive():return self._snapshot()
             if not self.kernel.is_running:return {'ok':False,'error':'Kernel indisponível'}
-            self._level=level;self._research=research
+            self._level=level;self._research=research;self._seed=seed
             self._stop.clear();self._event('STARTED')
             self._thread=Thread(target=self._run,name='brainnet-public-memory-maintenance',daemon=True)
             self._thread.start()
@@ -113,10 +117,40 @@ class Maintenance:
             if row['evicted']:self._event('CACHE_RECLAIMED')
         self._transaction(batch)
 
+    def _seed_cycle(self):
+        """User-entered public theme, not selected from private memory."""
+        from moac_conceptual_memory import ConceptualIndex
+        from memory_maintenance import admit_seed
+        from research_sources import wikipedia_extracts,select_article
+        term=self._seed
+        if (not term or not self._research or self.preferences().get('research_auto',True) is not True
+                or self.clock()<self._next_search):
+            return False
+        def reserve():
+            self._check()
+            self._seed=None
+            self._attempted.add(term);self._counts['searches']+=1
+            self._next_search=self.clock()+(120 if self._level=='reduced' else 60)
+            self._event('RESEARCHING')
+        self._transaction(reserve)
+        source=select_article(term,(self.lookup or wikipedia_extracts)(term,timeout=5))
+        if source is None:
+            with self._lock:self._event('NO_EXACT_SOURCE' if not self._stop.is_set() else 'PAUSING')
+            return True
+        def admit():
+            self._check()
+            if self.preferences().get('research_auto',True) is not True:raise Deferred('RESEARCH_DISABLED')
+            result=admit_seed(ConceptualIndex(self.path),term,source,check=self._check)
+            self._counts['learned']+=result['added']
+            self._event('SOURCE_ADMITTED' if result['added'] else 'NO_NEW_RELATION')
+        self._transaction(admit)
+        return True
+
     def cycle(self):
         from moac_conceptual_memory import ConceptualIndex
         from memory_maintenance import step,admit_research
         self._maintain_cache()
+        if self._seed_cycle():return
         if not self.path.is_file():
             with self._lock:self._event('NO_PUBLIC_MEMORY')
             return
