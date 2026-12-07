@@ -55,6 +55,8 @@ class ActuatorBridge:
         "_queue",
         "_workers",
         "_running",
+        "_inflight",
+        "_lifecycle_lock",
         "_input_lock",
         "_sensor_sem",
         "_max_workers",
@@ -74,6 +76,8 @@ class ActuatorBridge:
         self._queue: asyncio.PriorityQueue[PrioritizedCommand] = asyncio.PriorityQueue(maxsize=max_queue_depth)
         self._workers: list[asyncio.Task[None]] = []
         self._running = False
+        self._inflight = {}
+        self._lifecycle_lock = asyncio.Lock()
         self._input_lock = asyncio.Lock()
         self._sensor_sem = asyncio.Semaphore(2)
         self._max_workers = max_workers
@@ -81,22 +85,55 @@ class ActuatorBridge:
         self.temporal_observer = None
 
     async def start(self) -> None:
-        if self._running:
-            return
-        self._running = True
-        loop = asyncio.get_running_loop()
-        for i in range(self._max_workers):
-            task = loop.create_task(self._worker_loop(f"actuator_bridge_w{i}"))
-            self._workers.append(task)
+        async with self._lifecycle_lock:
+            if self._running:
+                return
+            # A cancelled stop must not permit a second generation of workers.
+            if self._workers:
+                raise RuntimeError("ActuatorBridge shutdown not finalized.")
+            self._running = True
+            loop = asyncio.get_running_loop()
+            for i in range(self._max_workers):
+                task = loop.create_task(self._worker_loop(f"actuator_bridge_w{i}"))
+                self._workers.append(task)
+
+    @staticmethod
+    def _abort_item(item):
+        # Revoke writes before any native cleanup. Read-only items have no
+        # reason to revoke an unrelated command's authorization.
+        if item.action.lower() not in ("read", "inspect", "capture_screen", "emergency_stop"):
+            token = item.authorization_token
+            if token is not None:
+                token.set()
+        if not item.fut.done():
+            item.fut.set_result(CommandResult(
+                cmd_id=item.cmd_id, action=item.action, status="aborted",
+                result=None, latency_ms=0.0,
+                error="Bridge shutdown; effect not verified."))
 
     async def stop(self) -> None:
-        if not self._running:
-            return
-        self._running = False
-        for task in self._workers:
-            task.cancel()
-        await asyncio.gather(*self._workers, return_exceptions=True)
-        self._workers.clear()
+        async with self._lifecycle_lock:
+            if not self._running and not self._workers:
+                return
+            self._running = False
+            # No awaits between closing admission, revoking and draining.
+            for item in tuple(self._inflight.values()):
+                self._abort_item(item)
+            while True:
+                try:
+                    item = self._queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+                try:
+                    self._abort_item(item)
+                finally:
+                    self._queue.task_done()
+            for task in self._workers:
+                task.cancel()
+            # Physical workers retain their existing exclusive lock until
+            # native cleanup returns. Never claim an effect was undone.
+            await asyncio.gather(*self._workers, return_exceptions=True)
+            self._workers.clear()
 
     async def dispatch(
         self,
@@ -167,6 +204,7 @@ class ActuatorBridge:
             except asyncio.CancelledError:
                 break
 
+            self._inflight[worker_name] = cmd_item
             t0 = time.perf_counter_ns()
             queue_wait_ms = max(0.0, time.perf_counter() - cmd_item.timestamp) * 1000.0
             try:
@@ -224,6 +262,7 @@ class ActuatorBridge:
                         )
                     )
             finally:
+                self._inflight.pop(worker_name, None)
                 self._queue.task_done()
 
     async def clear_pending_actions(self) -> int:
