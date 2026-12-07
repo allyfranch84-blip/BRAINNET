@@ -14,3 +14,6 @@ Chat 1: esquema explícito de intenção, rota entity e reconsideração sem des
 
 ## R04.3 — núcleo de intenção P0
 Validação prática da R04.2 falhou. Chat 1 conectou tradutor compacto de efeito/tipo/alvo, desativou fallback literal indevido, adicionou diagnóstico /intencao e resposta útil a fontes ambíguas. Log: P0_INTENT_CORE.md. 69 testes isolados com doubles; modelo e Windows ainda não verificados. Se presente na operacional, incremento publicado. R05 suspensa até evidência real. Próxima branch de conversa usa HEAD operacional atualizado.
+
+## P0 — memória e fundamentação de entidades (branch de revisão)
+Chat especialista em memória: M-P0-01/03, base ba57b2d, log P0_MEMORY_INTEGRATION.md. Recuperação pública de candidatos antes da primeira inferência, sem inicializar H-MEM. 8 testes em recortes com SQLite real e backend controlado; RUNTIME_VERIFIED pendente. Hotfix R04.4 independente, reconciliar ambos os logs na integração; não declarar P0 resolvido. Chats 1/2/3 devem consultar o novo log.

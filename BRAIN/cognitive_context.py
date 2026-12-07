@@ -274,7 +274,32 @@ def shared_public_planning_memory(bridge, nominated, check=lambda: None):
     return receipt
 
 
-def deliberation_context(bridge, request, browser, check=lambda: None, *, snapshot=None):
+def shared_public_entity_memory(bridge, request, check=lambda: None):
+    """Nominate public source candidates without loading the H-MEM engine.
+
+    This is the same database location used by the durable public adapter.
+    No private conversation retrieval, source acquisition, or authority.
+    """
+    import sqlite3
+    from pathlib import Path
+    from moac_conceptual_memory import ConceptualIndex
+    memory = getattr(getattr(bridge, '_kernel', None), '_kiwix_hmem', None)
+    path = getattr(memory, 'db_path', None) if memory is not None else None
+    if memory is not None and not path:
+        return {'status': 'UNAVAILABLE', 'candidates': [], 'identity_verified': False,
+                'facts_verified': False, 'action_authorized': False}
+    check()
+    try:
+        index = ConceptualIndex(path or Path(__file__).resolve().with_name('hmem_memory.db'), read_only=True)
+        result = index.public_entity_mentions(request)
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
+        result = {'status': 'UNAVAILABLE', 'candidates': [], 'identity_verified': False,
+                  'facts_verified': False, 'action_authorized': False}
+    check()
+    return result
+
+
+def deliberation_context(bridge, request, browser, check=lambda: None, *, snapshot=None, entity_lookup=False):
     """Shared read-only evidence for existing planners, not a new world store.
 
     Browser and desktop surfaces coexist. Foreground is evidence of attention,
@@ -327,6 +352,7 @@ def deliberation_context(bridge, request, browser, check=lambda: None, *, snapsh
                              'host': host, 'preference': preference},
         'concept_candidates': nominated,
         'public_memory': shared_public_planning_memory(bridge, nominated, check),
+        **({'entity_memory': shared_public_entity_memory(bridge, request, check)} if entity_lookup else {}),
         'perceptual_version': snapshot.get('version'),
         'action_authorized': False,
     }

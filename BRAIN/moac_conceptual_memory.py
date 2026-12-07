@@ -499,6 +499,66 @@ class ConceptualIndex:
         return self.ingest(scope,kind="public",reference=url,label=title,text=body,
                            proposals=proposals,origin_scope=origin_scope,lookup_keys=keys if scope==PUBLIC_SCOPE else ())
 
+    def public_entity_mentions(self, request):
+        """Bounded lexical nomination from the existing public source-key index.
+
+        Source versions remain distinct. A mention is not a resolved identity.
+        Read only, no schema initialization, private scope, or network lookup.
+        """
+        from pathlib import Path
+        from moac_semantic import PUBLIC_URL
+
+        def result(status, candidates=()):
+            return {'status': status, 'candidates': list(candidates),
+                    'identity_verified': False, 'facts_verified': False,
+                    'action_authorized': False}
+
+        if not self.read_only:
+            raise ValueError('READ_ONLY_REQUIRED')
+        if not isinstance(request, str) or not 1 <= len(request) <= 1800:
+            return result('INVALID_REQUEST')
+        words = ''.join(c if c.isalnum() else ' ' for c in normalized(request)).split()
+        if not words:
+            return result('NO_MATCH')
+        if len(words) > 80:
+            return result('SEARCH_INCOMPLETE')
+        keys = tuple(dict.fromkeys(' '.join(words[i:i+n])
+                    for n in range(1, min(8, len(words)) + 1)
+                    for i in range(len(words)-n+1)
+                    if len(' '.join(words[i:i+n])) <= 160))
+        if not keys:
+            return result('NO_MATCH')
+        if not Path(self.db_path).is_file():
+            return result('NOT_INITIALIZED')
+        with closing(self._connect()) as con:
+            tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if not {'hmem_public_source_keys', 'hmem_concept_sources'} <= tables:
+                return result('INDEX_UNAVAILABLE')
+            sql = ("SELECT s.source_id,s.reference,s.label,s.compressed,s.digest,s.chars,s.raw_bytes,"
+                   "MIN(k.lookup_key) FROM hmem_public_source_keys k JOIN hmem_concept_sources s "
+                   "ON k.scope=s.scope AND k.source_id=s.source_id "
+                   "WHERE k.scope=? AND s.kind='public' AND k.lookup_key IN (" +
+                   ','.join('?' for _ in keys) + ") GROUP BY s.source_id ORDER BY s.source_id LIMIT 5")
+            rows = con.execute(sql, (PUBLIC_SCOPE, *keys)).fetchall()
+            if len(rows) > 4:
+                return result('SEARCH_INCOMPLETE')
+            candidates = []
+            for sid, url, title, data, digest, chars, nbytes, key in rows:
+                if not isinstance(url, str) or not PUBLIC_URL.fullmatch(url):
+                    return result('EVIDENCE_UNAVAILABLE')
+                if not isinstance(title, str) or not 1 <= len(title) <= 160:
+                    return result('EVIDENCE_UNAVAILABLE')
+                try:
+                    body = _source_text(data, digest, chars, nbytes)
+                except (ValueError, TypeError, zlib.error):
+                    return result('EVIDENCE_UNAVAILABLE')
+                candidates.append({'source_id': sid, 'reference': url, 'title': title,
+                    'matched_key': key, 'digest': digest, 'excerpt': body[:240],
+                    'excerpt_truncated': len(body) > 240, 'origin': 'PUBLIC_SOURCE_MENTION',
+                    'identity_verified': False, 'facts_verified': False,
+                    'execution_authorized': False})
+        return result('CANDIDATES' if candidates else 'NO_MATCH', candidates)
+
     def public_sources(self,subject):
         """Exact indexed source retrieval, independent of extracted relations.
         Read only; old databases without the new index remain readable.
