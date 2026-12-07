@@ -16,6 +16,7 @@ WIKI=re.compile(r"https://pt\.wikipedia\.org/\?(?:oldid|curid)=[1-9][0-9]{0,19}"
 WEB=re.compile(r"https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?:/[A-Za-z0-9._~!$&'+,;=:@%/-]*)?")
 MAX_BYTES=256*1024
 MAX_TEXT=2400
+MAX_DOCUMENT=14400
 
 def public_reference(url):
     if not isinstance(url,str) or not 1<=len(url)<=500:return False
@@ -78,14 +79,15 @@ class _Text(HTMLParser):
         self.parts.append(data)
         if self.primary:self.main.append(data)
 
-def extract_html(html,url):
+def extract_html(html,url,*,full=False):
     p=_Text();p.feed(html);p.close()
     title=' '.join(''.join(p.h1 or p.title).split())[:160]
     text=' '.join(''.join(p.main or p.parts).split())
     if not title or not text:raise ValueError('NO_READABLE_TEXT')
     # Never extract a fabricated sentence at the truncation boundary.
-    return dict(title=title,extract=text[:MAX_TEXT],url=url,
-                truncated=len(text)>MAX_TEXT)
+    limit=MAX_DOCUMENT if full else MAX_TEXT
+    return dict(title=title,extract=text[:limit],url=url,
+                truncated=len(text)>limit)
 
 def _wiki_title(url):
     parts=urlsplit(url)
@@ -96,7 +98,7 @@ def _wiki_title(url):
     return title
 
 
-def _wiki_exact(title,url,timeout,resolver,connection):
+def _wiki_exact(title,url,timeout,resolver,connection,*,full=False):
     """Use the existing exact-title MediaWiki reader, with pinned transport.
     The fixed API endpoint avoids reading navigation, citations and markup.
     """
@@ -123,19 +125,18 @@ def _wiki_exact(title,url,timeout,resolver,connection):
         except http.client.HTTPException as exc:
             raise OSError('HTTP_PROTOCOL_ERROR') from exc
         finally:conn.close()
-    row=_redirect_article(title,timeout=timeout,opener=opener)
+    row=_redirect_article(title,timeout=timeout,opener=opener,full=full)
     if row is None:raise ValueError('WIKIPEDIA_IDENTITY_UNCONFIRMED')
     row['requested_url']=url
-    row['reader']='MEDIAWIKI_EXACT_INTRO'
-    # The provider limits introduction extraction; this is not a full article.
-    row['truncated']=True
+    row['reader']='MEDIAWIKI_EXACT_DOCUMENT' if full else 'MEDIAWIKI_EXACT_INTRO'
+    if not full:row['truncated']=True
     return row
 
 
-def fetch_public_link(url,*,timeout=5,resolver=_resolve,connection=_PinnedHTTPS):
+def fetch_public_link(url,*,timeout=5,resolver=_resolve,connection=_PinnedHTTPS,full=False):
     if not public_reference(url):raise ValueError('INVALID_PUBLIC_HTTPS')
     title=_wiki_title(url)
-    if title is not None:return _wiki_exact(title,url,timeout,resolver,connection)
+    if title is not None:return _wiki_exact(title,url,timeout,resolver,connection,full=full)
     parsed=urlsplit(url);host=parsed.hostname
     start=monotonic();ip=resolver(host)
     if not public_ip(ip):raise ValueError('NON_PUBLIC_HOST')
@@ -155,11 +156,12 @@ def fetch_public_link(url,*,timeout=5,resolver=_resolve,connection=_PinnedHTTPS)
         if len(data)>MAX_BYTES or monotonic()-start>timeout:raise ValueError('FETCH_LIMIT')
         charset=response.headers.get_content_charset() or 'utf-8'
         body=data.decode(charset,errors='replace')
-        if content=='text/html':return extract_html(body,url)
+        if content=='text/html':return extract_html(body,url,full=full)
         text=' '.join(body.split())
         if not text:raise ValueError('NO_READABLE_TEXT')
         title=parsed.path.rstrip('/').rsplit('/',1)[-1] or host
-        return dict(title=title[:160],extract=text[:MAX_TEXT],url=url,truncated=len(text)>MAX_TEXT)
+        limit=MAX_DOCUMENT if full else MAX_TEXT
+        return dict(title=title[:160],extract=text[:limit],url=url,truncated=len(text)>limit)
     except http.client.HTTPException as exc:
         raise OSError('HTTP_PROTOCOL_ERROR') from exc
     finally:conn.close()
