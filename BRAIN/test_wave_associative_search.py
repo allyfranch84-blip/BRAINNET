@@ -1,0 +1,74 @@
+import sqlite3
+import zlib
+import numpy as np
+import pytest
+from moac_conceptual_memory import _json,_sha
+from test_wave_source_memory import source,adapter
+
+
+def add_unit(path,subject,obj,text,scope='chat'):
+    digest=_sha(text); raw=text.encode(); ref='doc:'+subject
+    roles={'subject':subject,'predicate':'has_part','object':obj}
+    unit=dict(kind='relation',roles=roles,gloss='',start=0,end=len(text))
+    sid=_sha(_json(['document',ref,digest])); uid=_sha(_json([sid,unit]))
+    with sqlite3.connect(path) as c:
+        c.execute('INSERT INTO hmem_concept_sources VALUES (?,?,?,?,?,?,?,?,?,?)',(scope,sid,'document',ref,'proposal',digest,zlib.compress(raw),len(text),len(raw),1.))
+        c.execute('INSERT INTO hmem_concept_units VALUES (?,?,?,?,?,?,?,?,?)',(scope,uid,sid,'relation',_json(roles),'',0,len(text),0))
+    return uid
+
+
+def populate(source):
+    path,_,uid,_=source; a=adapter(source); a.admit('chat',uid)
+    others=[add_unit(path,'carro','roda','carro roda motor'),add_unit(path,'livro','página','livro página papel')]
+    for u in others:a.admit('chat',u)
+    return a,uid,others
+
+
+def test_partial_roles_and_text_recover_target(source):
+    a,uid,_=populate(source)
+    r=a.search('chat',roles={'object':'dobradiça'},text='porta possui',limit=2)
+    assert r['status']=='CANDIDATES' and r['ranked'][0]['unit_id']==uid
+    assert r['baseline'][0]==uid and r['eligible']==3
+    assert r['ranked'][0]['exact_role_fraction']==1
+    assert not r['facts_verified'] and 'excerpt' not in r['ranked'][0]
+    assert a.search('chat',roles={'object':'dobradiça'})['ranked'][0]['unit_id']==uid
+
+
+def test_text_only_and_reopen(source):
+    a,_,others=populate(source);b=adapter(source)
+    r=b.search('chat',text='livro página papel')
+    assert r['ranked'][0]['unit_id']==others[1]
+    assert r['ranked'][0]['text_cosine']==pytest.approx(1)
+    assert r['ranked'][0]['role_cosine'] is None
+
+
+def test_bounded_scan_and_scope(source):
+    a,_,_=populate(source)
+    r=a.search('chat',text='porta',limit=1,max_candidates=1)
+    assert r['status']=='INCOMPLETE' and r['truncated'] and r['examined']==1
+    with pytest.raises(PermissionError): a.search('other',text='porta')
+    with pytest.raises(ValueError): a.search('chat',roles={'scope':'other'})
+    with pytest.raises(ValueError): a.search('chat')
+
+
+def test_missing_source_and_corrupt_packet_excluded(source):
+    path,folder,_,_=source;a,uid,others=populate(source)
+    with sqlite3.connect(path) as c:c.execute('DELETE FROM hmem_concept_units WHERE unit_id=?',(uid,))
+    key=a.catalog.find('chat','carro')['references'][0]['key']
+    (folder/(key+'.bnwv')).write_bytes(b'bad')
+    r=a.search('chat',text='porta')
+    assert r['status']=='INCOMPLETE' and r['invalid']==2 and r['eligible']==1
+    assert r['ranked'][0]['unit_id']==others[1]
+
+
+def test_deadline_and_revoked_permission(source,monkeypatch):
+    a,_,_=populate(source)
+    ticks=iter([0.,3.,3.,3.]);monkeypatch.setattr('wave_associative_search.monotonic',lambda:next(ticks))
+    r=a.search('chat',text='porta',seconds=1.)
+    assert r['deadline_reached'] and r['examined']==0 and r['status']=='INCOMPLETE'
+    monkeypatch.undo()
+    calls=[0]
+    def permitted(scope):
+        calls[0]+=1;return calls[0]<3
+    a.scope_allowed=permitted
+    with pytest.raises(PermissionError): a.search('chat',text='porta')

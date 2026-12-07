@@ -98,6 +98,17 @@ class WavePacketIndex:
                 'references':[{'reference':r,'key':k} for r,k in rows[:limit]],
                 'identity_verified':False,'action_authorized':False}
 
+    def scan_prefix(self,scope,prefix,*,limit=32):
+        """Bounded reference metadata only, stable order within one scope."""
+        if (not isinstance(prefix,str) or not 2<=len(prefix)<=128 or not prefix.isascii()
+                or not prefix.endswith(':') or any(ord(c)<33 for c in prefix)
+                or type(limit) is not int or not 1<=limit<=64):
+            raise ValueError('INVALID_SCAN')
+        with self._transaction() as con:
+            rows=con.execute('SELECT reference FROM refs WHERE scope=? AND reference>=? AND reference<? ORDER BY reference LIMIT ?',
+                             (_scope(scope),prefix,prefix[:-1]+';',limit+1)).fetchall()
+        return {'references':[r[0] for r in rows[:limit]],'truncated':len(rows)>limit}
+
     def get(self,scope,reference,*,verify=True):
         with self._transaction() as con:
             row=con.execute('SELECT packet FROM refs WHERE scope=? AND reference=?',(_scope(scope),_label(reference))).fetchone()
