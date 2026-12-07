@@ -53,6 +53,8 @@ def _merge_working_anchors(rows, prior_rows, pending):
     for row in prior_rows:
         if row.get('role')=='user' and key(row):
             old.setdefault(key(row),[]).append(row)
+    # Reject incoming annotations even if this helper is called directly.
+    for row in rows:row.pop('workingAnchor',None)
     users=[r for r in rows if r.get('role')=='user' and key(r)]
     ids={}; digests={}
     wanted={r.get('source_sha256') for r in pending[:12] if isinstance(r,dict)}
