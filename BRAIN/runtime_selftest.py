@@ -144,7 +144,7 @@ def run(bridge_type):
         rows.append({'case':case,'status':status,'elapsed_ms':round((time.perf_counter()-started)*1000,2)})
     from test_functional_field import test_field_functions,test_reference_separates_function_and_label,test_empty_conversation_interface
     from test_p623_situated_visual import test_structural_composer,test_observed_drawing
-    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type)),('p623_submission',lambda:test_message_submission(bridge_type)),('p624_dialogue',lambda:test_dialogue_context(bridge_type)),('p625_plan_contract',test_pragmatic_plan_contract),('p626_deliberation',test_deliberation_contract),('p626_typed_queue',test_typed_queue),('cog01_visual_source',test_cog01_visual_source),('cog01_long_source',test_cog01_long_source),('cog02_working_context',test_cog02_working_context)):
+    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type)),('p623_submission',lambda:test_message_submission(bridge_type)),('p624_dialogue',lambda:test_dialogue_context(bridge_type)),('p625_plan_contract',test_pragmatic_plan_contract),('p626_deliberation',test_deliberation_contract),('p626_typed_queue',test_typed_queue),('cog01_visual_source',test_cog01_visual_source),('cog01_long_source',test_cog01_long_source),('cog02_working_context',test_cog02_working_context),('cog02_durable_context',test_cog02_durable_context)):
         started=time.perf_counter()
         try:
             diagnostic=fn()
@@ -575,7 +575,7 @@ def test_cog02_working_context():
     require(not m.working_context('chat-two',history,'restrição')['turns'])
     require(not m.working_context('chat-one',[{**source,'text':text+' editado'}],'restrição')['turns'])
     bridge=SimpleNamespace(_cognitive_context=m,_active_workspace_chat='chat-one',_chat_history=history)
-    require(conversational_working_context(bridge,'restrição')['evidence'][0]['quote']==quote)
+    require(conversational_working_context(bridge,'restrição',archive_reader=lambda scope:[])['evidence'][0]['quote']==quote)
     for i in range(48):
         row={'role':'user','id':'new-'+str(i),'text':'Nova mensagem'}
         history.append(row)
@@ -591,3 +591,34 @@ def test_cog02_working_context():
     return {'routine_turns':48,'retained_anchor':True,'retained_turns':stats['turns'],
             'evictions':stats['evictions'],'anchor_evictions':stats['anchor_evictions'],
             'facts_verified':False,'transfer_tested':False}
+
+
+def test_cog02_durable_context():
+    import hashlib
+    from cognitive_context import CognitiveContext
+    from workspace_chat_archive import _merge_working_anchors, _anchor_metadata
+    quote='não alterar arquivos'
+    text='informação anterior '*200+quote
+    digest=hashlib.sha256(text.encode('utf-8')).hexdigest()
+    pending={'source_id':'kernel-id','source_sha256':digest,
+             'anchors':[{'start':len(text)-len(quote),'end':len(text),'kind':'constraint'}]}
+    source={'role':'user','id':'gui-id','text':text}
+    rows=[dict(source)]
+    require(_merge_working_anchors(rows,[],[pending])==['kernel-id'])
+    metadata=rows[0]['workingAnchor']
+    # Recreated context; the source is no longer in the 120-message history.
+    m=CognitiveContext(None)
+    recalled=m.working_context('chat-one',[],'qual era a restrição?',archived=[(rows[0],metadata)])
+    require(recalled['evidence'][0]['quote']==quote)
+    require(recalled['action_authorized'] is False)
+    unchanged=[dict(source)]
+    _merge_working_anchors(unchanged,rows,[])
+    require(unchanged[0]['workingAnchor']==metadata)
+    edited=[{**source,'text':text+' editado'}]
+    _merge_working_anchors(edited,rows,[])
+    require('workingAnchor' not in edited[0])
+    require(_anchor_metadata(edited[0]['text'],metadata) is None)
+    ambiguous=[dict(source),{**source,'id':'second'}]
+    require(not _merge_working_anchors(ambiguous,[],[pending]))
+    require(not any('workingAnchor' in row for row in ambiguous))
+    require(not m.working_context('chat-two',[],'restrição')['evidence'])
