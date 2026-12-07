@@ -31,13 +31,14 @@ def _row(raw):
     if not raw:return None
     uid,roles,start,end,sid,url,label,gloss,kind,blob,digest,chars,nbytes=raw
     roles=json.loads(roles)
+    if not isinstance(roles,dict):return None
     if kind=='state' and roles.get('state')=='public_study_proposal' and roles.get('facet') in FACETS:
         s,p,o=roles.get('entity'),'facet:'+roles['facet'],roles.get('value')
     elif kind=='relation':
         s,p,o=(roles.get(k) for k in ('subject','predicate','object'))
     else:return None
     from moac_semantic import canonical
-    if (p not in ROLES and p not in {'facet:'+v for v in FACETS} or roles.get('polarity','positive')!='positive'
+    if ((p not in ROLES and p not in {'facet:'+v for v in FACETS}) or roles.get('polarity','positive')!='positive'
             or roles.get('qualifier') or not PUBLIC_URL.fullmatch(url)
             or not all(isinstance(v,str) and 0<len(v)<=256 and normalized(v)==v for v in (s,o))
             or s==o or canonical(label)!=canonical(s)):
@@ -198,6 +199,27 @@ def step(index, cursor='', prune_cursor='', *, cap=4, excluded_topics=(), explor
             check()
     return stats
 
+
+def public_seed(value):
+    """Explicit public topic only, never automatically generated from private text."""
+    if not isinstance(value,str):return None
+    from moac_semantic import canonical
+    term=canonical(value)
+    if 2<=len(term)<=80 and 1<=len(term.split())<=6 and all(w.isalpha() for w in term.replace('-',' ').split()):
+        return term
+    return None
+
+def admit_seed(index,term,source,*,check):
+    from moac_semantic import source_candidates,valid_public_record
+    from research_sources import select_article
+    check()
+    if public_seed(term)!=term or not valid_public_record(source) or select_article(term,[source]) is None:
+        return {'added':0}
+    candidates,_=source_candidates([source],PUBLIC_SCOPE)
+    check()
+    # Preserve the attributable public text even if the conservative
+    # extractor finds no relations. No invented classification.
+    return index.ingest_public(PUBLIC_SCOPE,source,candidates,origin_scope='public-maintenance')
 
 def admit_research(index,term,unit,source,*,check):
     """Revalidate origin and exact selection; no private-origin promotion."""
