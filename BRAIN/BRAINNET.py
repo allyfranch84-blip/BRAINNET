@@ -776,7 +776,7 @@ class BrainnetBridge:
         owned_sequence=compile_sequence(text)
         if owned_sequence and owned_sequence['status']=='READY':
             task_deadline=max(task_deadline,6*len(owned_sequence['steps'])+5)
-        if resuming or candidate_request(text):task_deadline=max(task_deadline,45)
+        if resuming or candidate_request(text) or text.strip().casefold().startswith('/intencao '):task_deadline=max(task_deadline,45)
         from conversation_policy import task_token_limit
         task_budget = SharedTaskBudget(uuid.uuid4().hex, effective, time.monotonic() + task_deadline,
                                        current_authorization(), ExecutionLimits(8, 8, limits['visual_steps'],
@@ -812,8 +812,20 @@ class BrainnetBridge:
                 handler_started = time.perf_counter()
                 if profile is not None:
                     profile['setup_and_events_ms'] = (handler_started-command_started)*1000-profile['preparation_ms']
-                from browser_task_plan import candidate_request,grounded_fast_path,propose
+                from browser_task_plan import candidate_request,grounded_fast_path,deliberate
                 result=self._prepare_editor_project(text,task_budget) if editor_request else None
+                def semantic_answer():
+                    from workspace_note_chat import note_context
+                    if getattr(kernel,'minimal_mode',False) and isinstance(command_chat_scope,str):
+                        return self._vehicle_chat(text,note_context(self))
+                    from conversation_router import conversation_prompt
+                    answer=self._budgeted_conversation(conversation_prompt(text,getattr(self,'_chat_history',[]),effort=effective))
+                    return {'status':'CONVERSATION','reply':answer,'logs':[],'dispatched':False}
+                if result is None and text.strip().casefold().startswith('/intencao '):
+                    from situated_web_intent import situation
+                    observed_context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),
+                        getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
+                    result=deliberate(self,text.strip().split(None,1)[1],task_budget,observed_context,diagnostic_only=True)
                 if result is None and candidate_request(text):
                     # The same scoped choice and local skills as in the normal
                     # router. A pending goal alone never authorizes a search.
@@ -837,7 +849,7 @@ class BrainnetBridge:
                     observed_context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),
                         getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
                     deliberated=True
-                    result=propose(self,text,task_budget,observed_context)
+                    result=deliberate(self,text,task_budget,observed_context,answer=semantic_answer)
                 if result is None:result = self._send_command_impl(text)
                 # A failed local resolution can be reconsidered as a proposal
                 # only when the adapter explicitly says it did not dispatch.
@@ -845,18 +857,14 @@ class BrainnetBridge:
                         and result.get('code') in ('APP_NOT_ENUMERATED','OPEN_APP_NOT_GROUNDED',
                             'SITUATED_GOAL_UNCONFIRMED','MOTOR_PLAN_UNSUPPORTED','BROWSER_CONTEXT_UNCONFIRMED',
                             'MINIMAL_ROUTE_UNRESOLVED')):
-                    from browser_task_plan import propose_named_discovery
-                    from situated_web_intent import situation
-                    observed_context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),
-                        getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
-                    pending=propose_named_discovery(self,text,task_budget,observed_context,reason=result['code'])
-                    if pending is None and deliberated and candidate_request(text):
-                        # One fresh interpretation after an explicit no-dispatch
-                        # failure. Recovery only proposes, never changes effects.
+                    if deliberated and candidate_request(text):
+                        from situated_web_intent import situation
+                        observed_context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),
+                            getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
                         task_budget.check_active()
                         if task_budget.deadline_monotonic-time.monotonic()>5:
-                            pending=propose(self,text,task_budget,observed_context,recovery=True)
-                    if pending is not None:result=pending
+                            pending=deliberate(self,text,task_budget,observed_context,recovery=True)
+                            if pending is not None:result=pending
                 if profile is not None:
                     profile['handler_ms'] = (time.perf_counter()-handler_started)*1000
                 if _conversation_finish_reason.get() in ('length', 'max_tokens', 'timeout_partial') and not result.get('status'):
@@ -1240,15 +1248,16 @@ class BrainnetBridge:
             return {'status':'EMPTY','reply':'Nenhum trecho encontrado. Reformule o assunto; não vou inventar uma resposta pesquisada.','logs':[],'dispatched':False}
         article=select_article(term,rows)
         if article is None:
-            # Return possible titles as data only; never ingest them as the
-            # requested identity or present them as an answer.
-            titles=[row['title'] for row in rows[:3] if isinstance(row,dict) and isinstance(row.get('title'),str)]
+            # Useful partial answer: distinguish senses with source excerpts,
+            # without binding an ambiguous identity to the memory.
+            alternatives=[{**row,'extract':row['extract'][:650]}
+                          for row in rows[:3] if isinstance(row,dict)
+                          and all(isinstance(row.get(k),str) and row[k] for k in ('title','extract','url'))]
+            detail=format_research(alternatives) if alternatives else 'Nenhum trecho utilizável.'
             return {'status':'SOURCE_IDENTITY_UNCONFIRMED',
-                    'reply':'Não confirmei uma fonte com a identidade exata de “'+term+'”. '
-                    +'Resultados possíveis: '+('; '.join(titles) if titles else 'nenhum título utilizável')
-                    +'. Nenhum destes resultados foi aprendido como o conceito solicitado. '
-                    +'Reformule o termo ou pesquise o título exato com /pesquise.',
-                    'logs':[],'dispatched':False,'goal_verified':False}
+                    'reply':'“'+term+'” pode se referir a entidades diferentes. Ainda não confirmei qual delas você quis dizer.\n\n'
+                    +detail+'\n\nQual dessas entidades você tem em mente? Nenhuma foi aprendida como identidade confirmada.',
+                    'semantic_learning_blocked':True,'logs':[],'dispatched':False,'goal_verified':False}
         selected=[article]
         reply=format_research(selected)
         if from_cache:reply+='\n\n*Fonte recuperada da memória de sessão; não consultada novamente nesta tarefa.*'
@@ -2172,17 +2181,6 @@ class BrainnetBridge:
             finally:
                 self._semantic_sequence_lock.release()
         if getattr(self._kernel, 'minimal_mode', False) and not (p_norm.startswith('/uia scan') or p_norm.startswith('/uia world') or parse_supervised_mouse_move(prompt_raw)):
-            # An unresolved literal opening goal is not a missing hardware
-            # capability. Preserve it for a fresh, explicitly authorized search.
-            if not physical_lab and not prompt_raw.startswith('/'):
-                from browser_task_plan import propose_named_discovery
-                from adaptive_resource_controller import current_task_budget
-                from situated_web_intent import situation
-                browser_context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),
-                    getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
-                pending=propose_named_discovery(self,prompt_raw,current_task_budget.get(),browser_context,
-                    reason='MINIMAL_ROUTE_UNRESOLVED')
-                if pending is not None:return pending
             return {'reply':'Não encontrei uma rota operacional verificável para esta solicitação no perfil atual. Nenhuma nova ação executada.',
                     'logs':[], 'status':'UNAVAILABLE','code':'MINIMAL_ROUTE_UNRESOLVED','dispatched':False}
         manual = self._manual_capability_command(prompt_raw, p_norm)
