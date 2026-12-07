@@ -131,7 +131,7 @@ class WaveTimeline:
             source = detail.get("source")
             group = _STREAM_SOURCES.get(source) if isinstance(source, str) else None
             state = detail.get("state")
-            if group and isinstance(state, str) and state in ("STREAMING","FINISHED","ERROR","CANCEL_REQUESTED"):
+            if group and isinstance(state, str) and state in ("STREAMING","FINISHED","COMPLETED","ERROR","CANCEL_REQUESTED"):
                 self.record(group, state)
 
     def snapshot(self):

@@ -107,6 +107,7 @@ class TemporalEvidence:
                         "device_sync_verified":False, "causality_verified":False})
         return {"schema":"waves.temporal.v1","clock":"monotonic_session","sequence":seq,
                 "channels":channels,"candidates":pairs,"tolerance_ms":tolerance*1000,
+                "history":{k:[{"status":e["status"],"age_ms":(now-e["ended"])*1000} for e in events] for k,events in history.items()},
                 "action_authorized":False}
 
 def publish_temporal(owner, source, status, started, ended):

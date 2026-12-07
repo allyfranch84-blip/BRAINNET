@@ -5,13 +5,14 @@ export function smoothSamples(input, radius=3) {
 
 export function interpolate(a,u){const x=Math.max(0,Math.min(1,u))*(a.length-1),i=Math.floor(x),f=x-i;return a[i]*(1-f)+a[Math.min(i+1,a.length-1)]*f;}
 
-export function makeSurface(real,imag,{nx=96,nz=40,part='real',center=0,baseY=0,width=5.5,depth=1.5,smooth=3,gain=1}={}){
+export function makeSurface(real,imag,{nx=96,nz=40,part='real',center=0,baseY=0,width=5.5,depth=1.5,smooth=3,gain=1,activity=false,commonScale=1}={}){
  if(!real?.length||real.length!==imag?.length||nx<2||nz<2||nx*nz>65535)throw new Error('Invalid surface');
  const r=smoothSamples(real,smooth),q=smoothSamples(imag,smooth),vertices=new Float32Array(nx*nz*3);
- const scale=Math.max(1,...real.map((v,i)=>Math.hypot(v,imag[i])));
+ const scale=activity?Math.max(1,commonScale):Math.max(1,...real.map((v,i)=>Math.hypot(v,imag[i])));
  for(let z=0;z<nz;z++){const v=z/(nz-1),phi=(v-.5)*Math.PI*1.4,profile=.72+.28*Math.cos(phi);
   for(let x=0;x<nx;x++){const u=x/(nx-1),a=interpolate(r,u),b=interpolate(q,u);let value;
-   if(part==='amplitude')value=Math.hypot(a,b)*profile/scale;
+   if(activity)value=a*profile/scale;
+   else if(part==='amplitude')value=Math.hypot(a,b)*profile/scale;
    else if(part==='phase')value=Math.atan2(b,a)/Math.PI*profile;
    else if(part==='imag')value=(b*Math.cos(phi)+a*Math.sin(phi))/scale;
    else value=(a*Math.cos(phi)-b*Math.sin(phi))/scale;
@@ -26,4 +27,13 @@ export function makeTopology(nx,nz){
  const faces=[],lines=[];
  for(let z=0;z<nz;z++)for(let x=0;x<nx;x++){const i=z*nx+x;if(x<nx-1)lines.push(i,i+1);if(z<nz-1&&x%8===0)lines.push(i,i+nx);if(x<nx-1&&z<nz-1)faces.push(i,i+nx,i+1,i+1,i+nx,i+nx+1);}
  return {faces:new Uint16Array(faces),lines:new Uint16Array(lines)};
+}
+
+export function normals(vertices,nx,nz){
+ const result=new Float32Array(vertices.length);
+ for(let z=0;z<nz;z++)for(let x=0;x<nx;x++){
+  const a=(z*nx+Math.max(0,x-1))*3,b=(z*nx+Math.min(nx-1,x+1))*3,c=(Math.max(0,z-1)*nx+x)*3,d=(Math.min(nz-1,z+1)*nx+x)*3;
+  const ux=vertices[b]-vertices[a],uy=vertices[b+1]-vertices[a+1],uz=vertices[b+2]-vertices[a+2],vx=vertices[d]-vertices[c],vy=vertices[d+1]-vertices[c+1],vz=vertices[d+2]-vertices[c+2];
+  const i=(z*nx+x)*3,xx=vy*uz-vz*uy,yy=vz*ux-vx*uz,zz=vx*uy-vy*ux,n=Math.hypot(xx,yy,zz)||1;result[i]=xx/n;result[i+1]=yy/n;result[i+2]=zz/n;
+ }return result;
 }

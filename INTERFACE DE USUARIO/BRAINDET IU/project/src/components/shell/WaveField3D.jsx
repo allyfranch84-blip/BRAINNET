@@ -1,10 +1,11 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {makeSurface,makeTopology} from './waveFieldGeometry.mjs';
+import {makeSurface,makeTopology,normals} from './waveFieldGeometry.mjs';
 
 const vertex=`
-attribute vec3 position;
+attribute vec3 position,normal;
 uniform float yaw,pitch,distance,aspect,zoom;
 uniform vec3 tint;
+uniform float wire;
 varying vec3 shade;
 varying float fog;
 void main(){
@@ -14,8 +15,11 @@ void main(){
  float d=distance-p.z;
  float f=3.35*zoom*max(1.0,aspect/1.65);
  gl_Position=vec4(p.x*f/aspect,p.y*f,1.04*d-0.65,d);
- float light=clamp(0.58+0.19*position.y+0.12*sin(position.x*1.6+position.z),0.32,1.0);
- shade=mix(tint,vec3(0.86,0.94,1.0),light*light*0.65);
+ vec3 n=normalize(normal);
+ float diffuse=max(0.0,dot(n,normalize(vec3(-0.45,0.82,0.56))));
+ float rim=pow(1.0-abs(n.y),2.0);
+ shade=mix(tint*(0.38+0.65*diffuse),vec3(1.0,0.96,0.94),0.19*diffuse+0.25*rim);
+ shade=mix(shade,vec3(0.94,0.96,1.0),wire*0.65);
  fog=clamp(1.23-d*0.045,0.35,1.0);
 }`;
 const fragment=`
@@ -45,9 +49,9 @@ function programFor(gl){
  }finally{shaders.forEach(s=>gl.deleteShader(s));}
 }
 const initialCamera=()=>({yaw:-.27,pitch:.56,zoom:1});
-export default function WaveField3D({channels,mode,scope,group,selected,part,paused,lite,style,quality,autoOrbit,speed,smoothing,gain,demoChannels,colors,onFallback}){
+export default function WaveField3D({channels,mode,scope,group,selected,part,paused,lite,style,quality,autoOrbit,speed,smoothing,gain,demoChannels,colors,surfaceOpacity,wireOpacity,domain,onFallback}){
  const canvas=useRef(null),camera=useRef(initialCamera()),drag=useRef(null),state=useRef({}),[failure,setFailure]=useState('');
- state.current={channels,mode,scope,group,selected,part,paused,lite,style,quality,autoOrbit,speed,smoothing,gain,demoChannels,colors};
+ state.current={channels,mode,scope,group,selected,part,paused,lite,style,quality,autoOrbit,speed,smoothing,gain,demoChannels,colors,surfaceOpacity,wireOpacity,domain};
  useEffect(()=>{
   const el=canvas.current;let gl,program,raf,ro;const buffers=new Map();let topology=null;let stopped=false;let lost=false;
   const fail=()=>{stopped=true;cancelAnimationFrame(raf);setFailure('WebGL indisponível ou contexto perdido. Selecione 2D para continuar.');};
@@ -56,14 +60,14 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
   const reduce=window.matchMedia('(prefers-reduced-motion: reduce)');
   function clean(){
    stopped=true;cancelAnimationFrame(raf);ro?.disconnect();el.removeEventListener('webglcontextlost',onLost);el.removeEventListener('wheel',onWheel);
-   if(gl&&!lost){for(const b of buffers.values())gl.deleteBuffer(b.buffer);if(topology){gl.deleteBuffer(topology.faces);gl.deleteBuffer(topology.lines);}if(program)gl.deleteProgram(program);}
+   if(gl&&!lost){for(const b of buffers.values()){gl.deleteBuffer(b.buffer);gl.deleteBuffer(b.normal);}if(topology){gl.deleteBuffer(topology.faces);gl.deleteBuffer(topology.lines);}if(program)gl.deleteProgram(program);}
   }
   try{
    gl=el.getContext('webgl',{alpha:false,antialias:true,depth:true,powerPreference:'low-power'});
    if(!gl)throw Error('WebGL indisponível');
    program=programFor(gl);gl.useProgram(program);
-   const position=gl.getAttribLocation(program,'position');gl.enableVertexAttribArray(position);
-   const uniform={};for(const name of ['yaw','pitch','distance','aspect','zoom','tint','opacity','points'])uniform[name]=gl.getUniformLocation(program,name);
+   const position=gl.getAttribLocation(program,'position'),normal=gl.getAttribLocation(program,'normal');gl.enableVertexAttribArray(position);gl.enableVertexAttribArray(normal);
+   const uniform={};for(const name of ['yaw','pitch','distance','aspect','zoom','tint','opacity','points','wire'])uniform[name]=gl.getUniformLocation(program,name);
    gl.enable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.clearColor(.025,.037,.075,1);
    function resize(){
     const c=state.current,dpr=Math.min(window.devicePixelRatio||1,c.lite||c.quality==='low'?1:1.5);
@@ -90,37 +94,43 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
     if(c.scope==='group')list=list.filter(v=>v.group===c.group);
     if(c.scope==='single')list=list.filter(v=>v.id===c.selected);
     const count=list.length,overlay=c.scope==='overlay',spacing=count>1?Math.min(.85,3/count):0,active=new Set();
+    const activity=c.mode==='observed'&&c.domain==='activity',commonScale=activity?Math.max(1,...c.channels.flatMap(v=>v.real)):1;
     const objects=list.map((v,j)=>{
      active.add(v.id);let entry=buffers.get(v.id);
-     if(!entry){entry={buffer:gl.createBuffer(),values:null};buffers.set(v.id,entry);}
+     if(!entry){entry={buffer:gl.createBuffer(),normal:gl.createBuffer(),values:null};buffers.set(v.id,entry);}
      const center=overlay?0:(j-(count-1)/2)*spacing;
      const baseY=overlay?(j-(count-1)/2)*.25:(j-(count-1)/2)*.10;
-     const key=[c.mode,v.sequence,nx,nz,c.part,center,baseY,c.smoothing,c.gain,overlay,count].join(':');
+     const key=[c.mode,c.domain,v.sequence,nx,nz,c.part,center,baseY,c.smoothing,c.gain,overlay,count,commonScale,activity?v.real.join(','):''].join(':');
      // Sample changes drive interpolation; the measured source is not animated synthetically.
      if(entry.key!==key||c.mode==='demo'){
-      entry.target=makeSurface(v.real,v.imag,{nx,nz,part:c.part,center,baseY,depth:count===1?3.1:overlay?2.6:1.25,smooth:c.smoothing,gain:c.gain});
+      entry.target=makeSurface(v.real,v.imag,{nx,nz,part:c.part,center,baseY,depth:count===1?3.1:overlay?2.6:1.25,smooth:activity?Math.min(1,c.smoothing):c.smoothing,gain:c.gain,activity,commonScale});
       entry.key=key;if(!entry.values||entry.values.length!==entry.target.length||entry.mode!==c.mode||c.mode==='demo'||reduce.matches){entry.values=entry.target.slice();}entry.mode=c.mode;entry.dirty=true;
      }
      if(entry.dirty){
       let delta=0;const a=c.paused||reduce.matches?1:Math.min(1,dt*9);
       for(let i=0;i<entry.values.length;i++){const d=entry.target[i]-entry.values[i];entry.values[i]+=d*a;delta=Math.max(delta,Math.abs(d));}
-      gl.bindBuffer(gl.ARRAY_BUFFER,entry.buffer);gl.bufferData(gl.ARRAY_BUFFER,entry.values,gl.DYNAMIC_DRAW);entry.dirty=delta>.001;
+      gl.bindBuffer(gl.ARRAY_BUFFER,entry.buffer);gl.bufferData(gl.ARRAY_BUFFER,entry.values,gl.DYNAMIC_DRAW);gl.bindBuffer(gl.ARRAY_BUFFER,entry.normal);gl.bufferData(gl.ARRAY_BUFFER,normals(entry.values,nx,nz),gl.DYNAMIC_DRAW);entry.dirty=delta>.001;
      }
      return {entry,color:rgb(c.colors[v.id]),center};
     });
-    for(const [id,b] of buffers)if(!active.has(id)){gl.deleteBuffer(b.buffer);buffers.delete(id);}
+    for(const [id,b] of buffers)if(!active.has(id)){gl.deleteBuffer(b.buffer);gl.deleteBuffer(b.normal);buffers.delete(id);}
     gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);const cam=camera.current;
     gl.uniform1f(uniform.yaw,cam.yaw);gl.uniform1f(uniform.pitch,cam.pitch);gl.uniform1f(uniform.distance,8.5);gl.uniform1f(uniform.aspect,Math.max(.65,el.width/el.height));gl.uniform1f(uniform.zoom,cam.zoom);
     objects.sort((a,b)=>(a.center-b.center)*Math.cos(cam.yaw));
-    const bind=o=>{gl.bindBuffer(gl.ARRAY_BUFFER,o.entry.buffer);gl.vertexAttribPointer(position,3,gl.FLOAT,false,0,0);gl.uniform3fv(uniform.tint,o.color);};
-    // Translucent faces first, then depth-tested line geometry.
-    if(c.style==='ribbons'){
-     gl.depthMask(false);gl.uniform1f(uniform.points,0);gl.uniform1f(uniform.opacity,.16);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,topology.faces);
-     for(const o of objects){bind(o);gl.drawElements(gl.TRIANGLES,topology.faceCount,gl.UNSIGNED_SHORT,0);}gl.depthMask(true);
+    const bind=o=>{gl.bindBuffer(gl.ARRAY_BUFFER,o.entry.buffer);gl.vertexAttribPointer(position,3,gl.FLOAT,false,0,0);gl.bindBuffer(gl.ARRAY_BUFFER,o.entry.normal);gl.vertexAttribPointer(normal,3,gl.FLOAT,false,0,0);gl.uniform3fv(uniform.tint,o.color);};
+    // Polygon surface is primary. Lines are only an independent optional overlay.
+    gl.uniform1f(uniform.wire,0);gl.uniform1f(uniform.points,0);
+    gl.depthMask(c.surfaceOpacity>=.98);gl.uniform1f(uniform.opacity,c.surfaceOpacity);
+    gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1,1);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,topology.faces);
+    for(const o of objects){bind(o);gl.drawElements(gl.TRIANGLES,topology.faceCount,gl.UNSIGNED_SHORT,0);}
+    gl.disable(gl.POLYGON_OFFSET_FILL);gl.depthMask(true);
+    if(c.wireOpacity>0){
+     gl.depthMask(false);gl.uniform1f(uniform.wire,1);gl.uniform1f(uniform.opacity,c.wireOpacity);
+     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,topology.lines);
+     for(const o of objects){bind(o);gl.drawElements(gl.LINES,topology.lineCount,gl.UNSIGNED_SHORT,0);}
+     gl.depthMask(true);
     }
-    gl.uniform1f(uniform.opacity,c.style==='points'?.85:.78);gl.uniform1f(uniform.points,c.style==='points'?1:0);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,topology.lines);
-    for(const o of objects){bind(o);if(c.style==='points')gl.drawArrays(gl.POINTS,0,nx*nz);else gl.drawElements(gl.LINES,topology.lineCount,gl.UNSIGNED_SHORT,0);}
    }
    function safeDraw(ts){try{draw(ts);}catch{fail();}}
    raf=requestAnimationFrame(safeDraw);
