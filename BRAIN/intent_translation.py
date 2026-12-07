@@ -66,8 +66,14 @@ def literal_span(text,target):
 def parse(raw,text):
     if not isinstance(raw,str) or not raw.strip():return None,'EMPTY_OUTPUT'
     if len(raw)>2048:return None,'OUTPUT_LIMIT'
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result:raise ValueError('duplicate field')
+            result[key]=value
+        return result
     try:
-        data=json.loads(raw)
+        data=json.loads(raw,object_pairs_hook=unique)
     except (ValueError,TypeError):return None,'INVALID_JSON'
     if not isinstance(data,dict) or set(data)!={'effect','kind','target'}:
         return None,'INVALID_FIELDS'
@@ -83,6 +89,8 @@ def parse(raw,text):
     if effect in ('access','search') and not target:return None,'MISSING_TARGET'
     if effect=='access' and kind not in ('digital','unknown','physical','abstract'):
         return None,'MISSING_ENTITY_KIND'
+    if effect in ('access','search') and text.rstrip().endswith('?'):
+        return None,'QUESTION_EFFECT_UNCONFIRMED'
     return {'effect':effect,'kind':kind,'target':target},'TRANSLATED'
 
 
@@ -107,6 +115,8 @@ def translate(bridge,text,budget,context=None,*,recovery=False):
         budget.check_active()
         receipt['context']='UNAVAILABLE_'+type(exc).__name__.upper()
     decision=None
+    snapshot=getattr(budget,'snapshot',None)
+    before=snapshot() if callable(snapshot) else {}
     try:
         result=bridge._budgeted_conversation(prompt(text,state,recovery=recovery),
                     return_result=True,structured_intent=True,intent_schema=schema())
@@ -123,6 +133,10 @@ def translate(bridge,text,budget,context=None,*,recovery=False):
     except Exception as exc:
         budget.check_active()
         receipt['code']='INFERENCE_'+type(exc).__name__.upper()
+        if callable(snapshot):
+            after=snapshot()
+            if after.get('inference_calls_used',0)>before.get('inference_calls_used',0):
+                receipt['model']=after.get('selected_model')
     receipt['elapsed_ms']=round((time.monotonic()-started)*1000,1)
     if decision:
         receipt.update(effect=decision['effect'],kind=decision['kind'])
