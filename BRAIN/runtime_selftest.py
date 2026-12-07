@@ -144,7 +144,7 @@ def run(bridge_type):
         rows.append({'case':case,'status':status,'elapsed_ms':round((time.perf_counter()-started)*1000,2)})
     from test_functional_field import test_field_functions,test_reference_separates_function_and_label,test_empty_conversation_interface
     from test_p623_situated_visual import test_structural_composer,test_observed_drawing
-    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type)),('p623_submission',lambda:test_message_submission(bridge_type)),('p624_dialogue',lambda:test_dialogue_context(bridge_type)),('p625_plan_contract',test_pragmatic_plan_contract),('p626_deliberation',test_deliberation_contract),('p626_typed_queue',test_typed_queue),('cog01_visual_source',test_cog01_visual_source),('cog01_long_source',test_cog01_long_source),('cog02_working_context',test_cog02_working_context),('cog02_durable_context',test_cog02_durable_context),('ac01_concept_acquisition',test_ac01_concept_acquisition),('ac02_planned_research',test_ac02_planned_research)):
+    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type)),('p623_submission',lambda:test_message_submission(bridge_type)),('p624_dialogue',lambda:test_dialogue_context(bridge_type)),('p625_plan_contract',test_pragmatic_plan_contract),('p626_deliberation',test_deliberation_contract),('p626_typed_queue',test_typed_queue),('cog01_visual_source',test_cog01_visual_source),('cog01_long_source',test_cog01_long_source),('cog02_working_context',test_cog02_working_context),('cog02_durable_context',test_cog02_durable_context),('ac01_concept_acquisition',test_ac01_concept_acquisition),('ac02_planned_research',test_ac02_planned_research),('ac02b_identity',test_ac02b_identity)):
         started=time.perf_counter()
         try:
             diagnostic=fn()
@@ -650,3 +650,15 @@ def test_ac02_planned_research():
                                          test_unrelated_results_do_not_become_identity)
     test_contextual_identity_research_and_audit()
     test_unrelated_results_do_not_become_identity()
+
+
+def test_ac02b_identity():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from test_concept_identity import (test_persistent_spelling_and_qualified_title,
+        test_ambiguity_and_redirect,test_incomplete_index_refuses_nomination)
+    with TemporaryDirectory(prefix='brainnet-ac02b-') as directory:
+        test_persistent_spelling_and_qualified_title(Path(directory))
+    with TemporaryDirectory(prefix='brainnet-ac02b-') as directory:
+        test_ambiguity_and_redirect(Path(directory))
+    test_incomplete_index_refuses_nomination()
