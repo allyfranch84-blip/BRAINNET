@@ -1,0 +1,125 @@
+from copy import deepcopy
+from dataclasses import replace
+from wave_perceptual_attention import capture_application, attention_input
+from wave_functional_recall import contextual_plan
+from test_wave_functional_planner import root, gate, PhasorFixture, candidate
+from moac_vehicle import memory_plan, expand_memory_plan, realize, verify_realization
+
+
+def observed(now=10., app='editor.exe'):
+    return {'at':now,'focus_state':'OBSERVED','foreground':4,
+            'external_foreground':{'hwnd':4,'pid':5,'started':1.,'app':app,'owned':False,'minimized':False,
+                                   'title':'private window title'},
+            'channels':{k:{'status':'OBSERVED','started':now-.1,'ended':now-.05} for k in ('spatial','windows')}}
+
+
+def setup():
+    rows=root('programa','interface gráfica','editor de texto')
+    return rows,memory_plan('programa',rows)[0]
+
+
+def apply(rows,plan,cue,reader,question='O que é um programa?',clock=lambda:10.,pressure=None):
+    return contextual_plan(plan,rows,'programa',question,PhasorFixture(),auxiliary=gate(pressure),
+        planner=memory_plan,clock=clock,perceptual_cue=cue,perceptual_reader=reader)
+
+
+def test_independent_observed_application_changes_root_presentation():
+    rows,plan=setup(); reader=lambda:observed()
+    cue=capture_application(reader,clock=lambda:10.)
+    chosen,r=apply(rows,plan,cue,reader)
+    assert r['status']=='REORDERED_ROOT_PRESENTATION' and r['perceptual_attention']
+    assert chosen.sections[1][1][0].object=='editor de texto'
+    assert chosen.sections[0]==plan.sections[0]
+    assert 'editor' not in repr(r) and 'private' not in repr(r)
+    assert not r['action_authorized'] and not r['facts_verified']
+    text,spans=realize(chosen)
+    assert verify_realization(chosen,text,spans)
+
+
+def test_explicit_query_has_priority():
+    rows,plan=setup(); reader=lambda:observed()
+    cue=capture_application(reader,clock=lambda:10.)
+    chosen,r=apply(rows,plan,cue,reader,question='programa interface')
+    assert chosen is plan and not r['order_changed']
+
+
+def test_no_independent_cue_and_no_match_do_not_promote():
+    rows,plan=setup(); reader=lambda:observed()
+    cue=capture_application(reader,clock=lambda:10.)
+    chosen,r=apply(rows,plan,cue,reader,question='programa editor')
+    assert chosen is plan and r['status']=='PERCEPTUAL_CONTEXT_UNAVAILABLE'
+    other=lambda:observed(app='calculadora.exe')
+    cue=capture_application(other,clock=lambda:10.)
+    assert apply(rows,plan,cue,other)[0] is plan
+
+
+def test_expiry_even_with_fresh_same_application():
+    rows,plan=setup(); cue=capture_application(lambda:observed(),clock=lambda:10.)
+    chosen,r=apply(rows,plan,cue,lambda:observed(10.7),clock=lambda:10.7)
+    assert chosen is plan and r['status']=='PERCEPTUAL_CONTEXT_UNAVAILABLE'
+
+
+def test_reused_window_identity_and_change_during_scoring():
+    rows,plan=setup(); cue=capture_application(lambda:observed(),clock=lambda:10.)
+    replaced=observed(); replaced['external_foreground']['started']=2.
+    assert apply(rows,plan,cue,lambda:replaced)[0] is plan
+    calls=iter((observed(),replaced))
+    chosen,r=apply(rows,plan,cue,lambda:next(calls))
+    assert chosen is plan and r['status']=='PERCEPTUAL_CONTEXT_CHANGED'
+
+
+def test_invalid_snapshot_and_privacy_boundary():
+    for mutate in (lambda s:s['external_foreground'].update(owned=True),
+                   lambda s:s['external_foreground'].update(minimized=True),
+                   lambda s:s['channels']['spatial'].update(status='STALE'),
+                   lambda s:s['channels']['windows'].update(status='PARTIAL'),
+                   lambda s:s.update(foreground=99),
+                   lambda s:s['external_foreground'].update(app='C:\\secret\\editor.exe')):
+        s=observed(); mutate(s)
+        assert capture_application(lambda:s,clock=lambda:10.) is None
+    cue=capture_application(lambda:observed(),clock=lambda:10.)
+    assert cue.words==frozenset({'editor'}) and 'private' not in repr(cue)
+
+
+def test_decay_keeps_original_acquisition_time():
+    cue=capture_application(lambda:observed(),clock=lambda:10.)
+    a=attention_input(cue,lambda:observed(), 'programa',clock=lambda:10.)
+    b=attention_input(cue,lambda:observed(10.3),'programa',clock=lambda:10.3)
+    assert abs(b[1]/a[1]-.5)<1e-6
+
+
+def test_gate_pressure_and_scope_mismatch_preserve_baseline():
+    rows,plan=setup(); reader=lambda:observed()
+    cue=capture_application(reader,clock=lambda:10.)
+    assert apply(rows,plan,cue,reader,pressure='CRITICAL')[0] is plan
+    mixed=(rows[0],rows[1],replace(rows[2],relation=replace(rows[2].relation,scope='other')))
+    assert apply(mixed,plan,cue,reader)[0] is plan
+
+
+def test_no_change_to_expansion_or_source_set():
+    rows,_=setup(); reader=lambda:observed(); cue=capture_application(reader,clock=lambda:10.)
+    children={'interface gráfica':(candidate('interface gráfica','is_a','componente',source=2),)}
+    plan,refs,urls,expansion=expand_memory_plan('programa',rows,lambda x:children.get(x,()),max_lookups=2)
+    chosen,r=apply(rows,plan,cue,reader)
+    assert r['order_changed'] and chosen.sections[2:]==plan.sections[2:]
+    assert urls==['https://pt.wikipedia.org/?oldid=1','https://pt.wikipedia.org/?oldid=2']
+    assert any(ref['subject']=='interface gráfica' for ref in refs)
+    assert not r['expansion_order_changed']
+
+
+def test_frozen_context_comparison_against_same_lexical_cue():
+    from wave_functional_recall import _words
+    cases=(('editor.exe','interface gráfica','editor de texto',True),
+           ('terminal.exe','menu principal','terminal de comandos',True),
+           ('paint.exe','barra lateral','editor paint',True),
+           ('calculadora.exe','interface gráfica','editor de texto',False),
+           ('browser.exe','menu principal','terminal de comandos',False),
+           ('editor.exe','editor visual','editor de texto',False))
+    for app,a,b,expected in cases:
+        rows=root('programa',a,b); plan=memory_plan('programa',rows)[0]
+        reader=lambda:observed(app=app)
+        cue=capture_application(reader,clock=lambda:10.)
+        chosen,r=apply(rows,plan,cue,reader)
+        lexical=len(cue.words&_words(b))>len(cue.words&_words(a))
+        assert r['order_changed']==lexical==expected
+        assert chosen.sections[1][1][0].object==(b if expected else a)

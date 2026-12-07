@@ -21,7 +21,7 @@ def _words(text):
     return set(''.join(c if c.isalnum() else ' ' for c in folded).split())-_STOP
 
 
-def _rank(rows, topic, question, engine, clock, planner):
+def _rank(rows, topic, question, engine, clock, planner, attention=None):
     started=clock()
     deadline=started+.025
     def guard():
@@ -68,6 +68,8 @@ def _rank(rows, topic, question, engine, clock, planner):
             raise ValueError('EMPTY_PHASE')
         return np.exp(1j*np.angle(total)).astype(np.complex64)
     q=vector(query)
+    cue_words, weight = attention if attention is not None else (frozenset(), 0.)
+    cue_vector=vector(cue_words) if cue_words else None
     output=list(rows); evaluated=0
     start=0
     while start<len(rows):
@@ -84,17 +86,24 @@ def _rank(rows, topic, question, engine, clock, planner):
                 if not 1<=len(words)<=6:
                     return rows,'TERM_LIMIT',0
                 overlap=len(query&words)
-                score=float(np.vdot(q,vector(words)).real/engine.dim)
-                if not np.isfinite(score):
+                v=vector(words)
+                score=float(np.vdot(q,v).real/engine.dim)
+                cue_overlap=len(cue_words&words)
+                cue_score=weight*float(np.vdot(cue_vector,v).real/engine.dim) if cue_vector is not None else 0.
+                if not np.isfinite(score) or not np.isfinite(cue_score):
                     raise ValueError('INVALID_SCORE')
-                entries.append((c,overlap,score))
+                entries.append((c,overlap,score,cue_overlap,cue_score))
             # Stable, conservative adjacent promotion. The phase score must
             # improve AND exact cue coverage cannot decrease. No top-k pruning.
             for j in range(1,len(entries)):
                 i=j
                 while i>0:
                     a,b=entries[i-1],entries[i]
-                    if b[1]==0 or b[1]<a[1] or b[2]-a[2]<.05:
+                    if cue_vector is None:
+                        if b[1]==0 or b[1]<a[1] or b[2]-a[2]<.05:
+                            break
+                    elif b[1]!=a[1] or b[3]<=a[3] or b[4]-a[4]<.05:
+                        # Independent foreground may break lexical ties only.
                         break
                     entries[i-1],entries[i]=b,a
                     i-=1
@@ -136,7 +145,8 @@ def contextual_recall(rows, topic, question, engine, *, auxiliary, planner=None,
         'identity_verified':False,'action_authorized':False}
 
 
-def contextual_plan(plan, rows, topic, question, engine, *, auxiliary, planner, clock=monotonic):
+def contextual_plan(plan, rows, topic, question, engine, *, auxiliary, planner, clock=monotonic,
+                    perceptual_cue=None, perceptual_reader=None):
     """Reorder only the root presentation after conventional expansion.
 
     The expanded evidence, traversal and related sections are not rebuilt.
@@ -151,7 +161,13 @@ def contextual_plan(plan, rows, topic, question, engine, *, auxiliary, planner, 
             result=planner(name,candidates)
             roots.append(result[0])
             return result
-        chosen,status,groups=_rank(rows,topic,question,engine,clock,capture)
+        attention=None
+        if perceptual_reader is not None:
+            from wave_perceptual_attention import attention_input
+            attention=attention_input(perceptual_cue,perceptual_reader,question,clock=clock)
+            if attention is None:
+                return plan,'PERCEPTUAL_CONTEXT_UNAVAILABLE',0
+        chosen,status,groups=_rank(rows,topic,question,engine,clock,capture,attention)
         if status!='REORDERED':
             return plan,status,groups
         if len(roots)!=2:
@@ -170,6 +186,10 @@ def contextual_plan(plan, rows, topic, question, engine, *, auxiliary, planner, 
             return plan,'BASELINE_FALLBACK',groups
         if proposed.sections==original.sections:
             return plan,'UNCHANGED',groups
+        if perceptual_reader is not None:
+            current=attention_input(perceptual_cue,perceptual_reader,question,clock=clock)
+            if current is None or current[0]!=attention[0] or clock()-started>=.025:
+                return plan,'PERCEPTUAL_CONTEXT_CHANGED',groups
         return replace(plan,sections=proposed.sections+plan.sections[n:]),'REORDERED_ROOT_PRESENTATION',groups
 
     result=None
@@ -182,4 +202,6 @@ def contextual_plan(plan, rows, topic, question, engine, *, auxiliary, planner, 
     return selected,{'schema':'waves.functional_recall.v2','status':status,
         'candidates':len(rows),'groups':groups,'order_changed':selected is not plan,
         'elapsed_ms':max(0.,clock()-started)*1000,'expansion_order_changed':False,
+        'perceptual_attention':perceptual_reader is not None,
+        'semantic_identity_verified':False,
         'facts_verified':False,'identity_verified':False,'action_authorized':False}

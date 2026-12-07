@@ -4362,11 +4362,11 @@ class BrainnetBridge:
             publish_temporal(self._kernel,'moac','OBSERVED' if rows else 'EMPTY',started,time.monotonic())
             return rows
 
-        def composed(name,rows,*,wave_question=None):
+        def composed(name,rows,*,wave_question=None,wave_cue=None,wave_reader=None):
             plan,refs,urls,expansion=expand_memory_plan(name,rows,recall_concept,budget.check_active)
             # W7a.2: preserve baseline traversal, sources and expansion budget.
             # Apply optional wave priority only to presentation of root claims.
-            if (wave_question is not None and os.getenv('BRAINNET_WAVES_FUNCTIONAL_RECALL')=='1'
+            if (wave_question is not None and (wave_reader is not None or os.getenv('BRAINNET_WAVES_FUNCTIONAL_RECALL')=='1')
                     and isinstance(scope,str) and scope
                     and getattr(self,'_active_workspace_chat',None)==scope):
                 try:
@@ -4376,7 +4376,8 @@ class BrainnetBridge:
                     with wave_origin('unknown'):
                         proposed,diagnostic=contextual_plan(
                             plan,rows,canonical(name),wave_question,engine,
-                            auxiliary=engine.wave_monitor.auxiliary,planner=memory_plan)
+                            auxiliary=engine.wave_monitor.auxiliary,planner=memory_plan,
+                            perceptual_cue=wave_cue,perceptual_reader=wave_reader)
                     if getattr(self,'_active_workspace_chat',None)==scope:
                         plan=proposed
                         meta['waves_functional_recall']=diagnostic
@@ -4463,8 +4464,29 @@ class BrainnetBridge:
         if mode=='auto' and memory_topic and not notes and not explicit_depth(question):
             start=time.perf_counter()
             try:
+                # Capture the already sampled foreground before memory lookup.
+                # W7b is independent opt-in; no cue survives this invocation.
+                wave_cue=wave_reader=None
+                if (os.getenv('BRAINNET_WAVES_PERCEPTUAL_ATTENTION')=='1'
+                        and isinstance(scope,str) and scope
+                        and getattr(self,'_active_workspace_chat',None)==scope):
+                    present=getattr(self._kernel,'perceptual_present',None)
+                    def wave_reader():
+                        if (getattr(self,'_active_workspace_chat',None)!=scope
+                                or current_task_budget.get() is not budget):
+                            return None
+                        budget.check_active()
+                        return present.snapshot() if present is not None else None
+                    try:
+                        from wave_perceptual_attention import capture_application
+                        if present is not None:
+                            wave_cue=self._kernel.vsa.wave_monitor.auxiliary.session().run(
+                                capture_application,wave_reader)
+                    except Exception:
+                        pass
                 rows=recall_concept(memory_topic)
-                text,receipt,expansion=composed(memory_topic,rows,wave_question=question)
+                text,receipt,expansion=composed(memory_topic,rows,wave_question=question,
+                    wave_cue=wave_cue,wave_reader=wave_reader)
                 meta['planning_s']=max(0,time.perf_counter()-start-meta['realization_s']-meta['verification_s'])
                 meta['path']='VEHICLE_MEMORY_COMPOSED' if expansion['related_concepts'] else 'VEHICLE_MEMORY'
                 return result('VEHICLE_READY',text,vehicle=receipt)
