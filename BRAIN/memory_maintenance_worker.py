@@ -1,0 +1,153 @@
+"""One opt-in background job for public memory; no new global planner.
+
+Pause is cooperative and prevents new commits after acknowledgement. Network
+requests are bounded by the existing provider and results discarded on pause.
+"""
+from threading import Event, Lock, Thread
+from time import monotonic, time
+from collections import deque
+from pathlib import Path
+import sqlite3
+
+class Deferred(RuntimeError):pass
+
+
+class Maintenance:
+    def __init__(self,kernel,path,preferences,*,lookup=None,resource=None,clock=monotonic):
+        self.kernel=kernel;self.path=Path(path);self.preferences=preferences
+        self.lookup=lookup;self.resource=resource or self._resources;self.clock=clock
+        self._lock=Lock();self._stop=Event();self._thread=None
+        self._phase='PAUSED';self._research=False;self._level='reduced'
+        self._cursor='';self._prune_cursor='';self._attempted=set()
+        self._next_search=0.;self._events=deque(maxlen=32)
+        self._counts=dict(batches=0,scanned=0,added=0,duplicates=0,pruned=0,
+                          overflow=0,errors=0,stored=0,searches=0,learned=0)
+
+    def _event(self,status):
+        self._phase=status
+        self._events.append(dict(status=status,at=time()))
+
+    def _snapshot(self):
+        return dict(ok=True,schema='memory.maintenance.v1',running=bool(
+            self._thread and self._thread.is_alive() and not self._stop.is_set()),
+            stopping=bool(self._thread and self._thread.is_alive() and self._stop.is_set()),
+            status=self._phase,level=self._level,research=self._research,
+            counts=dict(self._counts),events=list(self._events),
+            original_sources_deleted=0,facts_verified=False,action_authorized=False)
+
+    def status(self):
+        with self._lock:return self._snapshot()
+
+    def start(self,level,research):
+        if level not in ('reduced','normal') or type(research) is not bool:
+            return {'ok':False,'error':'Opção inválida'}
+        with self._lock:
+            if self._thread and self._thread.is_alive():return self._snapshot()
+            if not self.kernel.is_running:return {'ok':False,'error':'Kernel indisponível'}
+            self._level=level;self._research=research
+            self._stop.clear();self._event('STARTED')
+            self._thread=Thread(target=self._run,name='brainnet-public-memory-maintenance',daemon=True)
+            self._thread.start()
+            return self._snapshot()
+
+    def pause(self):
+        self._stop.set()
+        with self._lock:
+            self._event('PAUSING' if self._thread and self._thread.is_alive() else 'PAUSED')
+            return self._snapshot()
+
+    def close(self):
+        self.pause()
+        thread=self._thread
+        if thread:thread.join(.25)
+        return not bool(thread and thread.is_alive())
+
+    def _resources(self):
+        import psutil
+        # No GPU load, screen capture, or new observer.
+        cpu=psutil.cpu_percent(interval=None)
+        ram=psutil.virtual_memory().available/(1024*1024)
+        from wave_auxiliary_budget import resource_receipt
+        recent=resource_receipt(self.kernel)
+        return cpu<65 and ram>=1024 and not (recent and recent.get('state') in ('HIGH_LOAD','CRITICAL'))
+
+    def _check(self):
+        if self._stop.is_set() or not self.kernel.is_running:raise Deferred('PAUSED')
+        if getattr(self.kernel,'_runtime_tasks',{}):raise Deferred('ACTIVE_TASK')
+
+    def _transaction(self,fn):
+        lock=getattr(self.kernel,'_runtime_task_lock',None)
+        if lock is None or not lock.acquire(blocking=False):raise Deferred('ACTIVE_TASK')
+        try:
+            with self._lock:
+                self._check()
+                if not self.resource():raise Deferred('RESOURCE_PRESSURE')
+                return fn()
+        finally:lock.release()
+
+    def cycle(self):
+        from moac_conceptual_memory import ConceptualIndex
+        from memory_maintenance import step,admit_research
+        if not self.path.is_file():
+            with self._lock:self._event('NO_PUBLIC_MEMORY')
+            return
+        cap=4 if self._level=='reduced' else 12
+        def batch():
+            start=self.clock()
+            def guard():
+                self._check()
+                if self.clock()-start>.12:raise Deferred('SLICE_LIMIT')
+            result=step(ConceptualIndex(self.path),self._cursor,self._prune_cursor,cap=cap,check=guard)
+            self._cursor=result['cursor'];self._prune_cursor=result['prune_cursor']
+            for k in ('scanned','added','duplicates','pruned','overflow','errors'):
+                self._counts[k]+=result[k]
+            self._counts['stored']=result['stored'];self._counts['batches']+=1
+            self._event('SWEEP_COMPLETE' if result['complete'] else 'BATCH_COMPLETE')
+            return result
+        result=self._transaction(batch)
+        term,unit=result['topic'],result['topic_unit']
+        if (not term or not self._research or self.preferences().get('research_auto',True) is not True
+                or self.clock()<self._next_search or len(self._attempted)>=240 or term in self._attempted):
+            return
+        def reserve():
+            self._check()
+            self._attempted.add(term);self._counts['searches']+=1
+            self._next_search=self.clock()+(120 if self._level=='reduced' else 60)
+            self._event('RESEARCHING')
+        self._transaction(reserve)
+        # No task registry or state lock while waiting on the network.
+        from research_sources import wikipedia_extracts,select_article
+        rows=(self.lookup or wikipedia_extracts)(term,timeout=5)
+        source=select_article(term,rows)
+        if source is None:
+            with self._lock:self._event('NO_EXACT_SOURCE' if not self._stop.is_set() else 'PAUSING')
+            return
+        def admit():
+            self._check()
+            if self.preferences().get('research_auto',True) is not True:raise Deferred('RESEARCH_DISABLED')
+            added=admit_research(ConceptualIndex(self.path),term,unit,source,check=self._check)
+            self._counts['learned']+=added
+            self._event('SOURCE_ADMITTED' if added else 'NO_NEW_RELATION')
+        self._transaction(admit)
+
+    def _run(self):
+        try:
+            # Warm up the nonblocking CPU sampler before allowing any work.
+            try:self.resource()
+            except Exception:pass
+            if self._stop.wait(1):return
+            while not self._stop.is_set() and self.kernel.is_running:
+                try:self.cycle()
+                except Deferred as exc:
+                    with self._lock:self._event(str(exc))
+                except (sqlite3.Error,OSError,ValueError,TypeError,KeyError) as exc:
+                    with self._lock:self._counts['errors']+=1;self._event('BATCH_UNAVAILABLE')
+                except Exception:
+                    with self._lock:self._counts['errors']+=1;self._event('ERROR')
+                    break
+                delay=15 if self._level=='reduced' else 5
+                if self._phase in ('SWEEP_COMPLETE','NO_PUBLIC_MEMORY','NO_EXACT_SOURCE'):delay=max(60,delay)
+                if self._stop.wait(delay):break
+        finally:
+            self._stop.set()
+            with self._lock:self._event('PAUSED')
