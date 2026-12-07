@@ -21,7 +21,7 @@ class Maintenance:
         self._cursor='';self._prune_cursor='';self._exploration_cursor='';self._review_cursor='';self._attempted=set()
         self._next_search=0.;self._next_codec=0.;self._seed=None;self._events=deque(maxlen=32)
         self._cache_receipt=None
-        self._queue=[];self._queue_id=0
+        self._queue=[];self._queue_id=0;self._documents={}
         self.teacher=teacher;self._teacher_mode='economic';self._teacher_cancel=None
         self._counts=dict(batches=0,scanned=0,added=0,duplicates=0,pruned=0,
                           overflow=0,errors=0,stored=0,searches=0,learned=0,eligible=0,categories=0,experiments=0,reviews=0,review_mentions=0,review_no_match=0,network_errors=0,
@@ -66,6 +66,7 @@ class Maintenance:
     def clear_pending(self):
         with self._lock:
             self._queue=[row for row in self._queue if row['status']!='PENDING']
+            self._documents.clear()
             return self._snapshot()
 
     def _queue_cycle(self):
@@ -73,6 +74,9 @@ class Maintenance:
         from moac_semantic import source_candidates,valid_public_record
         from moac_conceptual_memory import ConceptualIndex,PUBLIC_SCOPE
         from research_sources import wikipedia_extracts,select_article
+        from public_document_study import valid_document,windows,ingest_document
+        if not self._research or self.preferences().get('research_auto',True) is not True:return False
+        if self._continue_document():return True
         if (not self._research or self.preferences().get('research_auto',True) is not True
                 or self.clock()<self._next_search or self._counts['searches']>=240):
             return False
@@ -89,10 +93,10 @@ class Maintenance:
         source=None;failure=None;detail=None
         try:
             if job['kind']=='link':
-                source=fetch_public_link(job['value'],timeout=5)
+                source=fetch_public_link(job['value'],timeout=5,full=True)
             else:
                 source=select_article(job['value'],(self.lookup or wikipedia_extracts)(job['value'],timeout=5))
-            if not valid_public_record(source):failure='NO_SOURCE';detail='SOURCE_RECORD_INVALID_OR_MISSING'
+            if not valid_document(source):failure='NO_SOURCE';detail='SOURCE_RECORD_INVALID_OR_MISSING'
         except OSError as exc:failure='NETWORK_ERROR';detail=type(exc).__name__
         except (ValueError,TypeError,LookupError) as exc:
             failure='UNSUPPORTED_SOURCE'
@@ -115,6 +119,18 @@ class Maintenance:
                 row['status']=failure;self._counts['queue_failed']+=1
                 self._event('QUEUE_FAILED')
                 return
+            # Preserve a single source identity even for many study windows.
+            if len(source['extract'])>2400:
+                segments=windows(source)
+                self._check()
+                ingest_document(ConceptualIndex(self.path),source)
+                row.update(text_chars=len(source['extract']),truncated=bool(source.get('truncated')),
+                           reader=source.get('reader','HTML_OR_TOPIC'),segments_total=len(segments),
+                           segments_done=0,study_chars=sum(z-a for a,z,_ in segments),
+                           detail='DOCUMENT_ARCHIVED',candidates=0,sentences=0,filtered=0)
+                self._documents[row['id']]=(source,segments)
+                self._event('DOCUMENT_ARCHIVED')
+                return None
             # A link is explicit user selection, not an inferred alias.
             candidates,report=source_candidates([source],PUBLIC_SCOPE)
             self._check()
@@ -130,9 +146,44 @@ class Maintenance:
             return dict(row),candidates
         finished=self._transaction(finish)
         if finished:self._study_queue_item(source,*finished)
+        elif self._documents:self._continue_document()
         return True
 
-    def _study_queue_item(self,source,job,candidates):
+    def _continue_document(self):
+        from public_document_study import ingest_document,relation_units
+        from moac_semantic import source_candidates
+        from moac_conceptual_memory import ConceptualIndex,PUBLIC_SCOPE
+        if not self._documents:return False
+        def batch():
+            row=next((r for r in self._queue if r['status']=='PENDING' and r['id'] in self._documents),None)
+            if row is None:return None
+            if not self._research or self.preferences().get('research_auto',True) is not True:raise Deferred('RESEARCH_DISABLED')
+            source,segments=self._documents[row['id']]
+            pos=row['segments_done']
+            if pos>=len(segments):
+                self._documents.pop(row['id'],None)
+                row['status']='INCORPORATED' if row['added'] or row.get('teacher_added') else 'ARCHIVED_NO_NEW_RELATION'
+                row['detail']='DOCUMENT_WINDOWS_COMPLETE'
+                self._counts['queue_completed']+=1
+                self._event('QUEUE_COMPLETE')
+                return False
+            a,z,segment=segments[pos]
+            candidates,report=source_candidates([segment],PUBLIC_SCOPE)
+            self._check()
+            units=relation_units(source,segment,a,candidates)
+            receipt=ingest_document(ConceptualIndex(self.path),source,units)
+            row['added']+=receipt['added'];row['segments_done']+=1
+            row['candidates']+=len(candidates);row['sentences']+=report.get('sentences',0)
+            row['filtered']+=report.get('filtered',0)
+            row['detail']='DOCUMENT_STUDYING'
+            self._counts['learned']+=receipt['added']
+            self._event('DOCUMENT_STUDYING')
+            return segment,dict(row),candidates,(source,a)
+        job=self._transaction(batch)
+        if job:self._study_queue_item(*job)
+        return job is not None
+
+    def _study_queue_item(self,source,job,candidates,parent=None):
         from public_queue_teacher import should_study,grounded_claims,MAX_CALLS
         from moac_public_study import study_prompt
         from moac_conceptual_memory import ConceptualIndex
@@ -179,12 +230,17 @@ class Maintenance:
             if row is None or self.preferences().get('research_auto',True) is not True:return
             if cancel.is_set():return
             if model and isinstance(model,str):row['teacher_model']=model[:100]
-            row['teacher_candidates']=len(claims)
+            row['teacher_candidates']=row.get('teacher_candidates',0)+len(claims)
             if not claims:
                 self._counts['teacher_rejected']+=1
                 self._event(state);return
-            receipt=ConceptualIndex(self.path).ingest_public_study(source,claims,origin_scope='public-maintenance')
-            row['teacher_added']=receipt['added'];row['teacher_status']='TEACHER_ADMITTED'
+            index=ConceptualIndex(self.path)
+            if parent is None:receipt=index.ingest_public_study(source,claims,origin_scope='public-maintenance')
+            else:
+                from public_document_study import ingest_document,study_units
+                document,offset=parent
+                receipt=ingest_document(index,document,study_units(document,source,offset,claims))
+            row['teacher_added']=row.get('teacher_added',0)+receipt['added'];row['teacher_status']='TEACHER_ADMITTED'
             self._counts['teacher_proposals']+=len(claims)
             self._counts['teacher_added']+=receipt['added']
             self._counts['learned']+=receipt['added']
