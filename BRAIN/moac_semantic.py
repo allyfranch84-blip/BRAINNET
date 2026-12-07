@@ -140,8 +140,10 @@ def public_value_kind(predicate,value):
         return 'category' if predicate=='is_a' else 'domain'
     if predicate in ('has_part','part_of','facet:structure','facet:mechanism','facet:participant'):
         return 'component' if len(words)<=6 else 'description'
-    if predicate in ('has_function','enables','facet:function','causes','facet:effect','facet:property'):
+    if predicate in ('has_function','enables','facet:function'):
         return 'function' if len(words)<=8 else 'description'
+    if predicate in ('causes','facet:effect','facet:property'):
+        return ('property' if predicate=='facet:property' else 'effect') if len(words)<=8 else 'description'
     return 'description'
 
 def _public_class(complement,verb):
@@ -172,6 +174,11 @@ def _public_parts(obj,enumerated=False):
         # Split only an explicit repeated determiner; don't split a compound
         # phrase merely because it contains a conjunction.
         names=[n.strip() for n in re.split(r",\s*(?=(?:o|a|os|as|um|uma|uns|umas)\s)|\s+e\s+(?=(?:o|a|os|as|um|uma|uns|umas)\s)",obj,flags=re.I)]
+    if not enumerated and len(names)==1 and ',' in obj:
+        # A list of at least three bare single-word items, not an adjective
+        # attached to a multiword noun phrase or subordinate clause.
+        items=[n.strip() for n in re.split(r',\s*|\s+e\s+',obj)]
+        if 3<=len(items)<=8 and all(len(n.split())==1 for n in items):names=items
     if not 1<=len(names)<=8:return ()
     if any(public_value_kind('has_part',n)!='component' for n in names):return ()
     return tuple(names)
@@ -206,7 +213,7 @@ def source_candidates(rows, scope):
         if not isinstance(row,dict):continue
         title,body,url=(row.get(key) for key in ("title","extract","url"))
         if (not isinstance(title,str) or not 1<=len(title)<=100
-                or not re.fullmatch(PHRASE_TITLE,title)
+                or not re.fullmatch(rf'{PHRASE_TITLE}(?: \({PHRASE_TITLE}\))?',title)
                 or not isinstance(body,str) or not 1<=len(body)<=2400
                 or not isinstance(url,str) or not PUBLIC_URL.fullmatch(url)):
             counters["filtered"]+=1
@@ -216,6 +223,9 @@ def source_candidates(rows, scope):
         if not isinstance(alias,str) or not re.fullmatch(PHRASE_TITLE,alias):alias=""
         alias=canonical(alias) if alias else ""
         forms=source_forms(title,alias)
+        # A qualified article may refer to its own base title internally.
+        # Do not register that base as an alias or merge it with another sense.
+        if ' (' in title:forms.update(source_forms(title.split(' (',1)[0]))
         # A truncated final parenthesis must not invalidate complete earlier
         # sentences. Reject unmatched closing delimiters in each span.
         # For original evidence use sentence boundaries outside parentheses.
