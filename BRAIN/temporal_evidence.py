@@ -3,7 +3,7 @@ Metadata only: no pixels, audio, text, task identifiers, permissions or persiste
 """
 from collections import deque
 from functools import wraps
-from math import isfinite
+from math import ceil, isfinite
 from threading import Lock
 from time import monotonic
 from wave_task_context import SCOPED_SOURCES, current_wave_context, summarize_scoped
@@ -33,6 +33,8 @@ STATES = frozenset(("OBSERVED", "PARTIAL", "UNAVAILABLE", "CONTEXT_CHANGED",
     "CAPTURED", "COMPLETED", "TIMED_OUT", "FAILED", "DROPPED", "EMPTY", "RECORDED", "CANCELLED"))
 GOOD_VISUAL = frozenset(("BASELINE", "CHANGED", "STABLE"))
 GOOD_AUDIO = {"microphone": "CAPTURED", "audio_output": "OBSERVED"}
+LOSS_CAPACITY = 128
+REJECTION_REASONS = ("invalid", "expired", "out_of_order", "equal_end")
 
 def _number(x):
     return type(x) in (int, float) and isfinite(x)
@@ -65,27 +67,41 @@ class TemporalEvidence:
         self._rejected = dict.fromkeys(SOURCES, 0)
         self._evicted = dict.fromkeys(SOURCES, 0)
         self._sequence = 0
+        self._rejection_reasons = {k: dict.fromkeys(REJECTION_REASONS, 0) for k in SOURCES}
+        self._evicted_recent = dict.fromkeys(SOURCES, 0)
+        # Bounded, best-effort drop journal. deque.append is thread-safe on
+        # CPython; no additional application lock or payload on the hot path.
+        self._contention = {k: deque(maxlen=LOSS_CAPACITY) for k in SOURCES}
 
     def publish(self, source, status, started, ended, *, metrics=None):
         if not isinstance(source,str) or source not in SOURCES:
             return False
         if not self._lock.acquire(blocking=False):
-            return False  # never block a producer for observability
+            self._contention[source].append(self.clock())
+            return False  # never wait for the evidence lock
         try:
             now = self.clock()
             if (not isinstance(status,str) or status not in STATES
                     or not _number(started) or not _number(ended)
-                    or not 0 <= started <= ended <= now
-                    or now-ended > self.window):
+                    or not 0 <= started <= ended <= now):
                 self._rejected[source] += 1
+                self._rejection_reasons[source]["invalid"] += 1
+                return False
+            if now-ended > self.window:
+                self._rejected[source] += 1
+                self._rejection_reasons[source]["expired"] += 1
                 return False
             q = self._history[source]
             if q and ended <= q[-1]["ended"]:
                 self._rejected[source] += 1
+                reason = "equal_end" if ended == q[-1]["ended"] else "out_of_order"
+                self._rejection_reasons[source][reason] += 1
                 return False
             self._sequence += 1
             if len(q) == q.maxlen:
                 self._evicted[source] += 1
+                if now-q[0]["ended"] <= self.window:
+                    self._evicted_recent[source] += 1
             self._accepted[source] += 1
             q.append({"source":source, "status":status, "started":started,
                       "ended":ended, "received_at":now, "sequence":self._sequence,
@@ -105,6 +121,24 @@ class TemporalEvidence:
             counts = {k:{"accepted":self._accepted[k], "rejected":self._rejected[k],
                          "evicted":self._evicted[k]} for k in SOURCES}
             seq = self._sequence
+            reasons = {k: dict(v) for k,v in self._rejection_reasons.items()}
+            recent_evictions = dict(self._evicted_recent)
+            contention = {k: q.copy() for k,q in self._contention.items()}
+        # This journal is not atomic with receipt history. Saturation means
+        # the lower bound may hide additional drops; zero does not prove completeness.
+        loss = {}
+        for source, events in history.items():
+            drops = sum(0 <= now-t <= self.window for t in contention[source])
+            delays = sorted((e["received_at"]-e["ended"])*1000 for e in events)
+            loss[source] = {
+                "contention_window_lower_bound": drops,
+                "contention_buffer_at_capacity": len(contention[source]) == LOSS_CAPACITY,
+                "rejected_lifetime_by_reason": reasons[source],
+                "evicted_while_recent_lifetime": recent_evictions[source],
+                "retained_delivery_samples": len(delays),
+                "retained_delivery_p95_ms": delays[ceil(.95*len(delays))-1] if delays else None,
+                "retained_delivery_max_ms": delays[-1] if delays else None,
+            }
         channels = {}
         for source, events in history.items():
             if not events:
@@ -135,6 +169,9 @@ class TemporalEvidence:
         from wave_concurrency import summarize_intervals, perception_during_inference
         return {"schema":"waves.temporal.v1", "concurrency":summarize_intervals(history, now, self.window),
                 "task_correlation":summarize_scoped(history, now, self.window),
+                "receipt_quality":{"schema":"waves.receipt_quality.v1", "window_ms":self.window*1000,
+                    "contention_capacity_per_source":LOSS_CAPACITY, "atomic_snapshot":False,
+                    "complete_history_verified":False, "channels":loss},
                 "perceptual_continuity":perception_during_inference(history, now, self.window),"clock":"monotonic_session","sequence":seq,
                 "channels":channels,"candidates":pairs,"tolerance_ms":tolerance*1000,
                 "history":{k:[{"status":e["status"],"age_ms":(now-e["ended"])*1000,
