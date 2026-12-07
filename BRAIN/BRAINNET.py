@@ -1850,7 +1850,14 @@ class BrainnetBridge:
                     result['reply']+=' Ainda preciso de um endereço ou pesquisa para identificar o primeiro link solicitado.'
                     return result
                 goal=WebGoal(search_url(plan['engine'],plan['query']),'search',plan['query'])
-                result=self._contextual_site_navigation(goal.url,goal=goal,ordinal_intent=plan['ordinal'])
+                if plan['ordinal'] is not None:
+                    from browser_task_plan import begin_grounded_search
+                    from situated_web_intent import situation
+                    from adaptive_resource_controller import current_task_budget
+                    context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),False)
+                    result=begin_grounded_search(self,plan,context,current_task_budget.get())
+                else:
+                    result=self._contextual_site_navigation(goal.url,goal=goal)
                 result['composed_browser_plan']={'steps':['open_internal_browser']+(['select_search_engine'] if plan.get('engine_prerequisite') else [])+['search']+(['observe_and_follow_ordinal'] if plan['ordinal'] else []),'engine':plan['engine'],'query':plan['query'],'goal_verified':False}
                 if result.get('status') in ('BROWSER_REQUESTED','TAB_REQUESTED','OBSERVED'):
                     result['reply']+=' Pesquisa solicitada em '+plan['engine']+': “'+plan['query']+'”.'
@@ -2680,6 +2687,8 @@ class BrainnetBridge:
                     return self._kernel.vision.extrair_texto_e_coordenadas(image)
                 self._embedded_browser.ocr_provider=local_ocr
             host=self._embedded_browser
+        from browser_task_plan import invalidate_shell_plan
+        invalidate_shell_plan(self,action,key)
         sequence=getattr(self,'_browser_goal_sequence',None)
         # Minimum release: no authority is conferred by shell polling.
         # Cancel residual work before forwarding any permitted manual action.
@@ -3473,7 +3482,7 @@ class BrainnetBridge:
             if result.get('status')!='EFFECT_VERIFIED':
                 result['reply']='Entendi que o campo solicitado é “'+field_label+'”. '+result['reply']
             return result
-        intent=({'action':'follow_link','rank':typed['value'],'rank_scope':'all','target':'','domain':'','engine':''} if typed and typed['op']=='follow_result' else direct_relation_intent(text) if context['kind']=='NATIVE_TAB' else None)
+        intent=({'action':'follow_result' if typed.get('results_only') is True else 'follow_link','rank':typed['value'],'rank_scope':typed.get('rank_scope','all'),'target':'','domain':'','engine':''} if typed and typed['op']=='follow_result' else direct_relation_intent(text) if context['kind']=='NATIVE_TAB' else None)
         relation_source='TYPED_PLAN' if typed and intent else 'GROUNDED_RELATION' if intent else 'SEMANTIC_MODEL'
         interpretation_status='DIRECT_RELATION' if intent else 'NOT_EVALUATED'
         # The literal reference path is a grounded operation, not a site rule.
@@ -7271,6 +7280,8 @@ class BrainnetBridge:
                     return {"ok":False,"error":"Há uma tarefa ativa; aguarde ou cancele."}
                 rows=archive.load(chat_id)
                 if chat_id != getattr(self, '_active_workspace_chat', None):
+                    from browser_task_plan import cancel_browser_task
+                    cancel_browser_task(self)
                     self._pending_response_choice=None
                     with self._p4_lock:
                         self._pending_app_choice = None
@@ -7559,6 +7570,8 @@ class BrainnetBridge:
         """Revoke active command authority; do not claim native work has ended."""
         from execution_authority import revoke_all_commands
         tokens = revoke_all_commands()
+        from browser_task_plan import cancel_browser_task
+        cancel_browser_task(self)
         self._pending_response_choice=None
         sequence=getattr(self,'_browser_goal_sequence',None)
         if sequence is not None:sequence.cancel('STOP_EXECUTION')

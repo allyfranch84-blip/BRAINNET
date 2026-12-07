@@ -52,11 +52,11 @@ def service_matches(context,name):
     if not context or context.get('kind')!='NATIVE_TAB' or context.get('status')!='LOADED' or not name:return False
     return bool(words(name) and set(words(name))<=set(words(urlsplit(context.get('url','')).hostname or '')))
 
-def goal_frames(steps,recipient):
+def goal_frames(steps,recipient,*,origin='SEMANTIC_PROPOSAL'):
     from abstract_understanding import GoalFrame
     return tuple(GoalFrame('internal_browser',s['op'],
         tuple(([('value',str(s['value']))] if 'value' in s else [])+([('recipient',recipient)] if recipient else [])),
-        postconditions=(POST[s['op']],),origin='SEMANTIC_PROPOSAL') for s in steps)
+        postconditions=(POST[s['op']],),origin=origin) for s in steps)
 
 def state_summary(bridge,context):
     ctx=context or {}
@@ -412,9 +412,78 @@ def draft_readback_verified(result):
             and receipt.get('submit_requested') is False)
 
 
-def resume(bridge,context,budget):
+def cancel_browser_task(bridge):
+    """Invalidate pending work; this does not assert native work has ended."""
+    bridge._browser_task_plan=None
+
+
+def invalidate_shell_plan(bridge,action,key):
+    """Shell observations never authorize a continuation or consume a step."""
+    p=getattr(bridge,'_browser_task_plan',None)
+    if not p:return
+    if action in ('navigate','back','forward','reload','stop','close'):
+        cancel_browser_task(bridge)
+    elif action=='show':
+        tracker=p.get('tracker')
+        if tracker is not None and tracker is getattr(bridge,'_browser_goal_tracker',None):
+            bound=tracker.bound_tab()
+        else:
+            bound=(p.get('context') or {}).get('tab_id')
+        if bound is not None and key!=bound:
+            cancel_browser_task(bridge)
+
+
+def begin_grounded_search(bridge,parsed,context,budget):
+    """Consume an already validated user search + ordinal, never a model URL.
+
+    A plan preserves the goal, not an authority token. A later command must
+    explicitly resume it. Search and selection have separate postconditions.
+    """
+    from uuid import uuid4
+    from execution_authority import require_action_allowed
+    from internal_browser import REGISTERED_SEARCH_ENGINES
+    from situated_web_intent import valid_composed_query
+    chat=getattr(bridge,'_active_workspace_chat',None)
+    ordinal=parsed.get('ordinal') or {}
+    rank=ordinal.get('rank')
+    scope=ordinal.get('rank_scope','all')
+    query=parsed.get('query')
+    engine=parsed.get('engine')
+    if (budget is None or not isinstance(chat,str) or not chat
+            or not isinstance(query,str) or not valid_composed_query(query)
+            or engine not in REGISTERED_SEARCH_ENGINES
+            or ordinal.get('action') not in ('follow_link','follow_result')
+            or type(rank) is not int or not 1<=rank<=10 or scope not in ('all','unmarked')):
+        return {'status':'TARGET_REQUIRED','reply':'Não confirmei um plano composto delimitado. Nenhuma ação solicitada.',
+                'logs':[],'dispatched':False,'goal_verified':False}
+    budget.check_active()
+    require_action_allowed('BROWSER_NAVIGATE')
+    # In a search goal the ordinal refers to the observed result list, not
+    # unrelated navigation links. Never skip a blocked first result.
+    steps=[{'op':'search','value':query},
+           {'op':'follow_result','value':rank,'rank_scope':scope,'results_only':True}]
+    plan={'steps':steps,'frames':goal_frames(steps,'',origin='USER_LITERAL'),
+        'recipient':'','index':0,'chat':chat,'expires':time.monotonic()+240,'phase':'PROPOSED',
+        'context':dict(context) if context else None,'receipts':[],'search_engine':engine,
+        'task_id':uuid4().hex}
+    bridge._browser_task_plan=plan
+    try:
+        # A stop racing with construction must not leave a resumable plan.
+        budget.check_active()
+        require_action_allowed('BROWSER_NAVIGATE')
+        result=resume(bridge,context,budget,expected_plan=plan)
+        result['goal_verified']=False
+        return result
+    except BaseException:
+        if getattr(bridge,'_browser_task_plan',None) is plan:cancel_browser_task(bridge)
+        raise
+
+
+def resume(bridge,context,budget,*,expected_plan=None):
     """Single consumer of one plan. An interrupted attempt is never replayed."""
     p=getattr(bridge,'_browser_task_plan',None)
+    if expected_plan is not None and p is not expected_plan:
+        return {'status':'TARGET_CHANGED','reply':'O plano original foi substituído.','logs':[],'dispatched':False}
     if not p:
         return {'status':'TARGET_REQUIRED','reply':'Não há plano válido nesta conversa.','logs':[],'dispatched':False}
     # One consumer per bridge, including replacement plans. This is not
@@ -492,6 +561,7 @@ def _resume_locked(bridge,context,budget,p):
         return reply('TARGET_REQUIRED','Não há plano válido nesta conversa.')
     def finish(status,message,**extra):
         info={'phase':p['phase'],'completed':p['index'],'total':len(p['steps']),'receipts':list(p['receipts'])}
+        if p.get('task_id'):info['task_id']=p['task_id']
         if status not in ('PLAN_WAITING','PLAN_PROPOSED') and getattr(bridge,'_browser_task_plan',None) is p:bridge._browser_task_plan=None
         return reply(status,message,task_plan=info,goal_verified=False,**extra)
     if p['phase']=='PROPOSED' and p['context']!=context:return finish('TARGET_CHANGED','O contexto mudou desde a interpretação. Refaça o pedido para replanejar.')
@@ -570,7 +640,7 @@ def _resume_locked(bridge,context,budget,p):
                     or not same_search(context.get('url'),p['search_url'])):
                 return finish('TARGET_CHANGED','O documento mudou após a pesquisa confirmada.')
         p['index']+=p.pop('nav_count')
-        p['receipts'].append({'op':'navigation','status':'DESTINATION_OBSERVED'})
+        p['receipts'].append({'op':'search','status':'SEARCH_LOADED'} if p.get('task_id') else {'op':'navigation','status':'DESTINATION_OBSERVED'})
         p['phase']='EXECUTING';p['context']=dict(context)
     while p['index']<len(p['steps']):
         if getattr(bridge,'_browser_task_plan',None) is not p:return finish('TARGET_CHANGED','O plano foi substituído; etapas restantes não executadas.')
@@ -601,15 +671,13 @@ def _resume_locked(bridge,context,budget,p):
                     return finish('OBSERVED','A aba atual está em '+urlsplit(context['url']).hostname+
                                   ', cujo nome corresponde ao alvo. Identidade oficial ainda não confirmada; não naveguei novamente.')
                 p['index']+=1;p['receipts'].append({'op':op,'status':'SERVICE_HOST_OBSERVED'});p['context']=dict(context);continue
-            url=search_url('google',step['value'])
+            url=search_url(p.get('search_engine','google'),step['value'])
             standalone_discovery=op=='open_service' and len(p['steps'])==1
-            ordinal=None;count=1
-            if op=='search' and p['index']+1<len(p['steps']) and p['steps'][p['index']+1]['op']=='follow_result':
-                ordinal={'action':'follow_result','rank':p['steps'][p['index']+1]['value'],'rank_scope':'all'};count=2
             bridge._browser_scope_hint=None
             bridge._browser_goal_sequence=None
             r=bridge._contextual_site_navigation(url,goal=WebGoal(url,'discover' if op=='open_service' else 'search',step['value']),
-                complete_discovery=op=='open_service' and not standalone_discovery,ordinal_intent=ordinal)
+                complete_discovery=op=='open_service' and not standalone_discovery,
+                semantic_context=context if p.get('task_id') else None)
             if getattr(bridge,'_browser_task_plan',None) is not p:return finish('TARGET_CHANGED','O plano foi substituído durante a navegação.')
             budget.check_active()
             try:require_action_allowed('BROWSER_NAVIGATE')
@@ -631,7 +699,7 @@ def _resume_locked(bridge,context,budget,p):
             # new navigation receipt or human continuation. Ordinal discovery
             # still requires a separately verified destination.
             observed=r.get('browser_goal') or {}
-            if (op=='search' and ordinal is None and r.get('status')=='OBSERVED'
+            if (op=='search' and r.get('status')=='OBSERVED'
                     and observed.get('method')=='ALREADY_LOADED'
                     and observed.get('verification')=='DESTINATION_LOADED'
                     and context and context.get('kind')=='NATIVE_TAB'
@@ -642,9 +710,10 @@ def _resume_locked(bridge,context,budget,p):
                 p['context']=dict(context)
                 continue
             p.update(phase='NAVIGATION',sequence=getattr(bridge,'_browser_goal_sequence',None),
-                tracker=getattr(bridge,'_browser_goal_tracker',None),search_url=url,nav_count=count)
+                tracker=getattr(bridge,'_browser_goal_tracker',None),search_url=url,nav_count=1)
             r['reply']+='\nPlano preservado. Quando a página estiver pronta, diga “continue o plano” para executar as etapas restantes.'
             r['task_plan']={'phase':'NAVIGATION','completed':p['index'],'total':len(p['steps'])}
+            if p.get('task_id'):r['task_plan']['task_id']=p['task_id']
             return r
         if not context or context.get('kind')!='NATIVE_TAB' or context.get('status')!='LOADED':
             return finish('TARGET_REQUIRED','Não há aba carregada para a etapa seguinte.')
@@ -660,7 +729,11 @@ def _resume_locked(bridge,context,budget,p):
                 r=bridge._situated_web_request('',typed={'op':'read_reply','recipient':p.get('recipient',''),'expected_context':dict(context)})
                 if r and r.get('status')=='OBSERVED':break
                 budget.cancellation_event.wait(.3)
-        else:r=bridge._situated_web_request('',typed={**step,'recipient':p.get('recipient',''),'expected_context':dict(context)})
+        else:
+            typed={**step,'recipient':p.get('recipient',''),'expected_context':dict(context)}
+            if op=='follow_result' and p['index']>0 and p['steps'][p['index']-1]['op']=='search':
+                typed['results_only']=True
+            r=bridge._situated_web_request('',typed=typed)
         if getattr(bridge,'_browser_task_plan',None) is not p:return finish('TARGET_CHANGED','O plano foi substituído; efeito não confirmado por esta fila.')
         r=r or {};status=r.get('status','UNCONFIRMED')
         submission=r.get('submission_receipt')
@@ -685,6 +758,9 @@ def _resume_locked(bridge,context,budget,p):
         if getattr(bridge,'_browser_task_plan',None) is not p:return finish('TARGET_CHANGED','O plano foi substituído; restante não executado.')
         if status=='RESPONSE_CHOICE_REQUIRED':
             if getattr(bridge,'_browser_task_plan',None) is p:bridge._browser_task_plan=None
+            r['goal_verified']=False
+            r['task_plan']={'phase':'CONFIRMATION_REQUIRED','completed':p['index'],'total':len(p['steps']),'receipts':list(p['receipts'])}
+            if p.get('task_id'):r['task_plan']['task_id']=p['task_id']
             return r
         if op=='send' and dispatched and not effect:
             return finish('GOAL_UNVERIFIED','Despacho observado, efeito no compositor não confirmado. Não repeti nem executei etapas dependentes.',submission_receipt=submission)
