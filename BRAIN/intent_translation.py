@@ -168,7 +168,7 @@ def translate(bridge,text,budget,context=None,*,recovery=False,read_only=False):
     if decision:
         receipt.update(effect=decision['effect'],kind=decision['kind'])
     emit=getattr(bridge,'_push_event',None)
-    if callable(emit):
+    if callable(emit) and isinstance(getattr(budget,'task_id',None),str):
         summary=('Interpretação: efeito '+decision['effect']+'; natureza '+decision['kind']+
                  ('; alvo literal: '+decision['target'] if decision['target'] else '')+
                  '. Proposta, não autorização.' if decision else
