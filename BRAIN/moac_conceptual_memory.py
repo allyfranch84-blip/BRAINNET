@@ -414,7 +414,10 @@ class ConceptualIndex:
                     s=node(roles['subject'],'sense_candidate',sid)
                     o=node(roles['object'],'relation_value',s)
                     nodes[s].update({'status':'SOURCE_SENSE_CANDIDATE','source_id':sid})
-                    if roles['predicate']=='is_a':nodes[s].setdefault('definition',roles['object'])
+                    if roles['predicate']=='is_a':
+                        nodes[s].setdefault('definition',roles['object'])
+                        categories=nodes[s].setdefault('category_candidates',[])
+                        if roles['object'] not in categories:categories.append(roles['object'])
                     if sid in bodies:
                         subjects[s]={'subject':roles['subject'],'alias':roles.get('alias',''),
                                      'source_id':sid,'reference':reference,'label':label}
