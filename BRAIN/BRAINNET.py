@@ -7216,7 +7216,7 @@ class BrainnetBridge:
 
     def workspace_memory_maintenance(self,action='status',research=False,seed=None):
         """Explicit local UI control; public-only maintenance, paused on startup."""
-        if action not in ('start','pause','status') or type(research) is not bool:
+        if action not in ('start','pause','status','enqueue','clear_queue') or type(research) is not bool:
             return {'ok':False,'error':'Opção inválida'}
         from memory_maintenance_worker import Maintenance
         from memory_restructure import preferences
@@ -7229,6 +7229,8 @@ class BrainnetBridge:
             if action=='start':
                 return job.start(preferences(_load_app_config())['level'],research,seed)
             if action=='pause':return job.pause()
+            if action=='enqueue':return job.enqueue(seed)
+            if action=='clear_queue':return job.clear_pending()
             return job.status()
 
     def workspace_memory_restructure_settings(self,mode=None,level=None):
