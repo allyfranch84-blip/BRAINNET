@@ -4362,8 +4362,30 @@ class BrainnetBridge:
             publish_temporal(self._kernel,'moac','OBSERVED' if rows else 'EMPTY',started,time.monotonic())
             return rows
 
-        def composed(name,rows):
+        def composed(name,rows,*,wave_question=None):
             plan,refs,urls,expansion=expand_memory_plan(name,rows,recall_concept,budget.check_active)
+            # W7a.2: preserve baseline traversal, sources and expansion budget.
+            # Apply optional wave priority only to presentation of root claims.
+            if (wave_question is not None and os.getenv('BRAINNET_WAVES_FUNCTIONAL_RECALL')=='1'
+                    and isinstance(scope,str) and scope
+                    and getattr(self,'_active_workspace_chat',None)==scope):
+                try:
+                    from wave_functional_recall import contextual_plan
+                    from wave_scope import wave_origin
+                    engine=self._kernel.vsa
+                    with wave_origin('unknown'):
+                        proposed,diagnostic=contextual_plan(
+                            plan,rows,canonical(name),wave_question,engine,
+                            auxiliary=engine.wave_monitor.auxiliary,planner=memory_plan)
+                    if getattr(self,'_active_workspace_chat',None)==scope:
+                        plan=proposed
+                        meta['waves_functional_recall']=diagnostic
+                except Exception:
+                    meta['waves_functional_recall']={
+                        'schema':'waves.functional_recall.v2','status':'BASELINE_FALLBACK',
+                        'order_changed':False,'expansion_order_changed':False,
+                        'facts_verified':False,'identity_verified':False,'action_authorized':False}
+                budget.check_active()
             from moac_constructions import learn_portuguese_plan
             training_refs=[]
             training_started=time.perf_counter()
@@ -4442,29 +4464,7 @@ class BrainnetBridge:
             start=time.perf_counter()
             try:
                 rows=recall_concept(memory_topic)
-                # W7a: host-only opt-in, ordinary read-only root memory composition.
-                # No new candidates or authority; original recall is the fallback.
-                if (os.getenv('BRAINNET_WAVES_FUNCTIONAL_RECALL')=='1'
-                        and isinstance(scope,str) and scope
-                        and getattr(self,'_active_workspace_chat',None)==scope):
-                    try:
-                        from wave_functional_recall import contextual_recall
-                        from wave_scope import wave_origin
-                        engine=self._kernel.vsa
-                        with wave_origin('unknown'):
-                            proposed,diagnostic=contextual_recall(
-                                rows,canonical(memory_topic),question,engine,
-                                auxiliary=engine.wave_monitor.auxiliary,planner=memory_plan)
-                        if getattr(self,'_active_workspace_chat',None)==scope:
-                            rows=proposed
-                            meta['waves_functional_recall']=diagnostic
-                    except Exception:
-                        meta['waves_functional_recall']={
-                            'schema':'waves.functional_recall.v1','status':'BASELINE_FALLBACK',
-                            'order_changed':False,'facts_verified':False,
-                            'identity_verified':False,'action_authorized':False}
-                    budget.check_active()
-                text,receipt,expansion=composed(memory_topic,rows)
+                text,receipt,expansion=composed(memory_topic,rows,wave_question=question)
                 meta['planning_s']=max(0,time.perf_counter()-start-meta['realization_s']-meta['verification_s'])
                 meta['path']='VEHICLE_MEMORY_COMPOSED' if expansion['related_concepts'] else 'VEHICLE_MEMORY'
                 return result('VEHICLE_READY',text,vehicle=receipt)

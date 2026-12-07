@@ -134,3 +134,52 @@ def contextual_recall(rows, topic, question, engine, *, auxiliary, planner=None,
         'candidates':len(rows),'groups':groups,'order_changed':status=='REORDERED',
         'elapsed_ms':max(0.,clock()-started)*1000,'facts_verified':False,
         'identity_verified':False,'action_authorized':False}
+
+
+def contextual_plan(plan, rows, topic, question, engine, *, auxiliary, planner, clock=monotonic):
+    """Reorder only the root presentation after conventional expansion.
+
+    The expanded evidence, traversal and related sections are not rebuilt.
+    The same cooperative gate covers scoring and the root-plan comparison.
+    """
+    from dataclasses import replace
+    started=clock()
+
+    def rank_and_apply():
+        roots=[]
+        def capture(name,candidates):
+            result=planner(name,candidates)
+            roots.append(result[0])
+            return result
+        chosen,status,groups=_rank(rows,topic,question,engine,clock,capture)
+        if status!='REORDERED':
+            return plan,status,groups
+        if len(roots)!=2:
+            return plan,'BASELINE_PLAN_MISMATCH',groups
+        original,proposed=roots
+        n=len(original.sections)
+        # Actual expanded plan must contain the original root unchanged;
+        # the alternative may reorder claims but not sections or membership.
+        if (not n or type(plan) is not type(original) or type(plan) is not type(proposed)
+                or plan.title!=original.title or proposed.title!=original.title
+                or plan.sections[:n]!=original.sections or len(proposed.sections)!=n
+                or any(h!=ph or Counter(cs)!=Counter(pcs)
+                       for (h,cs),(ph,pcs) in zip(original.sections,proposed.sections))):
+            return plan,'BASELINE_PLAN_MISMATCH',groups
+        if clock()-started>=.025:
+            return plan,'BASELINE_FALLBACK',groups
+        if proposed.sections==original.sections:
+            return plan,'UNCHANGED',groups
+        return replace(plan,sections=proposed.sections+plan.sections[n:]),'REORDERED_ROOT_PRESENTATION',groups
+
+    result=None
+    if auxiliary is not None:
+        try:
+            result=auxiliary.session().run(rank_and_apply)
+        except Exception:
+            pass
+    selected,status,groups=result if result is not None else (plan,'BASELINE_FALLBACK',0)
+    return selected,{'schema':'waves.functional_recall.v2','status':status,
+        'candidates':len(rows),'groups':groups,'order_changed':selected is not plan,
+        'elapsed_ms':max(0.,clock()-started)*1000,'expansion_order_changed':False,
+        'facts_verified':False,'identity_verified':False,'action_authorized':False}

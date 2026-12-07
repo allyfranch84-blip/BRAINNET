@@ -1,0 +1,130 @@
+"""W7a.2: actual MOAC planner contracts, frozen synthetic relation fixtures."""
+from dataclasses import replace
+from hashlib import sha256
+import numpy as np
+import pytest
+from abstract_understanding import Relation
+from moac_semantic import Candidate, canonical
+from moac_vehicle import memory_plan, expand_memory_plan, realize, verify_realization
+from wave_auxiliary_budget import WaveAuxiliaryBudget
+from wave_functional_recall import contextual_recall, _words
+
+
+class PhasorFixture:
+    dim = 10000
+
+    def generate_vector(self, label):
+        seed = int.from_bytes(sha256(label.encode()).digest()[:8], 'little')
+        phase = np.random.default_rng(seed).uniform(-np.pi, np.pi, self.dim).astype(np.float32)
+        return np.exp(1j * phase).astype(np.complex64)
+
+
+def gate(pressure=None):
+    return WaveAuxiliaryBudget(task_reader=lambda: None,
+        receipt_reader=lambda: {'state': pressure} if pressure else None)
+
+
+def candidate(subject, predicate, obj, *, source=1, scope='candidate:fixture'):
+    verb = {'is_a': 'é', 'has_part': 'possui', 'has_function': 'tem como função'}[predicate]
+    return Candidate(Relation(subject, predicate, canonical(obj), scope), subject, obj,
+        'PUBLIC_SOURCE_UNVERIFIED', f'{subject} {verb} {obj}.',
+        f'https://pt.wikipedia.org/?oldid={source}', subject, subject)
+
+
+def root(topic, a, b):
+    return (candidate(topic, 'is_a', 'estrutura'), candidate(topic, 'has_part', a),
+            candidate(topic, 'has_part', b))
+
+
+def rank(rows, topic, question, *, pressure=None):
+    return contextual_recall(rows, topic, question, PhasorFixture(),
+        auxiliary=gate(pressure), planner=memory_plan, clock=lambda: 0.)
+
+
+def lexical(rows, topic, question):
+    """Deterministic lexical comparator, same contiguous eligible group."""
+    q = _words(question) - _words(topic) or _words(topic)
+    # For this frozen fixture corpus, all rows satisfy the same-source gate;
+    # definition stays fixed, the two parts are the only eligible group.
+    return rows[:1] + tuple(sorted(rows[1:], key=lambda c: -len(q & _words(c.object_surface))))
+
+
+# Natural bare questions, matching the existing ordinary definition route.
+# Labels are explicit lexical salience targets, NOT independent semantic truth.
+CASES = (
+    ('neurônio motor', 'axônio', 'terminal motor', 'O que é um neurônio motor?', 'terminal motor'),
+    ('motor elétrico', 'carcaça', 'circuito elétrico', 'O que é um motor elétrico?', 'circuito elétrico'),
+    ('célula vegetal', 'núcleo', 'parede vegetal', 'Explique célula vegetal', 'parede vegetal'),
+    ('memória visual', 'registro', 'pista visual', 'O que significa memória visual?', 'pista visual'),
+    ('sistema solar', 'planetas', 'vento solar', 'O que é o sistema solar?', 'vento solar'),
+    ('circuito digital', 'resistor', 'entrada digital', 'Explique circuito digital', 'entrada digital'),
+    ('neurônio', 'axônio', 'dendrito', 'O que é um neurônio?', None),
+    ('porta', 'dobradiça', 'maçaneta', 'Explique porta', None),
+    ('célula', 'núcleo', 'membrana', 'O que é uma célula?', None),
+    ('motor', 'carcaça', 'rotor', 'O que significa motor?', None),
+    ('memória', 'registro', 'índice', 'Explique memória', None),
+    ('circuito', 'resistor', 'capacitor', 'O que é um circuito?', None),
+)
+
+
+@pytest.mark.parametrize('topic,a,b,question,expected', CASES)
+def test_frozen_natural_question_contract(topic,a,b,question,expected):
+    rows = root(topic,a,b)
+    chosen, receipt = rank(rows,topic,question)
+    baseline_plan, baseline_refs, baseline_urls = memory_plan(topic,rows)
+    selected_plan, selected_refs, selected_urls = memory_plan(topic,chosen)
+    assert sorted(map(repr,baseline_refs)) == sorted(map(repr,selected_refs))
+    assert baseline_urls == selected_urls
+    text, spans = realize(selected_plan)
+    assert verify_realization(selected_plan,text,spans)
+    if expected is None:
+        assert chosen is rows and lexical(rows,topic,question) == rows
+    else:
+        assert chosen[1].object_surface == expected
+        assert lexical(rows,topic,question)[1].object_surface == expected
+    assert not receipt['facts_verified'] and not receipt['action_authorized']
+
+
+def test_root_reordering_changes_bounded_expansion_before_fix():
+    topic='neurônio motor'; rows=root(topic,'axônio','terminal motor')
+    selected, receipt=rank(rows,topic,'O que é um neurônio motor?')
+    assert receipt['order_changed']
+    children = {c: (candidate(c,'is_a','componente',source=i+2),)
+                for i,c in enumerate(('axônio','terminal motor'))}
+    before=expand_memory_plan(topic,rows,lambda name:children.get(name,()),max_lookups=2)
+    after=expand_memory_plan(topic,selected,lambda name:children.get(name,()),max_lookups=2)
+    assert before[3]['associations'][0]['to']=='axônio'
+    assert after[3]['associations'][0]['to']=='terminal motor'
+    assert before[2]!=after[2]
+
+
+def test_apply_after_expansion_preserves_all_sources_and_related_sections():
+    from wave_functional_recall import contextual_plan
+    topic='neurônio motor'; rows=root(topic,'axônio','terminal motor')
+    children = {c: (candidate(c,'is_a','componente',source=i+2),)
+                for i,c in enumerate(('axônio','terminal motor'))}
+    baseline,refs,urls,expansion=expand_memory_plan(topic,rows,lambda name:children.get(name,()),max_lookups=2)
+    selected, receipt=contextual_plan(baseline,rows,topic,'O que é um neurônio motor?',PhasorFixture(),
+        auxiliary=gate(),planner=memory_plan,clock=lambda:0.)
+    assert receipt['status']=='REORDERED_ROOT_PRESENTATION' and receipt['order_changed']
+    assert selected.sections[1][1][0].object=='terminal motor'
+    assert selected.sections[2:]==baseline.sections[2:]
+    assert expansion['associations'][0]['to']=='axônio'
+    assert urls==['https://pt.wikipedia.org/?oldid=1','https://pt.wikipedia.org/?oldid=2']
+    assert any(r['subject']=='axônio' for r in refs)
+    assert not receipt['expansion_order_changed']
+    text,spans=realize(selected)
+    assert verify_realization(selected,text,spans)
+    assert 'terminal motor e axônio' in text
+
+
+def test_apply_mismatched_root_and_pressure_fall_back():
+    from wave_functional_recall import contextual_plan
+    topic='neurônio motor'; rows=root(topic,'axônio','terminal motor')
+    baseline=memory_plan(topic,rows)[0]
+    other=memory_plan(topic,root(topic,'núcleo','terminal motor'))[0]
+    for plan,resource,expected in ((other,None,'BASELINE_PLAN_MISMATCH'),(baseline,'CRITICAL','BASELINE_FALLBACK')):
+        selected,receipt=contextual_plan(plan,rows,topic,'O que é um neurônio motor?',PhasorFixture(),
+            auxiliary=gate(resource),planner=memory_plan,clock=lambda:0.)
+        assert selected is plan and receipt['status']==expected
+        assert not receipt['order_changed']
