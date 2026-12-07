@@ -21,9 +21,10 @@ class Maintenance:
         self._cursor='';self._prune_cursor='';self._exploration_cursor='';self._review_cursor='';self._attempted=set()
         self._next_search=0.;self._next_codec=0.;self._seed=None;self._events=deque(maxlen=32)
         self._cache_receipt=None
+        self._queue=[];self._queue_id=0
         self._counts=dict(batches=0,scanned=0,added=0,duplicates=0,pruned=0,
                           overflow=0,errors=0,stored=0,searches=0,learned=0,eligible=0,categories=0,experiments=0,reviews=0,review_mentions=0,review_no_match=0,network_errors=0,
-                          cache_evicted=0,cache_released_bytes=0,cache_codec_trials=0)
+                          cache_evicted=0,cache_released_bytes=0,cache_codec_trials=0,queue_completed=0,queue_failed=0)
 
     def _event(self,status):
         self._phase=status
@@ -35,11 +36,90 @@ class Maintenance:
             stopping=bool(self._thread and self._thread.is_alive() and self._stop.is_set()),
             status=self._phase,level=self._level,research=self._research,
             counts=dict(self._counts),events=list(self._events),
+            queue=[dict(row) for row in self._queue],queue_persistent=False,
             token_cache=None if self._cache_receipt is None else dict(self._cache_receipt),
             original_sources_deleted=0,facts_verified=False,action_authorized=False)
 
     def status(self):
         with self._lock:return self._snapshot()
+
+    def enqueue(self,values):
+        from public_link_research import queue_item
+        if not isinstance(values,list) or not 1<=len(values)<=32:
+            return {'ok':False,'error':'Envie de 1 a 32 temas ou links públicos.'}
+        entries=[queue_item(v) for v in values]
+        if any(e is None for e in entries):
+            return {'ok':False,'error':'Tema ou link inválido: use HTTPS público sem credenciais ou parâmetros privados.'}
+        with self._lock:
+            existing={(row['kind'],row['value']) for row in self._queue if row['status']=='PENDING'}
+            unique=[e for e in dict.fromkeys(entries) if e not in existing]
+            pending=[row for row in self._queue if row['status']=='PENDING']
+            if len(pending)+len(unique)>32:return {'ok':False,'error':'Fila cheia (32 pendentes).'}
+            completed=[row for row in self._queue if row['status']!='PENDING']
+            self._queue=completed[-32:]+pending
+            for kind,value in unique:
+                self._queue_id+=1
+                self._queue.append(dict(id=self._queue_id,kind=kind,value=value,status='PENDING',attempts=0,added=0))
+            return self._snapshot()
+
+    def clear_pending(self):
+        with self._lock:
+            self._queue=[row for row in self._queue if row['status']!='PENDING']
+            return self._snapshot()
+
+    def _queue_cycle(self):
+        from public_link_research import fetch_public_link
+        from moac_semantic import source_candidates,valid_public_record
+        from moac_conceptual_memory import ConceptualIndex,PUBLIC_SCOPE
+        from research_sources import wikipedia_extracts,select_article
+        if (not self._research or self.preferences().get('research_auto',True) is not True
+                or self.clock()<self._next_search or self._counts['searches']>=240):
+            return False
+        def reserve():
+            row=next((r for r in self._queue if r['status']=='PENDING'),None)
+            if row is None:return None
+            self._counts['searches']+=1
+            row['attempts']+=1
+            self._next_search=self.clock()+(120 if self._level=='reduced' else 60)
+            self._event('QUEUE_RESEARCH')
+            return dict(row)
+        job=self._transaction(reserve)
+        if job is None:return False
+        source=None;failure=None
+        try:
+            if job['kind']=='link':
+                source=fetch_public_link(job['value'],timeout=5)
+            else:
+                source=select_article(job['value'],(self.lookup or wikipedia_extracts)(job['value'],timeout=5))
+            if not valid_public_record(source):failure='NO_SOURCE'
+        except OSError:failure='NETWORK_ERROR'
+        except (ValueError,TypeError,LookupError):failure='UNSUPPORTED_SOURCE'
+        def finish():
+            self._check()
+            if self.preferences().get('research_auto',True) is not True:raise Deferred('RESEARCH_DISABLED')
+            row=next((r for r in self._queue if r['id']==job['id'] and r['status']=='PENDING'),None)
+            if row is None:return
+            if failure:
+                if failure=='NETWORK_ERROR':
+                    self._counts['network_errors']+=1
+                    if row['attempts']<3:
+                        # Let later jobs advance before retrying this one.
+                        self._queue.remove(row);self._queue.append(row)
+                        self._event('RESEARCH_RETRY_LATER')
+                        return
+                row['status']=failure;self._counts['queue_failed']+=1
+                self._event('QUEUE_FAILED')
+                return
+            # A link is explicit user selection, not an inferred alias.
+            candidates,_=source_candidates([source],PUBLIC_SCOPE)
+            self._check()
+            result=ConceptualIndex(self.path).ingest_public(PUBLIC_SCOPE,source,candidates,origin_scope='public-maintenance')
+            row['added']=result['added'];row['truncated']=bool(source.get('truncated'))
+            row['status']='INCORPORATED' if result['added'] else 'ARCHIVED_NO_NEW_RELATION'
+            self._counts['learned']+=result['added'];self._counts['queue_completed']+=1
+            self._event('QUEUE_COMPLETE')
+        self._transaction(finish)
+        return True
 
     def start(self,level,research,seed=None):
         if level not in ('reduced','normal') or type(research) is not bool:
@@ -191,6 +271,7 @@ class Maintenance:
         from moac_conceptual_memory import ConceptualIndex
         from memory_maintenance import step,admit_research
         self._maintain_cache()
+        if self._queue_cycle():return
         if self._seed_cycle():return
         if not self.path.is_file():
             with self._lock:self._event('NO_PUBLIC_MEMORY')
