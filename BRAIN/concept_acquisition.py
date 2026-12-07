@@ -149,6 +149,8 @@ def recall(index,scope,topic,check,*,other=None):
     a=canonical(topic)
     left=neighborhood(a)
     if other is None:
+        # Do not take the quick route in the presence of a contrary classification.
+        if any(r['subject']==a and r['predicate']=='is_a' and r['polarity']=='negative' for r in left):return None
         rows=[r for r in left if r['subject']==a and r['predicate']=='is_a'
               and r['polarity']=='positive' and not r['qualified']]
         # Require at least one new scoped candidate; preserve public baseline.
@@ -171,7 +173,7 @@ def recall(index,scope,topic,check,*,other=None):
                 candidates.extend([l,rr])
                 connections.append([a,n,b])
                 break
-        if len(candidates)>=4:break
+        if len({(r['scope'],r['unit_id']) for r in candidates})>=4:break
     unique={(r['scope'],r['unit_id']):r for r in candidates}
     rows=list(unique.values())[:4]
     if not any(r['scope']==scope for r in rows):return None
