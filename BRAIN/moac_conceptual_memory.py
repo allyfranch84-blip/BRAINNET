@@ -572,6 +572,46 @@ class ConceptualIndex:
                     'execution_authorized': False})
         return result('CANDIDATES' if candidates else 'NO_MATCH', candidates)
 
+    def public_identity_keys(self,term,*,limit=64):
+        """Bounded indexed nomination over persistent public source keys.
+
+        No alias insertion, no private data, no interpretation of homonyms.
+        Overflow returns no candidates rather than pretending search was complete.
+        """
+        from moac_semantic import canonical
+        if not self.read_only:raise ValueError("READ_ONLY_REQUIRED")
+        if type(limit) is not int or not 1<=limit<=64:raise ValueError("INVALID_LIMIT")
+        key=canonical(_string(term,100))
+        if not key:return {'status':'NO_MATCH','keys':[]}
+        with closing(self._connect()) as con:
+            tables={r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if 'hmem_public_source_keys' not in tables:return {'status':'INDEX_UNAVAILABLE','keys':[]}
+            # Exact title/redirect and qualified titles first. A qualified
+            # title is a candidate sense, not a universal alias.
+            prefix=key+' ('
+            rows=con.execute("SELECT DISTINCT lookup_key FROM hmem_public_source_keys "
+                "WHERE scope=? AND (lookup_key=? OR (lookup_key>=? AND lookup_key<?)) "
+                "ORDER BY lookup_key LIMIT ?",(PUBLIC_SCOPE,key,prefix,prefix+'\U0010ffff',limit+1)).fetchall()
+            if len(rows)>limit:return {'status':'SEARCH_INCOMPLETE','keys':[]}
+            if rows:return {'status':'EXACT_OR_QUALIFIED','keys':[r[0] for r in rows]}
+            # Bounded prefix neighborhood for spelling candidates only.
+            # Cannot rule out other senses or first-letter spelling errors.
+            if len(key)<4:return {'status':'NO_MATCH','keys':[]}
+            prefix=key[0]
+            rows=con.execute("SELECT DISTINCT lookup_key FROM hmem_public_source_keys "
+                "WHERE scope=? AND lookup_key>=? AND lookup_key<? "
+                "AND length(lookup_key) BETWEEN ? AND ? ORDER BY lookup_key LIMIT ?",
+                (PUBLIC_SCOPE,prefix,prefix+'\U0010ffff',max(1,len(key)-2),len(key)+2,limit+1)).fetchall()
+            # Include longer qualified titles with a similar base token only
+            # if the same bounded neighborhood has enough capacity.
+            qualified=con.execute("SELECT DISTINCT lookup_key FROM hmem_public_source_keys "
+                "WHERE scope=? AND lookup_key>=? AND lookup_key<? "
+                "AND instr(lookup_key,' (') BETWEEN ? AND ? ORDER BY lookup_key LIMIT ?",
+                (PUBLIC_SCOPE,prefix,prefix+'\U0010ffff',max(2,len(key)-1),len(key)+3,limit+1)).fetchall()
+            keys=sorted({r[0] for r in rows+qualified})
+            if len(keys)>limit:return {'status':'SEARCH_INCOMPLETE','keys':[]}
+            return {'status':'SPELLING_CANDIDATES' if keys else 'NO_MATCH','keys':keys}
+
     def public_sources(self,subject):
         """Exact indexed source retrieval, independent of extracted relations.
         Read only; old databases without the new index remain readable.
