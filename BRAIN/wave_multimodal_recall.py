@@ -4,7 +4,7 @@ from collections import Counter
 from episode_multimodal import _visual
 
 
-def reconstruct_views(reader, episode, scope):
+def reconstruct_views(reader, episode, scope, *, render_outline=False):
     out = {'schema':'waves.reconstruction.v1','status':'UNAVAILABLE',
            'semantic':{'status':'UNAVAILABLE'},'conceptual':{'status':'UNAVAILABLE'},
            'visual':{'status':'UNAVAILABLE'},'audio':{'status':'NOT_RECONSTRUCTED'},
@@ -38,6 +38,12 @@ def reconstruct_views(reader, episode, scope):
             # confirmed consumer for this reconstructed PNG.
             out['visual']={k:v for k,v in visual.items() if k!='png_base64'}
             out['visual']['image_delivered']=False
+            if render_outline and visual['status']=='RECONSTRUCTED_CONSISTENT':
+                from wave_memory_outline import memory_outline
+                preview=memory_outline(node['payload'])
+                if preview is not None:
+                    out['outline']=preview
+                    out['visual']['outline_prepared']=True
         else:
             out['visual']={'status':node['payload_status'],'image_delivered':False}
         out['status']='PARTIAL_RECONSTRUCTION'

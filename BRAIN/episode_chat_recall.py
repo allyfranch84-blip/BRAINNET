@@ -119,7 +119,8 @@ def reconstruct_chat(host, argument, *, default_path, scope_available):
             reconstruction=None
             if os.getenv('BRAINNET_WAVES_MULTIMODAL_RECALL')=='1' and result['status']=='RECALLED_PROPOSALS':
                 from wave_multimodal_recall import reconstruct_views
-                reconstruction=reconstruct_views(reader,result['episode'],scope)
+                reconstruction=reconstruct_views(reader,result['episode'],scope,
+                    render_outline=os.getenv('BRAINNET_WAVES_MEMORY_OUTLINE')=='1')
             if getattr(host,'_active_workspace_chat',None) != scope or not scope_available(scope):
                 return _reply('UNAVAILABLE','Escopo da conversa indisponível.')
     except Exception:
@@ -149,11 +150,16 @@ def reconstruct_chat(host, argument, *, default_path, scope_available):
         lines.append('Visual: não solicitado. Áudio: não reconstruído. Procedimentos: não solicitados. Nenhuma ação executada.')
         return _reply(status,'\n'.join(lines))
     lines.append('Reconstrução multimodal: '+reconstruction['status']+'.')
-    lines.append('Visual: '+reconstruction['visual']['status']+'; imagem não exibida.')
+    outline=reconstruction.pop('outline',None)
+    if outline is not None:
+        lines.append('Visual: contornos reconstruídos preparados para o chat; sem pixels ou cores originais. A prévia pode ser arquivada nesta conversa.')
+    else:
+        lines.append('Visual: '+reconstruction['visual']['status']+'; imagem não exibida.')
     temporal=reconstruction['temporal']
     if temporal['status']=='STORED_EPISODE_POSITION':
         lines.append('Posição episódica armazenada: passo '+str(temporal['step_index'])+'; sequência sensorial não reconstruída.')
     else:
         lines.append('Posição episódica indisponível.')
     lines.append('Áudio: não reconstruído. Modalidades são proveniência de propostas. Nenhuma ação executada.')
-    return {**_reply(status,'\n'.join(lines)), 'reconstruction':reconstruction}
+    return {**_reply(status,'\n'.join(lines)), 'reconstruction':reconstruction,
+            **({'visual':outline} if outline is not None else {})}
