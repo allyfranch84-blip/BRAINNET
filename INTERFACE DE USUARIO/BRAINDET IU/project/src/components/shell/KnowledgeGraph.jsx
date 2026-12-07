@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useState,useRef} from 'react';
-import {RELATION_TYPES,relationType,allowedRelation,graphDomain,domainColor,organicLayout,sphericalLayout} from './conceptGraphLayout.js';
+import {RELATION_TYPES,relationType,allowedRelation,graphDomain,domainColor,organicLayout,sphericalLayout,graphAdjacency,cellRadius,labelOpacity,detailNodes,fluidOffset} from './conceptGraphLayout.js';
 
 const LAYERS={durable:{name:'H-MEM · nós armazenados',color:'#38bda7'},
  session:{name:'MOAC · nós candidatos da sessão',color:'#e7ae55'},
@@ -39,6 +39,26 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
  const previousLayout=useRef({scope:null,positions:new Map()});
  const previousSphere=useRef({scope:null,positions:new Map()});
  const [panel,setPanel]=useState(null);
+ const [animate,setAnimate]=useState(true),[phase,setPhase]=useState(0);
+ const [reducedMotion,setReducedMotion]=useState(()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+ const [pageVisible,setPageVisible]=useState(()=>!document.hidden);
+ const [dragging,setDragging]=useState(false);
+ useEffect(()=>{
+   const media=window.matchMedia('(prefers-reduced-motion: reduce)');
+   const update=()=>setReducedMotion(media.matches),visibility=()=>setPageVisible(!document.hidden);
+   media.addEventListener('change',update);document.addEventListener('visibilitychange',visibility);
+   update();visibility();
+   return()=>{media.removeEventListener('change',update);document.removeEventListener('visibilitychange',visibility);};
+ },[]);
+ useEffect(()=>{
+   if(kind!=='concept'||!animate||reducedMotion||!pageVisible||dragging||panel||!data||!data.nodes?.length)return;
+   let last=performance.now();
+   const timer=window.setInterval(()=>{
+     const now=performance.now(),dt=Math.min(.15,(now-last)/1000);last=now;
+     setPhase(v=>v+dt);
+   },83);
+   return()=>window.clearInterval(timer);
+ },[kind,animate,reducedMotion,pageVisible,dragging,panel,data]);
  const togglePanel=name=>setPanel(old=>old===name?null:name);
  const generation=useRef(0),drag=useRef(null),stage=useRef(null),lastPick=useRef(null);
  useEffect(()=>{
@@ -108,7 +128,7 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
      }
      ids=new Set(nodes.map(n=>n.id));edges=edges.filter(e=>ids.has(e.source)&&ids.has(e.target));
      const previous=previousLayout.current.scope===scopeMode?previousLayout.current.positions:new Map();
-     const placed=organicLayout(nodes,edges,previous);
+     const placed=organicLayout(nodes,edges,previous,true);
      const values=[...placed.values()],extentX=Math.max(100,...values.map(p=>Math.abs(p[0]))),extentY=Math.max(100,...values.map(p=>Math.abs(p[1])));
      return {nodes,edges,positions:placed,fit:Math.min(1,350/extentX,215/extentY)};
    }
@@ -130,7 +150,7 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
  const sphere=useMemo(()=>{
    if(!spatial)return null;
    const previous=kind==='concept'&&previousSphere.current.scope===scopeMode?previousSphere.current.positions:new Map();
-   return sphericalLayout(layout.nodes,layout.edges,previous);
+   return sphericalLayout(layout.nodes,layout.edges,previous,kind==='concept');
  },[spatial,layout,scopeMode,kind]);
  useEffect(()=>{
    if(sphere&&data&&kind==='concept')previousSphere.current={scope:scopeMode,positions:sphere};
@@ -139,26 +159,48 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
  const sphereRadius=spatial?Math.max(100,...[...positions.values()].map(p=>Math.hypot(...p))):100;
  const scale=(spatial?Math.min(1,220/sphereRadius):layout.fit)*zoom;
  const timed=kind==='concept'&&timeMode!=='space'&&eventTimes.length>0;
- const shownEdges=timed&&timeMode==='history'?layout.edges.filter(e=>Number.isFinite(e.timestamp)&&e.timestamp<=at):layout.edges;
- const eventNodes=new Set(shownEdges.flatMap(e=>Number.isFinite(e.timestamp)?[e.source,e.target]:[]));
- const degree=new Map();
- for(const e of shownEdges){degree.set(e.source,(degree.get(e.source)||0)+1);degree.set(e.target,(degree.get(e.target)||0)+1);}
- function projectPoint(point,timestamp){
+ const history=timed&&timeMode==='history';
+ const eligible=useMemo(()=>{
+   const edges=history?layout.edges.filter(e=>Number.isFinite(e.timestamp)&&e.timestamp<=at):layout.edges;
+   const eventNodes=new Set(edges.flatMap(e=>[e.source,e.target]));
+   const nodes=history?layout.nodes.filter(n=>eventNodes.has(n.id)):layout.nodes;
+   return {nodes,edges,adj:graphAdjacency(nodes,edges)};
+ },[history,layout,at]);
+ const detail=useMemo(()=>{
+   const nodes=kind==='concept'?detailNodes(eligible.nodes,eligible.adj,zoom,selected):eligible.nodes;
+   const ids=new Set(nodes.map(n=>n.id));
+   return {nodes,edges:eligible.edges.filter(e=>ids.has(e.source)&&ids.has(e.target))};
+ },[eligible,kind,zoom,selected]);
+ const degree=id=>eligible.adj.get(id)?.size||0;
+ const shownEdges=detail.edges;
+ function projectPoint(point){
    const v=[...point];
    const [x,y,z]=spatial?rotate(camera,v):v;
    const d=spatial?900/(900+Math.max(-450,Math.min(900,z*scale))):1;
    return [400+pan[0]+x*scale*d,260+pan[1]+y*scale*d,d,z];
  }
- function project(id,timestamp){const p=positions.get(id);return p?projectPoint(p,timestamp):null;}
- const displayed=layout.nodes.filter(n=>!timed||timeMode!=='history'||eventNodes.has(n.id));
- const projected=displayed.map(n=>[n,project(n.id)]);
+ const moving=kind==='concept'&&animate&&!reducedMotion;
+ const pointFor=(id,drift)=>{
+   const p=positions.get(id);if(!p)return null;
+   const offset=drift?fluidOffset(id,phase,spatial):[0,0,0];
+   return projectPoint(p.map((v,k)=>v+offset[k]));
+ };
+ // Project each visible node once per frame; edges use the same positions.
+ const projected=detail.nodes.map(n=>[n,pointFor(n.id,moving)]).filter(([,p])=>p);
+ const projectedById=new Map(projected.map(([n,p])=>[n.id,p]));
+ function project(id){return projectedById.get(id)||pointFor(id,moving);}
+ const radius=(n,p)=>cellRadius(degree(n.id),p[2],selected===n.id);
+ const fontSize=p=>Math.max(8,Math.min(14,10.5*p[2]*Math.sqrt(zoom)));
  const visibleLabels=new Set(),occupied=[];
- for(const [n,p] of [...projected].sort(([a,p],[b,q])=>
-   Number(b.id===selected)-Number(a.id===selected)||(degree.get(b.id)||0)-(degree.get(a.id)||0)||q[2]-p[2])){
-   if(p[0]<0||p[0]>800||p[1]<0||p[1]>520)continue;
-   const w=Math.min(32,n.label.length)*6;
-   if(visibleLabels.size>=85||occupied.some(([x,y,width])=>Math.abs(p[1]-y)<13&&p[0]<x+width&&x<p[0]+w))continue;
-   occupied.push([p[0],p[1],w]);visibleLabels.add(n.id);
+ // Stable, non-animated label collision geometry avoids flickering labels.
+ const labelCandidates=detail.nodes.map(n=>[n,pointFor(n.id,false)]).filter(([,p])=>p);
+ for(const [n,p] of labelCandidates.sort(([a,p],[b,q])=>
+   Number(b.id===selected)-Number(a.id===selected)||degree(b.id)-degree(a.id)||q[2]-p[2])){
+   const x=p[0]+(kind==='concept'?radius(n,p):7)+5,y=p[1],h=fontSize(p)+4;
+   const w=Math.min(32,n.label.length)*fontSize(p)*.59+8;
+   if(x<0||x>800||y<0||y>520)continue;
+   if(n.id!==selected&&(visibleLabels.size>=Math.min(85,Math.ceil(12+zoom*22))||occupied.some(([ox,oy,ow,oh])=>Math.abs(y-oy)<(h+oh)/2+5&&x<ox+ow&&ox<x+w)))continue;
+   occupied.push([x,y,w,h]);visibleLabels.add(n.id);
  }
  function center(id){const p=project(id);if(p)setPan(([x,y])=>[x+400-p[0],y+260-p[1]]);}
  const current=layout.nodes.find(n=>n.id===selected);
@@ -172,7 +214,7 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
  const edgeCounts={};
  for(const e of data?.edges||[])edgeCounts[relationType(e)]=(edgeCounts[relationType(e)]||0)+1;
  return <div className={'bn-knowledge '+(kind==='concept'?'bn-concept-map':'bn-document-map')}>
-   <header><div><h2>{kind==='notes'?'Mapa de notas':'Mapa de conceitos e abstrações'}</h2><small>{layout.nodes.length} nós · {layout.edges.length} relações{data?.truncated||(data?.nodes?.length||0)>500||(data?.edges?.length||0)>1500?' · recorte limitado':''}</small></div>
+   <header><div><h2>{kind==='notes'?'Mapa de notas':'Mapa de conceitos e abstrações'}</h2><small>{kind==='concept'?detail.nodes.length+' / '+eligible.nodes.length+' nós visíveis':layout.nodes.length+' nós'} · {kind==='concept'?shownEdges.length+' / '+eligible.edges.length+' relações':layout.edges.length+' relações'}{data?.truncated||(data?.nodes?.length||0)>500||(data?.edges?.length||0)>1500?' · recorte limitado':''}</small></div>
    <div className="bn-actions"><button aria-pressed={mode==='2D'&&timeMode==='space'} onClick={()=>{setMode('2D');setTimeMode('space');}}>2D</button><button aria-pressed={mode==='3D'&&timeMode==='space'} onClick={()=>{setMode('3D');setTimeMode('space');}}>3D</button><button onClick={()=>{setPan([0,0]);setZoom(1);setCamera(IDENTITY);}}>Centralizar</button><button onClick={load}>Atualizar</button></div></header>
    {kind==='concept'&&<section className="bn-map-controls" aria-label="Organização contínua da memória pública">
      <button type="button" disabled={!maintenance||maintenanceBusy||maintenance.stopping||kernel.bridge!=='pywebview'} aria-pressed={!!maintenance?.running} onClick={toggleMaintenance}>{maintenance?.stopping?'Pausando…':maintenance?.running?'Pausar conexões':'Iniciar conexões'}</button>
@@ -189,7 +231,7 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
    <svg ref={stage} viewBox="0 0 800 520" role="img" aria-label="Mapa de relações reais"
      onContextMenu={e=>e.preventDefault()}
      onPointerDown={e=>{if(drag.current||![0,2].includes(e.button))return;
-       const point=localPoint(e);drag.current={id:e.pointerId,button:e.button,point,origin:point,
+       const point=localPoint(e);setDragging(true);drag.current={id:e.pointerId,button:e.button,point,origin:point,
          node:e.target.closest('[data-map-node]')?.dataset.mapNode,moved:false};
        if(e.isTrusted)e.currentTarget.setPointerCapture(e.pointerId);}}
      onPointerMove={e=>{const d=drag.current;if(!d||d.id!==e.pointerId)return;
@@ -199,18 +241,23 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
        if(spatial&&d.button===0)setCamera(v=>orbit(v,previous,point));
        else setPan(v=>[v[0]+point[0]-previous[0],v[1]+point[1]-previous[1]]);}}
      onPointerUp={e=>{const d=drag.current;if(d?.id!==e.pointerId)return;
-       drag.current=null;
+       drag.current=null;setDragging(false);
        if(!d.moved&&d.button===0&&d.node){setPanel(null);setSelected(d.node);
          const now=performance.now();
          if(lastPick.current?.id===d.node&&now-lastPick.current.at<350){center(d.node);lastPick.current=null;}
          else lastPick.current={id:d.node,at:now};
        }else lastPick.current=null;}}
-     onLostPointerCapture={()=>drag.current=null}
-     onPointerCancel={()=>{drag.current=null;lastPick.current=null;}}>
-     {shownEdges.map((e,i)=>{const a=project(e.source),b=project(e.target);return a&&b?<line key={i} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={edgeColor(e)} strokeWidth={e.layer==='abstraction'?2:1.2} strokeOpacity={selected?(e.source===selected||e.target===selected ? .95 : .08):.55} strokeDasharray={kind==='notes'?(e.status==='EXPLICIT_LINK'?undefined:'5 3'):relationType(e)==='stored'?undefined:relationType(e)==='mention'?'2 5':'5 3'}/>:null;})}
+     onLostPointerCapture={()=>{drag.current=null;setDragging(false);}}
+     onPointerCancel={()=>{drag.current=null;setDragging(false);lastPick.current=null;}}>
+     {shownEdges.map((e,i)=>{const a=projectedById.get(e.source),b=projectedById.get(e.target);return a&&b?<line key={i} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={edgeColor(e)} strokeWidth={e.layer==='abstraction'?2:1.2} strokeOpacity={selected?(e.source===selected||e.target===selected ? .95 : .08):.55} strokeDasharray={kind==='notes'?(e.status==='EXPLICIT_LINK'?undefined:'5 3'):relationType(e)==='stored'?undefined:relationType(e)==='mention'?'2 5':'5 3'}/>:null;})}
      {[...projected].sort((a,b)=>b[1][3]-a[1][3]).map(([n,p])=><g key={n.id} data-map-node={n.id} tabIndex={0} role="button" aria-label={n.label} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setPanel(null);setSelected(n.id);}}} style={{cursor:'pointer'}}>
-       {kind==='notes'?<rect x={p[0]-7} y={p[1]-9} width="14" height="18" rx="2" fill="#63b8cc" stroke={selected===n.id?'var(--text)':'#63b8cc'} strokeWidth={selected===n.id?2:1}/>:(n.layer==='abstraction'||n.kind==='shared_facet_candidate'||n.kind==='composition_candidate')?<path d={'M'+p[0]+' '+(p[1]-9)+' L'+(p[0]+9)+' '+p[1]+' L'+p[0]+' '+(p[1]+9)+' L'+(p[0]-9)+' '+p[1]+' Z'} fill={nodeColor(n)} stroke={selected===n.id?'var(--text)':'none'}/>:<circle cx={p[0]} cy={p[1]} r={(selected===n.id?10:n.kind==='relation_value'?4:7)*p[2]} fill={n.layer==='session'?'none':nodeColor(n)} stroke={selected===n.id?'var(--text)':nodeColor(n)} strokeWidth={n.layer==='session'?2:1.3}/>} 
-       {(visibleLabels.has(n.id)||selected===n.id)&&<text x={p[0]+9} y={p[1]+3} fontSize={Math.max(8,Math.min(16,11*p[2]*Math.sqrt(zoom)))} opacity={selected===n.id?1:Math.max(.38,Math.min(1,p[2]*zoom))} fill="var(--text)">{n.label.slice(0,32)}</text>}<title>{n.label}</title></g>)}
+       {kind==='notes'?<rect x={p[0]-7} y={p[1]-9} width="14" height="18" rx="2" fill="#63b8cc" stroke={selected===n.id?'var(--text)':'#63b8cc'} strokeWidth={selected===n.id?2:1}/>:<>
+         <circle cx={p[0]} cy={p[1]} r={radius(n,p)} fill={nodeColor(n)} fillOpacity={n.layer==='session'?.08:.21} stroke={selected===n.id?'var(--text)':nodeColor(n)} strokeOpacity={.8} strokeWidth={selected===n.id?2:1.2} strokeDasharray={n.layer==='derived'||n.layer==='abstraction'?'3 2':undefined}/>
+         <circle cx={p[0]-radius(n,p)*.17} cy={p[1]-radius(n,p)*.2} r={radius(n,p)*.38} fill={nodeColor(n)} fillOpacity={.65} pointerEvents="none"/>
+         {(n.kind==='composition_candidate'||n.kind==='shared_facet_candidate'||n.layer==='abstraction')&&<circle cx={p[0]} cy={p[1]} r={radius(n,p)*.72} fill="none" stroke={nodeColor(n)} strokeOpacity=".38" strokeWidth=".75" pointerEvents="none"/>}
+       </>}
+       {(visibleLabels.has(n.id)||selected===n.id)&&<text className="bn-cell-label" x={p[0]+(kind==='concept'?radius(n,p):7)+5} y={p[1]+3} fontSize={fontSize(p)} opacity={kind==='concept'?labelOpacity(degree(n.id),zoom,p[2],selected===n.id):.9} fill="var(--text)" pointerEvents="none">{n.label.slice(0,32)}</text>}
+       <title>{n.label}</title></g>)}
      {!layout.nodes.length&&<text x="400" y="260" textAnchor="middle" fill="var(--muted)">{error?'Leitura indisponível':data?.nodes?.length?(relationMode==='abstract'?'Nenhuma abstração ou associação no recorte selecionado':'Nenhum nó nas camadas selecionadas'):data?'Nenhum registro recuperado':'Carregando…'}</text>}
    </svg>
    {kind==='concept'&&panel&&<aside className="bn-map-drawer" aria-label={panel==='metrics'?'Detalhes da manutenção':'Filtros do mapa'}>
@@ -241,6 +288,7 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
      </div>
      <div className="bn-map-legend" aria-label="Tipos de relação">{Object.entries(RELATION_TYPES).map(([id,s])=><label key={id} title={s.description}><input type="checkbox" checked={relationFilters.includes(id)} onChange={e=>setRelationFilters(old=>e.target.checked?[...old,id]:old.filter(v=>v!==id))}/><span style={{color:s.color}}>{id==='stored'?'━':'┄'}</span><span>{s.label} <b>{edgeCounts[id]||0}</b></span></label>)}</div>
      <div className="bn-map-legend" aria-label="Domínios aprendidos">{Object.entries(domainCounts).sort(([a],[b])=>a.localeCompare(b)).map(([d,n])=><button key={d} aria-pressed={domainFilter===d} disabled={!n} onClick={()=>{setDomainFilter(old=>old===d?'':d);setSelected(null);}} title="Focar domínio e seus vizinhos"><span style={{color:domainColor(d)}}>●</span> {d} · {n}</button>)}</div>
+     <div className="bn-map-controls"><label><input type="checkbox" checked={animate&&!reducedMotion} disabled={reducedMotion} onChange={e=>setAnimate(e.target.checked)}/> Movimento celular</label>{reducedMotion&&<small>Movimento reduzido pelo sistema.</small>}<small>Zoom revela nós; o tamanho representa vizinhos distintos no recorte.</small></div>
      <small>Domínios são propostas presentes nas fontes estudadas; sem evidência ficam sem atribuição. Valores ocultos por padrão. As cores dos nós não equivalem aos tipos de aresta.</small>
      <small>Relações armazenadas e composições registradas não equivalem a fatos validados. Sentidos públicos por fonte são provisórios; identidades de conversas distintas permanecem separadas.</small>
      <details className="bn-map-diagnostics" open={data&&!data.nodes.length?true:undefined}><summary>Diagnóstico de aquisição e armazenamento</summary>
@@ -259,6 +307,6 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
    </div>}
    </aside>}
    {current&&!panel&&<aside className="bn-graph-detail"><button type="button" aria-label="Fechar detalhes do conceito" onClick={()=>setSelected(null)}>Fechar ×</button><strong>{current.label}</strong>{kind==='concept'&&<><small>{LAYERS[current.layer]?.name||current.kind} · {current.status}</small><small>Domínio: {graphDomain(current)}</small>{current.definition&&<p>{current.definition}</p>}{!!current.category_candidates?.length&&<small>Categorias propostas pelas fontes: {current.category_candidates.join(' · ')}</small>}{current.chat_scope&&<small>Escopo: {current.chat_scope===scopeKey?'conversa ativa':'outra conversa'}</small>}</>}{kind==='notes'&&<button onClick={()=>onOpen?.(current.id)}>Abrir nota</button>}<small>{related.length} relações</small>{related.slice(0,30).map((e,i)=><div key={i}><b>{labels.get(e.source)} → {labels.get(e.target)}</b><small>{e.label} · {e.status}{e.source_label?' · '+e.source_label:''}</small>{e.reference&&<small>{e.reference}</small>}{e.evidence&&<blockquote>{e.evidence}</blockquote>}{e.target_reference&&<small>{e.target_reference}</small>}{e.target_evidence&&<blockquote>{e.target_evidence}</blockquote>}{Number.isFinite(e.fhrr)&&<small>FHRR {e.fhrr.toFixed(3)} · GHRR {e.ghrr.toFixed(3)} (scores brutos)</small>}{e.origin&&<small>Origem: {e.origin}</small>}{e.test&&<p>{e.test}</p>}{e.status==='COMPOSITION_QUESTION'&&<small>Hipótese de projeto, não uma propriedade comprovada.</small>}{e.investigation&&<div><small>{e.investigation.status==='CO_MENTION_UNVERIFIED'?'Investigação: ambos os termos encontrados no mesmo trecho de outra fonte; não comprova a hipótese.':'Investigação: nenhuma correspondência nos trechos consultados; não refuta a hipótese.'}</small>{e.investigation.reference&&<small>{e.investigation.title} · {e.investigation.reference}</small>}{e.investigation.evidence&&<blockquote>{e.investigation.evidence}</blockquote>}</div>}{e.status==='CANDIDATE'&&<><small>Termos: {e.terms?.join(', ')}</small><button onClick={async()=>{try{const src=layout.nodes.find(n=>n.id===e.source);const r=await kernel.call('workspace_notes_link',e.source,e.target,src?.revision);if(!r?.ok)throw Error(r?.error||'Vínculo indisponível');await load();}catch(err){setError(String(err.message||err));}}}>Confirmar vínculo</button></>}</div>)}</aside>}
-   </div><small>Esquerdo: {spatial?'girar':'mover'} · direito: deslocar · roda: zoom · duplo clique: centralizar. Posições aproximam restrições do grafo; não são uma métrica semântica calibrada.</small>
+   </div><small>Esquerdo: {spatial?'girar':'mover'} · direito: deslocar · roda: zoom · duplo clique: centralizar. {kind==='concept'?'Tamanho: grau · zoom: nível de detalhe · proximidade: relações e vizinhos comuns. Movimento apenas visual.':'Posições aproximam restrições do grafo.'}</small>
  </div>;
 }
