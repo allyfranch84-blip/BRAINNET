@@ -87,7 +87,7 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
    }catch(e){setMaintenanceError(String(e.message||e));}
    finally{setMaintenanceBusy(false);}
  }
- const maintenanceLabels={PAUSED:'Pausado',PAUSING:'Pausando',STARTED:'Iniciado',BATCH_COMPLETE:'Lote concluído',SWEEP_COMPLETE:'Ciclo concluído',ACTIVE_TASK:'Aguardando tarefa',RESOURCE_PRESSURE:'Aguardando recursos',RESEARCHING:'Pesquisando fonte pública',SOURCE_ADMITTED:'Relações admitidas',NO_EXACT_SOURCE:'Sem fonte exata',NO_NEW_RELATION:'Sem relação nova',NO_PUBLIC_MEMORY:'Sem memória pública disponível',SLICE_LIMIT:'Limite do lote',BATCH_UNAVAILABLE:'Lote indisponível',RESEARCH_DISABLED:'Pesquisa desativada',ERROR:'Erro'};
+ const maintenanceLabels={PAUSED:'Pausado',PAUSING:'Pausando',STARTED:'Iniciado',BATCH_COMPLETE:'Lote concluído',CACHE_RECLAIMED:'Cache FHRR reduzido',SWEEP_COMPLETE:'Ciclo concluído',ACTIVE_TASK:'Aguardando tarefa',RESOURCE_PRESSURE:'Aguardando recursos',RESEARCHING:'Pesquisando fonte pública',SOURCE_ADMITTED:'Relações admitidas',NO_EXACT_SOURCE:'Sem fonte exata',NO_NEW_RELATION:'Sem relação nova',NO_PUBLIC_MEMORY:'Sem memória pública disponível',SLICE_LIMIT:'Limite do lote',BATCH_UNAVAILABLE:'Lote indisponível',RESEARCH_DISABLED:'Pesquisa desativada',ERROR:'Erro'};
  const layout=useMemo(()=>{
    let nodes=(data?.nodes||[]).filter(n=>kind==='notes'||(layers.includes(n.layer)&&(showValues||n.kind!=='relation_value'))).slice(0,500);
    let ids=new Set(nodes.map(n=>n.id));
@@ -165,6 +165,11 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
      <button type="button" disabled={!maintenance||maintenanceBusy||maintenance.stopping||kernel.bridge!=='pywebview'} aria-pressed={!!maintenance?.running} onClick={toggleMaintenance}>{maintenance?.stopping?'Pausando…':maintenance?.running?'Pausar conexões':'Iniciar conexões'}</button>
      <label><input type="checkbox" checked={allowResearch} disabled={!!maintenance?.running||!!maintenance?.stopping||maintenanceBusy} onChange={e=>setAllowResearch(e.target.checked)}/> Pesquisar novos conceitos públicos na internet</label>
      <span role="status">{maintenanceLabels[maintenance?.status]||'Indisponível'} · {maintenance?.level==='normal'?'Normal':'Reduzido'} · {maintenance?.counts?.added||0} conexões novas · {maintenance?.counts?.pruned||0} podadas · {maintenance?.counts?.duplicates||0} redundâncias evitadas · {maintenance?.counts?.learned||0} relações adquiridas</span>
+     {maintenance?.token_cache&&<div style={{display:'flex',gap:10,flexWrap:'wrap',width:'100%'}}>
+       <small>Cache FHRR na última revisão: {(maintenance.token_cache.after_payload_bytes/1048576).toFixed(2)} MiB / {(maintenance.token_cache.target_bytes/1048576).toFixed(0)} MiB de alvo · {maintenance.counts?.cache_evicted||0} vetores regeneráveis retirados · {((maintenance.counts?.cache_released_bytes||0)/1048576).toFixed(2)} MiB de payload liberado acumulado.</small>
+       {maintenance.token_cache.codec_comparison&&<small>Última comparação harmônica (sombra): {maintenance.token_cache.codec_comparison.codec==='harmonic'?'candidata compressível':'mantida representação bruta'} · {(maintenance.token_cache.codec_comparison.original_payload_bytes/1024).toFixed(1)} → {(maintenance.token_cache.codec_comparison.candidate_payload_bytes/1024).toFixed(1)} KiB · não aplicada ao cache.</small>}
+       <small>Não é RAM total do processo; vetores podem ser regenerados e o cache voltar a crescer durante uso.</small>
+     </div>}
      <small>Somente fontes públicas; preserva as originais. Pesquisa opcional na Wikipédia; execução local continua com a janela minimizada, até pausar ou fechar a BRAINNET.</small>
      {maintenanceError&&<span role="alert">{maintenanceError}</span>}
      {!!maintenance?.events?.length&&<details><summary>Trilha de manutenção</summary>{maintenance.events.slice().reverse().map((ev,i)=><div key={i}><time>{new Date(ev.at*1000).toLocaleTimeString()}</time> · {maintenanceLabels[ev.status]||ev.status}</div>)}</details>}
