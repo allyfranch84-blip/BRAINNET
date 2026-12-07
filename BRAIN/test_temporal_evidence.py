@@ -55,6 +55,11 @@ class TemporalEvidenceTests(unittest.TestCase):
         self.assertEqual(s["channels"]["audio_output"]["metrics"],{"rms":.5})
         self.assertNotIn("secret",str(s))
 
+    def test_snapshot_does_not_expose_mutable_metrics(self):
+        self.b.publish("visual_roi","CHANGED",9.7,9.8,metrics={"changed_fraction":.5})
+        self.b.snapshot()["channels"]["visual_roi"]["metrics"]["changed_fraction"]=0
+        self.assertEqual(self.b.snapshot()["channels"]["visual_roi"]["metrics"]["changed_fraction"],.5)
+
     def test_baseline_is_not_zero_measurement(self):
         self.b.publish("visual_roi","BASELINE",9.7,9.8,metrics={"changed_fraction":0})
         self.assertEqual(self.b.snapshot()["channels"]["visual_roi"]["metrics"],{})

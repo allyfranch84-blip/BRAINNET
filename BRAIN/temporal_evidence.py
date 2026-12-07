@@ -105,7 +105,7 @@ class TemporalEvidence:
                 continue
             e = events[-1]
             age = now-e["ended"]
-            channels[source] = {**e, **counts[source], "age_ms":age*1000,
+            channels[source] = {**e, "metrics":dict(e["metrics"]), **counts[source], "age_ms":age*1000,
                 "duration_ms":(e["ended"]-e["started"])*1000,
                 "delivery_ms":(e["received_at"]-e["ended"])*1000,
                 "fresh":age <= SOURCES[source][1],
@@ -137,6 +137,8 @@ def publish_temporal(owner, source, status, started, ended, *, metrics=None):
     try:
         monitor = getattr(getattr(owner,"vsa",None),"wave_monitor",None)
         if monitor is not None:
+            if metrics is None:
+                return monitor.temporal.publish(source,status,started,ended)
             return monitor.temporal.publish(source,status,started,ended,metrics=metrics)
     except Exception:
         pass
