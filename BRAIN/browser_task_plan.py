@@ -277,7 +277,7 @@ def review_discovery_destination(bridge,context,budget,plan):
         require_action_allowed('BROWSER_NAVIGATE')
         return run_local_operation(host,context,'link_probe',budget=budget,data={'results_only':True})
     first=probe()
-    candidates=observed_candidates(first,source=plan['search_url'])
+    candidates=observed_candidates(first,source=context['url'])
     if not 1<=len(candidates)<=12:
         return None,'CANDIDATES_INSUFFICIENT_OR_TOO_MANY'
     goal=WebGoal(plan['search_url'],'discover',plan['steps'][0]['value'])
@@ -287,8 +287,12 @@ def review_discovery_destination(bridge,context,budget,plan):
         budget.check_active()
         if getattr(result,'finish_reason',None) in ('length','max_tokens','timeout_partial'):return ''
         return result.text
-    ident=evaluate_candidates(infer,goal,candidates,budget.deadline_monotonic,
-                              budget.cancellation_event,time.monotonic)
+    try:
+        ident=evaluate_candidates(infer,goal,candidates,budget.deadline_monotonic,
+                                  budget.cancellation_event,time.monotonic)
+    except Exception as exc:
+        budget.check_active()
+        return None,'DISCOVERY_'+type(exc).__name__.upper()
     if ident is None:return None,'SERVICE_IDENTITY_UNCONFIRMED'
     selected=next((row for row in candidates if row['id']==ident),None)
     if selected is None:return None,'CANDIDATE_UNCONFIRMED'
@@ -296,7 +300,7 @@ def review_discovery_destination(bridge,context,budget,plan):
     if (not isinstance(second,dict) or second.get('ok') is not True
             or second.get('status')!='OBSERVED'
             or first.get('links')!=second.get('links') or first.get('scroll')!=second.get('scroll')
-            or selected not in observed_candidates(second,source=plan['search_url'])):
+            or selected not in observed_candidates(second,source=context['url'])):
         return None,'SEARCH_DOCUMENT_CHANGED'
     return selected,'CANDIDATE_REVALIDATED'
 
