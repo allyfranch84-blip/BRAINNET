@@ -22,6 +22,9 @@ test_wave_associative_search
 test_wave_attention
 test_wave_auxiliary_budget
 test_wave_batch_probe
+test_wave_av_acquisition
+test_audio_perception
+test_visual_temporal
 test_wave_concurrency
 test_wave_expression_action
 test_wave_episode_timeline
@@ -46,7 +49,7 @@ test_wave_w6f
 test_waves'''.split())
 PRODUCTION = tuple('BRAIN/'+name+'.py' for name in '''BRAINNET actuator_bridge
 causal_trajectory episode_chat_recall shared_episode_recall temporal_evidence
-wave_concurrency wave_episode_timeline wave_expression_action wave_functional_recall wave_multimodal_recall wave_memory_outline
+audio_perception visual_temporal wave_av_acquisition wave_concurrency wave_episode_timeline wave_expression_action wave_functional_recall wave_multimodal_recall wave_memory_outline
 wave_perceptual_attention wave_supramodal_anchor wave_task_context'''.split())
 OPT_INS = ('BRAINNET_WAVES_FUNCTIONAL_RECALL', 'BRAINNET_WAVES_PERCEPTUAL_ATTENTION',
            'BRAINNET_WAVES_SUPRAMODAL_RECALL', 'BRAINNET_WAVES_MULTIMODAL_RECALL',
