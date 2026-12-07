@@ -127,8 +127,9 @@ class TemporalEvidence:
                         "end_offset_ms":(a["ended"]-v["ended"])*1000,
                         "status":"HOST_WINDOWS_OVERLAP" if gap == 0 else "HOST_WINDOWS_NEAR",
                         "device_sync_verified":False, "causality_verified":False})
-        from wave_concurrency import summarize_intervals
-        return {"schema":"waves.temporal.v1", "concurrency":summarize_intervals(history, now, self.window),"clock":"monotonic_session","sequence":seq,
+        from wave_concurrency import summarize_intervals, perception_during_inference
+        return {"schema":"waves.temporal.v1", "concurrency":summarize_intervals(history, now, self.window),
+                "perceptual_continuity":perception_during_inference(history, now, self.window),"clock":"monotonic_session","sequence":seq,
                 "channels":channels,"candidates":pairs,"tolerance_ms":tolerance*1000,
                 "history":{k:[{"status":e["status"],"age_ms":(now-e["ended"])*1000,
                                "sequence":e["sequence"], "metrics":dict(e["metrics"])}

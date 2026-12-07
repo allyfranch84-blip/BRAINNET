@@ -109,3 +109,45 @@ def record_inference_intervals(owner,budget):
             publish_temporal(owner,'host_inference',status,started,ended)
     except Exception:
         pass
+
+
+
+def perception_during_inference(history, now, window):
+    """Receipts delivered during retained host inference intervals, not GPU work.
+
+    Distinguish useful observations from failed attempts. A completed interval
+    is measured retrospectively; no claim about an inference still in flight.
+    """
+    intervals=[(max(now-window,r['started']),min(now,r['ended']))
+               for r in history.get('host_inference',()) if r['status']=='COMPLETED']
+    intervals=[(a,b) for a,b in intervals if b>a]
+    merged=[]
+    for a,b in sorted(intervals):
+        if merged and a<=merged[-1][1]:
+            merged[-1]=(merged[-1][0],max(b,merged[-1][1]))
+        else:
+            merged.append((a,b))
+    coverage=sum(b-a for a,b in merged)
+    good={'spatial':('OBSERVED','PARTIAL'),'windows':('OBSERVED','PARTIAL'),
+          'uia':('OBSERVED','PARTIAL'),'visual_roi':('BASELINE','CHANGED','STABLE'),
+          'microphone':('CAPTURED',),'audio_output':('OBSERVED',)}
+    sources={}
+    for name,statuses in good.items():
+        attempts=useful=0; longest=0.
+        for a,b in merged:
+            times=[]
+            for row in history.get(name,()):
+                t=row['received_at']
+                if a<=t<b:
+                    attempts+=1
+                    if row['status'] in statuses and a<=row['started']<=row['ended']<=t:
+                        useful+=1;times.append(t)
+            edges=[a,*sorted(times),b]
+            longest=max(longest,max(y-x for x,y in zip(edges,edges[1:])))
+        sources[name]={'receipts':attempts,'acquired_and_delivered':useful,
+                       'max_gap_ms':longest*1000 if merged else None}
+    return {'schema':'waves.perceptual_continuity.v1',
+            'status':'RECORDED' if merged else 'NO_CONFIRMED_HOST_INTERVAL',
+            'host_interval_ms':coverage*1000,'intervals':len(merged),'sources':sources,
+            'partial_inference_excluded':True,'retained_receipts_only':True,
+            'physical_parallelism_verified':False,'action_authorized':False}

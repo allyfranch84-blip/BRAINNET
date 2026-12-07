@@ -96,6 +96,7 @@ class PerceptualPresent:
         self.intervals={'spatial':.12,'windows':.65,'uia':1.5}
         self.max_age={'spatial':.6,'windows':2.0,'uia':4.0}
         self._lock=threading.RLock()
+        self._lifecycle_lock=threading.Lock()
         self._stop=threading.Event()
         self._threads=[]
         self._channels={}
@@ -127,6 +128,8 @@ class PerceptualPresent:
                 or not math.isfinite(ended) or ended<started):
             raise ValueError('invalid sensor sample')
         with self._lock:
+            if self._stop.is_set():
+                return False
             previous=self._channels.get(name)
             if previous and ended<previous['ended']:
                 return False
@@ -158,20 +161,30 @@ class PerceptualPresent:
             self._stop.wait(self.intervals[name])
 
     def start(self):
-        if any(t.is_alive() for t in self._threads):
-            return
-        self._stop.clear()
-        self._threads=[threading.Thread(target=self._loop,args=(name,),name='brainnet-present-'+name,daemon=True)
-                       for name in self.readers]
-        for worker in self._threads:
-            worker.start()
+        with self._lifecycle_lock:
+            if any(t.is_alive() for t in self._threads):
+                return
+            with self._lock:
+                self._channels.clear()
+                self._last_external=None
+                self._version+=1
+                self._stop.clear()
+            self._threads=[threading.Thread(target=self._loop,args=(name,),name='brainnet-present-'+name,daemon=True)
+                           for name in self.readers]
+            for worker in self._threads:
+                worker.start()
 
     def stop(self, timeout=2):
-        self._stop.set()
-        end=time.monotonic()+timeout
-        for worker in self._threads:
-            worker.join(max(0,end-time.monotonic()))
-        return not any(worker.is_alive() for worker in self._threads)
+        with self._lifecycle_lock:
+            with self._lock:
+                self._stop.set()
+                self._channels.clear()
+                self._last_external=None
+                self._version+=1
+            end=time.monotonic()+timeout
+            for worker in self._threads:
+                worker.join(max(0,end-time.monotonic()))
+            return not any(worker.is_alive() for worker in self._threads)
 
     def snapshot(self):
         now=self.clock()
