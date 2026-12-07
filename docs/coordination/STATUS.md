@@ -11,3 +11,6 @@ Chat 1 assumiu sozinho a correção de roteamento e descoberta supervisionada, a
 
 ## R04.2 — deliberação semântica P0
 Chat 1: esquema explícito de intenção, rota entity e reconsideração sem despacho. Log: P0_SEMANTIC_DELIBERATION.md. Se presente na operacional, publicado; RUNTIME_VERIFIED pendente. 44 testes isolados com fixtures, não acurácia do modelo real. R05 permanece suspensa; nova branch de conversa deve usar HEAD operacional atualizado.
+
+## R04.3 — núcleo de intenção P0
+Validação prática da R04.2 falhou. Chat 1 conectou tradutor compacto de efeito/tipo/alvo, desativou fallback literal indevido, adicionou diagnóstico /intencao e resposta útil a fontes ambíguas. Log: P0_INTENT_CORE.md. 69 testes isolados com doubles; modelo e Windows ainda não verificados. Se presente na operacional, incremento publicado. R05 suspensa até evidência real. Próxima branch de conversa usa HEAD operacional atualizado.
