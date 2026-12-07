@@ -765,6 +765,8 @@ def _resume_locked(bridge,context,budget,p,*,task_grant=None):
                  'effect_verified':effect,'goal_verified':False}
         if task_grant is not None:
             receipt['destination_verified']=r.get('destination_verified') is True
+            receipt['native_dispatch_observed']=r.get('native_dispatch_observed') is True
+            if r.get('code'):receipt['stop_reason']=r['code']
             receipt['effect_verified']=receipt['destination_verified']
             accepted=receipt['destination_verified'] and status=='OBSERVED'
         if op=='write':

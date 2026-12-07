@@ -195,6 +195,9 @@ class PointerJob:
                 for event in self.events:
                     self.tasks.append(self.core.CallDevToolsProtocolMethodAsync('Input.dispatchMouseEvent',json.dumps(event)))
                     self.dispatched+=1
+                from execution_authority import BrowserResultGrant
+                if type(self.command_authority) is BrowserResultGrant:
+                    self.command_authority.note_native_click_dispatch(self.key,self.url,self.generation,self.expected_link,self.dispatched)
                 return
             if self.index>=len(self.points):self.finish('PATH_OBSERVED');return
             x,y=self.points[self.index];self.index+=1

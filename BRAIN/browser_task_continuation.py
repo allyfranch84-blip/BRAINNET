@@ -72,8 +72,14 @@ def _run(bridge,plan,grant,lock):
             out=resume(bridge,context,grant,expected_plan=plan,task_grant=grant)
         status=out.get('status','PARTIAL')
         receipts=out.get('task_plan',{}).get('receipts',[])
-        detail=('Destino solicitado carregado e conferido.' if receipts and receipts[-1].get('destination_verified')
-                else 'Continuação encerrada sem confirmação do destino; veja a página ou refaça o pedido.')
+        last=receipts[-1] if receipts else {}
+        if last.get('stop_reason')=='SPONSORED':
+            status='CONFIRMATION_REQUIRED';detail='Publicidade sinalizada. Nenhum clique automático; escolha o link em uma nova instrução.'
+        elif last.get('stop_reason')=='NEW_WINDOW':
+            status='CONFIRMATION_REQUIRED';detail='O link abre outra janela. Nenhum clique automático; escolha-o em uma nova instrução.'
+        else:
+            detail=('Destino solicitado carregado e conferido.' if last.get('destination_verified')
+                    else 'Continuação encerrada sem confirmação do destino; veja a página ou refaça o pedido.')
     except PermissionError:
         status='CANCELLED_OR_EXPIRED';detail='Tarefa revogada, expirada ou contexto perdido; efeito em andamento não presumido.'
     except Exception:
@@ -99,15 +105,15 @@ def follow_verified_result(bridge,plan,context,step,grant):
         # Do not create a new approval or silently choose another result.
         if observed.get('link_rejection')=='sponsored':
             progress(bridge,plan,grant,'CONFIRMATION_REQUIRED','Publicidade sinalizada; nenhum clique automático.')
-            return reply('TARGET_REQUIRED','Publicidade sinalizada; escolha o resultado manualmente.')
+            return reply('TARGET_REQUIRED','Publicidade sinalizada; escolha o resultado manualmente.',code='SPONSORED')
         return reply('TARGET_REQUIRED','Resultado não confirmado.')
     target=observed['target']
     if target.get('sponsored') or target.get('new_tab'):
-        return reply('TARGET_REQUIRED','Publicidade ou nova janela requer supervisão.')
+        return reply('TARGET_REQUIRED','Publicidade ou nova janela requer supervisão.',code='SPONSORED' if target.get('sponsored') else 'NEW_WINDOW')
     _check(bridge,plan,grant)
     result=click_observed_link(host,context,target,budget=grant,task_grant=grant)
-    if result.get('status') not in ('OBSERVED','BROWSER_REQUESTED'):
-        return reply('PARTIAL','Clique não confirmado; não repeti.')
+    if result.get('status') not in ('OBSERVED','BROWSER_REQUESTED') or not grant.click_dispatch_observed():
+        return reply('PARTIAL','Despacho nativo do clique não confirmado; não repeti.',code='DISPATCH_UNCONFIRMED')
     # A motor acknowledgement or matching host is insufficient. Observe the
     # exact destination and a later generation in the same visible native tab.
     end=min(time.monotonic()+12,grant.deadline_monotonic)
@@ -120,7 +126,7 @@ def follow_verified_result(bridge,plan,context,step,grant):
         if type(generation) is int and generation>context['generation'] and live.get('status')=='LOADED':
             if same_destination(live.get('url'),target['url']):
                 return {'status':'OBSERVED','reply':'Destino exato carregado na aba autorizada.',
-                        'destination_verified':True}
+                        'destination_verified':True,'native_dispatch_observed':True}
             return reply('PARTIAL','Destino diferente do link observado; não repeti.')
         if type(generation) is not int or generation<context['generation']:
             return reply('TARGET_CHANGED','Geração do documento inválida.')

@@ -350,6 +350,7 @@ class BrowserResultGrant:
         self._lock = threading.Lock()
         self._context = self._target = self._point = None
         self._phase = 'WAIT_SEARCH'
+        self._dispatch_observed = False
 
     def live(self):
         return not self.cancellation_event.is_set() and time.monotonic() < self.deadline_monotonic
@@ -383,6 +384,23 @@ class BrowserResultGrant:
             self._target = target['href']
             self._point = tuple(point[k] for k in ('x','y','width','height'))
             self._phase = 'BOUND'
+
+    def note_native_click_dispatch(self, key, url, generation, href, event_count):
+        """Only the native PointerJob reports queued button transitions.
+
+        This is dispatch evidence, not a delivered click or loaded destination.
+        """
+        with self._lock:
+            if (self._phase!='CLICK_CLAIMED' or key!=self.tab_id
+                    or (url,generation)!=self._context or href!=self._target
+                    or type(event_count) is not int or event_count!=2):
+                return False
+            self._dispatch_observed=True
+            return True
+
+    def click_dispatch_observed(self):
+        with self._lock:
+            return self._dispatch_observed
 
     def claim_native(self, action, key, payload):
         """Called once at native ingress, before thread handoff. No generic token."""
