@@ -6831,7 +6831,17 @@ class BrainnetBridge:
 
     def workspace_chat_save(self, chat_id, messages):
         import workspace_chat_archive as archive
-        try:return archive.save(chat_id,messages)
+        try:
+            memory=getattr(self,'_cognitive_context',None)
+            active=getattr(self,'_active_workspace_chat',None)
+            pending=memory.pending_working_anchors(chat_id) if memory is not None and active==chat_id else []
+            outcome=archive.save(chat_id,messages,working_pending=pending)
+            if (outcome.get('ok') and memory is not None and active==chat_id
+                    and getattr(self,'_active_workspace_chat',None)==chat_id
+                    and getattr(self,'_cognitive_context',None) is memory):
+                memory.acknowledge_working_anchors(chat_id,outcome.get('working_bound',[]))
+            outcome.pop('working_bound',None)
+            return outcome
         except Exception as exc:return {"ok":False,"error":str(exc)[:300]}
 
     def workspace_chat_manage(self, action, *args):
