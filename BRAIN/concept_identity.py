@@ -12,7 +12,7 @@ def nominate(index,term,check=lambda:None):
     lookup=index.public_identity_keys(term)
     if lookup['status'] not in ('EXACT_OR_QUALIFIED','SPELLING_CANDIDATES'):
         return {'status':lookup['status'],'candidates':[],'identity_verified':False}
-    candidates={}
+    candidates={}; searches=0
     for name in lookup['keys']:
         check()
         base=name.split(' (',1)[0]
@@ -20,7 +20,14 @@ def nominate(index,term,check=lambda:None):
         qualified=base==key and name!=key
         score=SequenceMatcher(None,key,base,autojunk=False).ratio()
         if not (exact or qualified or (len(key)>=4 and score>=.82)):continue
+        searches+=1
+        if searches>8:
+            return {'status':'SEARCH_INCOMPLETE','candidates':[],'identity_verified':False}
         rows=index.public_sources(name)
+        if not rows:
+            # The existing source API also returns empty for too many source
+            # versions or corrupt evidence. Do not silently discard a sense.
+            return {'status':'EVIDENCE_UNAVAILABLE','candidates':[],'identity_verified':False}
         for row in rows:
             if not valid_public_record(row):continue
             title=canonical(row['title'])
