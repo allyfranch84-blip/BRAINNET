@@ -68,7 +68,8 @@ def test_pause_during_fetch_keeps_pending(tmp_path,monkeypatch):
         w.pause();return extract_html(HTML,URL)
     monkeypatch.setattr('public_link_research.fetch_public_link',link)
     with pytest.raises(Deferred,match='PAUSED'):w._queue_cycle()
-    assert w.status()['queue'][0]['status']=='PENDING' and not p.exists()
+    assert w.status()['queue'][0]['status']=='PENDING'
+    assert not ConceptualIndex(p,read_only=True).public_sources('neurônio')
     assert not w.clear_pending()['queue']
 
 def test_retry_is_bounded_and_does_not_block_next_item(tmp_path,monkeypatch):
