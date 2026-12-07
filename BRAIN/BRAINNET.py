@@ -4531,6 +4531,23 @@ class BrainnetBridge:
                 except (ValueError,TypeError):
                     if memory_sequence:
                         return result('INCOMPLETE','Realização de memória interrompida; conteúdo parcial não consolidado.')
+            if research.get('status') in ('EMPTY','SOURCE_UNAVAILABLE') and not benchmark_limit:
+                # A failed source lookup is evidence of a knowledge gap, not
+                # the completion of an ordinary explanatory request.
+                meta['path']='LLM_FALLBACK'
+                meta['fallback']='AUTOMATIC_SOURCE_'+research['status']
+                budget.check_active()
+                prompt=conversation_prompt(question,[],effort=_effort_for_command.get())
+                prompt+='\nA consulta automática não encontrou fonte utilizável. Responda com conhecimento do modelo, indique incertezas e não invente fontes nem alegue pesquisa concluída.'
+                try:
+                    direct=self._budgeted_conversation(prompt,return_result=True,
+                        vehicle_stage='chat_quality',specialist_question=question)
+                    meta['model']=direct.model
+                    status='INCOMPLETE' if direct.finish_reason in ('length','max_tokens','timeout_partial') else 'CONVERSATION'
+                    return result(status,direct.text+'\n\n*Consulta automática sem fonte utilizável; resposta do modelo local, não verificada em fonte.*',
+                        semantic_learning_blocked=True)
+                except InferenceError as exc:
+                    meta['fallback_model_error']=type(exc).__name__
             research['chat_vehicle']=dict(meta)
             return research
         if benchmark_limit:
