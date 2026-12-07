@@ -24,7 +24,7 @@ def pcm16_metrics(data, *, rate, channels):
             'sample_duration_ms': count / channels / rate * 1000}
 
 
-def observe_system_audio(*, authorized, backend=None, clock=time.monotonic, sleep=time.sleep):
+def observe_system_audio(*, authorized, backend=None, clock=time.monotonic, sleep=time.sleep, on_sample=None):
     """One ~100 ms PCM window, default speaker mix, not per-app audio.
 
     authorized is a trusted live predicate for system-wide output capture.
@@ -90,6 +90,9 @@ def observe_system_audio(*, authorized, backend=None, clock=time.monotonic, slee
                 del data
         if not allowed():
             return receipt('AUTHORIZATION_REQUIRED')
+        if on_sample is not None:
+            try:on_sample('audio_output','OBSERVED',started,ended)
+            except Exception:pass
         return receipt('OBSERVED', started=started, ended=ended, metrics=metrics,
                        timing_basis='HOST_POLL_AND_READ_NOT_DEVICE_TIMESTAMP')
     except Exception:

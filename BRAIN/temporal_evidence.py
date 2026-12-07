@@ -1,0 +1,120 @@
+"""Bounded temporal evidence exchange, sharing the kernel's monotonic clock.
+Metadata only: no pixels, audio, text, task identifiers, permissions or persistence.
+"""
+from collections import deque
+from math import isfinite
+from threading import Lock
+from time import monotonic
+
+SOURCES = {
+    "spatial": ("HOST_ACQUISITION", 0.6),
+    "windows": ("HOST_ACQUISITION", 2.0),
+    "uia": ("HOST_ACQUISITION", 4.0),
+    "visual_roi": ("HOST_ROI_INTERVAL", 2.0),
+    "microphone": ("HOST_LISTEN_INTERVAL", 30.0),
+    "audio_output": ("HOST_POLL_READ_INTERVAL", 2.0),
+    "motor": ("HOST_COMMAND_INTERVAL", 5.0),
+    "moac": ("HOST_RECALL_INTERVAL", 5.0),
+    "situation": ("HOST_MEMORY_INTERVAL", 5.0),
+}
+STATES = frozenset(("OBSERVED", "PARTIAL", "UNAVAILABLE", "CONTEXT_CHANGED",
+    "FOCUS_TRANSITION", "NO_EXTERNAL_FOREGROUND", "BASELINE", "CHANGED", "STABLE",
+    "CAPTURED", "COMPLETED", "TIMED_OUT", "FAILED", "DROPPED", "EMPTY", "RECORDED"))
+GOOD_VISUAL = frozenset(("BASELINE", "CHANGED", "STABLE"))
+GOOD_AUDIO = {"microphone": "CAPTURED", "audio_output": "OBSERVED"}
+
+def _number(x):
+    return type(x) in (int, float) and isfinite(x)
+
+def interval_gap(a, b):
+    """Distance between two host intervals, zero for overlap."""
+    return max(0.0, a["started"]-b["ended"], b["started"]-a["ended"])
+
+class TemporalEvidence:
+    def __init__(self, *, clock=monotonic, capacity=32, window=30.0):
+        self.clock = clock
+        self.window = max(1.0, min(60.0, float(window)))
+        self._lock = Lock()
+        self._history = {k: deque(maxlen=max(1,min(128,int(capacity)))) for k in SOURCES}
+        self._accepted = dict.fromkeys(SOURCES, 0)
+        self._rejected = dict.fromkeys(SOURCES, 0)
+        self._evicted = dict.fromkeys(SOURCES, 0)
+        self._sequence = 0
+
+    def publish(self, source, status, started, ended):
+        if not isinstance(source,str) or source not in SOURCES:
+            return False
+        if not self._lock.acquire(blocking=False):
+            return False  # never block a producer for observability
+        try:
+            now = self.clock()
+            if (not isinstance(status,str) or status not in STATES
+                    or not _number(started) or not _number(ended)
+                    or not 0 <= started <= ended <= now
+                    or now-ended > self.window):
+                self._rejected[source] += 1
+                return False
+            q = self._history[source]
+            if q and ended <= q[-1]["ended"]:
+                self._rejected[source] += 1
+                return False
+            self._sequence += 1
+            if len(q) == q.maxlen:
+                self._evicted[source] += 1
+            self._accepted[source] += 1
+            q.append({"source":source, "status":status, "started":started,
+                      "ended":ended, "received_at":now, "sequence":self._sequence,
+                      "timing_basis":SOURCES[source][0]})
+            return True
+        finally:
+            self._lock.release()
+
+    def snapshot(self, *, tolerance_ms=120):
+        tolerance = max(0.0,min(500.0,float(tolerance_ms))) / 1000
+        with self._lock:
+            now = self.clock()
+            history = {k:[dict(e) for e in q if 0 <= now-e["ended"] <= self.window]
+                       for k,q in self._history.items()}
+            counts = {k:{"accepted":self._accepted[k], "rejected":self._rejected[k],
+                         "evicted":self._evicted[k]} for k in SOURCES}
+            seq = self._sequence
+        channels = {}
+        for source, events in history.items():
+            if not events:
+                channels[source] = {"status":"UNAVAILABLE", **counts[source]}
+                continue
+            e = events[-1]
+            age = now-e["ended"]
+            channels[source] = {**e, **counts[source], "age_ms":age*1000,
+                "duration_ms":(e["ended"]-e["started"])*1000,
+                "delivery_ms":(e["received_at"]-e["ended"])*1000,
+                "fresh":age <= SOURCES[source][1],
+                "status":e["status"] if age <= SOURCES[source][1] else "STALE"}
+        pairs = []
+        v = channels["visual_roi"]
+        if v["status"] in GOOD_VISUAL and v.get("fresh"):
+            for source, expected in GOOD_AUDIO.items():
+                # Latest receipt must still be eligible; do not revive stale/failed evidence.
+                a = channels[source]
+                if a["status"] != expected or not a.get("fresh"):
+                    continue
+                gap = interval_gap(v,a)
+                if gap <= tolerance:
+                    pairs.append({"visual_sequence":v["sequence"], "audio_sequence":a["sequence"],
+                        "audio_source":source,"gap_ms":gap*1000,
+                        "end_offset_ms":(a["ended"]-v["ended"])*1000,
+                        "status":"HOST_WINDOWS_OVERLAP" if gap == 0 else "HOST_WINDOWS_NEAR",
+                        "device_sync_verified":False, "causality_verified":False})
+        return {"schema":"waves.temporal.v1","clock":"monotonic_session","sequence":seq,
+                "channels":channels,"candidates":pairs,"tolerance_ms":tolerance*1000,
+                "action_authorized":False}
+
+def publish_temporal(owner, source, status, started, ended):
+    """Best-effort wiring for existing producers, including isolated test doubles."""
+    try:
+        monitor = getattr(getattr(owner,"vsa",None),"wave_monitor",None)
+        if monitor is not None:
+            return monitor.temporal.publish(source,status,started,ended)
+    except Exception:
+        pass
+    return False

@@ -4,6 +4,7 @@ No background workers, persistence, actuator access, or inference.
 from collections import deque
 from threading import Lock
 from time import monotonic
+from temporal_evidence import TemporalEvidence
 import numpy as np
 
 GROUPS = {
@@ -20,6 +21,7 @@ class WaveMonitor:
         self._channels = {}
         self._seq = 0
         self.timeline = WaveTimeline(clock=clock)
+        self.temporal = TemporalEvidence(clock=clock)
 
     def observe(self, operation, vector):
         # Instrumentation never changes the output or blocks a competing producer.
@@ -59,7 +61,8 @@ class WaveMonitor:
                         for v in self._channels.values()]
         return {"ok": True, "schema": "waves.v1", "status": "OBSERVED" if channels else "EMPTY",
                 "source": "kernel.vsa", "clock": "monotonic", "axis": "dimension_index",
-                "channels": channels, "timeline": self.timeline.snapshot()}
+                "channels": channels, "timeline": self.timeline.snapshot(),
+                "temporal": self.temporal.snapshot()}
 
 def harmonic_encode(components):
     """Lossless in exact arithmetic; real multipolar channels, final axis."""

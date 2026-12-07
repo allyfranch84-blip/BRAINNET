@@ -1,6 +1,16 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import './waveViewer.css';
 import WaveField3D from './WaveField3D.jsx';
+const temporalNames={spatial:'Espaço / cursor',windows:'Janelas',uia:'UIA',visual_roi:'Visão ROI',microphone:'Microfone',audio_output:'Saída de áudio',motor:'Motor',moac:'Memória MOAC',situation:'Memória situacional'};
+function TemporalPresent({snapshot}){
+ const t=snapshot?.temporal;
+ if(t?.schema!=='waves.temporal.v1')return <p>Presente temporal indisponível neste Kernel.</p>;
+ const ms=n=>Number.isFinite(n)?Math.round(n)+' ms':'—';
+ return <section className="bn-wave-timeline"><header><div><h3>Presente perceptivo · recibos reais</h3><small>Intervalos monotônicos do host; não sincronismo físico de dispositivos.</small></div><span>seq {t.sequence}</span></header>
+ <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(155px,1fr))',gap:8,marginTop:10}}>
+ {Object.entries(temporalNames).map(([key,name])=>{const c=t.channels?.[key]||{};return <article key={key} style={{border:'1px solid #303a57',borderRadius:6,padding:8,fontSize:11}}><b>{name}</b><div style={{color:c.fresh?'#83dfce':'#9da9c7'}}>{c.status||'UNAVAILABLE'}</div><small>Idade {ms(c.age_ms)} · duração {ms(c.duration_ms)}</small><br/><small>Recebidos {c.accepted||0} · rejeitados {c.rejected||0} · expulsos {c.evicted||0}</small></article>})}
+ </div><p style={{marginTop:10}}>{t.candidates?.length?t.candidates.map(c=>temporalNames[c.audio_source]+': '+c.status+' · distância '+ms(c.gap_ms)).join(' | '):'Nenhuma janela audiovisual recente compatível.'} Candidatos temporais não comprovam causa nem origem comum.</p></section>;
+}
 const timelineLabels={task:'Tarefa',reasoning:'Raciocínio / inferência',memory_expression:'Expressão de memória',procedural_expression:'Expressão procedural',model_expression:'Expressão do modelo',audio_lifecycle:'Estado do microfone',interface:'Cena de interface'};
 const timelineColors=['#d0d8ff','#a58cff','#6ed8d3','#6eaaff','#e7a0d5','#f2ce91','#90b9f0'];
 function EventTimeline({snapshot}){
@@ -106,6 +116,7 @@ export default function WaveViewer({kernel,lite=false}){
    </div></details>
   </div>
   <div className="bn-wave-meta"><strong>{mode==='demo'?'DEMONSTRAÇÃO — não representa atividade do Kernel':error||'Amostras FHRR reais por operação; não são frequências temporais.'}</strong><span>3D: eixo X = dimensão; Y = componente projetada; Z = varredura de fase/posição visual. Suavização e câmera não são atividade medida.</span></div>
+  {mode==='observed'&&<details className="bn-wave-analysis"><summary>Presente perceptivo · sincronização</summary><TemporalPresent snapshot={snapshot}/></details>}
   {mode==='observed'&&<details className="bn-wave-analysis"><summary>Telemetria temporal · últimos 30 s</summary><EventTimeline snapshot={snapshot}/></details>}
   {mode==='observed'&&<details className="bn-wave-analysis"><summary>Detalhes dos canais · {visible.length}</summary><div className="bn-wave-channels">{visible.map(c=><article key={c.id}><i style={{background:colors[c.id]}}/><b>{labels[c.id]}</b><span>{c.dimensions} dimensões · {c.real.length} amostras</span><small>{Math.round(c.age_ms)} ms na última leitura · seq {c.sequence}{c.age_ms>3000?' · histórico':''}</small></article>)}</div></details>}
  </section>;

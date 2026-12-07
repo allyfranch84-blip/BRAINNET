@@ -205,11 +205,19 @@ class VisualAttentionManager:
                     import psutil
                     return psutil.Process(pid).create_time()
             vision = getattr(self.kernel, 'vision', None)
-            return tracker.sample(
+            started=self.clock()
+            result=tracker.sample(
                 app=app, roi=roi, context=self.kernel.context_engine.capture_foreground_context,
                 capture=getattr(vision, 'capture_screen_region', None),
                 process_started=process_started,
                 authorized=authorized is True and self.allow_capture is True)
+            if result.get('status') in ('BASELINE','CHANGED','STABLE'):
+                from temporal_evidence import publish_temporal
+                publish_temporal(self.kernel,'visual_roi',result['status'],started,result['observed_at'])
+            elif result.get('status') not in ('RATE_LIMITED','AUTHORIZATION_REQUIRED'):
+                from temporal_evidence import publish_temporal
+                publish_temporal(self.kernel,'visual_roi','UNAVAILABLE',started,self.clock())
+            return result
 
     def clear_temporal_roi(self):
         """Caller must clear on task end or revocation; no capture."""

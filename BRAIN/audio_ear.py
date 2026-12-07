@@ -1,13 +1,15 @@
 """Microphone lifecycle with revocable capture and explicit state."""
 import logging
 import threading
+import time
 
 logger = logging.getLogger('BRAINNET_Audio')
 
 class AudioEar:
-    def __init__(self, on_speech_detected=None, on_state=None):
+    def __init__(self, on_speech_detected=None, on_state=None, on_sample=None):
         self.on_speech_detected = on_speech_detected
         self.on_state = on_state
+        self.on_sample = on_sample
         self._lock = threading.RLock()
         self._thread = None
         self._stop = threading.Event()
@@ -68,8 +70,13 @@ class AudioEar:
                     self._publish('LISTENING')
                 while not stop.is_set():
                     try:
+                        started=time.monotonic()
                         audio = recognizer.listen(source, timeout=2, phrase_time_limit=25)
+                        ended=time.monotonic()
                         if stop.is_set(): break
+                        if self.on_sample is not None:
+                            try:self.on_sample('microphone','CAPTURED',started,ended)
+                            except Exception:pass  # no audio or text crosses this boundary
                         text = recognizer.recognize_google(audio, language='pt-BR')
                         if text and not stop.is_set() and self.on_speech_detected:
                             if self.status()["error"]:

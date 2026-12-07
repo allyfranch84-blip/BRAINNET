@@ -155,12 +155,14 @@ logger.addHandler(ring_handler)
 # ------------------------------------------------------------------------------
 
 _situation_task = ContextVar('situation_task', default=None)
+from temporal_evidence import publish_temporal
 
 class BrainnetKernel:
     def record_situation_event(self, task_id, event, *, intent=None, verified=False):
         """Optional derived memory; it never approves actions or verifies goals."""
         if self.situation_memory is None or self.situation_index is None:
             return
+        temporal_started = time.monotonic()
         from situation_memory import Observation
         from situation_fhrr_index import IndexedSnapshot
         now = time.time()
@@ -173,6 +175,7 @@ class BrainnetKernel:
                                                        task_id=task_id, verified=verified))
             self.situation_index.put(IndexedSnapshot(task_id, snapshot_id, now, 'kernel', now + 300,
                                                       'VERIFIED' if verified else 'UNVERIFIED', fields))
+        publish_temporal(self,'situation','RECORDED',temporal_started,time.monotonic())
 
     def read_situation_evidence(self, task_id):
         """Read current task evidence only; never a substitute for current UI state."""
@@ -199,6 +202,7 @@ class BrainnetKernel:
             self.eye = PerceptionEye(vsa_engine=self.vsa)
             self.effector = Effector()
             self.bridge = ActuatorBridge(effector_instance=self.effector, perception_instance=self.eye, max_workers=1)
+            self.bridge.temporal_observer = lambda *args: publish_temporal(self,*args)
             self.pdag = None
             self.rem_engine = None
             self.ontology = None
@@ -242,6 +246,7 @@ class BrainnetKernel:
         self.eye = PerceptionEye(vsa_engine=self.vsa)
         self.effector = Effector()
         self.bridge = ActuatorBridge(effector_instance=self.effector, perception_instance=self.eye, max_workers=2)
+        self.bridge.temporal_observer = lambda *args: publish_temporal(self,*args)
         self.sandbox = SandboxMirror(max_ram_mb=256, timeout_sec=5.0)
 
         self.vision = RealVisionEngine()
@@ -424,7 +429,7 @@ class BrainnetKernel:
             await self.bridge.start()
             if os.getenv('BRAINNET_PERCEPTUAL_PRESENT')=='1':
                 from perceptual_present import PerceptualPresent
-                self.perceptual_present=PerceptualPresent(self.eye)
+                self.perceptual_present=PerceptualPresent(self.eye,on_sample=lambda *args: publish_temporal(self,*args))
                 self.perceptual_present.start()
             if not getattr(self, 'minimal_mode', False):
                 self._runtime_telemetry.start()
@@ -490,7 +495,7 @@ class BrainnetBridge:
         from cognitive_reflection import ReflectionJournal
         self._reflection_journal = ReflectionJournal.local()
         self._voice_active: bool = False
-        self._ear = AudioEar(on_speech_detected=self._on_voice_input, on_state=lambda status: self._push_event("aios:voice_state", status))
+        self._ear = AudioEar(on_speech_detected=self._on_voice_input, on_state=lambda status: self._push_event("aios:voice_state", status), on_sample=lambda *args: publish_temporal(self._kernel,*args))
         self._last_vision_memory: str = ""
         self._last_executed_task: str = ""
         self._last_task_event = None
@@ -4327,7 +4332,10 @@ class BrainnetBridge:
             budget.check_active()
             # Keep the displayed topic intact, but use one canonical identity
             # at the recall boundary for root and expanded concepts alike.
-            return self._get_moac_focus().recall_candidates(canonical(name),scope,include_origin=True)
+            started=time.monotonic()
+            rows=self._get_moac_focus().recall_candidates(canonical(name),scope,include_origin=True)
+            publish_temporal(self._kernel,'moac','OBSERVED' if rows else 'EMPTY',started,time.monotonic())
+            return rows
 
         def composed(name,rows):
             plan,refs,urls,expansion=expand_memory_plan(name,rows,recall_concept,budget.check_active)
@@ -4608,7 +4616,9 @@ class BrainnetBridge:
             session.clear(scope)
             started=time.perf_counter()
             try:
+                recall_started=time.monotonic()
                 candidates=self._get_moac_focus().recall_candidates(topic,scope,include_origin=True)
+                publish_temporal(self._kernel,'moac','OBSERVED' if candidates else 'EMPTY',recall_started,time.monotonic())
                 plan,refs,urls=memory_plan(topic,candidates)
                 budget.check_active()
             except (PlanError,TypeError,ValueError,BudgetExhausted) as exc:

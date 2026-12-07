@@ -56,6 +56,7 @@ class ActuatorBridge:
         "_sensor_sem",
         "_max_workers",
         "pointer_observer",
+        "temporal_observer",
     )
 
     def __init__(
@@ -74,6 +75,7 @@ class ActuatorBridge:
         self._sensor_sem = asyncio.Semaphore(2)
         self._max_workers = max_workers
         self.pointer_observer = None
+        self.temporal_observer = None
 
     async def start(self) -> None:
         if self._running:
@@ -101,6 +103,7 @@ class ActuatorBridge:
         timeout_sec: float = 5.0,
     ) -> CommandResult:
         require_action_allowed(action, priority == CommandPriority.BACKGROUND)
+        temporal_started = time.monotonic()
         if not self._running:
             raise RuntimeError("ActuatorBridge is offline.")
 
@@ -137,7 +140,11 @@ class ActuatorBridge:
             target = (payload.get("x2"), payload.get("y2")) if action == "mouse_drag" else (payload.get("x"), payload.get("y"))
             observer({"id": cmd_id, "action": action, "target": target, "active": True})
         try:
-            return await fut
+            result = await fut
+            if pointer and self.temporal_observer is not None:
+                try:self.temporal_observer('motor',result.status.upper(),temporal_started,time.monotonic())
+                except Exception:pass  # receipt only, not goal verification
+            return result
         except asyncio.CancelledError:
             # A queued or in-flight write must not outlive its caller's authority.
             if action.lower() not in ("read", "inspect", "capture_screen", "emergency_stop"):

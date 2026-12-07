@@ -88,9 +88,10 @@ def read_windows():
 
 class PerceptualPresent:
     """Latest evidence per channel; timestamps describe acquisition intervals, not simultaneity."""
-    def __init__(self, eye, *, spatial=read_spatial, windows=read_windows, clock=time.monotonic):
+    def __init__(self, eye, *, spatial=read_spatial, windows=read_windows, clock=time.monotonic, on_sample=None):
         self.eye=eye
         self.clock=clock
+        self.on_sample=on_sample
         self.readers={'spatial':spatial,'windows':windows,'uia':self._read_uia}
         self.intervals={'spatial':.12,'windows':.65,'uia':1.5}
         self.max_age={'spatial':.6,'windows':2.0,'uia':4.0}
@@ -141,7 +142,10 @@ class PerceptualPresent:
                 match=[w for w in windows['value'].get('windows',[]) if w['hwnd']==focus and not w['owned']]
                 if len(match)==1:
                     self._last_external=deepcopy(match[0])
-            return True
+        if self.on_sample is not None:
+            try:self.on_sample(name,status,started,ended)
+            except Exception:pass  # telemetry never changes the sensor result
+        return True
 
     def _loop(self,name):
         while not self._stop.is_set():
