@@ -179,6 +179,18 @@ _evidence_cache=OrderedDict()
 _evidence_lock=RLock()
 
 
+def peek_wikipedia_extracts(term, *, clock=time.monotonic):
+    """Read existing public session evidence only; never fetch or refresh it."""
+    if not isinstance(term,str) or not term.strip() or len(term)>300:
+        return []
+    key=hashlib.sha256(term.casefold().strip().encode('utf-8')).hexdigest()
+    with _evidence_lock:
+        entry=_evidence_cache.get(key)
+        if entry and 0<=clock()-entry[0]<1800:
+            return deepcopy(entry[1])
+    return []
+
+
 def cached_wikipedia_extracts(term, *, timeout=8, fresh=False, clock=time.monotonic):
     key=hashlib.sha256(term.casefold().strip().encode('utf-8')).hexdigest()
     with _evidence_lock:
