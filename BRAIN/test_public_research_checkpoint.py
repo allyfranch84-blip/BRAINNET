@@ -6,7 +6,7 @@ from memory_maintenance_worker import Maintenance,Deferred
 from moac_conceptual_memory import ConceptualIndex,PUBLIC_SCOPE
 from public_research_checkpoint import TABLE
 from test_memory_maintenance import host
-from test_public_document_study import DOC,URL,LAST,BODY
+from test_public_document_study import DOC,URL,LAST,BODY,LATE
 
 def worker(p,**kw):
     return Maintenance(host(),p,lambda:{},resource=lambda:True,**kw)
@@ -49,18 +49,26 @@ def test_replay_window_after_interrupted_checkpoint_is_idempotent(tmp_path,monke
     p=tmp_path/'hmem.db'
     monkeypatch.setattr('public_link_research.fetch_public_link',lambda *a,**k:DOC)
     w=worker(p);w._research=True;w.enqueue([URL]);w._queue_cycle()
+    # Select a window that actually adds a relation, not a filler-only window.
+    row=w.status()['queue'][0]
+    source,segments=w._documents[row['id']]
+    target=next(i for i,(_,_,segment) in enumerate(segments) if LATE in segment['extract'])
+    assert target>0
+    while w.status()['queue'][0]['segments_done']<target:assert w._queue_cycle()
     with sqlite3.connect(p) as con:
         old=con.execute('SELECT payload FROM '+TABLE).fetchone()[0]
-    # Commit another window, then restore the earlier cursor to simulate the
-    # crash gap between the unit commit and its durable cursor update.
-    w._queue_cycle()
     reader=ConceptualIndex(p,read_only=True)
+    prior={r['unit_id'] for r in reader.query(PUBLIC_SCOPE,'software',role='subject')}
+    # Commit the useful window, then restore the earlier cursor to simulate
+    # the crash gap between the unit commit and its durable cursor update.
+    assert w._queue_cycle()
     before={r['unit_id'] for r in reader.query(PUBLIC_SCOPE,'software',role='subject')}
+    assert before>prior
     with sqlite3.connect(p) as con:con.execute('UPDATE '+TABLE+' SET payload=?',(old,))
     w2=worker(p);w2._research=True;assert w2._queue_cycle()
     after={r['unit_id'] for r in reader.query(PUBLIC_SCOPE,'software',role='subject')}
     assert before==after
-    assert w2.status()['queue'][0]['segments_done']==2
+    assert w2.status()['queue'][0]['segments_done']==target+1
 
 def test_corrupt_checkpoint_preserved_and_blocks_mutation(tmp_path):
     p=tmp_path/'hmem.db';w=worker(p);w.enqueue([URL])
@@ -90,3 +98,22 @@ def test_interrupted_neural_receipt_not_replayed_as_success(tmp_path):
         payload['queue'][0]['teacher_status']='TEACHER_RUNNING'
         con.execute('UPDATE '+TABLE+' SET payload=?',(json.dumps(payload),))
     assert worker(p).status()['queue'][0]['teacher_status']=='TEACHER_INTERRUPTED'
+
+def test_corrupt_archived_source_blocks_resume(tmp_path,monkeypatch):
+    p=tmp_path/'hmem.db'
+    monkeypatch.setattr('public_link_research.fetch_public_link',lambda *a,**k:DOC)
+    w=worker(p);w._research=True;w.enqueue([URL]);assert w._queue_cycle()
+    with sqlite3.connect(p) as con:
+        con.execute("UPDATE hmem_concept_sources SET compressed=? WHERE scope=?",(b'corrupt',PUBLIC_SCOPE))
+    w2=worker(p)
+    assert w2.status()['queue_error']=='QUEUE_STORAGE_UNAVAILABLE'
+    assert not w2.start('normal',True)['ok']
+
+def test_failed_checkpoint_prevents_network(tmp_path,monkeypatch):
+    p=tmp_path/'hmem.db';w=worker(p);w.enqueue([URL]);w._research=True
+    def fail(*a,**k):raise OSError('disk unavailable')
+    monkeypatch.setattr('public_research_checkpoint.save',fail)
+    monkeypatch.setattr('public_link_research.fetch_public_link',lambda *a,**k:pytest.fail('uncommitted reservation'))
+    with pytest.raises(Deferred,match='QUEUE_STORAGE_UNAVAILABLE'):w._queue_cycle()
+    assert w.status()['queue_error']=='QUEUE_STORAGE_UNAVAILABLE'
+    assert worker(p).status()['queue'][0]['attempts']==0
