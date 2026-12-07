@@ -25,7 +25,7 @@ export function allowedRelation(e,mode,enabled){
  return true;
 }
 export function graphDomain(n){
- if(n.kind==='shared_facet_candidate'||n.layer==='abstraction')return 'Abstrações';
+ if(n.kind==='shared_facet_candidate'||n.kind==='composition_candidate'||n.layer==='abstraction')return 'Abstrações';
  const domains=Array.isArray(n.domains)?n.domains.filter(d=>typeof d==='string'&&d.trim()):[];
  if(domains.length!==1)return 'Sem domínio atribuído';
  const d=domains[0].trim();
