@@ -97,13 +97,16 @@ class ScopedWaveField:
         finally:
             self._lock.release()
 
-    def context_vector(self, *, task_id):
+    def producer_vectors(self, *, task_id):
         if not valid_task(task_id) or task_scope.get() not in (None, task_id):
-            return None
+            return {}
         with self._lock:
             self._expire(self.clock())
-            parts = [f.context_vector() for (task, _), (f, _, _) in self._fields.items() if task == task_id]
-        parts = [v for v in parts if v is not None]
+            parts = {producer: f.context_vector() for (task, producer), (f, _, _) in self._fields.items() if task == task_id}
+        return {k:v for k,v in parts.items() if v is not None}
+
+    def context_vector(self, *, task_id):
+        parts = list(self.producer_vectors(task_id=task_id).values())
         if not parts or any(v.shape != parts[0].shape for v in parts):
             return None
         return np.sum(parts, axis=0) / len(PRODUCERS)
