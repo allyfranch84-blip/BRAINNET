@@ -68,7 +68,7 @@ def test_neural_window_offset_and_clear_pending(tmp_path,monkeypatch):
     calls=[]
     def teacher(prompt,cancel):
         calls.append(prompt)
-        claims=[dict(facet='structure',value='instruções executáveis',claim='Há instruções que podem ser executadas.',evidence=LAST)] if LAST in prompt else []
+        claims=[dict(facet='structure',value='instruções executáveis',claim='As instruções executáveis integram o software.',evidence=LAST)] if LAST in prompt else []
         return SimpleNamespace(model='fixture',text=json.dumps({'claims':claims}),finish_reason='stop')
     w=Maintenance(host(),tmp_path/'hmem.db',lambda:{},resource=lambda:True,teacher=teacher)
     w._research=True;w._teacher_mode='deep';w.enqueue([URL])
