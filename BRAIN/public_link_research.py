@@ -24,7 +24,7 @@ def public_reference(url):
 
 def public_ip(address):
     ip=ipaddress.ip_address(address)
-    return ip.is_global and not (ip.is_multicast or ip.is_reserved or ip.is_loopback or ip.is_link_local) and not (ip.version==6 and (ip.ipv4_mapped or ip.sixtofour or ip.teredo))
+    return ip.version==4 and ip.is_global and not (ip.is_multicast or ip.is_reserved or ip.is_loopback or ip.is_link_local)
 
 class PublicReference:
     # Preserve callers of the old compiled-regex contract.
@@ -32,7 +32,7 @@ class PublicReference:
         return public_reference(value)
 
 def _resolve(host):
-    rows=socket.getaddrinfo(host,443,type=socket.SOCK_STREAM)
+    rows=socket.getaddrinfo(host,443,family=socket.AF_INET,type=socket.SOCK_STREAM)
     ips=tuple(dict.fromkeys(row[4][0] for row in rows))
     if not ips or not all(public_ip(ip) for ip in ips):raise ValueError('NON_PUBLIC_HOST')
     return ips[0]
@@ -73,7 +73,7 @@ class _Text(HTMLParser):
     def handle_data(self,data):
         if self.skip:return
         if self.in_title:self.title.append(data);return
-        if self.in_h1:self.h1.append(data)
+        if self.in_h1:self.h1.append(data);return
         self.parts.append(data)
         if self.primary:self.main.append(data)
 
@@ -112,6 +112,8 @@ def fetch_public_link(url,*,timeout=5,resolver=_resolve,connection=_PinnedHTTPS)
         if not text:raise ValueError('NO_READABLE_TEXT')
         title=parsed.path.rstrip('/').rsplit('/',1)[-1] or host
         return dict(title=title[:160],extract=text[:MAX_TEXT],url=url,truncated=len(text)>MAX_TEXT)
+    except http.client.HTTPException as exc:
+        raise OSError('HTTP_PROTOCOL_ERROR') from exc
     finally:conn.close()
 
 def queue_item(value):
