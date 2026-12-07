@@ -258,10 +258,13 @@ def projected_edges(index,nodes,limit=48):
             exp=_experiment(a,b)
             if exp is not None and exp[0]==key:
                 _,part,purpose=exp
+                from memory_hypothesis_review import projection
+                review=projection(con,key,part,purpose)
                 out.append(dict(source=node(part),target=node(purpose),
                     label='Investigar transferência: '+part['o']+' → '+purpose['o'],
                     status='COMPOSITION_QUESTION',origin='PUBLIC_MAINTENANCE_EXPERIMENT',
                     composition_id='derived:'+key,composition_label=(part['o']+' → '+purpose['o'])[:256],
+                    investigation=review,
                     layer='derived',reference=part['url'],target_reference=purpose['url'],
                     evidence=part['evidence'],target_evidence=purpose['evidence'],
                     evidence_id=part['uid'],target_evidence_id=purpose['uid'],
