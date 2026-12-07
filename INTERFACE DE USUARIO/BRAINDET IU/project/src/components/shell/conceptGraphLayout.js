@@ -79,12 +79,25 @@ export function sharedAffinity(ids,edges){
  }
  return out;
 }
-function attractShared(pts,force,affinities,dimensions){
- for(const {a,b,target,strength} of affinities){
+// Relax affinity after the direct-edge equilibrium. Strong shared pairs
+// are handled last per sweep so weaker, competing pairs do not dominate.
+// On the sphere retain each radius; only angular position is adjusted.
+function relaxShared(pts,affinities,dimensions){
+ const ordered=[...affinities].sort((a,b)=>a.strength-b.strength||a.count-b.count||a.a-b.a||a.b-b.b);
+ for(let step=0;step<4;step++)for(const {a,b,target,strength} of ordered){
    const delta=Array.from({length:dimensions},(_,k)=>pts[b][k]-pts[a][k]);
-   const d=Math.max(1,Math.hypot(...delta));
-   const pull=Math.max(0,d-target)*strength/d;
-   for(let k=0;k<dimensions;k++){force[a][k]+=delta[k]*pull;force[b][k]-=delta[k]*pull;}
+   const d=Math.hypot(...delta);
+   if(d<=target||d<1e-9)continue;
+   const move=Math.min(18,(d-target)*strength)/d;
+   const ra=dimensions===3?Math.hypot(...pts[a]):1;
+   const rb=dimensions===3?Math.hypot(...pts[b]):1;
+   for(let k=0;k<dimensions;k++){pts[a][k]+=delta[k]*move;pts[b][k]-=delta[k]*move;}
+   if(dimensions===3){
+     for(const [i,r] of [[a,ra],[b,rb]]){
+       const len=Math.hypot(...pts[i]);
+       if(len>1e-9)pts[i]=pts[i].map(v=>v*r/len);
+     }
+   }
  }
 }
 export function cellRadius(degree,depth=1,selected=false){
@@ -150,10 +163,10 @@ export function organicLayout(nodes,edges,previous=new Map(),useAffinity=false){
      const s=(d-target)*k/d;
      force[a][0]+=dx*s;force[a][1]+=dy*s;force[b][0]-=dx*s;force[b][1]-=dy*s;
    }
-   attractShared(pts,force,affinities,2);
    const cooling=.25+.75*(1-step/steps);
    pts.forEach((p,i)=>{p[0]+=cooling*Math.max(-18,Math.min(18,force[i][0]));p[1]+=cooling*Math.max(-18,Math.min(18,force[i][1]));});
  }
+ relaxShared(pts,affinities,2);
  return new Map(ids.map((id,i)=>[id,pts[i]]));
 }
 
@@ -194,7 +207,6 @@ export function sphericalLayout(nodes,edges,previous=new Map(),useAffinity=false
      const target=Math.min(100,radius*.55),s=(len-target)*k/len;
      for(let i=0;i<3;i++){force[a][i]+=d[i]*s;force[b][i]-=d[i]*s;}
    }
-   attractShared(pts,force,affinities,3);
    const cooling=.18+.82*(1-step/steps);
    for(let i=0;i<count;i++){
      const p=pts[i],len=Math.max(1,Math.hypot(...p)),normal=p.map(v=>v/len);
@@ -207,5 +219,6 @@ export function sphericalLayout(nodes,edges,previous=new Map(),useAffinity=false
      pts[i]=next.map(v=>v*bounded/norm);
    }
  }
+ relaxShared(pts,affinities,3);
  return new Map(ids.map((id,i)=>[id,pts[i]]));
 }
