@@ -1678,7 +1678,7 @@ class BrainnetBridge:
                 try:
                     url=navigation_target(target)
                     if url==search_url('google',target):
-                        return self._contextual_site_navigation(url,goal=WebGoal(url,'discover',target),complete_discovery=True)
+                        return self._contextual_site_navigation(url,goal=WebGoal(url,'discover',target))
                     return self._contextual_site_navigation(url)
                 except ValueError as exc:
                     return {'status':'TARGET_REQUIRED','reply':str(exc),'logs':[],'dispatched':False}
@@ -2152,7 +2152,19 @@ class BrainnetBridge:
             finally:
                 self._semantic_sequence_lock.release()
         if getattr(self._kernel, 'minimal_mode', False) and not (p_norm.startswith('/uia scan') or p_norm.startswith('/uia world') or parse_supervised_mouse_move(prompt_raw)):
-            return {'reply': 'Capacidade indisponível no perfil mínimo experimental.', 'logs': [], 'status': 'UNAVAILABLE'}
+            # An unresolved literal opening goal is not a missing hardware
+            # capability. Preserve it for a fresh, explicitly authorized search.
+            if not physical_lab and not prompt_raw.startswith('/'):
+                from browser_task_plan import propose_named_discovery
+                from adaptive_resource_controller import current_task_budget
+                from situated_web_intent import situation
+                browser_context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),
+                    getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
+                pending=propose_named_discovery(self,prompt_raw,current_task_budget.get(),browser_context,
+                    reason='MINIMAL_ROUTE_UNRESOLVED')
+                if pending is not None:return pending
+            return {'reply':'Não encontrei uma rota operacional verificável para esta solicitação no perfil atual. Nenhuma nova ação executada.',
+                    'logs':[], 'status':'UNAVAILABLE','code':'MINIMAL_ROUTE_UNRESOLVED','dispatched':False}
         manual = self._manual_capability_command(prompt_raw, p_norm)
         if manual is not None:
             return manual
