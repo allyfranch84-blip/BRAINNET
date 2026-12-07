@@ -1458,7 +1458,7 @@ class BrainnetBridge:
                 'research_origin':'wikipedia_extracts',
                 'goal_verified':False,'logs':[],'dispatched':False}
 
-    def _read_visible_content(self, *, number=None, app_name=None):
+    def _read_visible_content(self, *, number=None, app_name=None, foreground_binding=None):
         from adaptive_resource_controller import current_task_budget
         from foveal_readout import monitor_rect, resolve_window, sample_visible_text, format_readout
         import psutil
@@ -1468,11 +1468,16 @@ class BrainnetBridge:
             return {'status':'UNAVAILABLE','reply':'Presente perceptivo ou tarefa indisponível.','logs':[],'dispatched':False}
         snapshot=present.snapshot()
         if number is not None:
+            from perceptual_present import describe_monitor,read_foreground_display
             rect=monitor_rect(snapshot,number)
+            if foreground_binding is not None:
+                if foreground_binding.get('number')!=number or read_foreground_display()!=foreground_binding:
+                    return {'status':'TARGET_CHANGED','reply':'A janela em foco ou seu monitor mudou antes da leitura. Não capturei outro monitor.','logs':[],'dispatched':False}
+                rect=foreground_binding['rect']
             label=f'DISPLAY{number}'
-            from perceptual_present import describe_monitor
             inventory=describe_monitor(snapshot,number)['reply']
             def valid():
+                if foreground_binding is not None:return read_foreground_display()==foreground_binding
                 return monitor_rect(present.snapshot(),number)==rect
         else:
             w=resolve_window(snapshot,app_name)
@@ -1869,7 +1874,7 @@ class BrainnetBridge:
             if scoped_composition(prompt_raw) is not None or functional_field_request(prompt_raw) is not None or described_field_reference(prompt_raw) is not None:
                 result=self._situated_web_request(prompt_raw)
                 if result is not None:return result
-                return self._describe_unbound_field_surface()
+                return self._describe_unbound_field_surface(prompt_raw)
             if anaphoric_click(prompt_raw):
                 return self._situated_web_request(prompt_raw) or {'status':'TARGET_REQUIRED','reply':'Não confirmei uma página interna para recuperar essa referência.','logs':[],'dispatched':False}
         search_goal=scoped_search_goal(prompt_raw) if not physical_lab else None
@@ -2775,19 +2780,31 @@ class BrainnetBridge:
             return {'status':'TARGET_REQUIRED','reply':'Não confirmei a superfície solicitada.','logs':[],'dispatched':False}
         present=getattr(self._kernel,'perceptual_present',None)
         snapshot=present.snapshot() if present is not None else {}
-        number=observed_monitor_number(snapshot)
+        # Native foreground binding resolves mixed-DPI and spanning windows
+        # independently of asynchronously sampled inventory geometry.
+        from perceptual_present import read_foreground_display
+        binding=read_foreground_display()
+        number=binding['number'] if binding else observed_monitor_number(snapshot)
         if number is None:
             return {'status':'PERCEPTION_INCOMPLETE','reply':'Não confirmei uma aba carregada nem um monitor único da janela em foco. Indique o monitor (por exemplo, /visao monitor 1). Não presumi que a tela esteja vazia.',
                     'observation_surface':'UNCONFIRMED','logs':[],'dispatched':False}
-        result=self._read_visible_content(number=number)
+        result=self._read_visible_content(number=number,foreground_binding=binding) if binding else self._read_visible_content(number=number)
         if not isinstance(result,dict):
             return {'status':'PERCEPTION_INCOMPLETE','reply':'A leitura do monitor observado não foi confirmada.',
                     'observation_surface':'WINDOWS_MONITOR','logs':[],'dispatched':False}
         return {**result,'observation_surface':'WINDOWS_MONITOR','observed_monitor':number,
                 'dispatched':False,'goal_verified':False}
 
-    def _describe_unbound_field_surface(self):
-        """Describe observed focus, not a substitute target or permission."""
+    def _describe_unbound_field_surface(self,question=None):
+        """Resolve a visible own composer only, or preserve ambiguity."""
+        if question is not None and not _shell_browser_for_command.get() and getattr(self,'_browser_scope_hint',None)!='EXTERNAL_REQUESTED':
+            from situated_web_intent import functional_field_request
+            request=functional_field_request(question)
+            if request=={'concept':'message_composer','label':None}:
+                from shell_composer_focus import focus_own_composer
+                from adaptive_resource_controller import current_task_budget
+                result=focus_own_composer(self,current_task_budget.get())
+                if result is not None:return result
         from perceptual_present import describe_focus
         present=getattr(self._kernel,'perceptual_present',None)
         snapshot=present.snapshot() if present is not None else {}

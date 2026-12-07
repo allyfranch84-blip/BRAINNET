@@ -32,6 +32,35 @@ def read_spatial():
             'monitor_errors':errors,'monitor_status':'OBSERVED' if monitors and not errors else 'PARTIAL' if monitors else 'UNAVAILABLE'}
 
 
+def read_foreground_display():
+    """One fresh Windows binding: HWND/PID and the OS-selected monitor.
+
+    MONITOR_DEFAULTTONULL avoids selecting a nearest display for an
+    off-screen window. Use physical mode geometry rather than logical DPI.
+    No capture, input, persistent state or fallback to DISPLAY1.
+    """
+    try:
+        import win32gui, win32api, win32process
+        from monitor_navigation import monitor_number
+        hwnd=int(win32gui.GetForegroundWindow() or 0)
+        if not hwnd or not win32gui.IsWindow(hwnd) or win32gui.IsIconic(hwnd):return None
+        pid=int(win32process.GetWindowThreadProcessId(hwnd)[1])
+        monitor=win32api.MonitorFromWindow(hwnd,0)
+        if not monitor:return None
+        device=win32api.GetMonitorInfo(monitor)['Device']
+        number=monitor_number(device)
+        mode=win32api.EnumDisplaySettingsEx(device,-1,0)
+        x,y,w,h=int(mode.Position_x),int(mode.Position_y),int(mode.PelsWidth),int(mode.PelsHeight)
+        if number is None or pid<=0 or w<=0 or h<=0:return None
+        if (int(win32gui.GetForegroundWindow() or 0)!=hwnd
+                or int(win32process.GetWindowThreadProcessId(hwnd)[1])!=pid
+                or win32api.MonitorFromWindow(hwnd,0)!=monitor
+                or win32gui.IsIconic(hwnd)):return None
+        return {'hwnd':hwnd,'pid':pid,'device':device,'number':number,'rect':(x,y,x+w,y+h)}
+    except Exception:
+        return None
+
+
 def read_windows():
     import win32gui, psutil
     from collections import Counter
