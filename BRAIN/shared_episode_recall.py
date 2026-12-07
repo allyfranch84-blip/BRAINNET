@@ -32,7 +32,7 @@ def skill_references(db_path, concept_id, *, limit=8):
         for key,version,teacher,myelin in rows]}
 
 
-def recall_shared_episode(memory, scope, cues, *, pdag=None, skill_concept=None, limit=8, render_visual=False):
+def recall_shared_episode(memory, scope, cues, *, pdag=None, skill_concept=None, limit=8, render_visual=False, expand_label_anchors=False):
     """Host-scoped HMEM + MOAC + explicitly nominated procedural candidates.
 
     An exact normalized role is a retrieval anchor, not resolved identity.
@@ -52,6 +52,14 @@ def recall_shared_episode(memory, scope, cues, *, pdag=None, skill_concept=None,
         result['related']['status']=result['procedural']['status']='CONFLICTING_PROPOSALS'
         return result
     anchors=list(dict.fromkeys((role,_normalize(value)) for role,value in cues if role in ('subject','object')))
+    explicit_anchors=tuple(anchors)
+    if expand_label_anchors is True:
+        from wave_supramodal_anchor import derive_anchors
+        derived, status=derive_anchors(episode,cues)
+        anchors=list(dict.fromkeys((*anchors,*derived)))
+        result['supramodal']={'status':status,'derived_anchors':len(derived),
+                              'identity_verified':False,'facts_verified':False,
+                              'execution_authorized':False}
     seen={r['unit_id'] for r in episode['conceptual']}
     refs=[]
     try:
@@ -79,7 +87,7 @@ def recall_shared_episode(memory, scope, cues, *, pdag=None, skill_concept=None,
         result['related']={'status':'UNAVAILABLE','references':[]}
     if skill_concept is not None:
         # Do not infer a global concept from a label or from an FHRR score.
-        if not isinstance(skill_concept,str) or not skill_concept or len(skill_concept)>256 or _normalize(skill_concept)!=skill_concept or not any(value==skill_concept for _,value in anchors):
+        if not isinstance(skill_concept,str) or not skill_concept or len(skill_concept)>256 or _normalize(skill_concept)!=skill_concept or not any(value==skill_concept for _,value in explicit_anchors):
             result['procedural']['status']='EXPLICIT_CANONICAL_ANCHOR_REQUIRED'
         elif pdag is None:
             result['procedural']['status']='UNAVAILABLE'

@@ -2,6 +2,7 @@
 from contextlib import closing, nullcontext
 from pathlib import Path
 import sqlite3
+import os
 
 ROLES = frozenset(('subject', 'object', 'subject_label', 'object_label'))
 USAGE = 'Use /memoria reconstruir porta ou /memoria reconstruir subject=porta :: object=eixo.'
@@ -85,7 +86,9 @@ def reconstruct_chat(host, argument, *, default_path, scope_available):
             if not path.is_file():
                 return _reply('UNAVAILABLE','Memória episódica indisponível; nenhum banco foi criado.')
             from shared_episode_recall import recall_shared_episode
-            result = recall_shared_episode(ScopedEpisodeReader(path,scope),scope,cues,limit=8)
+            expand_labels = os.getenv('BRAINNET_WAVES_SUPRAMODAL_RECALL') == '1'
+            result = recall_shared_episode(ScopedEpisodeReader(path,scope),scope,cues,limit=8,
+                                           expand_label_anchors=expand_labels)
             if getattr(host,'_active_workspace_chat',None) != scope or not scope_available(scope):
                 return _reply('UNAVAILABLE','Escopo da conversa indisponível.')
     except Exception:
@@ -105,5 +108,11 @@ def reconstruct_chat(host, argument, *, default_path, scope_available):
         lines.append('Trecho armazenado: '+excerpt+(' [limitado]' if len(row['text'])>400 else ''))
         lines.append('Referência da unidade: '+row['unit_id'])
     lines.append('Propostas relacionadas no MOAC: '+related['status']+' ('+str(len(related['references']))+').')
+    if 'supramodal' in result:
+        transfer = result['supramodal']
+        lines.append('Associação contextual de rótulos: '+transfer['status']+'. Identidade não verificada.')
+        if transfer['derived_anchors'] and related['status']=='CANDIDATES':
+            for row in related['references']:
+                lines.append('Unidade conceitual relacionada (proposta): '+row['unit_id'])
     lines.append('Visual: não solicitado. Áudio: não reconstruído. Procedimentos: não solicitados. Nenhuma ação executada.')
     return _reply(status,'\n'.join(lines))
