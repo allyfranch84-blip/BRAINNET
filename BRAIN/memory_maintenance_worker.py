@@ -27,6 +27,24 @@ class Maintenance:
                           overflow=0,errors=0,stored=0,searches=0,learned=0,eligible=0,categories=0,experiments=0,reviews=0,review_mentions=0,review_no_match=0,network_errors=0,
                           cache_evicted=0,cache_released_bytes=0,cache_codec_trials=0,queue_completed=0,queue_failed=0,teacher_attempts=0,teacher_proposals=0,teacher_added=0,teacher_rejected=0)
 
+        self._queue_error=None
+        from public_research_checkpoint import load
+        try:self._queue,self._queue_id,self._documents=load(self.path)
+        except (sqlite3.Error,OSError,ValueError,TypeError,KeyError):
+            self._queue_error='QUEUE_STORAGE_UNAVAILABLE'
+            self._phase=self._queue_error
+
+    def _checkpoint(self):
+        # Caller owns worker lock. Fail closed, never overwrite a bad load.
+        if self._queue_error:raise Deferred(self._queue_error)
+        from public_research_checkpoint import save
+        try:save(self.path,self._queue,self._queue_id)
+        except (sqlite3.Error,OSError,ValueError,TypeError):
+            self._queue_error='QUEUE_STORAGE_UNAVAILABLE'
+            self._stop.set()
+            self._event(self._queue_error)
+            raise Deferred(self._queue_error)
+
     def _event(self,status):
         self._phase=status
         self._events.append(dict(status=status,at=time()))
@@ -37,7 +55,7 @@ class Maintenance:
             stopping=bool(self._thread and self._thread.is_alive() and self._stop.is_set()),
             status=self._phase,level=self._level,research=self._research,teacher_mode=self._teacher_mode,
             counts=dict(self._counts),events=list(self._events),
-            queue=[dict(row) for row in self._queue],queue_persistent=False,
+            queue=[dict(row) for row in self._queue],queue_persistent=self._queue_error is None,queue_error=self._queue_error,
             token_cache=None if self._cache_receipt is None else dict(self._cache_receipt),
             original_sources_deleted=0,facts_verified=False,action_authorized=False)
 
@@ -52,6 +70,7 @@ class Maintenance:
         if any(e is None for e in entries):
             return {'ok':False,'error':'Tema ou link inválido: use HTTPS público sem credenciais ou parâmetros privados.'}
         with self._lock:
+            if self._queue_error:return {'ok':False,'error':self._queue_error}
             existing={(row['kind'],row['value']) for row in self._queue if row['status']=='PENDING'}
             unique=[e for e in dict.fromkeys(entries) if e not in existing]
             pending=[row for row in self._queue if row['status']=='PENDING']
@@ -61,12 +80,18 @@ class Maintenance:
             for kind,value in unique:
                 self._queue_id+=1
                 self._queue.append(dict(id=self._queue_id,kind=kind,value=value,status='PENDING',attempts=0,added=0))
+            try:self._checkpoint()
+            except Deferred as exc:return {'ok':False,'error':str(exc)}
             return self._snapshot()
 
     def clear_pending(self):
         with self._lock:
+            if self._queue_error:return {'ok':False,'error':self._queue_error}
             self._queue=[row for row in self._queue if row['status']!='PENDING']
             self._documents.clear()
+            if self._teacher_cancel is not None:self._teacher_cancel.set()
+            try:self._checkpoint()
+            except Deferred as exc:return {'ok':False,'error':str(exc)}
             return self._snapshot()
 
     def _queue_cycle(self):
@@ -75,6 +100,7 @@ class Maintenance:
         from moac_conceptual_memory import ConceptualIndex,PUBLIC_SCOPE
         from research_sources import wikipedia_extracts,select_article
         from public_document_study import valid_document,windows,ingest_document
+        if self._queue_error:raise Deferred(self._queue_error)
         if not self._research or self.preferences().get('research_auto',True) is not True:return False
         if self._continue_document():return True
         if (not self._research or self.preferences().get('research_auto',True) is not True
@@ -83,10 +109,14 @@ class Maintenance:
         def reserve():
             row=next((r for r in self._queue if r['status']=='PENDING'),None)
             if row is None:return None
+            if row['attempts']>=3:
+                row['status']='ATTEMPTS_EXHAUSTED';self._counts['queue_failed']+=1
+                self._checkpoint();return None
             self._counts['searches']+=1
             row['attempts']+=1
             self._next_search=self.clock()+(120 if self._level=='reduced' else 60)
             self._event('QUEUE_RESEARCH')
+            self._checkpoint()
             return dict(row)
         job=self._transaction(reserve)
         if job is None:return False
@@ -115,21 +145,26 @@ class Maintenance:
                         # Let later jobs advance before retrying this one.
                         self._queue.remove(row);self._queue.append(row)
                         self._event('RESEARCH_RETRY_LATER')
+                        self._checkpoint()
                         return
                 row['status']=failure;self._counts['queue_failed']+=1
                 self._event('QUEUE_FAILED')
+                self._checkpoint()
                 return
             # Preserve a single source identity even for many study windows.
             if len(source['extract'])>2400:
                 segments=windows(source)
                 self._check()
-                ingest_document(ConceptualIndex(self.path),source)
+                receipt=ingest_document(ConceptualIndex(self.path),source)
                 row.update(text_chars=len(source['extract']),truncated=bool(source.get('truncated')),
                            reader=source.get('reader','HTML_OR_TOPIC'),segments_total=len(segments),
                            segments_done=0,study_chars=sum(z-a for a,z,_ in segments),
-                           detail='DOCUMENT_ARCHIVED',candidates=0,sentences=0,filtered=0)
+                           detail='DOCUMENT_ARCHIVED',candidates=0,sentences=0,filtered=0,
+                           source_id=receipt['source_id'],segment_ranges=[[a,z] for a,z,_ in segments])
+                if source.get('identity_resolution')=='MEDIAWIKI_REDIRECT':row['resolved_from']=source['resolved_from']
                 self._documents[row['id']]=(source,segments)
                 self._event('DOCUMENT_ARCHIVED')
+                self._checkpoint()
                 return None
             # A link is explicit user selection, not an inferred alias.
             candidates,report=source_candidates([source],PUBLIC_SCOPE)
@@ -143,6 +178,7 @@ class Maintenance:
             row['status']='INCORPORATED' if result['added'] else 'ARCHIVED_NO_NEW_RELATION'
             self._counts['learned']+=result['added'];self._counts['queue_completed']+=1
             self._event('QUEUE_COMPLETE')
+            self._checkpoint()
             return dict(row),candidates
         finished=self._transaction(finish)
         if finished:self._study_queue_item(source,*finished)
@@ -166,6 +202,7 @@ class Maintenance:
                 row['detail']='DOCUMENT_WINDOWS_COMPLETE'
                 self._counts['queue_completed']+=1
                 self._event('QUEUE_COMPLETE')
+                self._checkpoint()
                 return False
             a,z,segment=segments[pos]
             candidates,report=source_candidates([segment],PUBLIC_SCOPE)
@@ -178,6 +215,7 @@ class Maintenance:
             row['detail']='DOCUMENT_STUDYING'
             self._counts['learned']+=receipt['added']
             self._event('DOCUMENT_STUDYING')
+            self._checkpoint()
             return segment,dict(row),candidates,(source,a)
         job=self._transaction(batch)
         if job:self._study_queue_item(*job)
@@ -197,11 +235,12 @@ class Maintenance:
             row=row_for()
             if row is None or not self._research or self.preferences().get('research_auto',True) is not True:return False
             if self._counts['teacher_attempts']>=MAX_CALLS:
-                row['teacher_status']='TEACHER_BUDGET_LIMIT';return False
+                row['teacher_status']='TEACHER_BUDGET_LIMIT';self._checkpoint();return False
             self._teacher_cancel=cancel
             self._counts['teacher_attempts']+=1
             row['teacher_status']='TEACHER_RUNNING'
             self._event('TEACHER_RUNNING')
+            self._checkpoint()
             return True
         if not self._transaction(reserve):return
         claims=[];state='TEACHER_UNAVAILABLE';model=None
@@ -223,7 +262,9 @@ class Maintenance:
                 self._teacher_cancel=None
                 row=row_for()
                 if row is not None:row['teacher_status']='TEACHER_CANCELLED' if cancel.is_set() or self._stop.is_set() else state
-        if cancel.is_set() or self._stop.is_set():return
+        if cancel.is_set() or self._stop.is_set():
+            with self._lock:self._checkpoint()
+            return
         def admit():
             self._check()
             row=row_for()
@@ -233,7 +274,7 @@ class Maintenance:
             row['teacher_candidates']=row.get('teacher_candidates',0)+len(claims)
             if not claims:
                 self._counts['teacher_rejected']+=1
-                self._event(state);return
+                self._event(state);self._checkpoint();return
             index=ConceptualIndex(self.path)
             if parent is None:receipt=index.ingest_public_study(source,claims,origin_scope='public-maintenance')
             else:
@@ -245,6 +286,7 @@ class Maintenance:
             self._counts['teacher_added']+=receipt['added']
             self._counts['learned']+=receipt['added']
             self._event('TEACHER_ADMITTED')
+            self._checkpoint()
         self._transaction(admit)
 
     def start(self,level,research,seed=None,teacher_mode='economic'):
@@ -256,6 +298,7 @@ class Maintenance:
             seed=public_seed(seed)
             if not research or not seed:return {'ok':False,'error':'Informe um tema público curto e autorize a pesquisa.'}
         with self._lock:
+            if self._queue_error:return {'ok':False,'error':self._queue_error}
             if self._thread and self._thread.is_alive():return self._snapshot()
             if not self.kernel.is_running:return {'ok':False,'error':'Kernel indisponível'}
             self._level=level;self._research=research;self._seed=seed;self._teacher_mode=teacher_mode
