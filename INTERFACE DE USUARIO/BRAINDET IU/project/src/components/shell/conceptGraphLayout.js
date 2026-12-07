@@ -109,10 +109,11 @@ export function labelOpacity(degree,zoom,depth=1,selected=false){
 }
 // Nested budgets when zoom increases; keep selection at the head.
 // LOD hides view elements, never mutates graph or drops memory.
-export function detailNodes(nodes,adj,zoom,selected){
+export function detailNodes(nodes,adj,zoom,selected,active=new Set()){
  const neighbors=adj.get(selected)||new Set();
  const budget=Math.min(nodes.length,Math.max(8,Math.ceil(nodes.length*Math.min(1,Math.max(.12,.44*zoom)))));
  const ranked=[...nodes].sort((a,b)=>Number(b.id===selected)-Number(a.id===selected)
+   ||Number(active.has(b.id))-Number(active.has(a.id))
    ||Number(neighbors.has(b.id))-Number(neighbors.has(a.id))
    ||(adj.get(b.id)?.size||0)-(adj.get(a.id)?.size||0)||a.id.localeCompare(b.id));
  return ranked.slice(0,budget);
@@ -221,4 +222,23 @@ export function sphericalLayout(nodes,edges,previous=new Map(),useAffinity=false
  }
  relaxShared(pts,affinities,3);
  return new Map(ids.map((id,i)=>[id,pts[i]]));
+}
+
+// Match only original stored relation edges, never an inferred edge or label.
+// Public IDs are source-specific; private IDs require the exact chat scope.
+export function responsePremises(edges,receipt){
+ const units=new Set((receipt?.refs||[]).filter(r=>r.state==='RESPONSE_PREMISE')
+   .map(r=>JSON.stringify([r.scope,r.unit_id])));
+ const matches=new Set(),nodes=new Set(),found=new Set();
+ if(receipt?.schema!=='OC.map.1'||receipt.status!=='RECENT_RESPONSE_PREMISES')return {matches,nodes,found};
+ for(const e of edges){
+   if(e.status!=='PROPOSED'||e.event_kind!=='SOURCE_STORED'||!e.evidence_id)continue;
+   const scope=e.origin==='public'&&!e.chat_scope?'semantic-public':
+      e.origin==='document'?e.chat_scope:null;
+   if(!scope)continue;
+   const key=JSON.stringify([scope,e.evidence_id]);
+   if(!units.has(key))continue;
+   matches.add(e);nodes.add(e.source);nodes.add(e.target);found.add(key);
+ }
+ return {matches,nodes,found};
 }
