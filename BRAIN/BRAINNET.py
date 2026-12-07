@@ -7196,7 +7196,7 @@ class BrainnetBridge:
         except Exception as exc:
             return {"ok": False, "error": str(exc)[:300]}
 
-    def workspace_memory_maintenance(self,action='status',research=False):
+    def workspace_memory_maintenance(self,action='status',research=False,seed=None):
         """Explicit local UI control; public-only maintenance, paused on startup."""
         if action not in ('start','pause','status') or type(research) is not bool:
             return {'ok':False,'error':'Opção inválida'}
@@ -7209,7 +7209,7 @@ class BrainnetBridge:
                 path=memory.conceptual_index.db_path if memory is not None else Path(__file__).resolve().with_name('hmem_memory.db')
                 job=self._memory_maintenance=Maintenance(self._kernel,path,_load_app_config)
             if action=='start':
-                return job.start(preferences(_load_app_config())['level'],research)
+                return job.start(preferences(_load_app_config())['level'],research,seed)
             if action=='pause':return job.pause()
             return job.status()
 
