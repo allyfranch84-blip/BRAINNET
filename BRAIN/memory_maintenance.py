@@ -6,9 +6,7 @@ Only the explicitly started host worker may write derived references.
 import json
 import sqlite3
 from contextlib import closing
-from hashlib import sha256
-from time import time
-from moac_conceptual_memory import PUBLIC_SCOPE, _source_text, normalized, _json, _sha
+from moac_conceptual_memory import PUBLIC_SCOPE, _source_text, normalized, _json, _sha, _unit
 from moac_semantic import PUBLIC_URL
 
 MAX_LINKS=4096
@@ -20,7 +18,7 @@ SCHEMA="""CREATE TABLE IF NOT EXISTS hmem_public_derived_links (
  FOREIGN KEY(scope,left_unit) REFERENCES hmem_concept_units(scope,unit_id) ON DELETE CASCADE,
  FOREIGN KEY(scope,right_unit) REFERENCES hmem_concept_units(scope,unit_id) ON DELETE CASCADE
 )"""
-FIELDS="""u.unit_id,u.roles,u.start,u.end,s.source_id,s.reference,s.label,
+FIELDS="""u.unit_id,u.roles,u.start,u.end,s.source_id,s.reference,s.label,u.gloss,
  s.compressed,s.digest,s.chars,s.raw_bytes"""
 JOIN=""" FROM hmem_concept_units u JOIN hmem_concept_sources s
  ON u.scope=s.scope AND u.source_id=s.source_id
@@ -30,7 +28,7 @@ ROLES={'has_part','has_function','is_a'}
 
 def _row(raw):
     if not raw:return None
-    uid,roles,start,end,sid,url,label,blob,digest,chars,nbytes=raw
+    uid,roles,start,end,sid,url,label,gloss,blob,digest,chars,nbytes=raw
     roles=json.loads(roles)
     s,p,o=(roles.get(k) for k in ('subject','predicate','object'))
     if (p not in ROLES or roles.get('polarity','positive')!='positive'
@@ -39,7 +37,8 @@ def _row(raw):
             or s==o or normalized(label)!=s):
         return None
     body=_source_text(blob,digest,chars,nbytes)
-    if not 0<=start<end<=len(body):return None
+    unit=_unit(dict(kind='relation',roles=roles,gloss=gloss,start=start,end=end),body)
+    if sid!=_sha(_json(['public',url,digest])) or uid!=_sha(_json([sid,unit])):return None
     return dict(uid=uid,sid=sid,s=s,p=p,o=o,url=url,label=label,
                 evidence=body[start:end])
 
@@ -65,7 +64,7 @@ def _safe_get(con,uid):
     except (ValueError,TypeError,KeyError):return None
 
 
-def step(index, cursor='', prune_cursor='', *, cap=4, check=lambda:None):
+def step(index, cursor='', prune_cursor='', *, cap=4, excluded_topics=(), check=lambda:None):
     """One bounded batch, atomic derived writes; keyset cursors are volatile.
 
     Pruning removes only invalid derived rows. Dedup is source-pair+role+value.
@@ -129,7 +128,7 @@ def step(index, cursor='', prune_cursor='', *, cap=4, check=lambda:None):
                 # part relation, not a guessed keyword or private user content.
                 term=a['o']
                 if (stats['topic'] is None and a['p']=='has_part' and len(term)<=80
-                        and 1<=len(term.split())<=4
+                        and term not in excluded_topics and 1<=len(term.split())<=4
                         and all(w.isalpha() for w in term.replace('-',' ').split())
                         and not con.execute("SELECT 1 FROM hmem_public_source_keys WHERE scope=? AND lookup_key=? LIMIT 1",
                                             (PUBLIC_SCOPE,term)).fetchone()):
