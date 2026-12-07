@@ -49,6 +49,7 @@ from pdag_engine import MyelinatedPDAGEngine
 from shadow_simulator import ShadowSimulator
 from cybernetic_verifier import CyberneticVerifier
 from wave_expression_action import verification_call
+from wave_task_context import bind_wave_context
 from ghrr_spatial import FractionalSpatialCortex
 
 logger = logging.getLogger("BRAINNET_Trajectory")
@@ -894,14 +895,14 @@ class CausalTrajectoryEngine:
 
         verification_started = time.perf_counter()
         lambda_obs, elapsed_ms, failure_reason, discovered_pid, actual_ncd, expected_ncd = await loop.run_in_executor(
-            None, lambda: verification_call(self, self.verifier.measure_collapse,
+            None, bind_wave_context(lambda: verification_call(self, self.verifier.measure_collapse,
             pid_snapshot_before=pids_before,
             img_pre_bytes=img_pre,
             img_post_bytes=b"",
             timeout_sec=timeout_sec,
             expected_delta=expected_ncd,
             contract={**contract, "capture_bbox": bbox},
-            ),
+            )),
         )
 
         feedback = {

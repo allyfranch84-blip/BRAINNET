@@ -158,6 +158,7 @@ from wave_scope import task_scope as _situation_task
 from temporal_evidence import publish_temporal
 from wave_concurrency import observe_command, runtime_activity, record_inference_intervals
 from wave_expression_action import expression_delivery
+from wave_task_context import wave_task
 from wave_auxiliary_budget import resource_receipt
 
 class BrainnetKernel:
@@ -728,6 +729,7 @@ class BrainnetBridge:
     def send_command(self, text: str, workspace_context=None) -> Dict[str, Any]:
         return self._send_command_observed(text, workspace_context)
 
+    @wave_task
     @observe_command
     def _send_command_observed(self, text: str, workspace_context=None) -> Dict[str, Any]:
         from adaptive_resource_controller import ExecutionLimits, SharedTaskBudget, BudgetExhausted, current_task_budget
@@ -3447,6 +3449,7 @@ class BrainnetBridge:
         if memory is None:self._composer_attention_store=memory=ComposerAttention.local()
         return memory
 
+    @wave_task
     def _browser_candidate_inference(self,prompt,deadline,cancelled):
         """Bounded local inference only; no command authority survives the chat reply."""
         from adaptive_resource_controller import SharedTaskBudget, ExecutionLimits, current_task_budget

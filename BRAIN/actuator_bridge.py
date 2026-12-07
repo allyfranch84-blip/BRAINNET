@@ -12,6 +12,7 @@ from typing import Any, Callable, Coroutine, Optional
 import uuid
 from execution_authority import authorization_scope, current_authorization, require_action_allowed
 from wave_expression_action import observe_authorized_worker
+from wave_task_context import current_wave_context
 
 
 class CommandPriority(IntEnum):
@@ -42,6 +43,7 @@ class PrioritizedCommand:
     timeout_sec: float = field(compare=False)
     fut: asyncio.Future[CommandResult] = field(compare=False)
     authorization_token: Any = field(default=None, compare=False)
+    wave_context: Any = field(default=None, compare=False, repr=False)
 
 
 class ActuatorBridge:
@@ -121,6 +123,7 @@ class ActuatorBridge:
             timeout_sec=timeout_sec,
             fut=fut,
             authorization_token=current_authorization(),
+            wave_context=current_wave_context(),
         )
 
         try:

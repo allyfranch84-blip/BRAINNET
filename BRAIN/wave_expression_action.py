@@ -5,6 +5,7 @@ No queue, new thread, authority, content retention or claim of physical overlap.
 from asyncio import CancelledError
 from functools import wraps
 from time import monotonic
+from wave_task_context import wave_context
 
 _STREAM_SOURCES = frozenset(('MOACMemory', 'MOACVehicle', 'HTTPInferenceBackend'))
 _STREAM_STATES = frozenset(('STREAMING', 'FINISHED', 'COMPLETED', 'ERROR', 'CANCEL_REQUESTED'))
@@ -45,18 +46,19 @@ def observe_authorized_worker(fn):
     """Measure existing worker envelope; authorization and lock remain in fn."""
     @wraps(fn)
     async def wrapped(self, item):
-        if item.action.lower() in _NON_WRITE:
-            return await fn(self, item)
-        started = monotonic(); status = 'FAILED'
-        try:
-            result = await fn(self, item)
-            status = 'COMPLETED'
-            return result
-        except CancelledError:
-            status = 'CANCELLED'
-            raise
-        finally:
-            _emit(getattr(self, 'temporal_observer', None), 'host_action', status, started)
+        with wave_context(getattr(item, "wave_context", None)):
+            if item.action.lower() in _NON_WRITE:
+                return await fn(self, item)
+            started = monotonic(); status = 'FAILED'
+            try:
+                result = await fn(self, item)
+                status = 'COMPLETED'
+                return result
+            except CancelledError:
+                status = 'CANCELLED'
+                raise
+            finally:
+                _emit(getattr(self, 'temporal_observer', None), 'host_action', status, started)
     return wrapped
 
 

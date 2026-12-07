@@ -6,6 +6,7 @@ from functools import wraps
 from math import isfinite
 from threading import Lock
 from time import monotonic
+from wave_task_context import SCOPED_SOURCES, current_wave_context, summarize_scoped
 
 SOURCES = {
     "spatial": ("HOST_ACQUISITION", 0.6),
@@ -89,7 +90,8 @@ class TemporalEvidence:
             q.append({"source":source, "status":status, "started":started,
                       "ended":ended, "received_at":now, "sequence":self._sequence,
                       "timing_basis":SOURCES[source][0],
-                      "metrics":safe_metrics(source,status,metrics)})
+                      "metrics":safe_metrics(source,status,metrics),
+                      "_wave_context":current_wave_context() if source in SCOPED_SOURCES else None})
             return True
         finally:
             self._lock.release()
@@ -110,7 +112,7 @@ class TemporalEvidence:
                 continue
             e = events[-1]
             age = now-e["ended"]
-            channels[source] = {**e, "metrics":dict(e["metrics"]), **counts[source], "age_ms":age*1000,
+            channels[source] = {**{k:v for k,v in e.items() if k != "_wave_context"}, "metrics":dict(e["metrics"]), **counts[source], "age_ms":age*1000,
                 "duration_ms":(e["ended"]-e["started"])*1000,
                 "delivery_ms":(e["received_at"]-e["ended"])*1000,
                 "fresh":age <= SOURCES[source][1],
@@ -132,6 +134,7 @@ class TemporalEvidence:
                         "device_sync_verified":False, "causality_verified":False})
         from wave_concurrency import summarize_intervals, perception_during_inference
         return {"schema":"waves.temporal.v1", "concurrency":summarize_intervals(history, now, self.window),
+                "task_correlation":summarize_scoped(history, now, self.window),
                 "perceptual_continuity":perception_during_inference(history, now, self.window),"clock":"monotonic_session","sequence":seq,
                 "channels":channels,"candidates":pairs,"tolerance_ms":tolerance*1000,
                 "history":{k:[{"status":e["status"],"age_ms":(now-e["ended"])*1000,
