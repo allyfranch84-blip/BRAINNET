@@ -4684,50 +4684,21 @@ class BrainnetBridge:
                 return result('INCOMPLETE','Não consegui confirmar a identidade do assunto em fontes utilizáveis. '
                     'Informe o contexto ou o significado pretendido; resultados desconexos não foram usados nem aprendidos.',
                     semantic_learning_blocked=True)
-            meta['path']='PUBLIC_SOURCE'
-            if topic and research.get('status')=='SOURCES_FOUND':
-                # A new source is studied once under the normal inference budget.
-                # Older definition-only realization stays available if study fails.
-                try:
-                    sources=research.get('sources') or []
-                    if scope and len(sources)==1:
-                        research['reply']=study_source(sources[0])
-                        research['chat_vehicle']=dict(meta)
-                        return research
-                except (ValueError,InferenceError,OSError) as exc:
-                    meta['study_error']=type(exc).__name__
-                start=time.perf_counter()
-                try:
-                    candidates,_=source_candidates(research.get('sources'),"candidate:chat-vehicle")
-                    text,receipt,expansion=composed(topic,candidates)
-                    meta['planning_s']=max(0,time.perf_counter()-start-meta['realization_s']-meta['verification_s'])
-                    meta['path']='VEHICLE_SOURCE_COMPOSED' if expansion['related_concepts'] else 'VEHICLE_SOURCE'
-                    # Preserve full attributable excerpt and original source
-                    # receipt for MOAC; partial synthesis is not the full article.
-                    research['reply']=text+'\n\n### Trecho original consultado\n\n'+research['reply']
-                    research['vehicle']=receipt
-                except (ValueError,TypeError):
-                    if memory_sequence:
-                        return result('INCOMPLETE','Realização de memória interrompida; conteúdo parcial não consolidado.')
-            if research.get('status') in ('EMPTY','SOURCE_UNAVAILABLE') and not benchmark_limit:
-                # A failed source lookup is evidence of a knowledge gap, not
-                # the completion of an ordinary explanatory request.
-                meta['path']='LLM_FALLBACK'
-                meta['fallback']='AUTOMATIC_SOURCE_'+research['status']
-                budget.check_active()
-                prompt=conversation_prompt(question,[],effort=_effort_for_command.get())
-                prompt+='\nA consulta automática não encontrou fonte utilizável. Responda com conhecimento do modelo, indique incertezas e não invente fontes nem alegue pesquisa concluída.'
-                try:
-                    direct=self._budgeted_conversation(prompt,return_result=True,
-                        vehicle_stage='chat_quality',specialist_question=question)
-                    meta['model']=direct.model
-                    status='INCOMPLETE' if direct.finish_reason in ('length','max_tokens','timeout_partial') else 'CONVERSATION'
-                    return result(status,direct.text+'\n\n*Consulta automática sem fonte utilizável; resposta do modelo local, não verificada em fonte.*',
-                        semantic_learning_blocked=True)
-                except InferenceError as exc:
-                    meta['fallback_model_error']=type(exc).__name__
-            research['chat_vehicle']=dict(meta)
-            return research
+            meta['path']='RESEARCH_INCOMPLETE'
+            meta['fallback']=research.get('status','UNKNOWN')
+            # Do not bypass review by silently falling back to raw search
+            # results or an unreviewed teacher-generated public study.
+            if research.get('status')=='SOURCES_FOUND' and research.get('sources'):
+                source=research['sources'][0]
+                from moac_public_study import escaped
+                answer=('Não consegui concluir o planejamento e a revisão da explicação nesta tentativa. '
+                        'Encontrei uma fonte correspondente ao assunto, mas ainda não validei uma síntese.\n\n'
+                        '**Trecho parcial da fonte:** '+escaped(source['extract'][:650])+'\n\n'
+                        '['+escaped(source['title'])+']('+source['url']+')')
+                return result('INCOMPLETE',answer,semantic_learning_blocked=True)
+            return result('INCOMPLETE','Não consegui obter e revisar fontes suficientes para explicar o assunto. '
+                'A pesquisa não foi concluída; nenhuma afirmação sem suporte foi apresentada como resultado verificado.',
+                semantic_learning_blocked=True)
         if benchmark_limit:
             # One inference per independent condition. A failure is data,
             # never a second hidden LLM generation.
