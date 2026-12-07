@@ -126,13 +126,26 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
    if(!maintenance||maintenanceBusy)return;
    setMaintenanceBusy(true);setMaintenanceError('');
    try{
-     const r=await kernel.call('workspace_memory_maintenance',maintenance.running?'pause':'start',allowResearch,allowResearch&&studySeed.trim()&&!maintenance.running?studySeed.trim():null);
+     const r=await kernel.call('workspace_memory_maintenance',maintenance.running?'pause':'start',allowResearch,null);
      if(!r?.ok)throw Error(r?.error||'Operação indisponível');
      setMaintenance(r);
    }catch(e){setMaintenanceError(String(e.message||e));}
    finally{setMaintenanceBusy(false);}
  }
- const maintenanceLabels={PAUSED:'Pausado',PAUSING:'Pausando',STARTED:'Iniciado',BATCH_COMPLETE:'Lote concluído',CACHE_RECLAIMED:'Cache FHRR reduzido',SWEEP_COMPLETE:'Ciclo concluído',ACTIVE_TASK:'Aguardando tarefa',RESOURCE_PRESSURE:'Aguardando recursos',RESEARCHING:'Pesquisando fonte pública',INVESTIGATING_HYPOTHESIS:'Investigando hipótese',CO_MENTION_UNVERIFIED:'Trecho relacionado localizado (não verificado)',NO_MATCH_IN_RETURNED_EXCERPTS:'Sem correspondência nos trechos consultados',RESEARCH_RETRY_LATER:'Falha de consulta; nova tentativa permitida',SOURCE_ADMITTED:'Relações admitidas',NO_EXACT_SOURCE:'Sem fonte exata',NO_NEW_RELATION:'Sem relação nova',NO_PUBLIC_MEMORY:'Sem memória pública disponível',NO_ELIGIBLE_PUBLIC_UNITS:'Sem unidades públicas elegíveis neste lote',SLICE_LIMIT:'Limite do lote',BATCH_UNAVAILABLE:'Lote indisponível',RESEARCH_DISABLED:'Pesquisa desativada',ERROR:'Erro'};
+ async function queueAction(action){
+   if(maintenanceBusy)return;
+   setMaintenanceBusy(true);setMaintenanceError('');
+   try{
+     const values=action==='enqueue'?studySeed.split(/\r?\n/).map(s=>s.trim()).filter(Boolean):null;
+     const r=await kernel.call('workspace_memory_maintenance',action,false,values);
+     if(!r?.ok)throw Error(r?.error||'Fila indisponível');
+     setMaintenance(r);
+     if(action==='enqueue')setStudySeed('');
+   }catch(e){setMaintenanceError(String(e.message||e));}
+   finally{setMaintenanceBusy(false);}
+ }
+ const queueLabels={PENDING:'Pendente',INCORPORATED:'Incorporado',ARCHIVED_NO_NEW_RELATION:'Arquivado sem novas relações',NO_SOURCE:'Fonte não encontrada',NETWORK_ERROR:'Falha de rede',UNSUPPORTED_SOURCE:'Fonte não suportada'};
+ const maintenanceLabels={PAUSED:'Pausado',PAUSING:'Pausando',STARTED:'Iniciado',BATCH_COMPLETE:'Lote concluído',CACHE_RECLAIMED:'Cache FHRR reduzido',SWEEP_COMPLETE:'Ciclo concluído',ACTIVE_TASK:'Aguardando tarefa',RESOURCE_PRESSURE:'Aguardando recursos',RESEARCHING:'Pesquisando fonte pública',QUEUE_RESEARCH:'Processando fila',QUEUE_COMPLETE:'Item processado',QUEUE_FAILED:'Falha em item da fila',INVESTIGATING_HYPOTHESIS:'Investigando hipótese',CO_MENTION_UNVERIFIED:'Trecho relacionado localizado (não verificado)',NO_MATCH_IN_RETURNED_EXCERPTS:'Sem correspondência nos trechos consultados',RESEARCH_RETRY_LATER:'Falha de consulta; nova tentativa permitida',SOURCE_ADMITTED:'Relações admitidas',NO_EXACT_SOURCE:'Sem fonte exata',NO_NEW_RELATION:'Sem relação nova',NO_PUBLIC_MEMORY:'Sem memória pública disponível',NO_ELIGIBLE_PUBLIC_UNITS:'Sem unidades públicas elegíveis neste lote',SLICE_LIMIT:'Limite do lote',BATCH_UNAVAILABLE:'Lote indisponível',RESEARCH_DISABLED:'Pesquisa desativada',ERROR:'Erro'};
  const layout=useMemo(()=>{
    let nodes=(data?.nodes||[]).filter(n=>kind==='notes'||(layers.includes(n.layer)&&(showValues||n.kind!=='relation_value'))).slice(0,500);
    let ids=new Set(nodes.map(n=>n.id));
@@ -257,7 +270,7 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
    {kind==='concept'&&<section className="bn-map-controls" aria-label="Organização contínua da memória pública">
      <button type="button" disabled={!maintenance||maintenanceBusy||maintenance.stopping||kernel.bridge!=='pywebview'} aria-pressed={!!maintenance?.running} onClick={toggleMaintenance}>{maintenance?.stopping?'Pausando…':maintenance?.running?'Pausar conexões':'Iniciar conexões'}</button>
      <label><input type="checkbox" checked={allowResearch} disabled={!!maintenance?.running||!!maintenance?.stopping||maintenanceBusy} onChange={e=>setAllowResearch(e.target.checked)}/> Pesquisa online</label>
-     {allowResearch&&<input className="bn-field" style={{background:"#16181d",color:"#f2f2f2",colorScheme:"dark",border:"1px solid var(--edge, #4a4d55)",borderRadius:6,padding:"7px 10px",minWidth:140,flex:"0 1 220px",opacity:1}} aria-label="Tema público inicial" placeholder="Tema público (opcional)" maxLength={80} value={studySeed} disabled={!!maintenance?.running||!!maintenance?.stopping||maintenanceBusy} onChange={e=>setStudySeed(e.target.value)}/>}
+     <button type="button" aria-expanded={panel==='queue'} onClick={()=>togglePanel('queue')}>Fila ({maintenance?.queue?.filter(j=>j.status==='PENDING').length||0})</button>
      <span className="bn-map-status" role="status" title={maintenanceLabels[maintenance?.status]||'Indisponível'}>{maintenanceLabels[maintenance?.status]||'Indisponível'} · {maintenance?.counts?.added||0} novas · {maintenance?.counts?.learned||0} adquiridas</span>
      {showActivity&&!history&&activity?.view===scopeMode&&activity?.chat===scopeKey&&activity.status==='RECENT_RESPONSE_PREMISES'&&<span className="bn-map-status" title="Premissas selecionadas pela última resposta, não fatos verificados" style={{color:'#eec76e'}}>Resposta recente: {premises.found.size}/{activity.refs.length} unidades no recorte</span>}
      <button type="button" aria-expanded={panel==='metrics'} onClick={()=>togglePanel('metrics')}>Manutenção</button>
@@ -300,9 +313,17 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
        <title>{n.label}</title></g>)}
      {!layout.nodes.length&&<text x="400" y="260" textAnchor="middle" fill="var(--muted)">{error?'Leitura indisponível':data?.nodes?.length?(relationMode==='abstract'?'Nenhuma abstração ou associação no recorte selecionado':'Nenhum nó nas camadas selecionadas'):data?'Nenhum registro recuperado':'Carregando…'}</text>}
    </svg>
-   {kind==='concept'&&panel&&<aside className="bn-map-drawer" aria-label={panel==='metrics'?'Detalhes da manutenção':'Filtros do mapa'}>
+   {kind==='concept'&&panel&&<aside className="bn-map-drawer" aria-label={panel==='metrics'?'Detalhes da manutenção':panel==='queue'?'Fila de pesquisa':'Filtros do mapa'}>
      <div className="bn-map-drawer-close"><button type="button" aria-label="Fechar painel" onClick={()=>setPanel(null)}>Fechar ×</button></div>
-     {panel==='metrics'?<div className="bn-map-metrics">     <span>{maintenanceLabels[maintenance?.status]||'Indisponível'} · {maintenance?.level==='normal'?'Normal':'Reduzido'} · {maintenance?.counts?.added||0} conexões novas · {maintenance?.counts?.pruned||0} podadas · {maintenance?.counts?.duplicates||0} redundâncias evitadas · {maintenance?.counts?.learned||0} relações adquiridas</span>
+     {panel==='queue'?<div className="bn-map-metrics">
+       <strong>Fila de pesquisa pública</strong>
+       <small>Um tema ou link HTTPS público por linha. Ative Pesquisa online e Iniciar conexões para processar. Sem autenticação, PDFs ou páginas que dependam de JavaScript nesta versão.</small>
+       <textarea aria-label="Temas e links da fila" rows={5} maxLength={16000} className="bn-field" style={{width:'100%',boxSizing:'border-box',resize:'vertical',background:'#16181d',color:'#f2f2f2',colorScheme:'dark',border:'1px solid #4a4d55',borderRadius:6,padding:'8px'}} value={studySeed} onChange={e=>setStudySeed(e.target.value)} placeholder={'Neurociência\nhttps://pt.wikipedia.org/wiki/Neur%C3%B3nio'}/>
+       <div className="bn-map-controls"><button type="button" disabled={maintenanceBusy||!studySeed.trim()} onClick={()=>queueAction('enqueue')}>Adicionar à fila</button><button type="button" disabled={maintenanceBusy} onClick={()=>queueAction('clear_queue')}>Limpar pendentes</button></div>
+       {maintenanceError&&<small role="alert">{maintenanceError}</small>}
+       <small>Fila desta sessão do Kernel. Fontes e unidades incorporadas permanecem no HMEM.</small>
+       {(maintenance?.queue||[]).map(j=><div key={j.id} style={{borderBottom:'1px solid var(--edge)',padding:'6px 0',overflowWrap:'anywhere'}}><strong>{j.value}</strong><div>{queueLabels[j.status]||j.status} · {j.attempts} tentativa(s) · {j.added||0} relações novas {j.truncated?'· trecho limitado':''}</div></div>)}
+     </div>:panel==='metrics'?<div className="bn-map-metrics">     <span>{maintenanceLabels[maintenance?.status]||'Indisponível'} · {maintenance?.level==='normal'?'Normal':'Reduzido'} · {maintenance?.counts?.added||0} conexões novas · {maintenance?.counts?.pruned||0} podadas · {maintenance?.counts?.duplicates||0} redundâncias evitadas · {maintenance?.counts?.learned||0} relações adquiridas</span>
      <small>Unidades examinadas: {maintenance?.counts?.scanned||0} · elegíveis: {maintenance?.counts?.eligible||0} · categorias examinadas: {maintenance?.counts?.categories||0} · hipóteses de transferência: {maintenance?.counts?.experiments||0} · pesquisas: {maintenance?.counts?.searches||0} · investigações concluídas: {maintenance?.counts?.reviews||0} · trechos relacionados: {maintenance?.counts?.review_mentions||0} · sem correspondência: {maintenance?.counts?.review_no_match||0} · falhas de consulta: {maintenance?.counts?.network_errors||0}. {!maintenance?.research&&maintenance?.running?'Pesquisa externa desligada.':''}</small>
      {maintenance?.token_cache&&<div style={{display:'flex',gap:10,flexWrap:'wrap',width:'100%'}}>
        <small>Cache FHRR na última revisão: {(maintenance.token_cache.after_payload_bytes/1048576).toFixed(2)} MiB / {(maintenance.token_cache.target_bytes/1048576).toFixed(0)} MiB de alvo · {maintenance.counts?.cache_evicted||0} vetores regeneráveis retirados · {((maintenance.counts?.cache_released_bytes||0)/1048576).toFixed(2)} MiB de payload liberado acumulado.</small>
