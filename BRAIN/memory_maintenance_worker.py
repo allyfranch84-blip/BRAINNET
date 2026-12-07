@@ -13,7 +13,7 @@ class Deferred(RuntimeError):pass
 
 
 class Maintenance:
-    def __init__(self,kernel,path,preferences,*,lookup=None,resource=None,clock=monotonic):
+    def __init__(self,kernel,path,preferences,*,lookup=None,resource=None,clock=monotonic,teacher=None):
         self.kernel=kernel;self.path=Path(path);self.preferences=preferences
         self.lookup=lookup;self.resource=resource or self._resources;self.clock=clock
         self._lock=Lock();self._stop=Event();self._thread=None
@@ -22,9 +22,10 @@ class Maintenance:
         self._next_search=0.;self._next_codec=0.;self._seed=None;self._events=deque(maxlen=32)
         self._cache_receipt=None
         self._queue=[];self._queue_id=0
+        self.teacher=teacher;self._teacher_mode='economic';self._teacher_cancel=None
         self._counts=dict(batches=0,scanned=0,added=0,duplicates=0,pruned=0,
                           overflow=0,errors=0,stored=0,searches=0,learned=0,eligible=0,categories=0,experiments=0,reviews=0,review_mentions=0,review_no_match=0,network_errors=0,
-                          cache_evicted=0,cache_released_bytes=0,cache_codec_trials=0,queue_completed=0,queue_failed=0)
+                          cache_evicted=0,cache_released_bytes=0,cache_codec_trials=0,queue_completed=0,queue_failed=0,teacher_attempts=0,teacher_proposals=0,teacher_added=0,teacher_rejected=0)
 
     def _event(self,status):
         self._phase=status
@@ -34,7 +35,7 @@ class Maintenance:
         return dict(ok=True,schema='memory.maintenance.v1',running=bool(
             self._thread and self._thread.is_alive() and not self._stop.is_set()),
             stopping=bool(self._thread and self._thread.is_alive() and self._stop.is_set()),
-            status=self._phase,level=self._level,research=self._research,
+            status=self._phase,level=self._level,research=self._research,teacher_mode=self._teacher_mode,
             counts=dict(self._counts),events=list(self._events),
             queue=[dict(row) for row in self._queue],queue_persistent=False,
             token_cache=None if self._cache_receipt is None else dict(self._cache_receipt),
@@ -126,11 +127,73 @@ class Maintenance:
             row['status']='INCORPORATED' if result['added'] else 'ARCHIVED_NO_NEW_RELATION'
             self._counts['learned']+=result['added'];self._counts['queue_completed']+=1
             self._event('QUEUE_COMPLETE')
-        self._transaction(finish)
+            return dict(row),candidates
+        finished=self._transaction(finish)
+        if finished:self._study_queue_item(source,*finished)
         return True
 
-    def start(self,level,research,seed=None):
-        if level not in ('reduced','normal') or type(research) is not bool:
+    def _study_queue_item(self,source,job,candidates):
+        from public_queue_teacher import should_study,grounded_claims,MAX_CALLS
+        from moac_public_study import study_prompt
+        from moac_conceptual_memory import ConceptualIndex
+        if not should_study(self._teacher_mode,candidates):return
+        if self.teacher is None:return
+        cancel=Event()
+        def row_for():
+            return next((r for r in self._queue if r['id']==job['id']),None)
+        def reserve():
+            self._check()
+            row=row_for()
+            if row is None or not self._research or self.preferences().get('research_auto',True) is not True:return False
+            if self._counts['teacher_attempts']>=MAX_CALLS:
+                row['teacher_status']='TEACHER_BUDGET_LIMIT';return False
+            self._teacher_cancel=cancel
+            self._counts['teacher_attempts']+=1
+            row['teacher_status']='TEACHER_RUNNING'
+            self._event('TEACHER_RUNNING')
+            return True
+        if not self._transaction(reserve):return
+        claims=[];state='TEACHER_UNAVAILABLE';model=None
+        try:
+            # No runtime registry or worker state lock while waiting.
+            out=self.teacher(study_prompt(source),cancel)
+            if not cancel.is_set():
+                model=getattr(out,'model',None)
+                if getattr(out,'finish_reason',None)=='stop':
+                    claims=grounded_claims(source,out.text)
+                    state='TEACHER_PROPOSALS' if claims else 'TEACHER_NO_GROUNDED_PROPOSAL'
+                else:state='TEACHER_INCOMPLETE'
+        except (ValueError,TypeError,RuntimeError,OSError,AttributeError):
+            state='TEACHER_REJECTED'
+        except Exception:
+            state='TEACHER_UNAVAILABLE'
+        finally:
+            with self._lock:
+                self._teacher_cancel=None
+                row=row_for()
+                if row is not None:row['teacher_status']='TEACHER_CANCELLED' if cancel.is_set() or self._stop.is_set() else state
+        if cancel.is_set() or self._stop.is_set():return
+        def admit():
+            self._check()
+            row=row_for()
+            if row is None or self.preferences().get('research_auto',True) is not True:return
+            if cancel.is_set():return
+            if model and isinstance(model,str):row['teacher_model']=model[:100]
+            row['teacher_candidates']=len(claims)
+            if not claims:
+                self._counts['teacher_rejected']+=1
+                self._event(state);return
+            receipt=ConceptualIndex(self.path).ingest_public_study(source,claims,origin_scope='public-maintenance')
+            row['teacher_added']=receipt['added'];row['teacher_status']='TEACHER_ADMITTED'
+            self._counts['teacher_proposals']+=len(claims)
+            self._counts['teacher_added']+=receipt['added']
+            self._counts['learned']+=receipt['added']
+            self._event('TEACHER_ADMITTED')
+        self._transaction(admit)
+
+    def start(self,level,research,seed=None,teacher_mode='economic'):
+        from public_queue_teacher import MODES
+        if level not in ('reduced','normal') or type(research) is not bool or teacher_mode not in MODES:
             return {'ok':False,'error':'Opção inválida'}
         if seed is not None:
             from memory_maintenance import public_seed
@@ -139,7 +202,7 @@ class Maintenance:
         with self._lock:
             if self._thread and self._thread.is_alive():return self._snapshot()
             if not self.kernel.is_running:return {'ok':False,'error':'Kernel indisponível'}
-            self._level=level;self._research=research;self._seed=seed
+            self._level=level;self._research=research;self._seed=seed;self._teacher_mode=teacher_mode
             self._stop.clear();self._event('STARTED')
             self._thread=Thread(target=self._run,name='brainnet-public-memory-maintenance',daemon=True)
             self._thread.start()
@@ -148,6 +211,7 @@ class Maintenance:
     def pause(self):
         self._stop.set()
         with self._lock:
+            if self._teacher_cancel is not None:self._teacher_cancel.set()
             self._event('PAUSING' if self._thread and self._thread.is_alive() else 'PAUSED')
             return self._snapshot()
 
