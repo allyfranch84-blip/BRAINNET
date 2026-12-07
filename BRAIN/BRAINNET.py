@@ -4418,7 +4418,11 @@ class BrainnetBridge:
                                             **({'gap_research':gap_receipt} if gap_receipt else {}),
                                             'chat_vehicle':{'mode':mode,'path':'WAVES_ROLE_ANALOGY',
                                                 'retrieval_s':time.perf_counter()-started}}
-                            if gap_receipt and gap_receipt['status']!='NOT_ELIGIBLE':
+                            if (gap_receipt and gap_receipt['status']!='NOT_ELIGIBLE'
+                                    and gap_receipt.get('stop_reason')!='ATTEMPTS_EXHAUSTED'):
+                                # Preserve explicit ambiguity, evidence and operation-error stops.
+                                # Exhaustion of the exact lookup strategy alone may proceed
+                                # to the bounded neural research plan below.
                                 return {'status':'INCOMPLETE','reply':incomplete_reply(gap_sources,gap_receipt),
                                         'logs':[],'dispatched':False,'goal_verified':False,'semantic_learning_blocked':True,
                                         'cognitive_matrix':state_summary(association_state),'gap_research':gap_receipt,
