@@ -67,7 +67,7 @@ def test_legacy_descriptions_not_categories_and_shared_category(tmp_path):
         assert i.ingest_public(PUBLIC_SCOPE,s,rows,origin_scope='fixture')['added']==1
     body='Gama é uma área interdisciplinar que combina muitos conhecimentos.'
     i.ingest(PUBLIC_SCOPE,kind='public',reference='https://pt.wikipedia.org/?oldid=3',label='Gama',
-        text=body,lookup_keys=['gama'],proposals=[dict(kind='relation',
+        text=body,origin_scope='fixture',lookup_keys=['gama'],proposals=[dict(kind='relation',
          roles=dict(subject='gama',predicate='is_a',object='área interdisciplinar que combina muitos conhecimentos'),
          gloss='',start=0,end=len(body))])
     before=originals(i)
