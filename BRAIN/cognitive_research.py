@@ -94,12 +94,16 @@ def run(question,term,history,lookup,infer,check,emit):
             return finish('A hipótese de identidade não preserva suficientemente o assunto solicitado.')
     receipt['topic']=proposed;receipt['identity_hypothesis']=corrected
     step('identity','Assunto proposto: '+proposed+(' (interpretação a confirmar)' if corrected else ''))
+    step('plan','Resumo proposto pelo planejador: '+plan['interpretation'])
+    topics=[name for name in plan['facets'] if _topic(name)]
+    if topics:step('plan','Tópicos candidatos de investigação: '+', '.join(topics)+'.')
     step('lookup','Consultando fonte principal sobre '+proposed+'.')
     check();root=_selected(proposed,lookup(proposed))
     if root is None:
         return finish('Não encontrei uma fonte com identidade correspondente à hipótese. Nenhuma entidade foi consolidada.')
     # A resolved public title establishes source identity, not user intent.
     receipt['sources']=[root]
+    step('lookup','Fonte principal selecionada: '+root['title']+'.')
     receipt['identity_verified']=not corrected
     for facet in plan['facets']:
         check()
@@ -108,11 +112,14 @@ def run(question,term,history,lookup,infer,check,emit):
         # preventing private context from becoming an external search query.
         words=set(entity_key(facet).split())
         body=set(''.join(c if c.isalpha() else ' ' for c in entity_key(root['extract'])).split())
-        if not words or not words<=body:continue
+        if not words or not words<=body:
+            step('lookup','Tópico descartado por falta de apoio na fonte principal: '+facet+'.')
+            continue
         step('lookup','Investigando conceito relacionado: '+facet+'.')
         row=_selected(facet,lookup(facet))
         if row and all(row['url']!=s['url'] for s in receipt['sources']):
             receipt['sources'].append(row)
+            step('lookup','Fonte relacionada selecionada: '+row['title']+'.')
     pack=[{'id':i,'title':s['title'],'extract':s['extract']} for i,s in enumerate(receipt['sources'],1)]
     step('explain','Organizando definição, propriedades, funcionamento, aplicações e limites conforme as evidências disponíveis.')
     prompt=('Escreva um plano de explicação em JSON claims, de 4 a 8 proposições distintas em português. '
