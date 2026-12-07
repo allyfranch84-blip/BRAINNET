@@ -97,10 +97,10 @@ class SourceWaveMemory:
             raise ValueError('SOURCE_CHANGED_OR_INVALID_PACKET')
         return a
 
-    def search(self,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds=2.):
+    def search(self,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds=2.,batch_probe=None):
         """Experimental bounded associative search; no automatic promotion."""
         from wave_associative_search import search
-        return search(self,scope,roles=roles,text=text,limit=limit,max_candidates=max_candidates,seconds=seconds)
+        return search(self,scope,roles=roles,text=text,limit=limit,max_candidates=max_candidates,seconds=seconds,batch_probe=batch_probe)
 
     def compare_source(self,scope,unit_id):
         unit=self._read(scope,unit_id)

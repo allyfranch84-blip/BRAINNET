@@ -20,7 +20,7 @@ def _words(s):
     return set(re.findall(r'\w+',s.casefold()))
 
 
-def search(memory,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds=2.):
+def search(memory,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds=2.,batch_probe=None):
     roles={} if roles is None else roles
     if (not isinstance(roles,dict) or len(roles)>len(ROLES) or any(k not in ROLES or
             not isinstance(v,str) or not v.strip() or len(v)>256 or any(ord(c)<32 for c in v) for k,v in roles.items())
@@ -44,6 +44,8 @@ def search(memory,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds
     prefix=f'moac:{CODEC}:{memory.dim}:'
     page=memory.catalog.scan_prefix(scope,prefix,limit=max_candidates)
     scores=[]; invalid=0; examined=0; timed_out=False
+    probe_rows=[]; probe_scores=[]
+    probe_queries=[q for q in (q_role,q_text) if q is not None]
     for reference in page['references']:
         if monotonic()>=deadline:
             timed_out=True; break
@@ -63,12 +65,21 @@ def search(memory,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds
             scores.append(({'unit_id':uid,'source_id':unit['source_id'],'similarity':score,
                             'role_cosine':rc,'text_cosine':tc,'exact_role_fraction':exact,
                             'lexical_fraction':lexical,'baseline_score':baseline},unit))
+            if batch_probe is not None and len(probe_rows)<8:
+                probe_rows.append(np.stack([a[i] for i,q in enumerate((q_role,q_text)) if q is not None]))
+                probe_scores.append([x for x in (rc,tc) if x is not None])
         except PermissionError:
             raise
         except (ValueError,KeyError,OSError,sqlite3.Error):
             invalid+=1
     ranked=sorted(scores,key=lambda p:(-p[0]['similarity'],p[0]['unit_id']))[:limit]
     baseline=sorted(scores,key=lambda p:(-p[0]['baseline_score'],p[0]['unit_id']))[:limit]
+    probe_receipt=None
+    if batch_probe is not None and probe_rows and monotonic()<deadline:
+        try:
+            probe_receipt=batch_probe.compare(probe_queries,probe_rows,probe_scores)
+        except Exception:
+            probe_receipt={'status':'UNAVAILABLE','production_result_changed':False}
     # Do not expose a selected source that disappeared or changed during ranking.
     for item,unit in ranked+baseline:
         if memory._read(scope,item['unit_id'])!=unit:
@@ -80,5 +91,5 @@ def search(memory,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds
     return {'schema':'waves.associative_search.v1','status':'INCOMPLETE' if incomplete else 'CANDIDATES' if ranked else 'NO_MATCH',
             'ranked':[p[0] for p in ranked],'baseline':[p[0]['unit_id'] for p in baseline],
             'examined':examined,'eligible':len(scores),'invalid':invalid,'truncated':page['truncated'],
-            'deadline_reached':timed_out,'elapsed_ms':(monotonic()-started)*1000,
+            'deadline_reached':timed_out,'batch_probe':probe_receipt,'elapsed_ms':(monotonic()-started)*1000,
             'identity_verified':False,'facts_verified':False,'action_authorized':False}
