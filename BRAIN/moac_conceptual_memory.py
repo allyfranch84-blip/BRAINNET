@@ -488,7 +488,19 @@ class ConceptualIndex:
             edges.extend(hub_edges)
         if scope==PUBLIC_SCOPE:
             from memory_maintenance import projected_edges
-            edges.extend(projected_edges(ConceptualIndex(self.db_path,read_only=True),list(nodes.values())))
+            for edge in projected_edges(ConceptualIndex(self.db_path,read_only=True),list(nodes.values())):
+                if edge['status']!='COMPOSITION_QUESTION':
+                    edges.append(edge)
+                    continue
+                # Display a persistent hypothesis as its own derived node,
+                # never a source sense or learned fact. Both premise links
+                # carry the same original evidence and test.
+                hub=edge['composition_id']
+                nodes[hub]={'id':hub,'label':edge['composition_label'],
+                            'kind':'composition_candidate','layer':'derived',
+                            'status':'COMPOSITION_QUESTION','definition':edge['test'],
+                            'facts_verified':False,'identity_verified':False}
+                edges.extend(({**edge,'target':hub},{**edge,'source':hub}))
         return {'nodes':list(nodes.values()),'edges':edges,
                 'truncated':len(rows)>limit or association_truncated or mention_limited,
                 'scope':'active_chat','facts_verified':False,'store_state':'READY',
