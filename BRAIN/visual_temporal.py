@@ -22,10 +22,10 @@ class TemporalRegion:
         self._baseline = None
 
     def sample(self, *, app, roi, context, capture, process_started, authorized=False):
-        def receipt(status, **extra):
+        def receipt(status, *, capture_performed=False, **extra):
             return {'schema': 'brainnet.visual.temporal.v1', 'status': status,
                     'action_authorized': False, 'requires_revalidation': True,
-                    'llm_calls': 0, 'capture_performed': False, **extra}
+                    'llm_calls': 0, 'capture_performed': capture_performed, **extra}
 
         if authorized is not True:
             self.clear()
