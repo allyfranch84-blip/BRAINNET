@@ -11,6 +11,7 @@ from wave_scope import ScopedWaveField, producer_scope
 from wave_attention import ShadowAttention
 from wave_reconstruction import ShadowReconstruction
 from wave_adaptive_codec import ShadowCompression
+from wave_auxiliary_budget import WaveAuxiliaryBudget
 import numpy as np
 
 GROUPS = {
@@ -34,6 +35,7 @@ class WaveMonitor:
         self.attention = ShadowAttention(clock=clock)
         self.reconstruction = ShadowReconstruction(clock=clock)
         self.compression = ShadowCompression(clock=clock)
+        self.auxiliary = WaveAuxiliaryBudget(clock=clock)
 
     def observe(self, operation, vector):
         # Instrumentation never changes the output or blocks a competing producer.
@@ -93,7 +95,7 @@ class WaveMonitor:
                 "source": "kernel.vsa", "clock": "monotonic", "axis": "dimension_index",
                 "channels": channels, "timeline": self.timeline.snapshot(),
                 "temporal": self.temporal.snapshot(), "active": self.active.snapshot(samples=self._samples),
-                "shadow_recall": self.shadow_recall.snapshot(), "scoped": self.scoped.snapshot(), "attention": self.attention.snapshot(), "scoped_projection": self.scoped.latest_projection(), "reconstruction": self.reconstruction.snapshot(), "adaptive_codec": self.compression.snapshot()}
+                "shadow_recall": self.shadow_recall.snapshot(), "scoped": self.scoped.snapshot(), "attention": self.attention.snapshot(), "scoped_projection": self.scoped.latest_projection(), "reconstruction": self.reconstruction.snapshot(), "adaptive_codec": self.compression.snapshot(), "auxiliary_budget": self.auxiliary.snapshot()}
 
 def harmonic_encode(components):
     """Lossless in exact arithmetic; real multipolar channels, final axis."""

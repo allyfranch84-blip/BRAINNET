@@ -53,18 +53,20 @@ class SituationFHRRIndex:
         now=self.clock(); valid=[(r,v) for r,v in self._items.values() if r.task_id==task_id and r.timestamp<=now<r.valid_until and r.schema_version==1 and r.representation_version==1 and v.shape==(self.engine.dim,) and np.isfinite(v).all()]
         # Capture before encoding the query. Shadow failure never enters exact fallback.
         shadow=None; context=None; attention=None; parts=None
+        auxiliary=getattr(getattr(self.engine,'wave_monitor',None),'auxiliary',None)
+        run=auxiliary.session().run if auxiliary is not None else lambda fn,*a,**kw:fn(*a,**kw)
         try:
             monitor=getattr(self.engine,'wave_monitor',None)
             if monitor is not None:
                 shadow=monitor.shadow_recall
-                context=shadow.capture(monitor.scoped,len(valid),task_id=task_id)
+                context=run(shadow.capture, monitor.scoped,len(valid),task_id=task_id)
         except Exception:
             pass
         try:
             monitor=getattr(self.engine,'wave_monitor',None)
             if monitor is not None:
                 attention=monitor.attention
-                parts=attention.capture(monitor.scoped,task_id,len(valid))
+                parts=run(attention.capture, monitor.scoped,task_id,len(valid))
         except Exception:
             pass
         try:
@@ -76,14 +78,14 @@ class SituationFHRRIndex:
             if context is not None and shadow is not None:
                 try:
                     by_record={id(r):v for r,v in valid}
-                    shadow.compare([score for score,_ in ranked],[by_record[id(r)] for _,r in ranked],context)
+                    run(shadow.compare, [score for score,_ in ranked],[by_record[id(r)] for _,r in ranked],context)
                 except Exception:
                     pass
             if parts and attention is not None:
                 try:
                     by_record={id(r):v for r,v in valid}
                     ref=next((i for i,(_,r) in enumerate(ranked) if exact_snapshot_id and r.snapshot_id==exact_snapshot_id),None)
-                    attention.compare([score for score,_ in ranked],[by_record[id(r)] for _,r in ranked],query,parts,reference_index=ref)
+                    run(attention.compare, [score for score,_ in ranked],[by_record[id(r)] for _,r in ranked],query,parts,reference_index=ref)
                 except Exception:
                     pass
             try:
@@ -91,13 +93,13 @@ class SituationFHRRIndex:
                 if monitor is not None:
                     by_record={id(r):v for r,v in valid}
                     ref=next((i for i,(_,r) in enumerate(ranked) if exact_snapshot_id and r.snapshot_id==exact_snapshot_id),None)
-                    monitor.reconstruction.compare(query,[by_record[id(r)] for _,r in ranked],context=context,reference_index=ref)
+                    run(monitor.reconstruction.compare, query,[by_record[id(r)] for _,r in ranked],context=context,reference_index=ref)
             except Exception:
                 pass
             try:
                 monitor=getattr(self.engine,'wave_monitor',None)
                 if monitor is not None:
-                    monitor.compression.compare(query,[v for _,v in valid],self.engine.similarity)
+                    run(monitor.compression.compare, query,[v for _,v in valid],self.engine.similarity)
             except Exception:
                 pass
             return [{'snapshot':copy.deepcopy(r),'similarity':score,'match':'associative'} for score,r in ranked[:limit]]

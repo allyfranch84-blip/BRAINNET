@@ -16,6 +16,7 @@ SOURCES = {
     "audio_output": ("HOST_POLL_READ_INTERVAL", 2.0),
     "motor": ("HOST_COMMAND_INTERVAL", 5.0),
     "host_command": ("HOST_COMMAND_ENVELOPE", 5.0),
+    "host_inference": ("HOST_INFERENCE_INTERVAL", 5.0),
     "moac": ("HOST_RECALL_INTERVAL", 5.0),
     "situation": ("HOST_MEMORY_INTERVAL", 5.0),
     "hmem_recall": ("HOST_RECALL_INTERVAL", 5.0),

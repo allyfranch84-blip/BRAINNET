@@ -156,7 +156,8 @@ logger.addHandler(ring_handler)
 
 from wave_scope import task_scope as _situation_task
 from temporal_evidence import publish_temporal
-from wave_concurrency import observe_command, runtime_activity
+from wave_concurrency import observe_command, runtime_activity, record_inference_intervals
+from wave_auxiliary_budget import resource_receipt
 
 class BrainnetKernel:
     def record_situation_event(self, task_id, event, *, intent=None, verified=False):
@@ -200,6 +201,7 @@ class BrainnetKernel:
             # Existing read-only and actuator components only; no database or REM.
             self.context_engine = ContextCapture()
             self.vsa = FHRRHyperdimensionalEngine(dimension=10_000)
+            self.vsa.wave_monitor.auxiliary.receipt_reader = lambda: resource_receipt(self)
             self.eye = PerceptionEye(vsa_engine=self.vsa)
             self.effector = Effector()
             self.bridge = ActuatorBridge(effector_instance=self.effector, perception_instance=self.eye, max_workers=1)
@@ -227,6 +229,7 @@ class BrainnetKernel:
         self.context_engine = ContextCapture()
         self.governance = SystemGovernance()
         self.vsa = FHRRHyperdimensionalEngine(dimension=10_000)
+        self.vsa.wave_monitor.auxiliary.receipt_reader = lambda: resource_receipt(self)
         self.situation_memory = None
         self.situation_index = None
         self._situation_lock = threading.RLock()
@@ -919,6 +922,7 @@ class BrainnetBridge:
             _conversation_for_command.reset(conversation_token)
             _conversation_finish_reason.reset(finish_token)
             _shell_browser_for_command.reset(shell_token)
+            record_inference_intervals(kernel,task_budget)
             current_task_budget.reset(budget_token)
             if registry is not None and registry_lock is not None:
                 with registry_lock:
@@ -3453,6 +3457,7 @@ class BrainnetBridge:
                 return ''
             return output.text
         finally:
+            record_inference_intervals(self._kernel,budget)
             current_task_budget.reset(token)
 
     def _contextual_site_navigation(self,url,*,goal=None,semantic_context=None,complete_discovery=False,ordinal_intent=None):

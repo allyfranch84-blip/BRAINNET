@@ -9,6 +9,7 @@ GROUPS = {
     'memory': ('moac','situation','hmem_recall','hmem_record','pdag_recall','pdag_update'),
     'motor': ('motor',),
     'command': ('host_command',),
+    'inference': ('host_inference',),
 }
 
 
@@ -90,3 +91,21 @@ def runtime_activity(kernel, bridge):
             'microphone_worker_alive':alive(getattr(ear,'_thread',None)),
             'actuator_workers':sum(not w.done() for w in getattr(actuator,'_workers',())),
             'physical_input_exclusive':True,'atomic_snapshot':False,'action_authorized':False}
+
+
+def record_inference_intervals(owner,budget):
+    """Emit host-side terminal inference intervals at budget exit; no remote claim."""
+    try:
+        from temporal_evidence import publish_temporal
+        rows=[]
+        for op in budget.snapshot().get('operations',{}).values():
+            if op.get('kind')!='inference' or op.get('status') not in ('FINISHED','REMOTE_UNCONFIRMED'):
+                continue
+            started=op.get('started'); elapsed=op.get('elapsed_s')
+            if type(started) not in (int,float) or type(elapsed) not in (int,float) or elapsed<0:
+                continue
+            rows.append((started+elapsed,started,'COMPLETED' if op['status']=='FINISHED' else 'PARTIAL'))
+        for ended,started,status in sorted(rows):
+            publish_temporal(owner,'host_inference',status,started,ended)
+    except Exception:
+        pass
