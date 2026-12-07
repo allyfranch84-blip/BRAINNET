@@ -188,9 +188,22 @@ export default function KnowledgeGraph({kernel,kind='notes',onOpen,scopeKey}){
    const nodes=history?layout.nodes.filter(n=>eventNodes.has(n.id)):layout.nodes;
    return {nodes,edges,adj:graphAdjacency(nodes,edges)};
  },[history,layout,at]);
- const premises=useMemo(()=>responsePremises(eligible.edges,
-   showActivity&&!history&&activity?.view===scopeMode&&activity?.chat===scopeKey?activity:null),
-   [eligible,activity,showActivity,history,scopeMode,scopeKey]);
+ const premises=useMemo(()=>{
+   if(!showActivity||history||activity?.view!==scopeMode||activity?.chat!==scopeKey)
+     return responsePremises([],null);
+   const ids=new Set(eligible.nodes.map(n=>n.id));
+   // An exact public premise may have its literal value hidden by default.
+   // Highlight its visible source sense without manufacturing another edge.
+   const values=new Set((data?.nodes||[]).filter(n=>n.kind==='relation_value').map(n=>n.id));
+   const edges=[...eligible.edges];
+   if(!showValues&&relationMode!=='abstract'){
+     for(const e of data?.edges||[])if(e.origin==='public'&&ids.has(e.source)
+       &&values.has(e.target)&&allowedRelation(e,relationMode,relationFilters))edges.push(e);
+   }
+   const result=responsePremises(edges,activity);
+   result.nodes=new Set([...result.nodes].filter(id=>ids.has(id)));
+   return result;
+ },[eligible,activity,showActivity,history,scopeMode,scopeKey,data,showValues,relationMode,relationFilters]);
  const detail=useMemo(()=>{
    const nodes=kind==='concept'?detailNodes(eligible.nodes,eligible.adj,zoom,selected,premises.nodes):eligible.nodes;
    const ids=new Set(nodes.map(n=>n.id));
