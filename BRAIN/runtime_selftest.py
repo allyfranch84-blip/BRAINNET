@@ -144,7 +144,7 @@ def run(bridge_type):
         rows.append({'case':case,'status':status,'elapsed_ms':round((time.perf_counter()-started)*1000,2)})
     from test_functional_field import test_field_functions,test_reference_separates_function_and_label,test_empty_conversation_interface
     from test_p623_situated_visual import test_structural_composer,test_observed_drawing
-    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type)),('p623_submission',lambda:test_message_submission(bridge_type)),('p624_dialogue',lambda:test_dialogue_context(bridge_type)),('p625_plan_contract',test_pragmatic_plan_contract),('p626_deliberation',test_deliberation_contract),('p626_typed_queue',test_typed_queue),('cog01_visual_source',test_cog01_visual_source),('cog01_long_source',test_cog01_long_source)):
+    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type)),('p623_submission',lambda:test_message_submission(bridge_type)),('p624_dialogue',lambda:test_dialogue_context(bridge_type)),('p625_plan_contract',test_pragmatic_plan_contract),('p626_deliberation',test_deliberation_contract),('p626_typed_queue',test_typed_queue),('cog01_visual_source',test_cog01_visual_source),('cog01_long_source',test_cog01_long_source),('cog02_working_context',test_cog02_working_context)):
         started=time.perf_counter()
         try:
             fn()
@@ -548,3 +548,34 @@ def test_cog01_long_source():
     require(len(result['cog01']['records'])==len(passages(source)))
     for record in result['cog01']['records']:
         require(source[record['start']:record['end']]==record['quote'])
+
+
+def test_cog02_working_context():
+    import hashlib
+    from cognitive_context import CognitiveContext, conversational_working_context
+    m=CognitiveContext(None)
+    text='Contexto anterior. '+('informação intermediária '*120)+'Objetivo: verificar referências. Restrição: não alterar arquivos.'
+    source={'role':'user','id':'source-one','text':text}
+    quote='não alterar arquivos'
+    start=text.index(quote)
+    result={'status':'CONVERSATION','cog01':{'source_sha256':hashlib.sha256(text.encode('utf-8')).hexdigest(),
+        'records':[{'kind':'constraint','start':start,'end':start+len(quote),'quote':quote},
+                   {'kind':'objective','start':0,'end':4,'quote':'inventado'}]}}
+    require(m.remember_cognitive_turn('chat-one','task-one',source,result))
+    require(not m.remember_cognitive_turn('chat-two','task-two',source,result))
+    require(not m.remember_cognitive_turn('chat-one','task-one',source,result))
+    short={'role':'user','id':'source-two','text':'Certo.'}
+    require(m.remember_cognitive_turn('chat-one','task-two',short,{'status':'CONVERSATION'}))
+    history=[source,short]
+    found=m.working_context('chat-one',history,'qual era a restrição?')
+    require(len(found['turns'])==2 and len(found['evidence'])==1)
+    require(found['evidence'][0]['quote']==quote and found['evidence'][0]['start']==start)
+    require(found['action_authorized'] is False and found['facts_verified'] is False)
+    require(not m.working_context('chat-two',history,'restrição')['turns'])
+    require(not m.working_context('chat-one',[{**source,'text':text+' editado'}],'restrição')['turns'])
+    bridge=SimpleNamespace(_cognitive_context=m,_active_workspace_chat='chat-one',_chat_history=history)
+    require(conversational_working_context(bridge,'restrição')['evidence'][0]['quote']==quote)
+    for i in range(12):
+        row={'role':'user','id':'new-'+str(i),'text':'Nova mensagem'}
+        require(m.remember_cognitive_turn('chat-one','new-'+str(i),row,{'status':'CONVERSATION'}))
+    require(not m.working_context('chat-one',history,'restrição')['turns'])
