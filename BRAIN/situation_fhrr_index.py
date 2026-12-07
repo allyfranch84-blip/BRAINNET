@@ -94,6 +94,12 @@ class SituationFHRRIndex:
                     monitor.reconstruction.compare(query,[by_record[id(r)] for _,r in ranked],context=context,reference_index=ref)
             except Exception:
                 pass
+            try:
+                monitor=getattr(self.engine,'wave_monitor',None)
+                if monitor is not None:
+                    monitor.compression.compare(query,[v for _,v in valid],self.engine.similarity)
+            except Exception:
+                pass
             return [{'snapshot':copy.deepcopy(r),'similarity':score,'match':'associative'} for score,r in ranked[:limit]]
         except Exception:
             return [{'snapshot':copy.deepcopy(r),'similarity':None,'match':'exact'} for r,_ in valid if exact_snapshot_id and r.snapshot_id==exact_snapshot_id][:limit]
