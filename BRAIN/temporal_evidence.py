@@ -17,6 +17,9 @@ SOURCES = {
     "motor": ("HOST_COMMAND_INTERVAL", 5.0),
     "host_command": ("HOST_COMMAND_ENVELOPE", 5.0),
     "host_inference": ("HOST_INFERENCE_INTERVAL", 5.0),
+    "host_expression": ("HOST_GUI_DISPATCH_INTERVAL", 5.0),
+    "host_action": ("HOST_AUTHORIZED_WORKER_ENVELOPE", 5.0),
+    "host_verification": ("HOST_VERIFIER_WORKER_INTERVAL", 5.0),
     "moac": ("HOST_RECALL_INTERVAL", 5.0),
     "situation": ("HOST_MEMORY_INTERVAL", 5.0),
     "hmem_recall": ("HOST_RECALL_INTERVAL", 5.0),
@@ -26,7 +29,7 @@ SOURCES = {
 }
 STATES = frozenset(("OBSERVED", "PARTIAL", "UNAVAILABLE", "CONTEXT_CHANGED",
     "FOCUS_TRANSITION", "NO_EXTERNAL_FOREGROUND", "BASELINE", "CHANGED", "STABLE",
-    "CAPTURED", "COMPLETED", "TIMED_OUT", "FAILED", "DROPPED", "EMPTY", "RECORDED"))
+    "CAPTURED", "COMPLETED", "TIMED_OUT", "FAILED", "DROPPED", "EMPTY", "RECORDED", "CANCELLED"))
 GOOD_VISUAL = frozenset(("BASELINE", "CHANGED", "STABLE"))
 GOOD_AUDIO = {"microphone": "CAPTURED", "audio_output": "OBSERVED"}
 

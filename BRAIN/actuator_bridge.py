@@ -11,6 +11,7 @@ import time
 from typing import Any, Callable, Coroutine, Optional
 import uuid
 from execution_authority import authorization_scope, current_authorization, require_action_allowed
+from wave_expression_action import observe_authorized_worker
 
 
 class CommandPriority(IntEnum):
@@ -234,6 +235,7 @@ class ActuatorBridge:
             self._queue.task_done()
             cleared += 1
 
+    @observe_authorized_worker
     async def _execute_authorized(self, item):
         with authorization_scope(item.authorization_token):
             require_action_allowed(item.action)

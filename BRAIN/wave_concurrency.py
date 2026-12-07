@@ -10,6 +10,9 @@ GROUPS = {
     'motor': ('motor',),
     'command': ('host_command',),
     'inference': ('host_inference',),
+    'expression': ('host_expression',),
+    'action_worker': ('host_action',),
+    'verification': ('host_verification',),
 }
 
 
@@ -48,7 +51,9 @@ def summarize_intervals(history, now, window):
             'window_ms':window*1000,'groups':{g:{'intervals':counts[g],'covered_ms':durations[g]*1000} for g in GROUPS},
             'pairs':[{'a':a,'b':b,'overlap_ms':v*1000} for (a,b),v in overlaps.items() if v>0],
             'multi_group_ms':multi*1000,'peak_groups':peak,'completed_intervals_only':True,
-            'command_is_envelope':True,'parallel_execution_verified':False,'action_authorized':False}
+            'command_is_envelope':True,'parallel_execution_verified':False,'action_authorized':False,
+            'action_worker_is_envelope':True,'expression_is_gui_dispatch':True,
+            'same_task_overlap_verified':False,'goal_effect_verified':False}
 
 
 def observe_command(fn):

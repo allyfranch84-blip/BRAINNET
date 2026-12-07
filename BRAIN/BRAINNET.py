@@ -157,6 +157,7 @@ logger.addHandler(ring_handler)
 from wave_scope import task_scope as _situation_task
 from temporal_evidence import publish_temporal
 from wave_concurrency import observe_command, runtime_activity, record_inference_intervals
+from wave_expression_action import expression_delivery
 from wave_auxiliary_budget import resource_receipt
 
 class BrainnetKernel:
@@ -555,7 +556,7 @@ class BrainnetBridge:
             return
         try:
             payload = json.dumps(detail, ensure_ascii=False)
-            self._window.evaluate_js(f"window.dispatchEvent(new CustomEvent({json.dumps(name)}, {{ detail: {payload} }}));")
+            expression_delivery(self._kernel, name, detail, lambda: self._window.evaluate_js(f"window.dispatchEvent(new CustomEvent({json.dumps(name)}, {{ detail: {payload} }}));"))
         except Exception as e:
             logger.debug(f"Falha ao empurrar evento: {e}")
 
