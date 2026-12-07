@@ -35,7 +35,7 @@ def test_actual_definition_receipt_matches_original_graph(tmp_path):
 def test_real_mixed_association_does_not_guess_facet_identity(tmp_path):
     index=ConceptualIndex(tmp_path/'hmem.db')
     public_study(index);relation(index)
-    rec=associate(index,SCOPE,'Nera','Luma',lambda:None)
+    rec=associate(ConceptualIndex(index.db_path,read_only=True),SCOPE,'Nera','Luma',lambda:None)
     r=dict(status='CONVERSATION',chat_vehicle={'path':'CONCEPT_INTEGRATED_ASSOCIATION'},concept_association=rec)
     refs=selected_units(r,SCOPE)
     assert len(refs)==1 and refs[0]['scope']==SCOPE
