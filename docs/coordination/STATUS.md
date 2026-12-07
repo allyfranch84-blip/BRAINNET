@@ -14,3 +14,6 @@ Chat 1: esquema explícito de intenção, rota entity e reconsideração sem des
 
 ## R04.3 — núcleo de intenção P0
 Validação prática da R04.2 falhou. Chat 1 conectou tradutor compacto de efeito/tipo/alvo, desativou fallback literal indevido, adicionou diagnóstico /intencao e resposta útil a fontes ambíguas. Log: P0_INTENT_CORE.md. 69 testes isolados com doubles; modelo e Windows ainda não verificados. Se presente na operacional, incremento publicado. R05 suspensa até evidência real. Próxima branch de conversa usa HEAD operacional atualizado.
+
+## R04.4 — resolução de entidade P0
+Teste real da R04.3: Qwen2.5:7b compreendeu access/gemini, mas classificou a entidade como physical; metáfora corretamente traduzida. Chat 1 separou resolução de entidade do efeito e adicionou revisão limitada com evidências locais. Log: P0_ENTITY_GROUNDING.md. 81 testes isolados com doubles. Ainda não verificado com modelo e Windows reais. R05 suspensa até nova evidência prática.
