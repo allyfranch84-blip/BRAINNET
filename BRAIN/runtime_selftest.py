@@ -144,7 +144,7 @@ def run(bridge_type):
         rows.append({'case':case,'status':status,'elapsed_ms':round((time.perf_counter()-started)*1000,2)})
     from test_functional_field import test_field_functions,test_reference_separates_function_and_label,test_empty_conversation_interface
     from test_p623_situated_visual import test_structural_composer,test_observed_drawing
-    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type)),('p623_submission',lambda:test_message_submission(bridge_type)),('p624_dialogue',lambda:test_dialogue_context(bridge_type)),('p625_plan_contract',test_pragmatic_plan_contract),('p626_deliberation',test_deliberation_contract),('p626_typed_queue',test_typed_queue)):
+    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type)),('p623_submission',lambda:test_message_submission(bridge_type)),('p624_dialogue',lambda:test_dialogue_context(bridge_type)),('p625_plan_contract',test_pragmatic_plan_contract),('p626_deliberation',test_deliberation_contract),('p626_typed_queue',test_typed_queue),('cog01_visual_source',test_cog01_visual_source),('cog01_long_source',test_cog01_long_source)):
         started=time.perf_counter()
         try:
             fn()
@@ -516,3 +516,35 @@ def test_typed_queue():
     b=Bridge();propose(b,'manda oi pro Atlas',budget,ctx)
     with authorization_scope(cancel):r=resume(b,{**ctx,'generation':2},budget)
     require(r['status']=='TARGET_CHANGED' and not b.calls)
+
+
+def test_cog01_visual_source():
+    from cognitive_artifact_intent import artifact_intent, observed_visual_source
+    for text in ('faça uma representação visual do que está no navegador',
+                 'crie um diagrama do conteúdo atual do navegador',
+                 'mostre um esquema visual da estrutura da página'):
+        require(observed_visual_source(text)=='browser')
+        require(artifact_intent(text).kind=='observed_visual')
+    for text in ('desenhe um círculo no navegador',
+                 'não faça uma representação visual do que está no navegador',
+                 'faça uma representação visual do que está no navegador e envie a mensagem'):
+        require(observed_visual_source(text) is None)
+
+
+def test_cog01_long_source():
+    from cognitive_long_reading import passages, read_message
+    import json
+    source=''.join('linha %04d: %s\n' % (i,'á'*20+'x'*31) for i in range(480))
+    require(''.join(p.text for p in passages(source))==source)
+    def infer(stage,prompt,schema,model):
+        if stage=='cog01_synthesis':
+            return SimpleNamespace(text='Síntese sintética [E1].',finish_reason='stop',model='fixture')
+        body=json.loads(prompt.split('\n',1)[1])['passage']
+        i=body.index('linha')
+        return SimpleNamespace(text=json.dumps({'items':[{'kind':'evidence','quote':body[i:i+11],'note':'observação'}]}),finish_reason='stop',model='fixture')
+    result=read_message(source,infer,lambda:None)
+    require(result['status']=='CONVERSATION' and result['dispatched'] is False)
+    require(result['cog01']['semantic_coverage']=='UNVERIFIED')
+    require(len(result['cog01']['records'])==len(passages(source)))
+    for record in result['cog01']['records']:
+        require(source[record['start']:record['end']]==record['quote'])
