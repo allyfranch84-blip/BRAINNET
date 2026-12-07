@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {makeSurface,makeTopology,normals,projectPoint,makeDemoTerrain} from './waveFieldGeometry.mjs';
+import {makeSurface,makeTopology,normals,projectPoint,makeDemoTerrain,realTerrain} from './waveFieldGeometry.mjs';
 
 const vertex=`
 attribute vec3 position,normal;
@@ -87,7 +87,8 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
     const c=state.current;const low=c.lite||c.quality==='low';const interval=low?66:33;
     if(ts-last<interval)return;const dt=last?Math.min(.1,(ts-last)/1000):0;last=ts;
     if(!c.paused&&!reduce.matches){elapsed+=dt*c.speed;if(c.autoOrbit&&!drag.current)camera.current.yaw+=dt*.095*c.speed;}
-    const joined=c.mode==='demo'&&(c.scope==='all'||c.scope==='overlay');
+    const realJoined=c.mode==='observed'&&c.domain==='activity'&&c.scope==='terrain';
+    const joined=realJoined||(c.mode==='demo'&&(c.scope==='all'||c.scope==='overlay'||c.scope==='terrain'));
     const nx=low?56:c.quality==='high'?128:96,nz=joined?(low?33:c.quality==='high'?97:65):(low?18:c.quality==='high'?64:40);
     if(!topology||topology.nx!==nx||topology.nz!==nz){
      if(topology){gl.deleteBuffer(topology.faces);gl.deleteBuffer(topology.lines);}
@@ -100,7 +101,7 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
     if(c.scope==='group')list=list.filter(v=>v.group===c.group);
     if(c.scope==='single')list=list.filter(v=>v.id===c.selected);
     list=[...list].sort((a,b)=>a.group.localeCompare(b.group)||a.id.localeCompare(b.id));
-    if(joined&&list.length)list=[{id:'demo_terrain',group:'demo',sequence:0,profiles:list}];
+    if(joined&&list.length)list=[{id:realJoined?'real_terrain':'demo_terrain',group:'terrain',sequence:0,profiles:list}];
     const count=list.length,overlay=c.scope==='overlay',spacing=count>1?Math.min(.85,3/count):0,active=new Set();
     const activity=c.mode==='observed'&&c.domain==='activity',commonScale=activity?Math.max(1,...c.channels.flatMap(v=>v.real)):1;
     const objects=list.map((v,j)=>{
@@ -108,11 +109,11 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
      if(!entry){entry={buffer:gl.createBuffer(),normal:gl.createBuffer(),values:null};buffers.set(v.id,entry);}
      const center=overlay?0:(j-(count-1)/2)*spacing;
      const baseY=overlay?(j-(count-1)/2)*.25:0;
-     const key=[c.mode,c.domain,v.sequence,nx,nz,c.part,center,baseY,c.smoothing,c.gain,overlay,count,commonScale,activity?v.real.join(','):''].join(':');
+     const key=[c.mode,c.domain,v.sequence,nx,nz,c.part,center,baseY,c.smoothing,c.gain,overlay,count,commonScale,realJoined?v.profiles.map(p=>p.id+':'+p.real.join(',')).join(';'):activity?v.real.join(','):''].join(':');
      // Sample changes drive interpolation; the measured source is not animated synthetically.
      if(entry.key!==key||c.mode==='demo'){
-      entry.target=joined?makeDemoTerrain(v.profiles,{nx,nz,part:c.part,smooth:c.smoothing,gain:c.gain}):makeSurface(v.real,v.imag,{nx,nz,part:c.part,center,baseY,depth:count===1?3.1:overlay?2.6:Math.max(.18,spacing*.88),smooth:activity?0:c.smoothing,gain:c.gain,activity,commonScale});
-      entry.key=key;if(!entry.values||entry.values.length!==entry.target.length||entry.mode!==c.mode||c.mode==='demo'||reduce.matches){entry.values=entry.target.slice();}entry.mode=c.mode;entry.dirty=true;
+      entry.target=realJoined?realTerrain(v.profiles,{nx,nz,gain:c.gain,commonScale}):joined?makeDemoTerrain(v.profiles,{nx,nz,part:c.part,smooth:c.smoothing,gain:c.gain}):makeSurface(v.real,v.imag,{nx,nz,part:c.part,center,baseY,depth:count===1?3.1:overlay?2.6:Math.max(.18,spacing*.88),smooth:activity?0:c.smoothing,gain:c.gain,activity,commonScale});
+      entry.key=key;if(!entry.values||entry.values.length!==entry.target.length||entry.mode!==c.mode||c.mode==='demo'||realJoined||reduce.matches){entry.values=entry.target.slice();}entry.mode=c.mode;entry.dirty=true;
      }
      if(entry.dirty){
       let delta=0;const a=c.paused||reduce.matches?1:Math.min(1,dt*9);
@@ -141,8 +142,10 @@ export default function WaveField3D({channels,mode,scope,group,selected,part,pau
     }
     if(ts-lastMarkers>100){
      lastMarkers=ts;const next=[];
-     if(activity&&c.showPeaks){for(const o of objects){const v=o.channel;for(const peak of (v.peaks||[]).slice(0,count===1?12:1)){
-      const i=(Math.floor(nz/2)*nx+Math.round(peak.index/(v.real.length-1||1)*(nx-1)))*3;
+     if(activity&&c.showPeaks){for(const o of objects){const rows=realJoined?o.channel.profiles:[o.channel];for(const [row,v] of rows.entries())for(const peak of (v.peaks||[]).slice(0,!realJoined&&count===1?12:1)){
+      const z=realJoined?Math.round((rows.length===1?.5:row/(rows.length-1))*(nz-1)):Math.floor(nz/2);
+      const u=realJoined?(peak.index+.5)/v.real.length:peak.index/(v.real.length-1||1);
+      const i=(z*nx+Math.round(u*(nx-1)))*3;
       const a=o.entry.values,pt=projectPoint(a[i],a[i+1],a[i+2],cam,Math.max(.65,el.width/el.height));
       if(pt&&pt.x>=3&&pt.x<=97&&pt.y>=8&&pt.y<=91)next.push({...pt,id:v.id,label:v.label,peak,color:c.colors[v.id]});
      }}}

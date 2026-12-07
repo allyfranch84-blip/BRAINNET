@@ -93,17 +93,17 @@ export function buildActivity(snapshot,catalog){
   const rows=isSensor?temporal[id]:timeline.filter(e=>e.group===(id==='interface_scene'?'interface':id));
   if(!Array.isArray(rows)||!rows.length)continue;
   const values=Array(bins).fill(0), details=Array.from({length:bins},()=>({}));
-  let newest=Infinity;
+  let newest=Infinity,firstBin=bins;
   for(const e of rows){
    if(!Number.isFinite(e.age_ms)||e.age_ms<0||e.age_ms>=bins*step)continue;
    const i=bins-1-Math.floor(e.age_ms/step);
-   values[i]++;newest=Math.min(newest,e.age_ms);
+   values[i]++;newest=Math.min(newest,e.age_ms);firstBin=Math.min(firstBin,i);
    const kind=String(e.status||e.kind||'UNKNOWN').slice(0,48);
    details[i][kind]=(details[i][kind]||0)+1;
   }
   if(!Number.isFinite(newest))continue;
   const peaks=values.flatMap((v,i)=>v>0&&v>=(values[i-1]??0)&&v>(values[i+1]??0)?[{index:i,value:v,age_start_ms:(bins-1-i)*step,age_end_ms:(bins-i)*step,states:details[i]}]:[]).sort((a,b)=>b.value-a.value||b.index-a.index);
-  output.push({id,group,label,color,real:values,imag:Array(bins).fill(0),dimensions:bins,sequence:snapshot?.temporal?.sequence||0,age_ms:newest,metric:'events_per_500ms',axis:'time',peaks,details,source:isSensor?'temporal_receipts':'bridge_events'});
+  output.push({id,group,label,color,real:values,imag:Array(bins).fill(0),dimensions:bins,sequence:snapshot?.temporal?.sequence||0,age_ms:newest,metric:'events_per_500ms',axis:'time',firstBin,peaks,details,source:isSensor?'temporal_receipts':'bridge_events'});
  }
  return output;
 }

@@ -1,7 +1,8 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import './waveViewer.css';
 import WaveField3D from './WaveField3D.jsx';
-import {catalog,buildActivity,buildSignals} from './kernelWaveModel.mjs';
+import {catalog,buildActivity,buildSignals,signalSpecs} from './kernelWaveModel.mjs';
+import {DEFAULTS,valuesFor,axisFor,ticksFor,stepSegments} from './waveAnalytical.mjs';
 const temporalNames={spatial:'Espaço / cursor',windows:'Janelas',uia:'UIA',visual_roi:'Visão ROI',microphone:'Microfone',audio_output:'Saída de áudio',motor:'Motor',moac:'Memória MOAC',situation:'Memória situacional',hmem_recall:'HMEM · recuperação',hmem_record:'HMEM · registro',pdag_recall:'P-DAG · recuperação',pdag_update:'P-DAG · atualização'};
 function MeasuredSignals({snapshot}){
  const signals=buildSignals(snapshot);
@@ -39,19 +40,23 @@ function demoChannels(t){
  return Object.keys(fhrrLabels).map((id,j)=>({id,group:Object.keys(fhrrGroups)[j===0?0:j<=2?1:j===3?2:3],real:Array.from({length:96},(_,i)=>Math.cos(i*.095*(j+1)+t*(.8+j*.2)+j)),imag:Array.from({length:96},(_,i)=>Math.sin(i*.095*(j+1)+t*(.8+j*.2)+j)),dimensions:96,age_ms:0,sequence:0}));
 }
 export default function WaveViewer({kernel,lite=false}){
- const [mode,setMode]=useState('observed'),[scope,setScope]=useState('all'),[group,setGroup]=useState('vision'),[selected,setSelected]=useState('visual_roi'),[projection,setProjection]=useState('3d'),[part,setPart]=useState('real'),[paused,setPaused]=useState(false),[snapshot,setSnapshot]=useState(null),[error,setError]=useState('');
- const [domain,setDomain]=useState('activity'),[surfaceOpacity,setSurfaceOpacity]=useState(1),[wireOpacity,setWireOpacity]=useState(0),[palette,setPalette]=useState({}),[inspect,setInspect]=useState(null),[showPeaks,setShowPeaks]=useState(true),[pickedPeak,setPickedPeak]=useState(null);
+ const [mode,setMode]=useState('observed'),[scope,setScope]=useState('terrain'),[group,setGroup]=useState('vision'),[selected,setSelected]=useState('visual_roi'),[projection,setProjection]=useState(DEFAULTS.projection),[part,setPart]=useState(DEFAULTS.part),[paused,setPaused]=useState(false),[snapshot,setSnapshot]=useState(null),[error,setError]=useState('');
+ const [domain,setDomain]=useState('activity'),[surfaceOpacity,setSurfaceOpacity]=useState(DEFAULTS.surfaceOpacity),[wireOpacity,setWireOpacity]=useState(DEFAULTS.wireOpacity),[palette,setPalette]=useState({}),[inspect,setInspect]=useState(null),[showPeaks,setShowPeaks]=useState(true),[pickedPeak,setPickedPeak]=useState(null);
+ const [scaleMode,setScaleMode]=useState('common'),[fixedMax,setFixedMax]=useState(5);
  const style='surface';
- const [quality,setQuality]=useState('normal'),[autoOrbit,setAutoOrbit]=useState(false),[speed,setSpeed]=useState(1),[smoothing,setSmoothing]=useState(4),[gain,setGain]=useState(1.8);
+ const [quality,setQuality]=useState(DEFAULTS.quality),[autoOrbit,setAutoOrbit]=useState(DEFAULTS.autoOrbit),[speed,setSpeed]=useState(DEFAULTS.speed),[smoothing,setSmoothing]=useState(DEFAULTS.smoothing),[gain,setGain]=useState(DEFAULTS.gain);
  const canvas=useRef(null), source=useRef([]), config=useRef({}), [size,setSize]=useState([900,480]);
  const useActivity=mode==='observed'&&domain==='activity';
- const labels=useActivity?Object.fromEntries(Object.entries(catalog).map(([k,v])=>[k,v[1]])):fhrrLabels;
- const groups=useActivity?{vision:'Visão',audio:'Audição',memory:'Memória',motor:'Motor',reasoning:'Raciocínio',interface:'Interface'}:fhrrGroups;
- const colors={...(useActivity?Object.fromEntries(Object.entries(catalog).map(([k,v])=>[k,v[2]])):fhrrColors),...palette};
+ const useSignals=mode==='observed'&&domain==='signals';
+ const measured=useMemo(()=>buildSignals(snapshot).map(s=>({...s,id:s.key,group:s.source==='visual_roi'?'vision':'audio',real:[],imag:[],age_ms:s.points.length?Math.min(...s.points.map(p=>p.age_ms)):null,sequence:s.points.at(-1)?.sequence??0})),[snapshot]);
+ const signalLabels=Object.fromEntries(signalSpecs.map(s=>[s.key,s.label]));
+ const labels=useSignals?signalLabels:useActivity?Object.fromEntries(Object.entries(catalog).map(([k,v])=>[k,v[1]])):fhrrLabels;
+ const groups=useSignals?{vision:'Visão',audio:'Audição'}:useActivity?{vision:'Visão',audio:'Audição',memory:'Memória',motor:'Motor',reasoning:'Raciocínio',interface:'Interface'}:fhrrGroups;
+ const colors={...(useSignals?{changed_fraction:'#44d7aa',mean_delta:'#70bce8',rms:'#e98cdb',peak:'#b88aff'}:useActivity?Object.fromEntries(Object.entries(catalog).map(([k,v])=>[k,v[2]])):fhrrColors),...palette};
  const activity=useMemo(()=>buildActivity(snapshot,catalog),[snapshot]);
- const actual=useActivity?activity:(Array.isArray(snapshot?.channels)?snapshot.channels.filter(valid):[]);
+ const actual=useSignals?measured.filter(s=>s.points.length):useActivity?activity:(Array.isArray(snapshot?.channels)?snapshot.channels.filter(valid):[]);
  source.current=actual;
- config.current={mode,scope,group,selected,projection,part,paused,lite,labels,colors,useActivity};
+ config.current={mode,scope,group,selected,projection,part,paused,lite,labels,colors,useActivity,useSignals,scaleMode,fixedMax,speed};
  useEffect(()=>{
   if(mode!=='observed'||paused)return;
   if(kernel.bridge!=='pywebview'){setSnapshot(null);setError('Ponte real indisponível. Demonstração é opcional.');return;}
@@ -72,54 +77,77 @@ export default function WaveViewer({kernel,lite=false}){
  useEffect(()=>{
   const el=canvas.current;if(!el)return;const ctx=el.getContext('2d');if(!ctx)return;
   const [w,h]=size,dpr=Math.min(window.devicePixelRatio||1,2);el.width=Math.round(w*dpr);el.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);
-  let raf,last=0,elapsed=0,previous=0;const current=new Map();
+  let raf,last=0,elapsed=0,previous=0;
   function draw(ts){
    raf=requestAnimationFrame(draw);const c=config.current;
-   if(ts-last<(c.lite?66:33))return;const dt=previous?Math.min(.1,(ts-previous)/1000):0;previous=ts;last=ts;if(!c.paused&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches)elapsed+=dt;
+   if(ts-last<(c.lite?66:33))return;
+   const dt=previous?Math.min(.1,(ts-previous)/1000):0;previous=ts;last=ts;
+   if(!c.paused&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches)elapsed+=dt*c.speed;
+   const kind=c.mode==='demo'?'demo':c.useActivity?'activity':c.useSignals?'signals':'fhrr';
    let list=c.mode==='demo'?demoChannels(elapsed):source.current;
    if(c.scope==='group')list=list.filter(v=>v.group===c.group);
    if(c.scope==='single')list=list.filter(v=>v.id===c.selected);
    ctx.clearRect(0,0,w,h);
    const bg=ctx.createLinearGradient(0,0,w,h);bg.addColorStop(0,'#070a14');bg.addColorStop(1,'#10152e');ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);
-   ctx.strokeStyle='#a1b7f514';ctx.lineWidth=1;
-   for(let i=0;i<=10;i++){const x=24+(w-48)*i/10;ctx.beginPath();ctx.moveTo(x,18);ctx.lineTo(x,h-30);ctx.stroke();}
-   for(let i=0;i<=8;i++){const y=18+(h-48)*i/8;ctx.beginPath();ctx.moveTo(24,y);ctx.lineTo(w-24,y);ctx.stroke();}
-   if(!list.length){ctx.fillStyle='#afbbd6';ctx.font='13px sans-serif';ctx.textAlign='center';ctx.fillText('Nenhuma amostra para esta seleção',w/2,h/2);return;}
-   const overlay=c.scope==='overlay', band=(h-60)/(overlay?1:list.length);
-   list.forEach((v,j)=>{
-    const key=c.mode+':'+v.id+':'+c.part, target=v.real.map((r,i)=>c.useActivity?r:c.part==='imag'?v.imag[i]:c.part==='amplitude'?Math.hypot(r,v.imag[i]):c.part==='phase'?Math.atan2(v.imag[i],r):r);
-    let values=current.get(key);if(!values||values.length!==target.length){values=target.slice();current.set(key,values);}
-    if(!c.paused)for(let i=0;i<values.length;i++)values[i]+=(target[i]-values[i])*(c.mode==='demo'||window.matchMedia('(prefers-reduced-motion: reduce)').matches?1:Math.min(1,dt*10));
-    const color=c.colors[v.id], mid=30+band*(overlay?.5:j+.5), amp=Math.min(band*.32,h*.18), layers=1;
-    const scale=c.useActivity?Math.max(1,...source.current.flatMap(v=>v.real)):Math.max(1,...values.map(Math.abs));
-    for(let layer=layers-1;layer>=0;layer--){
-     const depth=0;
-     ctx.beginPath();ctx.strokeStyle=color;ctx.globalAlpha=layer===0?1:.10+(1-depth)*.22;ctx.lineWidth=layer===0?1.8:.85;
-     const points=values.map((a,i)=>[26+i/(values.length-1||1)*(w-64-depth*36)+depth*24,mid-depth*Math.min(20,band*.24)-a/scale*amp*(1-depth*.20)]);
-     ctx.moveTo(...points[0]);for(let i=1;i<points.length-1;i++){const a=points[i],b=points[i+1];ctx.quadraticCurveTo(a[0],a[1],(a[0]+b[0])/2,(a[1]+b[1])/2);}if(points.length>1)ctx.lineTo(...points[points.length-1]);ctx.stroke();
+   ctx.font='11px monospace';ctx.fillStyle='#aebbd6';ctx.textAlign='left';
+   if(!list.length){ctx.textAlign='center';ctx.fillText('Nenhuma amostra real nesta seleção',w/2,h/2);return;}
+   const data=list.map(v=>({v,values:valuesFor(v,kind,c.part)}));
+   const overlay=c.scope==='overlay'&&kind!=='signals'&&c.scaleMode!=='channel';
+   const left=78,right=Math.max(left+1,w-26),top=62,bottom=h-46,band=Math.max(1,(bottom-top)/(overlay?1:data.length));
+   const common=data.flatMap(d=>d.values),fixed=c.scaleMode==='fixed';
+   const format=(value)=>kind==='activity'?String(value):Math.abs(value)<.00001?'0':Number(value.toFixed(2)).toString();
+   data.forEach(({v,values},j)=>{
+    const axis=axisFor(kind,c.part,c.scaleMode==='channel'?values:common,{fixed,fixedMax:c.fixedMax,signal:v});
+    const y0=top+(overlay?0:j*band)+17,y1=Math.max(y0+1,top+(overlay?1:j+1)*band-12);
+    const y=value=>y1-(value-axis.min)/(axis.max-axis.min)*(y1-y0);
+    const x=u=>left+u*(right-left);
+    ctx.font='11px monospace';ctx.textAlign='left';ctx.fillStyle=c.colors[v.id]||'#d8e2f6';
+    if(!overlay||j===0)ctx.fillText((overlay?'Canais sobrepostos':c.labels[v.id])+' · '+axis.unit,left,y0-5);
+    if(!overlay||j===0){
+     const ticks=band<85?[axis.min,axis.max]:ticksFor(axis,kind);
+     ctx.lineWidth=1;ctx.textAlign='right';
+     for(const t of ticks){const yy=y(t);ctx.strokeStyle='#a1b7f522';ctx.beginPath();ctx.moveTo(left,yy);ctx.lineTo(right,yy);ctx.stroke();ctx.fillStyle='#b3c0dc';ctx.fillText(format(t)+(axis.unit==='%'?'%':''),left-8,yy+4);}
+     for(let k=0;k<=6;k++){ctx.strokeStyle='#a1b7f514';ctx.beginPath();ctx.moveTo(x(k/6),y0);ctx.lineTo(x(k/6),y1);ctx.stroke();}
     }
-    ctx.globalAlpha=1;ctx.fillStyle=color;ctx.font='11px monospace';ctx.textAlign='left';ctx.fillText(c.labels[v.id],28,overlay?28+j*15:Math.max(14,mid-band*.38));
+    ctx.save();ctx.beginPath();ctx.rect(left,y0,right-left,y1-y0);ctx.clip();ctx.strokeStyle=c.colors[v.id]||'#d8e2f6';ctx.fillStyle=ctx.strokeStyle;ctx.lineWidth=1.8;ctx.beginPath();
+    if(kind==='activity'){
+     let prior=null;
+     for(const s of stepSegments(values)){const a=x(s.from),b=x(s.to),yy=y(s.value);if(prior&&prior.to===s.from){ctx.lineTo(a,yy);}else ctx.moveTo(a,yy);ctx.lineTo(b,yy);prior=s;}
+     ctx.stroke();
+    }else if(kind==='signals'){
+     v.points.forEach((point,i)=>{ctx.beginPath();ctx.arc(x(1-point.age_ms/30000),y(values[i]),3.5,0,2*Math.PI);ctx.fill();});
+    }else{
+     const indices=kind==='fhrr'&&Array.isArray(v.indices)&&v.indices.length===values.length?v.indices:null;
+     const dim=kind==='fhrr'?Math.max(1,v.dimensions-1):Math.max(1,values.length-1);
+     values.forEach((value,i)=>{const xx=x((indices?indices[i]:kind==='fhrr'&&values.length>1?i*dim/(values.length-1):i)/dim),yy=y(value);if(i===0)ctx.moveTo(xx,yy);else ctx.lineTo(xx,yy);});ctx.stroke();
+    }
+    ctx.restore();
+    if(values.some(v=>Number.isFinite(v)&&(v>axis.max||v<axis.min))){ctx.fillStyle='#f3be82';ctx.textAlign='right';ctx.fillText('Fora da escala fixa',right,y0+12);}
    });
-   ctx.fillStyle='#8f9cbb';ctx.font='11px monospace';ctx.textAlign='right';ctx.fillText(c.mode==='demo'?'posição simulada':c.useActivity?'tempo · últimos 30 s':'índice de dimensão amostrada',w-24,h-10);
+   ctx.fillStyle='#b3c0dc';ctx.textAlign='center';ctx.font='11px monospace';
+   const time=kind==='activity'||kind==='signals';
+   for(let k=0;k<=6;k++){const frac=k/6,dim=Math.max(1,...list.map(v=>v.dimensions||1))-1;const label=time?(k===6?'agora':(k*5-30)+' s'):String(Math.round(frac*dim));ctx.textAlign=k===0?'left':k===6?'right':'center';ctx.fillText(label,left+frac*(right-left),bottom+6);}
+   ctx.textAlign='center';ctx.fillText(time?'Tempo relativo à última leitura (s)':kind==='demo'?'Índice da amostra simulada':'Índice da dimensão amostrada', (left+right)/2,h-12);
   }
   raf=requestAnimationFrame(draw);return()=>cancelAnimationFrame(raf);
  },[size,projection]);
- const visible=(scope==='all'||scope==='overlay')?actual:scope==='group'?actual.filter(c=>c.group===group):actual.filter(c=>c.id===selected);
+ const visible=(scope==='all'||scope==='overlay'||scope==='terrain')?actual:scope==='group'?actual.filter(c=>c.group===group):actual.filter(c=>c.id===selected);
  return <section className="bn-waves">
-  <header><div><small>COGNIÇÃO / WAVES</small><h2>Campo de ondas</h2><p>Atividade observada por sistema e fasores hiperdimensionais</p></div><span className="bn-wave-status">{mode==='demo'?'SIMULADO':paused?'PAUSADO':error?'INDISPONÍVEL':useActivity?(activity.length?'OBSERVED':snapshot?'EMPTY':'AGUARDANDO'):snapshot?.status||'AGUARDANDO'}</span></header>
-  <div className="bn-wave-stage">
-   {projection==='3d'?<WaveField3D channels={actual} {...{mode,scope,group,selected,part,paused,lite,style,quality,autoOrbit,speed,smoothing,gain,demoChannels,colors,surfaceOpacity,wireOpacity,domain,showPeaks}} onPeak={m=>setPickedPeak(m)} onFallback={()=>setProjection('2d')}/>:<canvas ref={canvas} aria-label="Traços das componentes complexas"/>}
+  <header><div><small>COGNIÇÃO / WAVES</small><h2>Campo de ondas</h2><p>Atividade observada por sistema e fasores hiperdimensionais</p></div><span className="bn-wave-status">{mode==='demo'?'SIMULADO':paused?'PAUSADO':error?'INDISPONÍVEL':(useActivity||useSignals)?(actual.length?'OBSERVED':snapshot?'EMPTY':'AGUARDANDO'):snapshot?.status||'AGUARDANDO'}</span></header>
+  <div className="bn-wave-stage" style={projection==='2d'&&!(scope==='overlay'&&!useSignals&&scaleMode!=='channel')?{minHeight:Math.max(360,110+(mode==='demo'?(scope==='single'?1:scope==='group'?2:5):visible.length)*95)}:undefined}>
+   {projection==='3d'?<WaveField3D channels={actual} {...{mode,scope,group,selected,part,paused,lite,style,quality,autoOrbit,speed,smoothing,gain,demoChannels,colors,surfaceOpacity,wireOpacity,domain,showPeaks}} onPeak={m=>setPickedPeak(m)} onFallback={()=>{setProjection('2d');if(scope==='terrain')setScope('all');}}/>:<canvas ref={canvas} aria-label="Gráfico analítico com eixos e unidades de medida"/>}
    {projection==='3d'&&mode==='observed'&&!visible.length&&<div className="bn-wave-empty bn-wave-no-data">Nenhuma amostra real nesta seleção. Consulte o estado dos produtores abaixo.</div>}
-   <div className="bn-wave-hud"><span>{projection==='3d'?'WEBGL · CAMPO 3D':'2D · AMOSTRAS'}</span><span>{mode==='demo'?(projection==='3d'&&(scope==='all'||scope==='overlay')?'DEMONSTRAÇÃO · RELEVO CONECTADO':'DEMONSTRAÇÃO'):visible.length+' canais observados'}</span></div>
+   <div className="bn-wave-hud"><span>{projection==='3d'?'WEBGL · CAMPO 3D':'2D · AMOSTRAS'}</span><span>{mode==='demo'?(projection==='3d'&&(scope==='all'||scope==='overlay'||scope==='terrain')?'DEMONSTRAÇÃO · RELEVO CONECTADO':'DEMONSTRAÇÃO'):visible.length+' canais observados'+(useActivity&&projection==='3d'&&scope==='terrain'?' · RELEVO DE REGISTROS':'')}</span></div>
    {useActivity&&pickedPeak&&<div className="bn-wave-peak-info"><button aria-label="Fechar pico" onClick={()=>setPickedPeak(null)}>×</button><b style={{color:pickedPeak.color}}>{pickedPeak.label}</b><span>{pickedPeak.peak.value} evento(s) no intervalo selecionado</span><small>{pickedPeak.peak.age_start_ms/1000}–{pickedPeak.peak.age_end_ms/1000} s antes da seleção</small><small>{Object.entries(pickedPeak.peak.states).map(([k,v])=>k+' ×'+v).join(' · ')}</small><small>Contagem de registros, não amplitude sensorial.</small><button onClick={()=>{setScope('single');setSelected(pickedPeak.id);setInspect(pickedPeak.id);}}>Isolar esta onda</button></div>}
    <details className="bn-wave-drawer"><summary>⚙ Configurações</summary><div className="bn-wave-controls">
-   <label>Fonte<select value={mode} onChange={e=>{setPaused(false);setMode(e.target.value);setScope('all');setGroup(e.target.value==='demo'||domain==='fhrr'?'association':'vision');setSelected(e.target.value==='demo'||domain==='fhrr'?'binding':'visual_roi');setInspect(null);setPickedPeak(null);}}><option value="observed">Kernel · amostras reais</option><option value="demo">Demonstração matemática</option></select></label>
-   {mode==='observed'&&<label>Domínio<select value={domain} onChange={e=>{setDomain(e.target.value);setScope('all');setGroup(e.target.value==='activity'?'vision':'association');setSelected(e.target.value==='activity'?'visual_roi':'binding');setInspect(null);setPickedPeak(null);}}><option value="activity">Atividade por sistema · tempo</option><option value="fhrr">Fasores FHRR · dimensão</option></select></label>}
-   <label>Escopo<select value={scope} onChange={e=>setScope(e.target.value)}><option value="all">{mode==='demo'&&projection==='3d'?'Todas · relevo conectado':'Todas · camadas'}</option>{!(mode==='demo'&&projection==='3d')&&<option value="overlay">Todas · sobrepostas</option>}<option value="group">Grupo delimitado</option><option value="single">Isolada</option></select></label>
+   <label>Fonte<select value={mode} onChange={e=>{setPaused(false);setMode(e.target.value);setScope(e.target.value==='observed'&&domain==='activity'&&projection==='3d'?'terrain':'all');if(e.target.value==='observed'&&domain==='signals')setProjection('2d');setGroup(e.target.value==='demo'||domain==='fhrr'?'association':'vision');setSelected(e.target.value==='demo'||domain==='fhrr'?'binding':domain==='signals'?'changed_fraction':'visual_roi');setInspect(null);setPickedPeak(null);}}><option value="observed">Kernel · amostras reais</option><option value="demo">Demonstração matemática</option></select></label>
+   {mode==='observed'&&<label>Domínio<select value={domain} onChange={e=>{setDomain(e.target.value);setScope(e.target.value==='activity'&&projection==='3d'?'terrain':'all');if(e.target.value==='signals')setProjection('2d');setGroup(e.target.value==='fhrr'?'association':'vision');setSelected(e.target.value==='activity'?'visual_roi':e.target.value==='signals'?'changed_fraction':'binding');setInspect(null);setPickedPeak(null);}}><option value="activity">Atividade por sistema · tempo</option><option value="fhrr">Fasores FHRR · dimensão</option><option value="signals">Sinais medidos · visão e áudio</option></select></label>}
+   <label>Escopo<select value={scope} onChange={e=>setScope(e.target.value)}>{useActivity&&projection==='3d'&&<option value="terrain">Todas · relevo conectado</option>}<option value="all">{mode==='demo'&&projection==='3d'?'Todas · relevo conectado':'Todas · camadas'}</option>{!(mode==='demo'&&projection==='3d')&&<option value="overlay" disabled={useSignals||projection==='2d'&&scaleMode==='channel'}>Todas · sobrepostas</option>}<option value="group">Grupo delimitado</option><option value="single">Isolada</option></select></label>
    {scope==='group'&&<label>Grupo<select value={group} onChange={e=>setGroup(e.target.value)}>{Object.entries(groups).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>}
    {scope==='single'&&<label>Canal<select value={selected} onChange={e=>setSelected(e.target.value)}>{Object.entries(labels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>}
-   <label>Vista<select value={projection} onChange={e=>{setProjection(e.target.value);if(mode==='demo'&&e.target.value==='3d'&&scope==='overlay')setScope('all');}}><option value="3d">3D · campo WebGL</option><option value="2d">2D · traços</option></select></label>
-   {!useActivity&&<label>Componente<select value={part} onChange={e=>setPart(e.target.value)}><option value="real">Real</option><option value="imag">Imaginária</option><option value="amplitude">Amplitude</option><option value="phase">Fase</option></select></label>}
+   <label>Vista<select value={projection} onChange={e=>{setProjection(e.target.value);if(e.target.value==='2d'&&scope==='terrain')setScope('all');if(mode==='demo'&&e.target.value==='3d'&&scope==='overlay')setScope('all');}}><option value="3d" disabled={useSignals}>3D · campo WebGL</option><option value="2d">2D · traços</option></select></label>
+   {!useActivity&&!useSignals&&<label>Componente<select value={part} onChange={e=>setPart(e.target.value)}><option value="real">Real</option><option value="imag">Imaginária</option><option value="amplitude">Amplitude</option><option value="phase">Fase</option></select></label>}
+   {projection==='2d'&&!useSignals&&<><label>Escala<select value={scaleMode} onChange={e=>{setScaleMode(e.target.value);if(e.target.value==='channel'&&scope==='overlay')setScope('all');}}><option value="common">Automática · comum</option><option value="channel">Automática · por canal</option><option value="fixed">Fixa</option></select></label>{useActivity&&scaleMode==='fixed'&&<label>Máximo · eventos / 500 ms<input type="number" min="1" max="256" value={fixedMax} onChange={e=>setFixedMax(Math.max(1,Math.min(256,Number(e.target.value)||1)))}/></label>}</>}
    {projection==='3d'&&<>
     <label>Opacidade da superfície · {Math.round(surfaceOpacity*100)}%<input type="range" min=".05" max="1" step=".01" value={surfaceOpacity} onChange={e=>setSurfaceOpacity(Number(e.target.value))}/></label>
     <label>Textura de linhas · {Math.round(wireOpacity*100)}%<input type="range" min="0" max="1" step=".01" value={wireOpacity} onChange={e=>setWireOpacity(Number(e.target.value))}/></label>
@@ -135,12 +163,13 @@ export default function WaveViewer({kernel,lite=false}){
    </div></details>
   </div>
   {mode==='demo'&&projection==='3d'&&(scope==='all'||scope==='overlay')&&<div className="bn-wave-legend" aria-label="Escala topográfica de altura"><span>Baixo</span><span style={{width:150,height:10,alignSelf:'center',borderRadius:4,background:'linear-gradient(90deg,#144094,#24bd8c,#efc542,#eb4d2e)'}}/><span>Alto · altura simulada</span></div>}
-  <div className="bn-wave-legend">{(mode==='demo'?Object.keys(fhrrLabels).map(id=>({id})):visible).map(c=><button key={c.id} title={'Isolar '+labels[c.id]} onClick={()=>{setScope('single');setSelected(c.id);setInspect(c.id);}}><i style={{background:mode==='demo'&&projection==='3d'&&(scope==='all'||scope==='overlay')?'#aebbd2':colors[c.id]}}/>{labels[c.id]}</button>)}{scope!=='all'&&<button onClick={()=>{setScope('all');setInspect(null);}}>Ver todas</button>}</div>
-  <div className="bn-wave-meta"><strong>{mode==='demo'?'DEMONSTRAÇÃO — não representa atividade do Kernel':error||(useActivity?'Registros reais retidos por intervalo de 500 ms; não são ondas físicas.':'Amostras FHRR reais por operação; não são frequências temporais.')}</strong><span>{mode==='demo'&&projection==='3d'&&(scope==='all'||scope==='overlay')?'Relevo sintético: X = amostra; Z = interpolação entre canais; Y = componente. Cor = altura, não identidade.':useActivity?'X = tempo (−30 s até agora); Y = contagem de eventos por 500 ms, escala comum; Z = camada/largura visual. Contagens dos registros retidos; zero não prova ausência de atividade. Marcadores: maior pico por canal, até 12 no modo isolado.':'X = dimensão; Y = componente; Z = varredura de fase/posição visual. Suavização e câmera não são atividade medida.'}</span></div>
+  {useActivity&&projection==='3d'&&scope==='terrain'&&<div className="bn-wave-legend"><span>Baixo</span><span style={{width:150,height:10,alignSelf:'center',background:'linear-gradient(90deg,#144094,#24bd8c,#efc542,#eb4d2e)',borderRadius:4}}/><span>Alto · contagem relativa dos registros retidos</span></div>}
+  <div className="bn-wave-legend">{(mode==='demo'?Object.keys(fhrrLabels).map(id=>({id})):visible).map(c=><button key={c.id} title={'Isolar '+labels[c.id]} onClick={()=>{setScope('single');setSelected(c.id);setInspect(c.id);}}><i style={{background:mode==='demo'&&projection==='3d'&&(scope==='all'||scope==='overlay')?'#aebbd2':colors[c.id]}}/>{labels[c.id]}</button>)}{scope!=='all'&&scope!=='terrain'&&<button onClick={()=>{setScope(useActivity&&projection==='3d'?'terrain':'all');setInspect(null);}}>Ver todas</button>}</div>
+  <div className="bn-wave-meta"><strong>{mode==='demo'?'DEMONSTRAÇÃO — não representa atividade do Kernel':error||(useSignals?'Medições reais pontuais; lacunas não são zeros.':useActivity?'Registros reais retidos por intervalo de 500 ms; não são ondas físicas.':'Amostras FHRR reais por operação; não são frequências temporais.')}</strong><span>{mode==='demo'&&projection==='3d'&&(scope==='all'||scope==='overlay')?'Relevo sintético: X = amostra; Z = interpolação entre canais; Y = componente. Cor = altura, não identidade.':useSignals?'X = tempo (s); Y = unidade da medida; pontos sem interpolação.':useActivity?(projection==='3d'&&scope==='terrain'?'Relevo de contagens retidas: X = tempo; Y = eventos por 500 ms (altura relativa à escala comum); Z = canais observados e interpolação visual entre eles. Cor = altura, não identidade. Zero não prova inatividade.':'X = tempo (−30 s até agora); Y = contagem de eventos por 500 ms, escala comum; Z = camada/largura visual. Contagens dos registros retidos; zero não prova ausência de atividade. Marcadores: maior pico por canal, até 12 no modo isolado. Antes do primeiro registro, o gráfico 2D deixa lacuna.'):'X = dimensão; Y = componente; Z = varredura de fase/posição visual. Suavização e câmera não são atividade medida.'}</span></div>
   {useActivity&&<details className="bn-wave-analysis" open={undefined}><summary>Identificação de picos · {visible.length} canais</summary><div className="bn-wave-channels">{visible.map(c=><article key={c.id}><i style={{background:colors[c.id]}}/><b>{c.label}</b><span>{c.source==='temporal_receipts'?'Recibos do produtor':'Eventos da ponte'} · contagem de eventos, não intensidade sensorial</span>{c.peaks.map(p=><small key={p.index}><button className="bn-wave-peak-link" onClick={()=>setPickedPeak({id:c.id,label:c.label,color:colors[c.id],peak:p})}>{p.value} evento(s)</button> · {p.age_start_ms/1000}–{p.age_end_ms/1000} s atrás · {Object.entries(p.states).map(([k,v])=>k+' ×'+v).join(', ')}</small>)}</article>)}</div></details>}
   {mode==='observed'&&<details className="bn-wave-analysis"><summary>Sinais medidos · visão e áudio</summary><MeasuredSignals snapshot={snapshot}/></details>}
   {mode==='observed'&&<details className="bn-wave-analysis"><summary>Presente perceptivo · sincronização</summary><TemporalPresent snapshot={snapshot}/></details>}
   {mode==='observed'&&<details className="bn-wave-analysis"><summary>Telemetria temporal · últimos 30 s</summary><EventTimeline snapshot={snapshot}/></details>}
-  {mode==='observed'&&<details className="bn-wave-analysis"><summary>Detalhes dos canais · {visible.length}</summary><div className="bn-wave-channels">{visible.map(c=><article key={c.id}><i style={{background:colors[c.id]}}/><b>{labels[c.id]}</b><span>{useActivity?'60 intervalos de 500 ms · histórico limitado':c.dimensions+' dimensões · '+c.real.length+' amostras'}</span><small>{Math.round(c.age_ms)} ms na última leitura · seq {c.sequence}{c.age_ms>3000?' · histórico':''}</small></article>)}</div></details>}
+  {mode==='observed'&&<details className="bn-wave-analysis"><summary>Detalhes dos canais · {visible.length}</summary><div className="bn-wave-channels">{visible.map(c=><article key={c.id}><i style={{background:colors[c.id]}}/><b>{labels[c.id]}</b><span>{useSignals?c.points.length+' amostras medidas · '+c.unit:useActivity?'60 intervalos de 500 ms · histórico limitado':c.dimensions+' dimensões · '+c.real.length+' amostras'}</span><small>{Math.round(c.age_ms)} ms na última leitura · seq {c.sequence}{c.age_ms>3000?' · histórico':''}</small></article>)}</div></details>}
  </section>;
 }
