@@ -213,7 +213,7 @@ def _mentions_pair(text,identities):
     from moac_semantic import canonical
     body=canonical(text)
     return all(any(re.search(r'(?<!\w)'+re.escape(canonical(name))+r'(?!\w)',body)
-                   for name in (row['requested'],row['title'].split('(',1)[0]) if canonical(name))
+                   for name in (row['requested'],row['title'].split('(',1)[0],row['source_title'].split('(',1)[0]) if canonical(name))
                for row in identities)
 
 
@@ -296,6 +296,7 @@ def run_relation(question,pair,history,memory_state,lookup,infer,check,emit):
     receipt['identities']=[{'requested':pair[i],'title':resolved[i][0]['title'],
                              'source_title':resolved[i][1]['title']} for i in range(2)]
     receipt['identity_hypothesis']=any(entity_key(row['requested'])!=entity_key(row['title'])
+                                       or entity_key(row['requested'])!=entity_key(row['source_title'])
                                        for row in receipt['identities'])
     receipt['topic']=' e '.join(row['title'] for row in receipt['identities'])
     step('identity','Identidades candidatas: '+'; '.join(row['requested']+' → '+row['title'] for row in receipt['identities'])+'.')
