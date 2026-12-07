@@ -3,6 +3,7 @@ from contextlib import closing, nullcontext
 from pathlib import Path
 import sqlite3
 import os
+import json
 
 ROLES = frozenset(('subject', 'object', 'subject_label', 'object_label'))
 USAGE = 'Use /memoria reconstruir porta ou /memoria reconstruir subject=porta :: object=eixo.'
@@ -43,6 +44,31 @@ class ScopedEpisodeReader:
             row = con.execute('SELECT node_id,session_id,context_tuple FROM hmem_nodes WHERE node_id=? AND session_id=?',
                               (episode_id,self.scope)).fetchone()
         return {'node_id':row[0],'session_id':row[1],'context':row[2]} if row else None
+
+    def read_reconstruction_record(self, episode_id):
+        """Only selected controlled-scene descriptors, bounded at the SQL boundary."""
+        if not isinstance(episode_id,str) or not 1<=len(episode_id)<=128:
+            raise ValueError('INVALID_EPISODE')
+        with closing(sqlite3.connect(self.path.resolve().as_uri()+'?mode=ro',uri=True,timeout=.5)) as con:
+            con.execute('PRAGMA query_only=ON')
+            row=con.execute("""SELECT node_id,session_id,context_tuple,timestamp,step_idx,
+                CASE WHEN context_tuple='moac-contours-1' THEN length(CAST(payload_json AS BLOB)) END,
+                CASE WHEN context_tuple='moac-contours-1' AND length(CAST(payload_json AS BLOB))<=262144
+                     THEN payload_json END
+                FROM hmem_nodes WHERE node_id=? AND session_id=?""",(episode_id,self.scope)).fetchone()
+        if row is None:
+            return None
+        node=dict(node_id=row[0],session_id=row[1],context=row[2],timestamp=row[3],step_idx=row[4],
+                  payload_status='UNAVAILABLE')
+        if row[2]=='moac-contours-1':
+            if row[5] is None or row[5]>262144:
+                node['payload_status']='PAYLOAD_LIMIT'
+            else:
+                try:
+                    node['payload']=json.loads(row[6]); node['payload_status']='AVAILABLE'
+                except (TypeError,ValueError,RecursionError):
+                    node['payload_status']='INVALID_STORED_SCENE'
+        return node
 
     def recall_concept(self, scope, value, *, role, limit=8, source_kind=None):
         if scope != self.scope:
@@ -87,8 +113,13 @@ def reconstruct_chat(host, argument, *, default_path, scope_available):
                 return _reply('UNAVAILABLE','Memória episódica indisponível; nenhum banco foi criado.')
             from shared_episode_recall import recall_shared_episode
             expand_labels = os.getenv('BRAINNET_WAVES_SUPRAMODAL_RECALL') == '1'
-            result = recall_shared_episode(ScopedEpisodeReader(path,scope),scope,cues,limit=8,
+            reader=ScopedEpisodeReader(path,scope)
+            result = recall_shared_episode(reader,scope,cues,limit=8,
                                            expand_label_anchors=expand_labels)
+            reconstruction=None
+            if os.getenv('BRAINNET_WAVES_MULTIMODAL_RECALL')=='1' and result['status']=='RECALLED_PROPOSALS':
+                from wave_multimodal_recall import reconstruct_views
+                reconstruction=reconstruct_views(reader,result['episode'],scope)
             if getattr(host,'_active_workspace_chat',None) != scope or not scope_available(scope):
                 return _reply('UNAVAILABLE','Escopo da conversa indisponível.')
     except Exception:
@@ -114,5 +145,15 @@ def reconstruct_chat(host, argument, *, default_path, scope_available):
         if transfer['derived_anchors'] and related['status']=='CANDIDATES':
             for row in related['references']:
                 lines.append('Unidade conceitual relacionada (proposta): '+row['unit_id'])
-    lines.append('Visual: não solicitado. Áudio: não reconstruído. Procedimentos: não solicitados. Nenhuma ação executada.')
-    return _reply(status,'\n'.join(lines))
+    if reconstruction is None:
+        lines.append('Visual: não solicitado. Áudio: não reconstruído. Procedimentos: não solicitados. Nenhuma ação executada.')
+        return _reply(status,'\n'.join(lines))
+    lines.append('Reconstrução multimodal: '+reconstruction['status']+'.')
+    lines.append('Visual: '+reconstruction['visual']['status']+'; imagem não exibida.')
+    temporal=reconstruction['temporal']
+    if temporal['status']=='STORED_EPISODE_POSITION':
+        lines.append('Posição episódica armazenada: passo '+str(temporal['step_index'])+'; sequência sensorial não reconstruída.')
+    else:
+        lines.append('Posição episódica indisponível.')
+    lines.append('Áudio: não reconstruído. Modalidades são proveniência de propostas. Nenhuma ação executada.')
+    return {**_reply(status,'\n'.join(lines)), 'reconstruction':reconstruction}
