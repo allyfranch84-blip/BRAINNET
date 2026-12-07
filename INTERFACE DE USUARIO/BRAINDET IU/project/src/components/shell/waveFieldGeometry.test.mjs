@@ -1,4 +1,5 @@
 import test from 'node:test';
+import assert from 'node:assert/strict';
 import {smoothSamples,interpolate,makeSurface,makeTopology} from './waveFieldGeometry.mjs';
 function check(cond,message){if(!cond)throw Error(message)}
 test("surface has XYZ and finite values",()=>{const v=makeSurface([1,0,-1],[0,1,0],{nx:17,nz:9});check(v.length===459&&v.every(Number.isFinite),"shape") });
@@ -14,4 +15,11 @@ test('demo terrain joins channels on a single rectangular grid',()=>{
  const p=makeDemoTerrain(profiles,{nx:5,nz:9,smooth:0,gain:1,depth:4});
  assert.equal(p.length,135);assert.equal(p[1],-1);assert.equal(p[(4*5)*3+1],0);assert.equal(p[(8*5)*3+1],1);
  assert.ok(p.every(Number.isFinite));assert.ok(terrainNormals(p,5,9).every(Number.isFinite));
+});
+
+test('demo terrain interpolates between original profiles',()=>{
+ const profiles=[{real:[-1,-1],imag:[0,0]},{real:[0,0],imag:[0,0]},{real:[1,1],imag:[0,0]}];
+ const p=makeDemoTerrain(profiles,{nx:5,nz:9,smooth:0,gain:1,depth:4});
+ assert.ok(p[16]>p[1]&&p[16]<p[61]&&p[76]>p[61]&&p[76]<p[121]);
+ for(const part of ['real','imag','amplitude','phase'])for(const [nx,nz] of [[56,33],[96,65],[128,97]])assert.ok(makeDemoTerrain(profiles,{nx,nz,part}).every(Number.isFinite));
 });
