@@ -38,7 +38,7 @@ def test_reject_private_addresses_and_sensitive_links():
 
 def test_queue_real_worker_persisted_incorporation(tmp_path,monkeypatch):
     p=tmp_path/'hmem.db';now=[1000];calls=[]
-    def link(url,timeout):
+    def link(url,timeout,**kwargs):
         calls.append(url);return extract_html(HTML,url)
     monkeypatch.setattr('public_link_research.fetch_public_link',link)
     def lookup(term,timeout):
