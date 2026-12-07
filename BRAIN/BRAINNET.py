@@ -4458,6 +4458,12 @@ class BrainnetBridge:
                         summary='Memória: múltiplos sentidos candidatos; nenhuma identidade escolhida automaticamente.'
                         self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':summary,
                             'summary':summary,'text':summary,'kind':'identity_ambiguous','state':'PROCESSING','timestamp':time.time()})
+                        from moac_public_study import escaped
+                        labels=[escaped(row['title']) for row in identity['candidates']]
+                        meta['path']='IDENTITY_CLARIFICATION'
+                        return result('TARGET_REQUIRED','Encontrei sentidos diferentes na memória: '+', '.join(labels)+
+                            '. Qual deles você quer estudar? Nenhum foi selecionado ou aprendido como equivalência.',
+                            semantic_learning_blocked=True,identity_verified=False)
             except (ValueError,TypeError,OSError,sqlite3.Error):
                 pass
         if mode=='auto' and not notes and scope:
