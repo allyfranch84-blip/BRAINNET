@@ -149,13 +149,13 @@ class CognitiveContext:
         # Durable rows are resolved against the archive's current text, not
         # a truncated history projection. Never use archive data as authority.
         durable=[]
-        for source,meta in archived[-32:]:
+        for ordinal,(source,meta) in enumerate(archived[-32:],1):
             source_id=source['id']
             if any(r['source_id']==source_id for r in rows):continue
             sources[source_id]=source['text']
             durable.append({'source_id':source_id,'source_sha256':meta['source_sha256'],
                             'anchors':meta['anchors'],'status':'ARCHIVED_SOURCE',
-                            'effect_candidate':None,'at':0.0})
+                            'effect_candidate':None,'at':float(ordinal)-33.0})
         rows=durable+rows
         query=words(request)
         valid=[]
@@ -428,7 +428,7 @@ def shared_public_entity_memory(bridge, request, check=lambda: None):
     return result
 
 
-def conversational_working_context(bridge, request):
+def conversational_working_context(bridge, request, *, archive_reader=None):
     memory=getattr(bridge,'_cognitive_context',None)
     scope=getattr(bridge,'_active_workspace_chat',None)
     empty={'turns':[],'evidence':[],'facts_verified':False,'action_authorized':False}
@@ -436,10 +436,12 @@ def conversational_working_context(bridge, request):
     history=getattr(bridge,'_chat_history',None)
     if not isinstance(history,list):return empty
     try:
-        import workspace_chat_archive as archive
         import sqlite3
+        if archive_reader is None:
+            from workspace_chat_archive import working_sources
+            archive_reader=working_sources
         try:
-            archived=archive.working_sources(scope)
+            archived=archive_reader(scope)
         except (ValueError,OSError,sqlite3.Error):
             archived=[]
         result=memory.working_context(scope,list(history),request,archived=archived)
