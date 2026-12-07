@@ -258,7 +258,7 @@ def valid_public_record(row):
             isinstance(url,str) and bool(PUBLIC_URL.fullmatch(url)))
 
 
-def teacher_acquisition_unit(text, teacher):
+def teacher_acquisition_unit(text, teacher, *, predicates=None):
     """Acquire evidence-anchored proposals; teacher is the existing adapter.
 
     Exact role alignment is necessary, never sufficient to establish truth.
@@ -267,8 +267,11 @@ def teacher_acquisition_unit(text, teacher):
     import json
     if not isinstance(text,str) or not 1<=len(text)<=1200:
         raise ValueError('ACQUISITION_UNIT_LIMIT')
+    predicates=tuple(PREDICATES) if predicates is None else tuple(predicates)
+    if not predicates or not all(isinstance(p,str) and re.fullmatch(r'[a-z_]+',p) for p in predicates):
+        raise ValueError('PREDICATE_SCHEMA')
     prompt=('Extraia até 4 proposições do texto, sem acrescentar conhecimento. '
-        'JSON {"relations":[{"subject":"trecho exato","predicate":"is_a|has_part|part_of|causes|enables|has_function",'
+        'JSON {"relations":[{"subject":"trecho exato curto","predicate":"'+'|'.join(predicates)+'",'
         '"object":"trecho exato","evidence":"sentença exata",'
         '"negative":false,"number":"singular|plural","conditions":[],"context":"qualificação exata ou vazio"}]}. '
         'Preserve condições, exceções e negações; não resolva pronome ambíguo. '
@@ -288,7 +291,7 @@ def teacher_acquisition_unit(text, teacher):
         try:
             if not isinstance(row,dict) or set(row)!={'subject','predicate','object','evidence','negative','number','conditions','context'}:
                 raise ValueError('FIELDS')
-            if row['predicate'] not in PREDICATES or type(row['negative']) is not bool:
+            if row['predicate'] not in predicates or type(row['negative']) is not bool:
                 raise ValueError('PREDICATE_OR_POLARITY')
             if row['number'] not in ('singular','plural'):raise ValueError('NUMBER')
             evidence=row['evidence']
