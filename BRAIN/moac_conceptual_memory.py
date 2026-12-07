@@ -310,6 +310,34 @@ class ConceptualIndex:
                 "identity_verified": False, "facts_verified": False,
                 "execution_authorized": False}
 
+    def review_document_relations(self,scope,*,limit,check):
+        """Complete bounded snapshot of AC-01 document relations in one scope.
+        None means window overflow, never absence of relations. Read-only.
+        """
+        scope=_scope(scope)
+        if not self.read_only or scope==PUBLIC_SCOPE or type(limit) is not int or not 1<=limit<=48:
+            raise ValueError("INVALID_REVIEW")
+        check()
+        with closing(self._connect()) as con:
+            con.execute("PRAGMA busy_timeout=10")
+            con.execute("BEGIN")
+            rows=con.execute("SELECT u.unit_id,u.roles,u.start,u.end,s.source_id,s.reference,s.label,s.compressed,s.digest,s.chars,s.raw_bytes "
+                "FROM hmem_concept_units u JOIN hmem_concept_sources s ON u.scope=s.scope AND u.source_id=s.source_id "
+                "WHERE u.scope=? AND u.kind='relation' AND s.kind='document' AND substr(s.reference,1,5)='ac01:' "
+                "ORDER BY u.unit_id LIMIT ?",(scope,limit+1)).fetchall()
+            check()
+            if len(rows)>limit:return None
+            bodies={};out=[]
+            for uid,raw,start,end,sid,reference,label,compressed,digest,chars,nbytes in rows:
+                check()
+                if sid not in bodies:bodies[sid]=_source_text(compressed,digest,chars,nbytes)
+                body=bodies[sid]
+                if not 0<=start<end<=len(body):raise ValueError("SOURCE_CORRUPT")
+                out.append(dict(unit_id=uid,roles=json.loads(raw),source_id=sid,
+                                reference=reference,label=label,evidence=body[start:end]))
+            check()
+            return out
+
     def query_relations_by_subjects(self,scope,subjects,*,source_kind,reference,limit=32):
         """Indexed, bounded lookup of source-attributed relation proposals.
 
