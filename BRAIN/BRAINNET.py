@@ -156,6 +156,7 @@ logger.addHandler(ring_handler)
 
 from wave_scope import task_scope as _situation_task
 from temporal_evidence import publish_temporal
+from wave_concurrency import observe_command, runtime_activity
 
 class BrainnetKernel:
     def record_situation_event(self, task_id, event, *, intent=None, verified=False):
@@ -720,6 +721,10 @@ class BrainnetBridge:
 
     @command_authority
     def send_command(self, text: str, workspace_context=None) -> Dict[str, Any]:
+        return self._send_command_observed(text, workspace_context)
+
+    @observe_command
+    def _send_command_observed(self, text: str, workspace_context=None) -> Dict[str, Any]:
         from adaptive_resource_controller import ExecutionLimits, SharedTaskBudget, BudgetExhausted, current_task_budget
         # A new human instruction supersedes any pending narrow web sequence.
         sequence=getattr(self,'_browser_goal_sequence',None)
@@ -6503,7 +6508,12 @@ class BrainnetBridge:
         monitor = getattr(getattr(self._kernel, 'vsa', None), 'wave_monitor', None)
         if monitor is None:
             return {'ok': False, 'status': 'UNAVAILABLE', 'channels': []}
-        return monitor.snapshot()
+        data = monitor.snapshot()
+        try:
+            data['runtime_activity'] = runtime_activity(self._kernel, self)
+        except Exception:
+            data['runtime_activity'] = {'status':'UNAVAILABLE','action_authorized':False}
+        return data
 
     def get_runtime_telemetry(self) -> Dict[str, Any]:
         sampler = getattr(self._kernel, '_runtime_telemetry', None)
