@@ -71,16 +71,19 @@ def select_article(term,rows):
     return aliases[0] if len(aliases)==1 else None
 
 
-def _redirect_article(term,*,timeout,opener=None):
+def _redirect_article(term,*,timeout,opener=None,full=False):
     """Resolve the exact requested title using MediaWiki's redirect evidence.
 
     Never infer aliases from similar spellings or search rank. Reject
     missing/disambiguation pages and unconnected redirects.
     """
-    query=urlencode({"action":"query","titles":term,"redirects":1,
+    params={"action":"query","titles":term,"redirects":1,
         "prop":"extracts|revisions|pageprops","ppprop":"disambiguation",
         "exintro":1,"explaintext":1,"exchars":2400,"rvprop":"ids",
-        "format":"json","formatversion":2})
+        "format":"json","formatversion":2}
+    if full:
+        params.pop("exintro");params.pop("exchars")
+    query=urlencode(params)
     req=Request(f"{_WIKIPEDIA}/w/api.php?{query}",headers={
         "Accept":"application/json","User-Agent":"BRAINNET/9.8 (local user search)"})
     with (opener or urlopen)(req,timeout=timeout) as response:
@@ -107,7 +110,10 @@ def _redirect_article(term,*,timeout,opener=None):
     revs=page.get("revisions") or []
     rev=revs[0].get("revid") if revs and isinstance(revs[0],dict) else None
     url=f"{_WIKIPEDIA}/?oldid={rev}" if type(rev) is int and rev>0 else f"{_WIKIPEDIA}/?curid={pid}"
-    row={"title":title[:220],"extract":extract.strip()[:2400],"url":url,"rank":0}
+    limit=14400 if full else 2400
+    body=extract.strip()
+    row={"title":title[:220],"extract":body[:limit],"url":url,"rank":0}
+    if full:row["truncated"]=len(body)>limit
     if redirects:row.update(identity_resolution="MEDIAWIKI_REDIRECT",resolved_from=term)
     return row
 
