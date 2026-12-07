@@ -172,6 +172,13 @@ def semantic_entity_target(request,target):
             or not any(ch.isalpha() for ch in target)
             or any(not(ch.isalnum() or ch in ' -_.') for ch in target)):
         return None
+    # Literal substring is not enough when it is embedded in another word.
+    starts=range(len(request)-len(target)+1)
+    if not any(request.startswith(target,i)
+               and (i==0 or not request[i-1].isalnum())
+               and (i+len(target)==len(request) or not request[i+len(target)].isalnum())
+               for i in starts):
+        return None
     if request.rstrip().endswith('?') or independent_question(request):
         return None
     if set(words(request)) & {'nao','nunca','jamais','nem'}:
@@ -251,6 +258,11 @@ def propose(bridge,text,budget,context=None,*,recovery=False):
         fallback=propose_named_discovery(bridge,text,budget,context,reason=failure)
         return fallback or {**blocked('Não confirmei uma estrutura válida de intenção. Nenhuma ação executada.'),'code':failure}
     if decision['route']=='entity':
+        from intent_grounding import canonical_app
+        # A registered local identity belongs to the existing local route,
+        # not to a fabricated web-service identity.
+        if canonical_app(decision['recipient']):
+            return None if not recovery else blocked('Reconheci um aplicativo local, mas a rota de execução não foi confirmada. Não pesquisei na web.')
         return propose_named_discovery(bridge,text,budget,context,reason='SEMANTIC_ENTITY_PROPOSAL',
                                       semantic_target=decision['recipient'])
     if recovery:
@@ -258,8 +270,11 @@ def propose(bridge,text,budget,context=None,*,recovery=False):
         # different automatic action or discard a compound goal.
         if (decision['route']=='web' and len(decision['steps'])==1
                 and decision['steps'][0]['op']=='open_service'):
+            from intent_grounding import canonical_app
+            target=decision['steps'][0]['value']
+            if canonical_app(target):return None
             return propose_named_discovery(bridge,text,budget,context,reason='SEMANTIC_RECOVERY',
-                                          semantic_target=decision['steps'][0]['value'])
+                                          semantic_target=target)
         return None
     if decision['route']=='other':return None
     if decision['route']=='uncertain':
