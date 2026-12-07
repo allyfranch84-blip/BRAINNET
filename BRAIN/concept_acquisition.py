@@ -5,7 +5,7 @@ proposes roles; literal evidence is authoritative only for source integrity.
 """
 import hashlib
 import json
-from abstract_understanding import PREDICATES
+from moac_vehicle import VERBS as PREDICATES
 from moac_semantic import canonical, extraction_report, teacher_acquisition_unit
 from moac_conceptual_memory import PUBLIC_SCOPE
 
@@ -85,7 +85,7 @@ def units(text,scope,teacher=None):
     teacher_state='NOT_REQUESTED'
     if teacher is not None:
         try:
-            report=teacher_acquisition_unit(text,teacher)
+            report=teacher_acquisition_unit(text,teacher,predicates=PREDICATES)
             teacher_state='PROPOSED'
             for row in report['proposals']:
                 evidence=row['evidence']
@@ -157,10 +157,11 @@ def recall(index,scope,topic,check,*,other=None):
     b=canonical(other);right=neighborhood(b)
     def neighbor(row,node):
         return row['object'] if row['subject']==node else row['subject'] if row['object']==node else None
-    candidates=[]
+    candidates=[]; connections=[]
     for row in left:
         if neighbor(row,a)==b and row['polarity']=='positive' and not row['qualified']:
             candidates.append(row)
+            connections.append([a,b])
     for l in left:
         if l['polarity']!='positive' or l['qualified']:continue
         n=neighbor(l,a)
@@ -168,17 +169,20 @@ def recall(index,scope,topic,check,*,other=None):
         for rr in right:
             if rr['polarity']=='positive' and not rr['qualified'] and neighbor(rr,b)==n:
                 candidates.extend([l,rr])
+                connections.append([a,n,b])
                 break
         if len(candidates)>=4:break
     unique={(r['scope'],r['unit_id']):r for r in candidates}
     rows=list(unique.values())[:4]
     if not any(r['scope']==scope for r in rows):return None
-    return {'kind':'association','edges':rows}
+    return {'kind':'association','edges':rows,'connections':connections[:4]}
 
 def render(receipt):
     from moac_public_study import escaped
     label='Relações recuperadas da memória' if receipt['kind']=='association' else 'Definição recuperada da memória'
     lines=[label+':']
+    for path in receipt.get('connections',[]):
+        lines.append('Conexão estrutural candidata: '+' ↔ '.join(escaped(n) for n in path)+'.')
     for r in receipt['edges']:
         lines.append('- '+escaped(r['evidence'])+' (origem: '+escaped(r['source'])+')')
     lines.append('\n*Propostas vinculadas às fontes. A integridade do trecho não confirma a verdade da relação; uma associação não implica causalidade.*')
