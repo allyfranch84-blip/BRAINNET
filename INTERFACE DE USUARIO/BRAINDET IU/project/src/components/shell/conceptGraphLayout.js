@@ -42,7 +42,77 @@ export function domainColor(domain){
  if(key==='mundo físico')return '#e7ae55';
  return PALETTE[hash(key)%PALETTE.length];
 }
-export function organicLayout(nodes,edges,previous=new Map()){
+
+// Distinct neighbors, not the number of repeated evidence records.
+export function graphAdjacency(nodes,edges){
+ const adj=new Map(nodes.map(n=>[n.id,new Set()]));
+ for(const e of edges){
+   if(e.source===e.target||!adj.has(e.source)||!adj.has(e.target))continue;
+   adj.get(e.source).add(e.target);adj.get(e.target).add(e.source);
+ }
+ return adj;
+}
+// This is a layout-only affinity, not a learned relation. Numeric indices
+// avoid collisions between IDs that themselves contain punctuation.
+export function sharedAffinity(ids,edges){
+ const adj=graphAdjacency(ids.map(id=>({id})),edges),index=new Map(ids.map((id,i)=>[id,i]));
+ const pairs=new Map();
+ for(const ns of adj.values()){
+   const neighbors=[...ns].map(id=>index.get(id)).sort((a,b)=>a-b);
+   for(let i=0;i<neighbors.length;i++)for(let j=i+1;j<neighbors.length;j++){
+     const a=neighbors[i],b=neighbors[j],key=a*ids.length+b;
+     pairs.set(key,(pairs.get(key)||0)+1);
+   }
+ }
+ const ranked=[...pairs].map(([key,count])=>{
+   const a=Math.floor(key/ids.length),b=key%ids.length;
+   const similarity=count/Math.sqrt(adj.get(ids[a]).size*adj.get(ids[b]).size);
+   return {a,b,count,similarity};
+ }).sort((a,b)=>b.count-a.count||b.similarity-a.similarity||a.a-b.a||a.b-b.b);
+ // At most six affinity springs per node; direct edges remain untouched.
+ const used=new Map(),out=[];
+ for(const row of ranked){
+   if((used.get(row.a)||0)>=6||(used.get(row.b)||0)>=6)continue;
+   used.set(row.a,(used.get(row.a)||0)+1);used.set(row.b,(used.get(row.b)||0)+1);
+   out.push({...row,target:Math.max(36,96-10*Math.log2(1+row.count)),
+             strength:Math.min(.10,.014+.018*Math.log2(1+row.count)+.018*row.similarity)});
+ }
+ return out;
+}
+function attractShared(pts,force,affinities,dimensions){
+ for(const {a,b,target,strength} of affinities){
+   const delta=Array.from({length:dimensions},(_,k)=>pts[b][k]-pts[a][k]);
+   const d=Math.max(1,Math.hypot(...delta));
+   const pull=Math.max(0,d-target)*strength/d;
+   for(let k=0;k<dimensions;k++){force[a][k]+=delta[k]*pull;force[b][k]-=delta[k]*pull;}
+ }
+}
+export function cellRadius(degree,depth=1,selected=false){
+ return (5.5+Math.min(14,2.3*Math.sqrt(Math.max(0,degree)))+(selected?2:0))*Math.max(.5,Math.min(1.65,depth));
+}
+export function labelOpacity(degree,zoom,depth=1,selected=false){
+ if(selected)return 1;
+ return Math.min(.88,Math.max(.16,(.32+.12*Math.log2(1+Math.max(0,degree)))*Math.sqrt(zoom)*Math.min(1.2,depth)));
+}
+// Nested budgets when zoom increases; keep selection at the head.
+// LOD hides view elements, never mutates graph or drops memory.
+export function detailNodes(nodes,adj,zoom,selected){
+ const neighbors=adj.get(selected)||new Set();
+ const budget=Math.min(nodes.length,Math.max(8,Math.ceil(nodes.length*Math.min(1,Math.max(.12,.44*zoom)))));
+ const ranked=[...nodes].sort((a,b)=>Number(b.id===selected)-Number(a.id===selected)
+   ||Number(neighbors.has(b.id))-Number(neighbors.has(a.id))
+   ||(adj.get(b.id)?.size||0)-(adj.get(a.id)?.size||0)||a.id.localeCompare(b.id));
+ return ranked.slice(0,budget);
+}
+export function fluidOffset(id,t,spatial){
+ const phase=hash(id+'fluid')/4294967296*Math.PI*2;
+ const second=hash(id+'float')/4294967296*Math.PI*2;
+ const amplitude=1.8+hash(id+'amplitude')/4294967296*2.2;
+ return [amplitude*Math.sin(t*.55+phase),amplitude*Math.cos(t*.43+second),
+         spatial?amplitude*.6*Math.sin(t*.37+phase+second):0];
+}
+
+export function organicLayout(nodes,edges,previous=new Map(),useAffinity=false){
  const ordered=[...nodes].sort((a,b)=>a.id.localeCompare(b.id));
  const ids=ordered.map(n=>n.id),index=new Map(ids.map((id,i)=>[id,i]));
  const size=Math.max(110,Math.sqrt(ids.length)*43);
@@ -63,6 +133,7 @@ export function organicLayout(nodes,edges,previous=new Map()){
    const key=a<b?a+':'+b:b+':'+a,old=springs.get(key);
    if(!old||spec[1]>old[3])springs.set(key,[a,b,...spec]);
  }
+ const affinities=useAffinity?sharedAffinity(ids,edges):[];
  const steps=ids.length>250?48:ids.length>100?80:140;
  for(let step=0;step<steps;step++){
    const force=pts.map(p=>[-p[0]*.005,-p[1]*.005]);
@@ -79,6 +150,7 @@ export function organicLayout(nodes,edges,previous=new Map()){
      const s=(d-target)*k/d;
      force[a][0]+=dx*s;force[a][1]+=dy*s;force[b][0]-=dx*s;force[b][1]-=dy*s;
    }
+   attractShared(pts,force,affinities,2);
    const cooling=.25+.75*(1-step/steps);
    pts.forEach((p,i)=>{p[0]+=cooling*Math.max(-18,Math.min(18,force[i][0]));p[1]+=cooling*Math.max(-18,Math.min(18,force[i][1]));});
  }
@@ -87,7 +159,7 @@ export function organicLayout(nodes,edges,previous=new Map()){
 
 // A distinct three-dimensional layout. Deterministic spherical shell seed,
 // three-axis repulsion and springs, radial restoring force. No inferred edges.
-export function sphericalLayout(nodes,edges,previous=new Map()){
+export function sphericalLayout(nodes,edges,previous=new Map(),useAffinity=false){
  const ids=[...nodes].map(n=>n.id).sort((a,b)=>a.localeCompare(b));
  const index=new Map(ids.map((id,i)=>[id,i])),count=ids.length;
  const radius=Math.max(120,Math.sqrt(count)*37);
@@ -107,6 +179,7 @@ export function sphericalLayout(nodes,edges,previous=new Map()){
    const old=springs.get(key);
    if(!old||strength>old[2])springs.set(key,[a,b,strength]);
  }
+ const affinities=useAffinity?sharedAffinity(ids,edges):[];
  const steps=count>250?32:count>100?54:100;
  for(let step=0;step<steps;step++){
    const force=pts.map(()=>[0,0,0]);
@@ -121,6 +194,7 @@ export function sphericalLayout(nodes,edges,previous=new Map()){
      const target=Math.min(100,radius*.55),s=(len-target)*k/len;
      for(let i=0;i<3;i++){force[a][i]+=d[i]*s;force[b][i]-=d[i]*s;}
    }
+   attractShared(pts,force,affinities,3);
    const cooling=.18+.82*(1-step/steps);
    for(let i=0;i<count;i++){
      const p=pts[i],len=Math.max(1,Math.hypot(...p)),normal=p.map(v=>v/len);
