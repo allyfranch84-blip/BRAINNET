@@ -167,6 +167,16 @@ def translate(bridge,text,budget,context=None,*,recovery=False,read_only=False):
     receipt['elapsed_ms']=round((time.monotonic()-started)*1000,1)
     if decision:
         receipt.update(effect=decision['effect'],kind=decision['kind'])
+    emit=getattr(bridge,'_push_event',None)
+    if callable(emit):
+        summary=('Interpretação: efeito '+decision['effect']+'; natureza '+decision['kind']+
+                 ('; alvo literal: '+decision['target'] if decision['target'] else '')+
+                 '. Proposta, não autorização.' if decision else
+                 'Interpretação recusada: '+receipt['code']+'. Nenhuma intenção operacional confirmada.')
+        emit('aios:reasoning',{'task_id':budget.task_id,'source':'intent_translation',
+             'kind':'intent_decision','state':'OBSERVED' if decision else 'INCOMPLETE',
+             'timestamp':time.time(),'summary':summary,
+             'stage':'intent','duration_ms':receipt['elapsed_ms']})
     return decision,receipt
 
 
