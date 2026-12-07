@@ -85,21 +85,25 @@ class Maintenance:
             return dict(row)
         job=self._transaction(reserve)
         if job is None:return False
-        source=None;failure=None
+        source=None;failure=None;detail=None
         try:
             if job['kind']=='link':
                 source=fetch_public_link(job['value'],timeout=5)
             else:
                 source=select_article(job['value'],(self.lookup or wikipedia_extracts)(job['value'],timeout=5))
-            if not valid_public_record(source):failure='NO_SOURCE'
-        except OSError:failure='NETWORK_ERROR'
-        except (ValueError,TypeError,LookupError):failure='UNSUPPORTED_SOURCE'
+            if not valid_public_record(source):failure='NO_SOURCE';detail='SOURCE_RECORD_INVALID_OR_MISSING'
+        except OSError as exc:failure='NETWORK_ERROR';detail=type(exc).__name__
+        except (ValueError,TypeError,LookupError) as exc:
+            failure='UNSUPPORTED_SOURCE'
+            code=str(exc)
+            detail=code if code in ('FETCH_LIMIT','UNSUPPORTED_CONTENT','NO_READABLE_TEXT','WIKIPEDIA_IDENTITY_UNCONFIRMED','INVALID_WIKIPEDIA_TITLE','NON_PUBLIC_HOST','INVALID_PUBLIC_HTTPS') or (code.startswith('HTTP_STATUS_') and code[12:].isdigit()) else type(exc).__name__
         def finish():
             self._check()
             if self.preferences().get('research_auto',True) is not True:raise Deferred('RESEARCH_DISABLED')
             row=next((r for r in self._queue if r['id']==job['id'] and r['status']=='PENDING'),None)
             if row is None:return
             if failure:
+                row['detail']=detail
                 if failure=='NETWORK_ERROR':
                     self._counts['network_errors']+=1
                     if row['attempts']<3:
@@ -111,10 +115,14 @@ class Maintenance:
                 self._event('QUEUE_FAILED')
                 return
             # A link is explicit user selection, not an inferred alias.
-            candidates,_=source_candidates([source],PUBLIC_SCOPE)
+            candidates,report=source_candidates([source],PUBLIC_SCOPE)
             self._check()
             result=ConceptualIndex(self.path).ingest_public(PUBLIC_SCOPE,source,candidates,origin_scope='public-maintenance')
             row['added']=result['added'];row['truncated']=bool(source.get('truncated'))
+            row['candidates']=len(candidates);row['text_chars']=len(source['extract'])
+            row['sentences']=report.get('sentences',0);row['filtered']=report.get('filtered',0)
+            row['reader']=source.get('reader','HTML_OR_TOPIC')
+            row['detail']='NEW_RELATIONS' if row['added'] else ('NO_NEW_UNITS' if candidates else 'NO_SUPPORTED_CLAUSE')
             row['status']='INCORPORATED' if result['added'] else 'ARCHIVED_NO_NEW_RELATION'
             self._counts['learned']+=result['added'];self._counts['queue_completed']+=1
             self._event('QUEUE_COMPLETE')
