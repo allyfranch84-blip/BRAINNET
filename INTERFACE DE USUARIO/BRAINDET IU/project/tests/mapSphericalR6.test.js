@@ -37,6 +37,6 @@ test('canvas has no grid and detailed panels are overlays',()=>{
  assert.ok(css.includes('.bn-concept-map .bn-graph-stage{background-image:none'));
  assert.ok(css.includes('.bn-map-drawer{position:absolute;'));
  assert.ok(jsx.indexOf('className="bn-map-drawer"')>jsx.indexOf('</svg>'));
- assert.ok(jsx.includes('sphericalLayout(layout.nodes,layout.edges,previous)'));
+ assert.ok(jsx.includes("sphericalLayout(layout.nodes,layout.edges,previous,kind==='concept')"));
  assert.ok(jsx.includes('workspace_memory_maintenance'));
 });
