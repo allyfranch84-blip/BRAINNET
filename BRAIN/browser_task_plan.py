@@ -401,6 +401,9 @@ def _resume_locked(bridge,context,budget,p):
         if getattr(bridge,'_browser_task_plan',None) is not p:return finish('TARGET_CHANGED','O plano foi substituído antes da etapa.')
         if op in ('open_service','search'):
             if op=='open_service' and service_matches(context,step['value']):
+                if len(p['steps'])==1:
+                    return finish('OBSERVED','A aba atual está em '+urlsplit(context['url']).hostname+
+                                  ', cujo nome corresponde ao alvo. Identidade oficial ainda não confirmada; não naveguei novamente.')
                 p['index']+=1;p['receipts'].append({'op':op,'status':'SERVICE_HOST_OBSERVED'});p['context']=dict(context);continue
             url=search_url('google',step['value'])
             standalone_discovery=op=='open_service' and len(p['steps'])==1
@@ -425,7 +428,7 @@ def _resume_locked(bridge,context,budget,p):
                 p.update(phase='DISCOVERY_SEARCH',tracker=getattr(bridge,'_browser_goal_tracker',None),
                          search_url=url,search_context=dict(context) if already else None)
                 r['goal_verified']=False
-                r['reply']+='\\nA pesquisa é só uma etapa. Quando carregar, diga “continue o plano” para avaliar os resultados observados. O serviço ainda não foi confirmado.'
+                r['reply']+='\nA pesquisa é só uma etapa. Quando carregar, diga “continue o plano” para avaliar os resultados observados. O serviço ainda não foi confirmado.'
                 r['task_plan']={'phase':'DISCOVERY_SEARCH','completed':0,'total':1}
                 return r
             # A search already observed in the current document needs no
