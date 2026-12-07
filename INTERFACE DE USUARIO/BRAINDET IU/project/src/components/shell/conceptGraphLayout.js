@@ -84,3 +84,54 @@ export function organicLayout(nodes,edges,previous=new Map()){
  }
  return new Map(ids.map((id,i)=>[id,pts[i]]));
 }
+
+// A distinct three-dimensional layout. Deterministic spherical shell seed,
+// three-axis repulsion and springs, radial restoring force. No inferred edges.
+export function sphericalLayout(nodes,edges,previous=new Map()){
+ const ids=[...nodes].map(n=>n.id).sort((a,b)=>a.localeCompare(b));
+ const index=new Map(ids.map((id,i)=>[id,i])),count=ids.length;
+ const radius=Math.max(120,Math.sqrt(count)*37);
+ const golden=Math.PI*(3-Math.sqrt(5));
+ const pts=ids.map((id,i)=>{
+   const old=previous.get(id);
+   if(old?.length===3&&old.every(Number.isFinite)&&Math.hypot(...old)>1)return [...old];
+   const z=1-2*(i+.5)/count,phi=i*golden,xy=Math.sqrt(Math.max(0,1-z*z));
+   return [radius*xy*Math.cos(phi),radius*xy*Math.sin(phi),radius*z];
+ });
+ const springs=new Map();
+ for(const e of edges){
+   const a=index.get(e.source),b=index.get(e.target);
+   if(a===undefined||b===undefined||a===b)continue;
+   const key=a<b?a+':'+b:b+':'+a,type=relationType(e);
+   const strength=type==='mention'?.012:type==='experiment'?.024:.035;
+   const old=springs.get(key);
+   if(!old||strength>old[2])springs.set(key,[a,b,strength]);
+ }
+ const steps=count>250?32:count>100?54:100;
+ for(let step=0;step<steps;step++){
+   const force=pts.map(()=>[0,0,0]);
+   for(let i=0;i<count;i++)for(let j=i+1;j<count;j++){
+     let d=pts[j].map((v,k)=>v-pts[i][k]);
+     if(Math.hypot(...d)<.01)d=[1,j%2?1:-1,.5];
+     const len=Math.max(1,Math.hypot(...d)),f=3000/(len*len+100)/len;
+     for(let k=0;k<3;k++){force[i][k]-=d[k]*f;force[j][k]+=d[k]*f;}
+   }
+   for(const [a,b,k] of springs.values()){
+     const d=pts[b].map((v,i)=>v-pts[a][i]),len=Math.max(1,Math.hypot(...d));
+     const target=Math.min(100,radius*.55),s=(len-target)*k/len;
+     for(let i=0;i<3;i++){force[a][i]+=d[i]*s;force[b][i]-=d[i]*s;}
+   }
+   const cooling=.18+.82*(1-step/steps);
+   for(let i=0;i<count;i++){
+     const p=pts[i],len=Math.max(1,Math.hypot(...p)),normal=p.map(v=>v/len);
+     // Tangential forces preserve spherical distribution; bounded radial
+     // depth varies with links rather than flattening onto a fixed Z plane.
+     const radial=force[i].reduce((s,v,k)=>s+v*normal[k],0);
+     const next=p.map((v,k)=>v+cooling*Math.max(-12,Math.min(12,force[i][k]-radial*normal[k]+(.06*(radius-len)+radial*.15)*normal[k])));
+     const norm=Math.hypot(...next)||1;
+     const bounded=Math.max(radius*.78,Math.min(radius*1.08,norm));
+     pts[i]=next.map(v=>v*bounded/norm);
+   }
+ }
+ return new Map(ids.map((id,i)=>[id,pts[i]]));
+}
