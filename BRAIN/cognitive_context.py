@@ -53,6 +53,86 @@ class CognitiveContext:
         # One active objective/reference for this working-memory instance.
         # Not another DB, not a persistent fact, not reusable authorization.
         self._goal_focus=None
+        # COG-02: bounded conversational receipts, scoped to this chat.
+        # Raw source stays in the existing chat history, not another DB.
+        self._working_turns=deque(maxlen=12)
+        self._working_scope=None
+
+    def remember_cognitive_turn(self, scope, task_id, source_row, result):
+        """Keep evidence anchors, never executable plans or new authority."""
+        import hashlib
+        if not isinstance(scope,str) or not scope or not isinstance(source_row,dict):
+            return False
+        text=source_row.get('text')
+        source_id=source_row.get('id')
+        if not isinstance(text,str) or not isinstance(source_id,str) or not source_id or source_row.get('role')!='user':
+            return False
+        if text.lstrip().startswith('/') or len(text)>32000:
+            return False
+        digest=hashlib.sha256(text.encode('utf-8')).hexdigest()
+        receipt=result.get('cog01')
+        records=[]
+        if isinstance(receipt,dict) and receipt.get('source_sha256')==digest:
+            for entry in receipt.get('records',[])[:48]:
+                if not isinstance(entry,dict):continue
+                start,end=entry.get('start'),entry.get('end')
+                quote=entry.get('quote')
+                kind=entry.get('kind')
+                if (type(start) is int and type(end) is int and 0<=start<end<=len(text)
+                        and isinstance(quote,str) and len(quote)<=160 and text[start:end]==quote
+                        and kind in ('objective','constraint','evidence','hypothesis','example','question','reference')):
+                    records.append({'start':start,'end':end,'kind':kind})
+        interpretation=result.get('intent_translation')
+        effect=interpretation.get('effect') if isinstance(interpretation,dict) else None
+        if effect not in ('observe','answer','material','search','access','specialist','web_plan','no_action','uncertain'):
+            effect=None
+        status=result.get('status')
+        row={'task_id':str(task_id),'source_id':source_id,'source_sha256':digest,
+             'status':status[:60] if isinstance(status,str) else 'UNKNOWN',
+             'effect_candidate':effect,'anchors':records,'at':time.monotonic(),
+             'facts_verified':False,'action_authorized':False}
+        with self._lock:
+            if self._working_scope is None:self._working_scope=scope
+            if self._working_scope!=scope:return False
+            if any(r['source_id']==source_id for r in self._working_turns):return False
+            self._working_turns.append(row)
+        return True
+
+    def working_context(self, scope, history, request):
+        """Retrieve literal evidence from current chat only. No replay."""
+        import hashlib
+        import re
+        import unicodedata
+        def words(text):
+            s=''.join(c for c in unicodedata.normalize('NFKD',text.casefold()) if not unicodedata.combining(c))
+            return {w for w in re.findall(r'\w+',s) if len(w)>=4}
+        empty={'turns':[],'evidence':[],'facts_verified':False,'action_authorized':False}
+        if not isinstance(scope,str) or not isinstance(request,str):return empty
+        with self._lock:
+            if self._working_scope!=scope:return empty
+            rows=deepcopy(list(self._working_turns))
+        sources={r.get('id'):r.get('text') for r in history[-120:]
+                 if isinstance(r,dict) and r.get('role')=='user' and isinstance(r.get('id'),str) and isinstance(r.get('text'),str)}
+        query=words(request)
+        valid=[]
+        for row in rows:
+            source=sources.get(row['source_id'])
+            if source is None or hashlib.sha256(source.encode('utf-8')).hexdigest()!=row['source_sha256']:continue
+            valid.append((row,source,len(query & words(source))))
+        if not valid:return empty
+        # One most recent source, plus one older lexically relevant source.
+        selected=[valid[-1]]
+        older=[v for v in valid[:-1] if v[2]>0]
+        if older:selected.append(max(older,key=lambda v:(v[2],v[0]['at'])))
+        turns=[];evidence=[]
+        for row,source,_ in selected:
+            turns.append({'source_id':row['source_id'],'status':row['status'],
+                          'effect_candidate':row['effect_candidate'],'user_excerpt':source[:180]})
+            anchors=sorted(row['anchors'],key=lambda a:(len(query & words(source[a['start']:a['end']])),
+                           a['kind'] in ('objective','constraint')),reverse=True)
+            for anchor in anchors[:2]:
+                evidence.append({'source_id':row['source_id'],**anchor,'quote':source[anchor['start']:anchor['end']]})
+        return {**empty,'turns':turns,'evidence':evidence}
 
     def remember_goal(self, frame, *, scope, status, resource=None):
         from abstract_understanding import GoalFrame
