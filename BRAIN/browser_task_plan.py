@@ -39,8 +39,8 @@ def grounded_fast_path(text):
     from situated_web_intent import internal_browser_sequence,scoped_composition,message_submission_intent,functional_field_request,direct_relation_intent
     from browser_dialogue_context import read_dialogue_intent
     from browser_discovery import generic_browser_request
-    from internal_browser import browser_open_intent,scoped_search_goal
-    for f in (internal_browser_sequence,scoped_composition,message_submission_intent,functional_field_request,direct_relation_intent,read_dialogue_intent,generic_browser_request,browser_open_intent,scoped_search_goal):
+    from internal_browser import browser_open_intent,scoped_search_goal,natural_internal_navigation
+    for f in (internal_browser_sequence,scoped_composition,message_submission_intent,functional_field_request,direct_relation_intent,read_dialogue_intent,generic_browser_request,browser_open_intent,scoped_search_goal,natural_internal_navigation):
         value=f(text)
         if value is not None and value is not False:return True
     return False
@@ -130,6 +130,52 @@ def describe(steps):
         'focus':'Localizar e focar compositor','write':'Inserir no compositor','send':'Acionar envio uma vez','read_reply':'Observar resposta','identify':'Identificar interlocutor'}
     return '\n'.join(str(i)+'. '+names[s['op']]+(' — '+str(s['value']) if 'value' in s else '') for i,s in enumerate(steps,1))
 
+def named_opening_candidate(text):
+    """An unresolved literal name, never a verified service or permission.
+
+    Reuse the opening parser and reject compound/private-looking requests.
+    This fallback only proposes an explicit choice; it cannot send a query.
+    """
+    from internal_browser import literal_open_target
+    from intent_grounding import canonical_app
+    from situated_web_intent import valid_composed_query
+    from browser_goal_planner import identify_goal
+    target=literal_open_target(text)
+    if (not target or len(target)>80 or not valid_composed_query(target)
+            or not any(ch.isalpha() for ch in target)
+            or any(not (ch.isalnum() or ch in ' -_.') for ch in target)):
+        return None
+    if set(words(target)) & {'nao','nunca','jamais','nem','e','ou','depois',
+                              'meu','minha','meus','minhas','nosso','nossa',
+                              'arquivo','documento','pasta','aplicativo','app',
+                              'cpf','email','endereco','credencial','chave'}:
+        return None
+    try:
+        if canonical_app(target) or identify_goal(text) is not None:return None
+    except ValueError:return None
+    return target
+
+
+def propose_named_discovery(bridge,text,budget,context,*,reason):
+    """Preserve an unresolved opening goal in the existing single-use plan."""
+    target=named_opening_candidate(text)
+    if target is None or budget is None:return None
+    budget.check_active()
+    chat=getattr(bridge,'_active_workspace_chat',None)
+    if not isinstance(chat,str) or not chat:
+        return {'status':'CLARIFICATION_REQUIRED','code':'OPEN_IDENTITY_UNCONFIRMED',
+                'reply':'Identifiquei o alvo “'+target+'”, mas não confirmei se é aplicativo ou serviço web. Se for público, diga “abra o site de '+target+'”.',
+                'logs':[],'dispatched':False}
+    steps=[{'op':'open_service','value':target}]
+    bridge._browser_task_plan={'steps':steps,'frames':goal_frames(steps,''),'recipient':'',
+        'index':0,'chat':chat,'expires':time.monotonic()+240,'phase':'PROPOSED',
+        'tab':None,'context':dict(context) if context else None,'receipts':[]}
+    return {'status':'PLAN_PROPOSED','code':'OPEN_IDENTITY_UNCONFIRMED',
+            'reply':'Identifiquei o alvo “'+target+'”, mas ainda não confirmei sua identidade ou se é um aplicativo local. Posso pesquisar esse nome como serviço público no navegador interno. Diga “execute o plano” para autorizar a pesquisa; se for aplicativo local, especifique isso. Nenhuma pesquisa foi enviada.',
+            'logs':[],'dispatched':False,'goal_verified':False,
+            'task_plan':{'steps':steps,'phase':'PROPOSED','completed':0,'reason':reason}}
+
+
 def propose(bridge,text,budget,context=None):
     def blocked(message):return {'status':'CLARIFICATION_REQUIRED','reply':message,'logs':[],'dispatched':False}
     if budget is None:return blocked('Orçamento cognitivo indisponível.')
@@ -139,10 +185,21 @@ def propose(bridge,text,budget,context=None):
         state['shared_context']=deliberation_context(bridge,text,context,budget.check_active)
         result=bridge._budgeted_conversation(proposal_prompt(text,state),return_result=True,structured_intent=True)
         decision=None if getattr(result,'finish_reason',None) in ('length','max_tokens','timeout_partial') else parse_decision(result.text,text)
-    except Exception:decision=None
-    if decision is None:return blocked('Não confirmei uma estrutura válida de intenção. Nenhuma ação executada.')
+    except Exception as exc:
+        # Do not confuse a cancelled task, a provider/context error and an
+        # invalid model proposal. Never expose private exception text.
+        budget.check_active()
+        decision=None
+        failure='INTENT_'+type(exc).__name__.upper()
+    else:
+        failure='INVALID_INTENT_SCHEMA'
+    budget.check_active()
+    if decision is None:
+        fallback=propose_named_discovery(bridge,text,budget,context,reason=failure)
+        return fallback or {**blocked('Não confirmei uma estrutura válida de intenção. Nenhuma ação executada.'),'code':failure}
     if decision['route']=='other':return None
-    if decision['route']=='uncertain':return blocked('Ainda não identifiquei o objetivo e o alvo de forma suficiente. Nenhuma ação executada.')
+    if decision['route']=='uncertain':
+        return propose_named_discovery(bridge,text,budget,context,reason='MODEL_ABSTAINED') or blocked('Ainda não identifiquei o objetivo e o alvo de forma suficiente. Nenhuma ação executada.')
     steps=decision['steps'];recipient=decision['recipient'];frames=goal_frames(steps,recipient)
     nav=steps[0]['op'] in ('open_service','search')
     if not nav and (not context or context.get('kind')!='NATIVE_TAB' or context.get('status')!='LOADED'):
@@ -151,6 +208,15 @@ def propose(bridge,text,budget,context=None):
         return blocked('O interlocutor nomeado não corresponde ao host observado. Não escrevi nem enviei.')
     bridge._browser_task_plan={'steps':steps,'frames':frames,'recipient':recipient,'index':0,'chat':getattr(bridge,'_active_workspace_chat',None),
         'expires':time.monotonic()+240,'phase':'PROPOSED','tab':None,'context':dict(context) if context else None,'receipts':[]}
+    # A name alone is not permission to disclose it to a search provider.
+    # Unknown standalone service discovery needs a fresh user confirmation.
+    if len(steps)==1 and steps[0]['op']=='open_service' and not service_matches(context,steps[0]['value']):
+        if not isinstance(bridge._browser_task_plan['chat'],str) or not bridge._browser_task_plan['chat']:
+            bridge._browser_task_plan=None
+            return blocked('Confirme explicitamente que deseja abrir o site público desse serviço.')
+        return {'status':'PLAN_PROPOSED','reply':'Posso localizar o serviço “'+steps[0]['value']+'” por uma pesquisa pública. Confirme com “execute o plano”. Não inventei um endereço e não enviei a pesquisa.',
+                'logs':[],'dispatched':False,'goal_verified':False,
+                'task_plan':{'steps':steps,'phase':'PROPOSED','completed':0}}
     if any(s['op'] in ('write','send','focus','follow_result') for s in steps):
         return {'status':'PLAN_PROPOSED','reply':'Entendi o objetivo'+(' para '+recipient if recipient else ' na aba '+state_summary(bridge,context)['observed_host'])+':\n'+describe(steps)+
             '\nConfirme com “execute o plano”.','logs':[],'dispatched':False,
