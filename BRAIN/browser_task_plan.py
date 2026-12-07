@@ -414,6 +414,8 @@ def draft_readback_verified(result):
 
 def cancel_browser_task(bridge):
     """Invalidate pending work; this does not assert native work has ended."""
+    plan=getattr(bridge,'_browser_task_plan',None)
+    if plan and plan.get('grant') is not None:plan['grant'].revoke()
     bridge._browser_task_plan=None
 
 
@@ -423,17 +425,17 @@ def invalidate_shell_plan(bridge,action,key):
     if not p:return
     if action in ('navigate','back','forward','reload','stop','close'):
         cancel_browser_task(bridge)
-    elif action=='show':
+    elif action in ('show','hide'):
         tracker=p.get('tracker')
         if tracker is not None and tracker is getattr(bridge,'_browser_goal_tracker',None):
             bound=tracker.bound_tab()
         else:
             bound=(p.get('context') or {}).get('tab_id')
-        if bound is not None and key!=bound:
+        if bound is not None and ((action=='show' and key!=bound) or (action=='hide' and key==bound and p.get('grant') is not None)):
             cancel_browser_task(bridge)
 
 
-def begin_grounded_search(bridge,parsed,context,budget):
+def begin_grounded_search(bridge,parsed,context,budget,*,automatic=False):
     """Consume an already validated user search + ordinal, never a model URL.
 
     A plan preserves the goal, not an authority token. A later command must
@@ -466,6 +468,8 @@ def begin_grounded_search(bridge,parsed,context,budget):
         'recipient':'','index':0,'chat':chat,'expires':time.monotonic()+240,'phase':'PROPOSED',
         'context':dict(context) if context else None,'receipts':[],'search_engine':engine,
         'task_id':uuid4().hex}
+    if automatic:
+        plan['reserved_tab_id']='web-'+str(uuid4())
     bridge._browser_task_plan=plan
     try:
         # A stop racing with construction must not leave a resumable plan.
@@ -473,13 +477,16 @@ def begin_grounded_search(bridge,parsed,context,budget):
         require_action_allowed('BROWSER_NAVIGATE')
         result=resume(bridge,context,budget,expected_plan=plan)
         result['goal_verified']=False
+        if automatic and result.get('task_plan',{}).get('phase')=='NAVIGATION':
+            from browser_task_continuation import launch
+            launch(bridge,plan,result)
         return result
     except BaseException:
         if getattr(bridge,'_browser_task_plan',None) is plan:cancel_browser_task(bridge)
         raise
 
 
-def resume(bridge,context,budget,*,expected_plan=None):
+def resume(bridge,context,budget,*,expected_plan=None,task_grant=None):
     """Single consumer of one plan. An interrupted attempt is never replayed."""
     p=getattr(bridge,'_browser_task_plan',None)
     if expected_plan is not None and p is not expected_plan:
@@ -494,7 +501,11 @@ def resume(bridge,context,budget,*,expected_plan=None):
     try:
         if getattr(bridge,'_browser_task_plan',None) is not p:
             return {'status':'TARGET_CHANGED','reply':'O plano foi substituído.','logs':[],'dispatched':False}
-        return _resume_locked(bridge,context,budget,p)
+        if p.get('grant') is not None and task_grant is not p['grant']:
+            return {'status':'PLAN_WAITING','reply':'A tarefa autorizada já está em continuidade automática.','logs':[],'dispatched':False}
+        if task_grant is not None and (p.get('grant') is not task_grant or p['phase']!='NAVIGATION' or budget is not task_grant):
+            raise PermissionError('BROWSER_TASK_SCOPE_MISMATCH')
+        return _resume_locked(bridge,context,budget,p,task_grant=task_grant)
     except BaseException:
         # An adapter may have acted before raising. Do not retry implicitly.
         if getattr(bridge,'_browser_task_plan',None) is p:
@@ -549,7 +560,7 @@ def review_discovery_destination(bridge,context,budget,plan):
     return selected,'CANDIDATE_REVALIDATED'
 
 
-def _resume_locked(bridge,context,budget,p):
+def _resume_locked(bridge,context,budget,p,*,task_grant=None):
     from browser_goal_planner import WebGoal
     from internal_browser import search_url
     from browser_goal_sequence import same_search
@@ -646,7 +657,10 @@ def _resume_locked(bridge,context,budget,p):
         if getattr(bridge,'_browser_task_plan',None) is not p:return finish('TARGET_CHANGED','O plano foi substituído; etapas restantes não executadas.')
         budget.check_active()
         step=p['steps'][p['index']];frame=p['frames'][p['index']];op=frame.operation
-        if op not in READ_ONLY:require_action_allowed('BROWSER_NAVIGATE')
+        if task_grant is not None:
+            if op!='follow_result' or p['index']!=1 or len(p['steps'])!=2:raise PermissionError('BROWSER_TASK_OPERATION_MISMATCH')
+            task_grant.check_active()
+        elif op not in READ_ONLY:require_action_allowed('BROWSER_NAVIGATE')
         if getattr(bridge,'_browser_task_plan',None) is not p:return finish('TARGET_CHANGED','O plano foi substituído antes da etapa.')
         if op in ('open_service','search'):
             if op=='open_service' and len(p['steps'])==1:
@@ -677,7 +691,8 @@ def _resume_locked(bridge,context,budget,p):
             bridge._browser_goal_sequence=None
             r=bridge._contextual_site_navigation(url,goal=WebGoal(url,'discover' if op=='open_service' else 'search',step['value']),
                 complete_discovery=op=='open_service' and not standalone_discovery,
-                semantic_context=context if p.get('task_id') else None)
+                semantic_context=context if p.get('task_id') else None,
+                **({'reserved_tab_id':p['reserved_tab_id']} if p.get('reserved_tab_id') else {}))
             if getattr(bridge,'_browser_task_plan',None) is not p:return finish('TARGET_CHANGED','O plano foi substituído durante a navegação.')
             budget.check_active()
             try:require_action_allowed('BROWSER_NAVIGATE')
@@ -720,7 +735,10 @@ def _resume_locked(bridge,context,budget,p):
         if p['context'] is not None and p['context']!=context:return finish('TARGET_CHANGED','A página mudou antes da etapa seguinte.')
         p['context']=dict(context)
         if p.get('recipient') and not service_matches(context,p['recipient']):return finish('TARGET_REQUIRED','O destinatário não corresponde à aba observada. Não executei a etapa.')
-        if op=='read_reply':
+        if task_grant is not None:
+            from browser_task_continuation import follow_verified_result
+            r=follow_verified_result(bridge,p,context,step,task_grant)
+        elif op=='read_reply':
             r=None
             end=min(budget.deadline_monotonic,time.monotonic()+5)
             while time.monotonic()<end:
@@ -745,6 +763,10 @@ def _resume_locked(bridge,context,budget,p):
         accepted=effect if op in ('write','focus','send') else status=='OBSERVED'
         receipt={'op':op,'status':status,'expected':list(frame.postconditions),
                  'effect_verified':effect,'goal_verified':False}
+        if task_grant is not None:
+            receipt['destination_verified']=r.get('destination_verified') is True
+            receipt['effect_verified']=receipt['destination_verified']
+            accepted=receipt['destination_verified'] and status=='OBSERVED'
         if op=='write':
             receipt['draft_readback_verified']=effect
         if op=='send':
@@ -753,7 +775,9 @@ def _resume_locked(bridge,context,budget,p):
         p['receipts'].append(receipt)
         budget.check_active()
         if op not in READ_ONLY:
-            try:require_action_allowed('BROWSER_NAVIGATE')
+            try:
+                if task_grant is not None:task_grant.check_active()
+                else:require_action_allowed('BROWSER_NAVIGATE')
             except PermissionError:return finish('PARTIAL','Autorização revogada após a tentativa. Não repeti nem executei etapas dependentes.')
         if getattr(bridge,'_browser_task_plan',None) is not p:return finish('TARGET_CHANGED','O plano foi substituído; restante não executado.')
         if status=='RESPONSE_CHOICE_REQUIRED':

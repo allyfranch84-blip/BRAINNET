@@ -73,7 +73,7 @@ class EmbeddedBrowser:
         # Capture only the existing internal command authority, before crossing threads.
         if isinstance(payload,dict):payload=dict(payload)
         try:
-            command_authority=capture_native_authority() if needs_native_authority(action,payload) else None
+            command_authority=capture_native_authority(action,key,payload) if needs_native_authority(action,payload) else None
         except PermissionError:
             return {'ok':False,'status':'AUTHORIZATION_REQUIRED'}
         # All WinForms/WebView2 operations run on the owning GUI thread.

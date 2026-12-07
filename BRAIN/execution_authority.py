@@ -11,6 +11,8 @@ _background = ContextVar("brainnet_background", default=False)
 _authorization = ContextVar("brainnet_authorization", default=None)
 _command_token = ContextVar("brainnet_command_token", default=None)
 _commands = set()
+_browser_task_grants = set()
+_browser_task_scope = ContextVar('brainnet_browser_task_scope', default=None)
 _commands_lock = threading.Lock()
 logger = logging.getLogger("BRAINNET_Authority")
 
@@ -24,6 +26,9 @@ def revoke_all_commands():
         tokens = list(_commands)
         for token in tokens:
             token.set()
+        for grant in tuple(_browser_task_grants):
+            grant.cancellation_event.set()
+        _browser_task_grants.clear()
         return tokens
 
 
@@ -332,3 +337,121 @@ def require_specific_physical_move(x, y):
     p = _physical_move_scope.get()
     if type(p) is not PhysicalMoveProposal or p.target != (x, y) or time.monotonic() >= p.deadline_monotonic:
         raise PermissionError('Aprovação física específica ausente ou expirada')
+
+
+# Narrow browser continuation: never installed as generic command authority.
+class BrowserResultGrant:
+    """Host-issued one-shot permission for a single grounded search result."""
+    def __init__(self, task_id, chat, tab_id, search_url, rank, rank_scope, deadline):
+        self.task_id, self.chat, self.tab_id = task_id, chat, tab_id
+        self.search_url, self.rank, self.rank_scope = search_url, rank, rank_scope
+        self.deadline_monotonic = deadline
+        self.cancellation_event = threading.Event()
+        self._lock = threading.Lock()
+        self._context = self._target = self._point = None
+        self._phase = 'WAIT_SEARCH'
+
+    def live(self):
+        return not self.cancellation_event.is_set() and time.monotonic() < self.deadline_monotonic
+
+    def check_active(self):
+        if not self.live():
+            raise PermissionError('BROWSER_TASK_REVOKED_OR_EXPIRED')
+
+    def revoke(self):
+        self.cancellation_event.set()
+        with _commands_lock:
+            _browser_task_grants.discard(self)
+
+    def bind(self, context, target, point):
+        from browser_goal_sequence import same_search
+        from internal_browser import observed_link_policy
+        from browser_local_motor import valid_point
+        with self._lock:
+            self.check_active()
+            if (self._phase != 'WAIT_SEARCH' or context.get('tab_id') != self.tab_id
+                    or context.get('kind') != 'NATIVE_TAB' or context.get('status') != 'LOADED'
+                    or type(context.get('generation')) is not int or context['generation'] < 0
+                    or not same_search(context.get('url'), self.search_url)
+                    or target.get('sponsored') is True or target.get('new_tab') is True
+                    or not valid_point(point)):
+                raise PermissionError('BROWSER_TASK_TARGET_MISMATCH')
+            url, reason = observed_link_policy(target.get('href'))
+            if reason or not url or url != target.get('url'):
+                raise PermissionError('BROWSER_TASK_TARGET_POLICY')
+            self._context = (context['url'], context['generation'])
+            self._target = target['href']
+            self._point = tuple(point[k] for k in ('x','y','width','height'))
+            self._phase = 'BOUND'
+
+    def claim_native(self, action, key, payload):
+        """Called once at native ingress, before thread handoff. No generic token."""
+        with self._lock:
+            self.check_active()
+            if (action != 'pointer_job_start' or key != self.tab_id
+                    or not isinstance(payload,dict) or self._context !=
+                    (payload.get('expected_url'),payload.get('expected_generation'))
+                    or payload.get('cancel_event') is not self.cancellation_event
+                    or self._point is None):
+                raise PermissionError('BROWSER_TASK_SCOPE_MISMATCH')
+            x,y,w,h=self._point
+            if (payload.get('width'),payload.get('height'))!=(w,h):
+                raise PermissionError('BROWSER_TASK_POINT_MISMATCH')
+            mode=payload.get('mode')
+            if self._phase=='BOUND' and mode=='pointer_path':
+                from browser_pointer_gesture import validate_path
+                points=payload.get('points')
+                if (not validate_path(points,w,h) or points[-1]!=[x,y]
+                        or payload.get('expected_link') is not None
+                        or payload.get('expected_field') is not None
+                        or payload.get('allow_expected_popup') or payload.get('expected_sponsored')):
+                    raise PermissionError('BROWSER_TASK_PATH_MISMATCH')
+                self._phase='PATH_CLAIMED'
+            elif self._phase=='PATH_CLAIMED' and mode=='pointer_event':
+                if (payload.get('gesture')!='click_esquerdo'
+                        or (payload.get('x'),payload.get('y'))!=(x,y)
+                        or payload.get('expected_link')!=self._target
+                        or payload.get('expected_field') is not None
+                        or payload.get('allow_expected_popup') or payload.get('expected_sponsored')):
+                    raise PermissionError('BROWSER_TASK_CLICK_MISMATCH')
+                self._phase='CLICK_CLAIMED'
+            else:
+                raise PermissionError('BROWSER_TASK_EFFECT_ALREADY_CLAIMED')
+            return self
+
+
+def issue_browser_result_grant(task_id, chat, tab_id, search_url, rank, rank_scope):
+    """Only the active registered human command may issue this bounded grant."""
+    from internal_browser import public_initial_url
+    token=current_command_token()
+    require_action_allowed('BROWSER_NAVIGATE')
+    if (not isinstance(task_id,str) or not task_id or not isinstance(chat,str) or not chat
+            or not isinstance(tab_id,str) or not tab_id or type(rank) is not int
+            or not 1<=rank<=10 or rank_scope not in ('all','unmarked')):
+        raise PermissionError('BROWSER_TASK_INVALID')
+    url=public_initial_url(search_url)
+    with _commands_lock:
+        if token is not current_authorization() or token not in _commands or token.is_set():
+            raise PermissionError('BROWSER_TASK_COMMAND_REQUIRED')
+        if len(_browser_task_grants)>=4:
+            raise PermissionError('BROWSER_TASK_CAPACITY')
+        grant=BrowserResultGrant(task_id,chat,tab_id,url,rank,rank_scope,time.monotonic()+60)
+        _browser_task_grants.add(grant)
+        return grant
+
+
+def current_browser_result_grant():
+    return _browser_task_scope.get()
+
+
+@contextmanager
+def browser_result_scope(grant):
+    if type(grant) is not BrowserResultGrant:
+        raise PermissionError('BROWSER_TASK_GRANT_REQUIRED')
+    with _commands_lock:
+        if grant not in _browser_task_grants:
+            raise PermissionError('BROWSER_TASK_GRANT_UNREGISTERED')
+    grant.check_active()
+    marker=_browser_task_scope.set(grant)
+    try:yield
+    finally:_browser_task_scope.reset(marker)

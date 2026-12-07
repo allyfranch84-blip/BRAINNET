@@ -258,7 +258,7 @@ def inspect_visible_links(host,context,*,results_only,rank=None,budget=None,oper
     return reply('OBSERVED',message+'\n\nNão confirmei o total da página; não rolei nem naveguei.',browser_observation=evidence)
 
 
-def click_observed_link(host,context,target,*,budget=None,operation=run_local_operation,clock=None,confirmed_sponsored=False):
+def click_observed_link(host,context,target,*,budget=None,operation=run_local_operation,clock=None,confirmed_sponsored=False,task_grant=None):
     """Act on a revalidated link using the browser's own cursor.
     A motor acknowledgement is not a successful load.
     """
@@ -277,7 +277,12 @@ def click_observed_link(host,context,target,*,budget=None,operation=run_local_op
         alternative=' Você pode pedir para listar os resultados visíveis e escolher um não patrocinado pelo texto.' if reason=='sponsored' else ''
         return reply('TARGET_REQUIRED','O objeto nessa posição não é elegível: '+reason+'. Não substituí por outro.'+alternative,link_rejection=reason)
     # Without command authorization do not enqueue a pointer job.
-    try:require_action_allowed('BROWSER_NAVIGATE')
+    from execution_authority import current_browser_result_grant
+    try:
+        if task_grant is None:require_action_allowed('BROWSER_NAVIGATE')
+        elif current_browser_result_grant() is not task_grant or budget is not task_grant:
+            raise PermissionError('BROWSER_TASK_SCOPE_MISMATCH')
+        else:task_grant.check_active()
     except PermissionError:return reply('ACTION_BLOCKED','Não há autorização de atuação ativa.')
     if budget is not None:budget.check_active()
     cancel=budget.cancellation_event if budget is not None else Event()
@@ -291,6 +296,8 @@ def click_observed_link(host,context,target,*,budget=None,operation=run_local_op
     point={'x':xy[0],'y':xy[1],'width':v.get('width'),'height':v.get('height')}
     if not valid_point(point) or not (box[0]<=xy[0]<box[2] and box[1]<=xy[1]<box[3]):
         return reply('TARGET_REQUIRED','Ponto do link não confirmado.')
+    if task_grant is not None:
+        task_grant.bind(context,target,point)
     def run(mode,data):
         if budget is not None:budget.check_active()
         if cancel.is_set():return {'ok':False,'status':'CANCELLED'}

@@ -743,10 +743,10 @@ class BrainnetBridge:
         from adaptive_resource_controller import ExecutionLimits, SharedTaskBudget, BudgetExhausted, current_task_budget
         # A new human instruction supersedes any pending narrow web sequence.
         sequence=getattr(self,'_browser_goal_sequence',None)
-        from browser_task_plan import resume_request,candidate_request
+        from browser_task_plan import resume_request,candidate_request,cancel_browser_task
         resuming=resume_request(text)
         if not resuming:
-            self._browser_task_plan=None
+            cancel_browser_task(self)
             if sequence is not None:sequence.cancel('NEW_USER_COMMAND')
         configured = self.get_effort_mode()['mode']
         effective = _effective_effort(configured, text)
@@ -1855,7 +1855,7 @@ class BrainnetBridge:
                     from situated_web_intent import situation
                     from adaptive_resource_controller import current_task_budget
                     context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),False)
-                    result=begin_grounded_search(self,plan,context,current_task_budget.get())
+                    result=begin_grounded_search(self,plan,context,current_task_budget.get(),automatic=True)
                 else:
                     result=self._contextual_site_navigation(goal.url,goal=goal)
                 result['composed_browser_plan']={'steps':['open_internal_browser']+(['select_search_engine'] if plan.get('engine_prerequisite') else [])+['search']+(['observe_and_follow_ordinal'] if plan['ordinal'] else []),'engine':plan['engine'],'query':plan['query'],'goal_verified':False}
@@ -2712,6 +2712,9 @@ class BrainnetBridge:
                     result={**result,'browser_goal_verification':public_navigation_receipt(receipt)}
             except Exception:
                 logger.warning('[BROWSER_GOAL] Verificação indisponível.')
+        progress=getattr(self,'_browser_task_progress',None)
+        if action in ('show','status') and progress and progress.get('tab_id')==key:
+            result={**result,'browser_task_progress':{k:v for k,v in progress.items() if k!='tab_id'}}
         return result
 
     def _get_global_proprioception(self):
@@ -3639,7 +3642,7 @@ class BrainnetBridge:
             record_inference_intervals(self._kernel,budget)
             current_task_budget.reset(token)
 
-    def _contextual_site_navigation(self,url,*,goal=None,semantic_context=None,complete_discovery=False,ordinal_intent=None):
+    def _contextual_site_navigation(self,url,*,goal=None,semantic_context=None,complete_discovery=False,ordinal_intent=None,reserved_tab_id=None):
         from adaptive_resource_controller import current_task_budget
         from internal_browser import public_initial_url
         from browser_goal_planner import WebGoal, choose_method, describe_plan, BrowserGoalTracker
@@ -3703,11 +3706,11 @@ class BrainnetBridge:
             return reply(requested_message('Solicitei a navegação na aba inicial interna.'),'BROWSER_REQUESTED',
                          browser_navigation={'tab_id':shell['tab_id'],'url':goal.url,'expected_local_start':True})
         if method=='CREATE_TAB_AND_NAVIGATE':
-            track()
+            track(reserved_tab_id)
             # One composite shell request establishes both prerequisites.
             # Existing UI creates and selects the tab, then initializes WebView2.
             return reply(requested_message('Solicitei uma nova aba interna com o destino.'),'TAB_REQUESTED',
-                         browser_tab={'url':goal.url})
+                         browser_tab={'url':goal.url,**({'tab_id':reserved_tab_id} if reserved_tab_id else {})})
         result=host.call('navigate',ctx['tab_id'],{'url':goal.url,
                          'expected_url':ctx['url'],'expected_generation':ctx['generation']})
         if not result.get('ok'):
@@ -7703,6 +7706,8 @@ if __name__ == "__main__":
             logger.info('[P4_SHUTDOWN] started pid=%s', os.getpid())
             from execution_authority import revoke_all_commands
             revoke_all_commands()
+            from browser_task_plan import cancel_browser_task
+            cancel_browser_task(bridge)
             with bridge._p4_lock:
                 for _, approval, budget in bridge._p4_pending.values():
                     approval.cancel()

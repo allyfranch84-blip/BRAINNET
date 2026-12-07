@@ -17,11 +17,15 @@ def needs_native_authority(action, payload):
 
 
 def native_authority_live(token):
+    from execution_authority import BrowserResultGrant
+    if type(token) is BrowserResultGrant:return token.live()
     return isinstance(token, threading.Event) and not token.is_set()
 
 
-def capture_native_authority():
-    from execution_authority import current_authorization, require_action_allowed
+def capture_native_authority(action=None,key=None,payload=None):
+    from execution_authority import current_authorization, require_action_allowed, current_browser_result_grant
+    grant=current_browser_result_grant()
+    if grant is not None:return grant.claim_native(action,key,payload)
     require_action_allowed('BROWSER_NATIVE_EFFECT')
     token = current_authorization()
     if not native_authority_live(token):

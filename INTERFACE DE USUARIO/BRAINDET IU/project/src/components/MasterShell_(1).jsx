@@ -2064,11 +2064,12 @@ export default function MasterShell() {
   const [recentWebSites,setRecentWebSites]=useState([]);
   const recordWebVisit=useCallback(url=>setRecentWebSites(old=>addRecentSite(old,url)),[]);
   const clearWebVisits=useCallback(()=>setRecentWebSites([]),[]);
-  const openBrowserTab=useCallback((url="")=>{
+  const openBrowserTab=useCallback((url="",reservedId=null)=>{
     if(url){try{const u=new URL(url);if(u.protocol!=="https:"||u.username||u.password||u.port)return false;url=u.href;}catch{return false;}}
     if(browserTabsRef.current.length>=3)return false;
     let title="Nova aba web";try{if(url)title=new URL(url).hostname;}catch{}
-    const item={id:"web-"+crypto.randomUUID(),url,title};
+    if(reservedId!==null&&(typeof reservedId!=="string"||!/^web-[a-f0-9-]{36}$/.test(reservedId)||browserTabsRef.current.some(t=>t.id===reservedId)))return false;
+    const item={id:reservedId||"web-"+crypto.randomUUID(),url,title};
     browserTabsRef.current=[...browserTabsRef.current,item];setBrowserTabs(browserTabsRef.current);setView(old=>{if(!old.startsWith("web-"))browserReturnView.current=old;return item.id;});return true;
   },[]);
   const titleBrowserTab=useCallback((id,title,url)=>{const next=browserTabsRef.current.map(t=>t.id===id?{...t,title,url}:t);browserTabsRef.current=next;setBrowserTabs(next);},[]);
@@ -2306,7 +2307,7 @@ export default function MasterShell() {
           titleBrowserTab(item.id,new URL(url).hostname,url);
         }else pushMessage({role:"ai",text:"O contexto da aba inicial mudou; navegação não aplicada."});
       }
-      if(res?.browser_tab&&typeof res.browser_tab.url==="string"&&!openBrowserTab(res.browser_tab.url))pushMessage({role:"ai",text:"Limite de três abas de navegador. Feche uma para continuar."});
+      if(res?.browser_tab&&typeof res.browser_tab.url==="string"&&!openBrowserTab(res.browser_tab.url,res.browser_tab.tab_id??null))pushMessage({role:"ai",text:"Limite de três abas de navegador. Feche uma para continuar."});
       if(res?.status==="EDITOR_PROJECT_DRAFT"&&res.editor_draft_id)setView("editor");
       res?.logs?.forEach(pushLog);
       const incoming = extractSchema(res);
