@@ -2803,6 +2803,8 @@ class BrainnetBridge:
             from adaptive_resource_controller import current_task_budget
             from inference_backend import InferenceError
             budget=current_task_budget.get()
+            result['screen_interpretation']={'status':'NOT_RUN','local_model_used':False,
+                'window_attribution_verified':False,'action_authorized':False}
             if budget is not None:
                 import time
                 if not budget.cancellation_event.is_set() and budget.deadline_monotonic-time.monotonic()>=5:
@@ -2813,12 +2815,18 @@ class BrainnetBridge:
                         if getattr(output,'finish_reason',None) not in ('length','max_tokens','timeout_partial'):
                             parsed=parse_interpretation(output.text,evidence)
                             if parsed is not None and parsed['situation']=='other':
-                                excerpts=[b for b in evidence['blocks'] if b['id'] in parsed['evidence_ids']]
-                                result['screen_interpretation']={'status':'HYPOTHESIS','evidence_ids':parsed['evidence_ids'],
-                                    'local_model_used':True,'window_attribution_verified':False,'action_authorized':False}
-                                result['reply']='**Interpretação da amostra (hipótese do modelo local):** '+parsed['answer']+'\\n\\n'+result['reply']
+                                if binding and read_foreground_display()!=binding:
+                                    result['screen_interpretation']['status']='CONTEXT_CHANGED'
+                                    result['reply']='O foco mudou após a captura. A amostra abaixo corresponde ao instante anterior, não à tela atual.\n\n'+result['reply']
+                                else:
+                                    result['screen_interpretation']={'status':'HYPOTHESIS','evidence_ids':parsed['evidence_ids'],
+                                        'evidence_refs':[{'id':b['id'],'rect':b['rect']} for b in evidence['blocks'] if b['id'] in parsed['evidence_ids']],
+                                        'local_model_used':True,'window_attribution_verified':False,'action_authorized':False}
+                                    result['reply']='**Interpretação da amostra (hipótese do modelo local):** '+parsed['answer']+'\n\n'+result['reply']
+                            else:result['screen_interpretation']['status']='INVALID_ANNOTATION'
+                        else:result['screen_interpretation']['status']='TRUNCATED'
                     except (InferenceError,ValueError,RuntimeError,AttributeError):
-                        pass
+                        result['screen_interpretation']['status']='INFERENCE_UNAVAILABLE'
         return result
 
     def _describe_unbound_field_surface(self,question=None):

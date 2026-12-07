@@ -71,3 +71,37 @@ def test_invalid_authorization_no_capture():
     v=vision()
     with pytest.raises(PermissionError):sample_visible_text(v,RECT,revalidate=lambda:True)
     v.capture_screen_region.assert_not_called()
+
+
+@pytest.mark.parametrize('case',['valid','invented_id','truncated','context_changed','invalid_capture'])
+def test_kernel_read_only_interpretation_consumes_real_sample(monkeypatch,case):
+    import time
+    from threading import Event
+    import adaptive_resource_controller
+    import perceptual_present
+    from test_kernel_k04_surface_routing import bridge_methods,make_bridge,snapshot
+    b=make_bridge(snapshot());ns,shell=bridge_methods()
+    binding={'hwnd':7,'pid':8,'device':'DISPLAY1','number':1,'rect':(0,0,800,600)}
+    live=Mock(return_value=binding)
+    if case=='context_changed':live.side_effect=[binding,{**binding,'hwnd':9}]
+    monkeypatch.setattr(perceptual_present,'read_foreground_display',live)
+    sample=run(vision())
+    if case=='invalid_capture':sample={**sample,'status':'TARGET_CHANGED','rows':[]}
+    b._read_visible_content.return_value={'status':sample['status'],'reply':'Amostra OCR','visual_sample':sample}
+    answer='{"answer":"Mensagem observada.","situation":"other","evidence_ids":["1"]}'
+    if case=='invented_id':answer=answer.replace('"1"','"99"')
+    b._budgeted_conversation=Mock(return_value=NS(text=answer,finish_reason='length' if case=='truncated' else 'stop'))
+    budget=NS(cancellation_event=Event(),deadline_monotonic=time.monotonic()+60,check_active=Mock())
+    token=adaptive_resource_controller.current_task_budget.set(budget)
+    try:out=ns['_read_situated_interface'](b,'O que está na tela?')
+    finally:adaptive_resource_controller.current_task_budget.reset(token)
+    assert not out['dispatched'] and not out['goal_verified']
+    if case=='invalid_capture':
+        b._budgeted_conversation.assert_not_called()
+        assert 'screen_interpretation' not in out
+    else:
+        b._budgeted_conversation.assert_called_once()
+        status={'valid':'HYPOTHESIS','invented_id':'INVALID_ANNOTATION','truncated':'TRUNCATED','context_changed':'CONTEXT_CHANGED'}[case]
+        assert out['screen_interpretation']['status']==status
+        assert ('Mensagem observada.' in out['reply'])==(case=='valid')
+        if case=='valid':assert out['screen_interpretation']['evidence_refs'][0]['rect'] is not None

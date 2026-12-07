@@ -93,11 +93,13 @@ def sample_visible_text(vision, rect, *, revalidate, cancelled=lambda:False, clo
     deadline=clock()+deadline_seconds
     rows=[];pixels=0;ocr_pixels=0;calls=0;frame_count=0;processed=[]
     def result(status, *, discard=False,reason=None):
-        usable=[] if discard else deduplicate_fragments(rows)[:80]
+        unique=[] if discard else deduplicate_fragments(rows)
+        usable=unique[:80]
         return {'status':status,'rows':usable,'pixels':pixels,'ocr_pixels':ocr_pixels,
                 'ocr_calls':calls,'regions':len(processed),'frame_count':frame_count,
                 'coverage_percent':round(100*_coverage(processed)/(width*height),1),
-                'duplicates_suppressed':0 if discard else len(rows)-len(deduplicate_fragments(rows)),
+                'duplicates_suppressed':0 if discard else len(rows)-len(unique),
+                'rows_truncated':len(unique)>80 or len(rows)>=240,
                 'sampled_only':True,'action_authorized':False,
                 **({'reason':reason} if reason else {})}
     if cancelled():return result('CANCELLED',discard=True)
@@ -165,6 +167,7 @@ def format_readout(label,result):
            f"Amostra OCR: {result['status']}; {result['regions']} regiões de um quadro; {result['pixels']} pixels capturados, {result.get('ocr_pixels',0)} processados por OCR. Cobertura amostrada: {result.get('coverage_percent',0)}%. Não é uma leitura integral nem comprova quais janelas possuem o texto."]
     if result.get('reason'):lines.append('Diagnóstico: '+result['reason']+'.')
     if result.get('duplicates_suppressed'):lines.append('Fragmentos coincidentes na mesma região suprimidos: '+str(result['duplicates_suppressed'])+'.')
+    if result.get('rows_truncated'):lines.append('Limite de fragmentos atingido; a listagem é parcial.')
     if rows:
         lines.append('**Texto reconhecido (pode conter erros):**')
         # Indented code block keeps visual text literal, not Markdown commands.
