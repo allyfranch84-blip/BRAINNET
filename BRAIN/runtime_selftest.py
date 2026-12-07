@@ -144,7 +144,7 @@ def run(bridge_type):
         rows.append({'case':case,'status':status,'elapsed_ms':round((time.perf_counter()-started)*1000,2)})
     from test_functional_field import test_field_functions,test_reference_separates_function_and_label,test_empty_conversation_interface
     from test_p623_situated_visual import test_structural_composer,test_observed_drawing
-    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type)),('p623_submission',lambda:test_message_submission(bridge_type)),('p624_dialogue',lambda:test_dialogue_context(bridge_type)),('p625_plan_contract',test_pragmatic_plan_contract),('p626_deliberation',test_deliberation_contract),('p626_typed_queue',test_typed_queue),('cog01_visual_source',test_cog01_visual_source),('cog01_long_source',test_cog01_long_source),('cog02_working_context',test_cog02_working_context),('cog02_durable_context',test_cog02_durable_context),('ac01_concept_acquisition',test_ac01_concept_acquisition),('ac02_planned_research',test_ac02_planned_research),('ac02b_identity',test_ac02b_identity),('oc01_cognitive_trace',test_oc01_cognitive_trace),('ac03_integrated_association',test_ac03_integrated_association)):
+    for case,fn in (('functional_transfer',test_field_functions),('functional_reference',test_reference_separates_function_and_label),('empty_chat_interface',test_empty_conversation_interface),('p623_composer',test_structural_composer),('p623_drawing',test_observed_drawing),('p623_contextual_focus',lambda:test_contextual_focus(bridge_type)),('p623_submission',lambda:test_message_submission(bridge_type)),('p624_dialogue',lambda:test_dialogue_context(bridge_type)),('p625_plan_contract',test_pragmatic_plan_contract),('p626_deliberation',test_deliberation_contract),('p626_typed_queue',test_typed_queue),('cog01_visual_source',test_cog01_visual_source),('cog01_long_source',test_cog01_long_source),('cog02_working_context',test_cog02_working_context),('cog02_durable_context',test_cog02_durable_context),('ac01_concept_acquisition',test_ac01_concept_acquisition),('ac02_planned_research',test_ac02_planned_research),('ac02b_identity',test_ac02b_identity),('oc01_cognitive_trace',test_oc01_cognitive_trace),('ac03_integrated_association',test_ac03_integrated_association),('d2_neural_relation',test_d2_neural_relation)):
         started=time.perf_counter()
         try:
             diagnostic=fn()
@@ -677,3 +677,15 @@ def test_ac03_integrated_association():
     with TemporaryDirectory(prefix='brainnet-ac03-') as directory:
         test_mixed_association_and_trace(Path(directory))
     test_truncated_neighborhood_not_used()
+
+
+def test_d2_neural_relation():
+    from test_d2_neural_relation import (test_replanning_uses_actual_failed_lookup,
+        test_two_definitions_do_not_establish_a_relation,
+        test_private_and_unrelated_targets_are_rejected,
+        test_model_can_request_clarification_without_lookup,test_cancel_before_lookup)
+    test_replanning_uses_actual_failed_lookup()
+    test_two_definitions_do_not_establish_a_relation()
+    test_private_and_unrelated_targets_are_rejected()
+    test_model_can_request_clarification_without_lookup()
+    test_cancel_before_lookup()
