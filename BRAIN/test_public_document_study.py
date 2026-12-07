@@ -82,6 +82,12 @@ def test_neural_window_offset_and_clear_pending(tmp_path,monkeypatch):
     assert len(rows)==1 and rows[0]['start']>2400
     assert reader.evidence(PUBLIC_SCOPE,rows[0]['unit_id'])==LAST
     assert len(reader.public_sources('software'))==1
+    from concept_identity import nominate
+    from concept_association import evaluate
+    identity=nominate(reader,'software')
+    assert identity['status']=='CANDIDATE' and identity['candidate']['source']['extract']==BODY
+    state=evaluate(reader,'chat-a','software','pincel',lambda:None)
+    assert any(e['kind']=='facet' and e['neighbor']=='instruções executáveis' for e in state['profiles'][0]['edges'])
     w._next_search=0
     w.enqueue([URL]);assert w._queue_cycle()
     assert w._documents
