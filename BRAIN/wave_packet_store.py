@@ -86,6 +86,9 @@ class WavePacketStore:
         """Explicit admission only. Original source stays authoritative."""
         ident=_scope(scope)
         data,codec,metrics=_encode(values,ident,allow_lossy)
+        return self._publish(data,codec,metrics)
+
+    def _publish(self,data,codec,metrics):
         key=sha256(data).hexdigest()
         path=self._path(key)
         with self._lock:
