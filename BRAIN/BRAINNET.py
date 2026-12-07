@@ -542,7 +542,8 @@ class BrainnetBridge:
     def _push_event(self, name: str, detail: Any) -> None:
         if name=='aios:reasoning' and isinstance(detail,dict):
             from cognitive_trace import record
-            record(detail)
+            try:record(detail)
+            except Exception:pass  # Diagnostics must not block execution.
         try:
             monitor = getattr(getattr(self._kernel, 'vsa', None), 'wave_monitor', None)
             if monitor is not None:
@@ -845,7 +846,7 @@ class BrainnetBridge:
                 registry[task_budget.task_id] = task_budget
         if profile is not None:
             profile['preparation_ms'] = (time.perf_counter()-command_started)*1000
-        from cognitive_trace import begin as trace_begin, end as trace_end, snapshot as trace_snapshot
+        from cognitive_trace import begin as trace_begin, end as trace_end, snapshot as trace_snapshot, append as trace_append
         cognitive_trace,trace_token=trace_begin(task_budget.task_id)
         self._push_event('aios:task', {'phase': 'PROCESSING', 'configured': configured, 'effective': effective,
                                       'budget': task_budget.snapshot()})
@@ -1089,10 +1090,9 @@ class BrainnetBridge:
         final_event={'task_id':task_budget.task_id,'source':'BrainnetBridge.result',
             'kind':'task_outcome','state':task_phase,'timestamp':time.time(),'summary':summary}
         # The context has already been reset; append to its own trace only.
-        if len(cognitive_trace['events'])>=96:
-            cognitive_trace['events'].pop(1);cognitive_trace['dropped']+=1
-        cognitive_trace['events'].append({k:v for k,v in final_event.items() if k!='task_id'})
+        trace_append(cognitive_trace,final_event)
         result['cognitive_trace']=trace_snapshot(cognitive_trace)
+        result['cognitive_trace']['budget']={k:result['task_budget'].get(k) for k in ('inference_calls_used','token_usage')}
         self._push_event('aios:reasoning',final_event)
         result['effort'] = {'configured': configured, 'effective': effective,
                             'budget': {**_EFFORT_LIMITS[effective], **(extended_generation or {})},
