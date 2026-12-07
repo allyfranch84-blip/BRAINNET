@@ -57,6 +57,8 @@ class CognitiveContext:
         # Raw source stays in the existing chat history, not another DB.
         self._working_turns=deque(maxlen=12)
         self._working_scope=None
+        self._working_evictions=0
+        self._working_anchor_evictions=0
 
     def remember_cognitive_turn(self, scope, task_id, source_row, result):
         """Keep evidence anchors, never executable plans or new authority."""
@@ -95,8 +97,27 @@ class CognitiveContext:
             if self._working_scope is None:self._working_scope=scope
             if self._working_scope!=scope:return False
             if any(r['source_id']==source_id for r in self._working_turns):return False
+            # Protect recent source-anchored turns against routine chatter.
+            # This is bounded retention, not long-term consolidation.
+            if len(self._working_turns)==self._working_turns.maxlen:
+                anchored=sum(bool(r['anchors']) for r in self._working_turns)
+                victim=next((r for r in self._working_turns if not r['anchors']),None)
+                if anchored>=4 and row['anchors']:
+                    victim=next(r for r in self._working_turns if r['anchors'])
+                if victim is None:victim=self._working_turns[0]
+                self._working_turns.remove(victim)
+                self._working_evictions+=1
+                self._working_anchor_evictions+=int(bool(victim['anchors']))
             self._working_turns.append(row)
         return True
+
+    def working_stats(self, scope):
+        with self._lock:
+            if self._working_scope!=scope:
+                return {'turns':0,'anchored_turns':0,'evictions':0,'anchor_evictions':0}
+            return {'turns':len(self._working_turns),
+                    'anchored_turns':sum(bool(r['anchors']) for r in self._working_turns),
+                    'evictions':self._working_evictions,'anchor_evictions':self._working_anchor_evictions}
 
     def working_context(self, scope, history, request):
         """Retrieve literal evidence from current chat only. No replay."""
@@ -106,7 +127,7 @@ class CognitiveContext:
         def words(text):
             s=''.join(c for c in unicodedata.normalize('NFKD',text.casefold()) if not unicodedata.combining(c))
             return {w for w in re.findall(r'\w+',s) if len(w)>=4}
-        empty={'turns':[],'evidence':[],'facts_verified':False,'action_authorized':False}
+        empty={'turns':[],'evidence':[],'facts_verified':False,'action_authorized':False,'objective_candidates':[]}
         if not isinstance(scope,str) or not isinstance(request,str):return empty
         with self._lock:
             if self._working_scope!=scope:return empty
@@ -135,7 +156,9 @@ class CognitiveContext:
                            a['kind'] in ('objective','constraint')),reverse=True)
             for anchor in anchors[:2]:
                 evidence.append({'source_id':row['source_id'],**anchor,'quote':source[anchor['start']:anchor['end']]})
-        return {**empty,'turns':turns,'evidence':evidence}
+        return {**empty,'turns':turns,'evidence':evidence,
+                'objective_candidates':[{'source_id':e['source_id'],'quote':e['quote'],
+                    'kind':e['kind'],'status':'HISTORICAL_UNCONFIRMED'} for e in evidence if e['kind'] in ('objective','constraint')]}
 
     def remember_goal(self, frame, *, scope, status, resource=None):
         from abstract_understanding import GoalFrame
