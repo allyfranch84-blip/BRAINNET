@@ -473,6 +473,8 @@ class ConceptualIndex:
             self._ensure(con)
             with con:
                 con.execute("DELETE FROM hmem_concept_sources WHERE scope=?",(_scope(scope),))
+                from wave_av_memory import delete_scope_receipts
+                delete_scope_receipts(con,scope)
 
     def ingest_public(self,scope,source,candidates,*,origin_scope=None):
         from moac_semantic import SOURCE_ORIGIN,valid_public_record,canonical

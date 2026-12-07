@@ -141,7 +141,8 @@ def reconstruct_chat(host, argument, *, default_path, scope_available):
                 from wave_multimodal_recall import reconstruct_views
                 reconstruction=reconstruct_views(reader,result['episode'],scope,
                     render_outline=os.getenv('BRAINNET_WAVES_MEMORY_OUTLINE')=='1',
-                    include_timeline=os.getenv('BRAINNET_WAVES_EPISODE_TIMELINE')=='1')
+                    include_timeline=os.getenv('BRAINNET_WAVES_EPISODE_TIMELINE')=='1',
+                    include_acquisitions=os.getenv('BRAINNET_WAVES_AV_MEMORY')=='1')
             if getattr(host,'_active_workspace_chat',None) != scope or not scope_available(scope):
                 return _reply('UNAVAILABLE','Escopo da conversa indisponível.')
     except Exception:
@@ -187,6 +188,9 @@ def reconstruct_chat(host, argument, *, default_path, scope_available):
         for group in timeline['records']:
             steps=', '.join(str(e['step_index'])+(' (episódio selecionado)' if e['selected'] else '') for e in group['entries'])
             lines.append(f"Horário relativo ao registro selecionado: {group['offset_seconds']:+.3f} s; passos {steps}.")
+    acquisitions=reconstruction.get('acquisitions')
+    if acquisitions is not None:
+        lines.append('Métricas de aquisição vinculadas: '+acquisitions['status']+' ('+str(len(acquisitions['records']))+'). Sem áudio bruto, pixels ou sincronização verificada.')
     lines.append('Áudio: não reconstruído. Modalidades são proveniência de propostas. Nenhuma ação executada.')
     return {**_reply(status,'\n'.join(lines)), 'reconstruction':reconstruction,
             **({'visual':outline} if outline is not None else {})}

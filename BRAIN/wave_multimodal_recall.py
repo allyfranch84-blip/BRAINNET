@@ -4,7 +4,7 @@ from collections import Counter
 from episode_multimodal import _visual
 
 
-def reconstruct_views(reader, episode, scope, *, render_outline=False, include_timeline=False):
+def reconstruct_views(reader, episode, scope, *, render_outline=False, include_timeline=False, include_acquisitions=False):
     out = {'schema':'waves.reconstruction.v1','status':'UNAVAILABLE',
            'semantic':{'status':'UNAVAILABLE'},'conceptual':{'status':'UNAVAILABLE'},
            'visual':{'status':'UNAVAILABLE'},'audio':{'status':'NOT_RECONSTRUCTED'},
@@ -35,6 +35,9 @@ def reconstruct_views(reader, episode, scope, *, render_outline=False, include_t
         if include_timeline:
             from wave_episode_timeline import episode_timeline
             out['timeline']=episode_timeline(reader,node,scope)
+        if include_acquisitions:
+            from wave_av_memory import recall_acquisitions
+            out['acquisitions']=recall_acquisitions(reader,scope,eid)
         if node['payload_status']=='AVAILABLE':
             visual=_visual(node)
             # No raster in chat metadata or logs. The existing GUI has no
