@@ -23,7 +23,74 @@ def _id(value):
         raise ValueError("ID de conversa inválido")
     return value
 
-def save(chat_id, messages):
+# Backend-owned metadata in the existing message archive, not another store.
+# Do not accept workingAnchor metadata from the GUI.
+def _anchor_metadata(text, receipt):
+    import hashlib
+    if not isinstance(text,str) or len(text)>32000 or not isinstance(receipt,dict):
+        return None
+    digest=hashlib.sha256(text.encode('utf-8')).hexdigest()
+    if receipt.get('source_sha256')!=digest or not isinstance(receipt.get('anchors'),list):
+        return None
+    anchors=[]
+    for a in receipt['anchors'][:48]:
+        if not isinstance(a,dict):continue
+        start,end=a.get('start'),a.get('end')
+        kind=a.get('kind')
+        if (type(start) is int and type(end) is int and 0<=start<end<=len(text)
+                and end-start<=160 and kind in ('objective','constraint','evidence','hypothesis','example','question','reference')):
+            anchors.append({'start':start,'end':end,'kind':kind})
+    return {'source_sha256':digest,'anchors':anchors} if anchors else None
+
+
+def _merge_working_anchors(rows, prior_rows, pending):
+    """Bind only unique exact user sources; edits and removals invalidate metadata."""
+    import hashlib
+    def key(row):
+        value=row.get('id')
+        return value if isinstance(value,str) and 0<len(value)<=128 else None
+    old={}
+    for row in prior_rows:
+        if row.get('role')=='user' and key(row):
+            old.setdefault(key(row),[]).append(row)
+    users=[r for r in rows if r.get('role')=='user' and key(r)]
+    ids={}; digests={}
+    for row in users:
+        ids.setdefault(key(row),[]).append(row)
+        if len(row['text'])<=32000:
+            digest=hashlib.sha256(row['text'].encode('utf-8')).hexdigest()
+            digests.setdefault(digest,[]).append(row)
+    for row in users:
+        previous=old.get(key(row),[])
+        if len(ids[key(row)])==len(previous)==1:
+            meta=_anchor_metadata(row['text'],previous[0].get('workingAnchor'))
+            if meta:row['workingAnchor']=meta
+    bound=[]
+    for receipt in pending[:12]:
+        if not isinstance(receipt,dict):continue
+        matches=digests.get(receipt.get('source_sha256'),[])
+        if len(matches)!=1:continue
+        row=matches[0]
+        if len(ids[key(row)])!=1:continue
+        meta=_anchor_metadata(row['text'],receipt)
+        if meta:
+            row['workingAnchor']=meta
+            bound.append(receipt['source_id'])
+    # Keep at most 32 annotated sources; full conversation is unaffected.
+    for row in [r for r in users if 'workingAnchor' in r][:-32]:
+        row.pop('workingAnchor',None)
+    return bound
+
+
+def working_sources(chat_id):
+    """Return only scoped, integrity-checked, annotated user messages."""
+    rows=load(chat_id)
+    return [(r,meta) for r in rows if r.get('role')=='user'
+            and isinstance(r.get('id'),str)
+            and (meta:=_anchor_metadata(r.get('text'),r.get('workingAnchor')))]
+
+
+def save(chat_id, messages, *, working_pending=()):
     _id(chat_id)
     if not isinstance(messages, list) or len(messages) > 10000:
         raise ValueError("Histórico excede o limite de 10.000 mensagens")
@@ -57,8 +124,13 @@ def save(chat_id, messages):
         if meta and meta[0]:
             raise ValueError("Conversa removida; salvamento recusado.")
         prior = con.execute("SELECT title,messages FROM chats WHERE id=?", (chat_id,)).fetchone()
-        if prior and json.loads(prior[1]) == rows:
-            return {"ok":True,"title":prior[0],"changed":False}
+        prior_rows=json.loads(prior[1]) if prior else []
+        bound=_merge_working_anchors(rows,prior_rows,working_pending)
+        raw=json.dumps(rows,ensure_ascii=False)
+        if len(raw.encode('utf-8'))>16*1024*1024:
+            raise ValueError("Conversa excede 16 MiB com metadados; crie outra")
+        if prior and prior_rows == rows:
+            return {"ok":True,"title":prior[0],"changed":False,"working_bound":bound}
         # Only an empty draft or the shell's single synthetic welcome is
         # suppressed. Assistant-only substantive records are valid archive data.
         welcome_only = (len(rows)==1 and rows[0]["role"]=="ai"
@@ -68,7 +140,7 @@ def save(chat_id, messages):
         if prior and meta and meta[1]:
             title = prior[0]
         con.execute("INSERT INTO chats VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,messages=excluded.messages,updated=excluded.updated", (chat_id,title,raw,time()))
-    return {"ok":True,"title":title,"changed":True}
+    return {"ok":True,"title":title,"changed":True,"working_bound":bound}
 
 def listing():
     with closing(_db()) as con, con:
@@ -170,7 +242,7 @@ def fork(chat_id,index):
         rows=json.loads(raw)
         if index>=len(rows):
             raise ValueError("Mensagem não encontrada.")
-        prefix=rows[:index+1]
+        prefix=[{k:v for k,v in row.items() if k!='workingAnchor'} for row in rows[:index+1]]
         con.execute("INSERT INTO chats VALUES (?,?,?,?)",(key,("Branch: "+title)[:80],json.dumps(prefix,ensure_ascii=False),time()))
         con.execute("INSERT INTO chat_metadata(id,folder_id,parent_id,fork_index) VALUES (?,?,?,?)",(key,folder_id,chat_id,index))
     return {"ok":True,"id":key}
