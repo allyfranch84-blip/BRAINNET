@@ -6016,6 +6016,16 @@ class BrainnetBridge:
             outcome=self._execute_motor_sequence(plan,budget,initial,ui_window,ui_foreground,present,source,source_label)
         else:
             outcome=self._run_remembered_plan(plan,budget,initial,ui_window,ui_foreground,present,source,source_label,key=key)
+        # Observe only already enabled sensor metadata after an uncertain attempt.
+        # This does not retry, verify the original effect or resume dependent steps.
+        from motor_sequence import reobserve_uncertain_effect
+        investigation = reobserve_uncertain_effect(outcome, present, budget)
+        if investigation is not None:
+            outcome['effect_investigation'] = investigation
+            if investigation['status'] == 'FRESH_METADATA':
+                outcome['reply'] += '\nReobservei metadados posteriores à tentativa, mas o efeito ainda não foi comprovado. É necessário replanejar; não repeti a ação.'
+            else:
+                outcome['reply'] += '\nNão confirmei nova evidência perceptiva após a tentativa. Não repeti a ação nem avancei etapas dependentes.'
         # Journal only the complete top-level outcome, not individual subplans.
         # Opt-in; no changes to existing databases or native-action authority.
         if os.getenv('BRAINNET_PERSIST_EXPERIENCES','0')=='1':
