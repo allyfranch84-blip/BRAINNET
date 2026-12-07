@@ -1,6 +1,6 @@
 # BRAINNET V8 — arquitetura integral, continuidade e desenvolvimento
 
-> Documento de entrada do projeto. Leia também AGENTS.md antes de alterar código.
+> Documento de entrada do projeto. **Leitura obrigatória para qualquer IA ou colaborador: [diretriz central.md](diretriz%20central.md), integralmente, antes de propor, alterar, testar ou avaliar a BRAINNET.** Leia também AGENTS.md antes de alterar código. A diretriz central é a referência arquitetural para as cinco matrizes e contém critérios explícitos de rejeição de teatro cognitivo; não substitui os contratos de segurança.
 > Esta edição é pública e deliberadamente não contém registros pessoais, credenciais, sessões de controle, conteúdo de conversas, dados de operação privados ou caminhos de backups privados.
 > Referência técnica: P62.2, commit 044444b7da9005216b5355a16eb3f6bf56e9b9e4.
 > A continuidade histórica integral permanece em arquivo local privado, conforme registro da P62.2; não foi reintroduzida no Git público.
@@ -22,13 +22,14 @@ Não inventar resultados de testes nem importar dados brutos de arquivos operaci
 - A raiz operacional é a raiz versionada ativa; cópias históricas aninhadas não representam a mesma instalação.
 - Kernel: BRAIN/BRAINNET.py.
 - GUI: INTERFACE DE USUARIO/BRAINDET IU/project/src/components/MasterShell_(1).jsx.
+- Diretriz arquitetural central e critérios de aceitação cognitiva: [diretriz central.md](diretriz%20central.md).
 - Contratos de alteração: AGENTS.md.
 - Supervisão: BRAIN/experimental_lifecycle.py, BRAIN/remote_supervisor.py, BRAIN/local_supervisor.py, BRAIN/control_dispatch.py.
 - Memória: H-MEM e seu índice conceitual; experiências usam bancos descartáveis separados da operação.
 
 ### 0.2 Leitura inicial e checkpoint
 
-1. Ler AGENTS.md e este documento.
+1. Ler integralmente diretriz central.md, AGENTS.md e este documento; aplicar os critérios anti-teatro cognitivo a toda proposta e validação.
 2. Confirmar branch, HEAD, raiz ativa, origem Git e árvore local limpa.
 3. Consultar supervisor e comparar versão iniciada, versão do controlador, estado do Kernel e montagem da GUI.
 4. Identificar permissões e tarefas ativas; não ultrapassar controles locais.

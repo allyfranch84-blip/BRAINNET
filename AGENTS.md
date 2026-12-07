@@ -1,5 +1,11 @@
 # BRAINNET — orientações para Codex
 
+## Leitura obrigatória — diretriz arquitetural central
+
+- Antes de propor, modificar, testar ou avaliar qualquer parte da BRAINNET, **ler integralmente [diretriz central.md](diretriz%20central.md)**, depois este documento e [leia antes.md](leia%20antes.md). A leitura de um resumo não substitui a diretriz.
+- A diretriz central define as cinco matrizes, o estado cognitivo compartilhado, o planejamento por lacunas, a divisão alma/controle/corpo, a assimilação de capacidades e os critérios obrigatórios contra teatro cognitivo. Usar esses critérios em cada entrega.
+- Não confundir narrativa, telemetria, representação visual, simulação, biblioteca ou código publicado com competência operacional demonstrada. Relatar evidências, consumidor real, escopo, limitações, custos e regressões. A diretriz não amplia autoridade nem revoga as restrições de segurança abaixo.
+
 ## Diretórios e fontes de verdade
 - Projeto executado pelo usuário: `A:\BRAINNET`.
 - Raiz oficial versionada e operacional: `A:\BRAINNET`.
