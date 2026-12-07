@@ -4429,6 +4429,37 @@ class BrainnetBridge:
                                   body,semantic_learning_blocked=True)
                 except InferenceError:
                     return result('INCOMPLETE','Não foi possível concluir uma explicação suficiente. As fontes recuperadas não foram convertidas em uma resposta verificada.',semantic_learning_blocked=True)
+        if mode=='auto' and not notes and scope and memory_topic and not explicit_depth(question):
+            from concept_identity import nominate,reusable,render as render_identity
+            from moac_conceptual_memory import ConceptualIndex
+            import workspace_chat_archive as archive
+            import sqlite3
+            try:
+                memory=getattr(self._kernel,'_kiwix_hmem',None)
+                path=Path(memory.conceptual_index.db_path) if memory is not None else Path(__file__).resolve().with_name('hmem_memory.db')
+                if path.is_file() and archive.concept_scope_available(scope):
+                    started=time.perf_counter()
+                    identity=nominate(ConceptualIndex(path,read_only=True),memory_topic,budget.check_active)
+                    meta['identity_status']=identity['status']
+                    if identity['status']=='CANDIDATE':
+                        candidate=identity['candidate']
+                        if reusable(candidate):
+                            budget.check_active()
+                            meta['path']='VEHICLE_IDENTITY_MEMORY'
+                            meta['study_proposals']=len(candidate['source']['claims'])
+                            meta['planning_s']=time.perf_counter()-started
+                            summary='Memória: assunto candidato '+candidate['title']+' ('+candidate['match']+'); reutilizando evidências existentes.'
+                            self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':summary,
+                                'summary':summary,'text':summary,'kind':'identity_memory','state':'PROCESSING','timestamp':time.time()})
+                            return result('VEHICLE_READY',render_identity(candidate),semantic_learning_blocked=True,
+                                concept_identity={k:candidate[k] for k in ('key','title','source_id','match','score')},
+                                identity_verified=False,facts_verified=False)
+                    if identity['status']=='AMBIGUOUS':
+                        summary='Memória: múltiplos sentidos candidatos; nenhuma identidade escolhida automaticamente.'
+                        self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':summary,
+                            'summary':summary,'text':summary,'kind':'identity_ambiguous','state':'PROCESSING','timestamp':time.time()})
+            except (ValueError,TypeError,OSError,sqlite3.Error):
+                pass
         if mode=='auto' and not notes and scope:
             terms=relation_topics(question)
             if terms:
