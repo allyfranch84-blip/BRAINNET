@@ -847,6 +847,8 @@ class BrainnetBridge:
             with registry_lock:
                 if profile is not None:
                     profile['registry_wait_ms'] = (time.perf_counter()-lock_started)*1000
+                for previous in tuple(registry.values()):
+                    if getattr(previous,'maintenance_public_teacher',False):previous.cancellation_event.set()
                 registry[task_budget.task_id] = task_budget
         if profile is not None:
             profile['preparation_ms'] = (time.perf_counter()-command_started)*1000
@@ -7292,7 +7294,31 @@ class BrainnetBridge:
         except Exception as exc:
             return {"ok": False, "error": str(exc)[:300]}
 
-    def workspace_memory_maintenance(self,action='status',research=False,seed=None):
+    def _maintenance_public_teacher(self,prompt,cancel):
+        """One local read-only inference, registered with existing task budget.
+        A foreground command or pause revokes its result. No physical authority.
+        """
+        from adaptive_resource_controller import SharedTaskBudget,ExecutionLimits,current_task_budget
+        from memory_maintenance_worker import Deferred
+        kernel=self._kernel
+        budget=SharedTaskBudget(uuid.uuid4().hex,'BALANCED',time.monotonic()+60,
+                                cancel,ExecutionLimits(0,1,0,1024))
+        budget.maintenance_public_teacher=True
+        with kernel._runtime_task_lock:
+            if kernel._runtime_tasks or cancel.is_set() or not kernel.is_running:raise Deferred('ACTIVE_TASK')
+            kernel._runtime_tasks[budget.task_id]=budget
+        token=current_task_budget.set(budget)
+        try:
+            budget.check_active()
+            return self._budgeted_conversation(prompt,return_result=True,vehicle_stage='public_study')
+        finally:
+            try:record_inference_intervals(kernel,budget)
+            finally:
+                current_task_budget.reset(token)
+                with kernel._runtime_task_lock:
+                    kernel._runtime_tasks.pop(budget.task_id,None)
+
+    def workspace_memory_maintenance(self,action='status',research=False,seed=None,teacher_mode='economic'):
         """Explicit local UI control; public-only maintenance, paused on startup."""
         if action not in ('start','pause','status','enqueue','clear_queue') or type(research) is not bool:
             return {'ok':False,'error':'Opção inválida'}
@@ -7303,9 +7329,9 @@ class BrainnetBridge:
             if job is None:
                 memory=getattr(self._kernel,'_kiwix_hmem',None)
                 path=memory.conceptual_index.db_path if memory is not None else Path(__file__).resolve().with_name('hmem_memory.db')
-                job=self._memory_maintenance=Maintenance(self._kernel,path,_load_app_config)
+                job=self._memory_maintenance=Maintenance(self._kernel,path,_load_app_config,teacher=self._maintenance_public_teacher)
             if action=='start':
-                return job.start(preferences(_load_app_config())['level'],research,seed)
+                return job.start(preferences(_load_app_config())['level'],research,seed,teacher_mode)
             if action=='pause':return job.pause()
             if action=='enqueue':return job.enqueue(seed)
             if action=='clear_queue':return job.clear_pending()
