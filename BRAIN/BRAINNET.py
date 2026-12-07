@@ -488,6 +488,8 @@ class BrainnetBridge:
         self._kernel = kernel
         self._memory_maintenance = None
         self._memory_maintenance_lock = threading.Lock()
+        from concept_activity import ConceptActivity
+        self._concept_activity = ConceptActivity()
         from chat_chat_outbox import ChatChatOutbox
         self._chat_chat_outbox = ChatChatOutbox(
             len(os.getenv("BRAINNET_SUPERVISOR_TOKEN", "")) >= 32
@@ -850,6 +852,7 @@ class BrainnetBridge:
             profile['preparation_ms'] = (time.perf_counter()-command_started)*1000
         from cognitive_trace import begin as trace_begin, end as trace_end, snapshot as trace_snapshot, append as trace_append
         cognitive_trace,trace_token=trace_begin(task_budget.task_id)
+        self._concept_activity.begin(task_budget.task_id,command_chat_scope)
         self._push_event('aios:task', {'phase': 'PROCESSING', 'configured': configured, 'effective': effective,
                                       'budget': task_budget.snapshot()})
         self._push_event('aios:reasoning', {'task_id': task_budget.task_id, 'source': 'BrainnetBridge.send_command',
@@ -1109,6 +1112,21 @@ class BrainnetBridge:
                  '; novas unidades AC-01: '+str(ac.get('added','não informado'))+'.')
         final_event={'task_id':task_budget.task_id,'source':'BrainnetBridge.result',
             'kind':'task_outcome','state':task_phase,'timestamp':time.time(),'summary':summary}
+        # Exact response premises, not a claim of semantic verification.
+        try:
+            import workspace_chat_archive as activity_archive
+            active=getattr(self,'_active_workspace_chat',None)
+            count=self._concept_activity.complete(task_budget.task_id,command_chat_scope,result,
+                finished=task_phase=='FINISHED' and active==command_chat_scope
+                and activity_archive.concept_scope_available(active))
+            if count:
+                event={'task_id':task_budget.task_id,'source':'H-MEM',
+                       'kind':'response_premises','state':'SELECTED','timestamp':time.time(),
+                       'summary':str(count)+' unidades de evidência selecionadas pela rota de resposta; não verificadas como fatos.'}
+                trace_append(cognitive_trace,event)
+                self._push_event('aios:reasoning',event)
+        except Exception as exc:
+            logger.warning('[OC.map] receipt unavailable: %s',type(exc).__name__)
         # The context has already been reset; append to its own trace only.
         trace_append(cognitive_trace,final_event)
         result['cognitive_trace']=trace_snapshot(cognitive_trace)
@@ -7305,6 +7323,18 @@ class BrainnetBridge:
         from workspace_notes import Notes
         try:return {'ok':True,**Notes().graph()}
         except Exception as exc:return {'ok':False,'error':str(exc)[:300]}
+
+    def workspace_concept_activity(self,scope_mode='archive'):
+        """Read-only recent response premises, only for the live chat."""
+        import workspace_chat_archive as archive
+        if scope_mode not in ('archive','active_chat','semantic_public'):
+            return {'ok':False,'error':'Escopo inválido'}
+        active=getattr(self,'_active_workspace_chat',None)
+        available=isinstance(active,str) and archive.concept_scope_available(active)
+        row=self._concept_activity.snapshot(active,scope_mode,available)
+        if active!=getattr(self,'_active_workspace_chat',None):
+            row=self._concept_activity.snapshot(None,scope_mode,False)
+        return {'ok':True,**row}
 
     def workspace_concept_graph(self,scope_mode='archive'):
         import workspace_chat_archive as archive
