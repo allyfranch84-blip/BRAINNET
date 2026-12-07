@@ -26,6 +26,16 @@ def candidate_request(text):
 def grounded_fast_path(text):
     """Retain already verified, narrowly typed legacy capabilities; not a gate
     for the semantic route. Unknown language always reaches deliberation."""
+    # Direct web goals already have a validated, context-aware consumer in
+    # _send_command_impl. Do not ask the semantic model to reinterpret URLs
+    # or transmit an unknown target. Validation errors belong to that same
+    # consumer, not to a model fallback.
+    from browser_goal_planner import identify_goal
+    try:
+        if identify_goal(text) is not None:
+            return True
+    except ValueError:
+        return True
     from situated_web_intent import internal_browser_sequence,scoped_composition,message_submission_intent,functional_field_request,direct_relation_intent
     from browser_dialogue_context import read_dialogue_intent
     from browser_discovery import generic_browser_request
