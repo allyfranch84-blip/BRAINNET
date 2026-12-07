@@ -1,0 +1,152 @@
+"""Validate the exact translator and consumer contracts, not model accuracy."""
+import json
+from types import SimpleNamespace
+from threading import Event
+import pytest
+import intent_translation as intent
+import browser_task_plan as planner
+import cognitive_context
+import execution_authority
+
+
+class Budget:
+    def __init__(self):
+        self.cancellation_event=Event()
+    def check_active(self):
+        if self.cancellation_event.is_set():raise RuntimeError('cancelled')
+
+
+class Bridge:
+    def __init__(self,raw,finish='stop'):
+        self.raw=raw
+        self.finish=finish
+        self._active_workspace_chat='test-chat'
+        self._browser_task_plan=None
+        self.calls=[]
+    def _budgeted_conversation(self,prompt,**kwargs):
+        self.calls.append(kwargs)
+        return SimpleNamespace(text=self.raw,finish_reason=self.finish,
+                               model='local-fixture',output_tokens=21)
+
+
+@pytest.fixture(autouse=True)
+def fixture_context(monkeypatch):
+    monkeypatch.setattr(cognitive_context,'deliberation_context',lambda *a,**k:{})
+
+
+def encoded(effect,kind,target=''):
+    return json.dumps({'effect':effect,'kind':kind,'target':target},ensure_ascii=False)
+
+
+@pytest.mark.parametrize('text,target,original',[
+    ('coloque o gemini','Gemini','gemini'),
+    ('ponha o Gemini em vista','gemini','Gemini'),
+    ('bote o YouTube na tela','youtube','YouTube'),
+    ('deixe o observatório disponível','observatório','observatório'),
+    ('fale com o Gemini','Gemini','Gemini'),
+])
+def test_literal_grounding_is_case_insensitive(text,target,original):
+    b=Bridge(encoded('access','digital',target))
+    r=planner.deliberate(b,text,Budget())
+    assert r['status']=='PLAN_PROPOSED' and not r['dispatched']
+    assert b._browser_task_plan['steps']==[{'op':'open_service','value':original}]
+    assert b.calls[0]['intent_schema']==intent.schema()
+    assert r['intent_translation']['model']=='local-fixture'
+    assert len(b.calls)==1
+
+
+@pytest.mark.parametrize('raw,code',[
+    ('','EMPTY_OUTPUT'),
+    ('not json','INVALID_JSON'),
+    ('{"effect":"access","effect":"answer","kind":"digital","target":"gemini"}','INVALID_JSON'),
+    ('{}','INVALID_FIELDS'),
+    (encoded('launch','digital','gemini'),'INVALID_EFFECT'),
+    (encoded('access','none','gemini'),'MISSING_ENTITY_KIND'),
+    (encoded('access','digital','google'),'TARGET_NOT_LITERAL'),
+    (encoded('access','digital','mini'),'TARGET_NOT_LITERAL'),
+    (encoded('access','digital'),'MISSING_TARGET'),
+    (encoded('no_action','digital','gemini'),'INCONSISTENT_EMPTY_GOAL'),
+])
+def test_exact_diagnostic(raw,code):
+    decision,reason=intent.parse(raw,'coloque o gemini')
+    assert decision is None and reason==code
+
+
+def test_invalid_output_never_recreates_literal_fallback():
+    b=Bridge('not json')
+    r=planner.deliberate(b,'abra a mente',Budget())
+    assert r['status']=='CLARIFICATION_REQUIRED'
+    assert r['intent_translation']['code']=='INVALID_JSON'
+    assert 'local-fixture' in r['reply']
+    assert b._browser_task_plan is None
+
+
+def test_abstract_goal_routes_only_to_answer():
+    b=Bridge(encoded('answer','abstract'))
+    result=planner.deliberate(b,'abra a mente',Budget(),answer=lambda:{'status':'CONVERSATION','reply':'Metáfora','dispatched':False})
+    assert result['status']=='CONVERSATION'
+    assert b._browser_task_plan is None
+
+
+def test_unknown_kind_is_not_a_search_plan():
+    b=Bridge(encoded('access','unknown','Aurora'))
+    r=planner.deliberate(b,'quero acessar Aurora',Budget())
+    assert r['status']=='CLARIFICATION_REQUIRED'
+    assert b._browser_task_plan is None
+
+
+def test_diagnostic_only_does_not_create_plan():
+    b=Bridge(encoded('access','digital','gemini'))
+    r=planner.deliberate(b,'coloque o gemini',Budget(),diagnostic_only=True)
+    assert r['status']=='OBSERVED'
+    assert r['semantic_proposal']['effect']=='access'
+    assert b._browser_task_plan is None
+
+
+def test_truncated_output_is_not_used():
+    b=Bridge(encoded('access','digital','gemini'),'length')
+    r=planner.deliberate(b,'coloque o gemini',Budget())
+    assert r['intent_translation']['code']=='TRUNCATED_OUTPUT'
+    assert b._browser_task_plan is None
+
+
+def test_no_action_never_dispatches():
+    b=Bridge(encoded('no_action','none'))
+    r=planner.deliberate(b,'não abra o gemini',Budget())
+    assert r['status']=='CONVERSATION' and b._browser_task_plan is None
+
+
+def test_local_registered_app_is_delegated():
+    b=Bridge(encoded('access','digital','paint'))
+    assert planner.deliberate(b,'ponha o paint em vista',Budget()) is None
+    assert b._browser_task_plan is None
+
+
+def test_cancellation_stops_translation():
+    b=Bridge(encoded('access','digital','gemini'))
+    budget=Budget()
+    budget.cancellation_event.set()
+    with pytest.raises(RuntimeError):planner.deliberate(b,'abre o gemini',budget)
+    assert b.calls==[] and b._browser_task_plan is None
+
+
+def test_known_destination_reuses_direct_url_after_confirmation(monkeypatch):
+    b=Bridge(encoded('access','digital','YouTube'))
+    calls=[]
+    def navigate(url,**kwargs):
+        calls.append(url)
+        return {'status':'TAB_REQUESTED','reply':'requested','dispatched':False}
+    b._contextual_site_navigation=navigate
+    monkeypatch.setattr(execution_authority,'require_action_allowed',lambda *a:None)
+    assert planner.deliberate(b,'bote o YouTube na tela',Budget())['status']=='PLAN_PROPOSED'
+    assert calls==[]
+    r=planner.resume(b,None,Budget())
+    assert calls==['https://www.youtube.com/']
+    assert r['task_plan']['phase']=='DIRECT_NAVIGATION_REQUESTED'
+    assert b._browser_task_plan is None
+
+
+def test_no_fallback_without_semantic_evidence():
+    b=Bridge('not json')
+    assert planner.propose_named_discovery(b,'abra a mente',Budget(),None,reason='INVALID') is None
+    assert b._browser_task_plan is None
