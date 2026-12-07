@@ -40,7 +40,10 @@ def end(token):
 
 def record(event):
     trace=_active.get()
-    if trace is None or event.get('task_id')!=trace['task_id']:return
+    append(trace,event)
+
+def append(trace,event):
+    if trace is None or not isinstance(event,dict) or event.get('task_id')!=trace['task_id']:return
     # Retain only bounded operational fields and explicit decision summaries.
     # Never copy prompts, raw model output, native thought or browser contents.
     row={}
