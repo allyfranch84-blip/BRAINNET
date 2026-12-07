@@ -19,9 +19,11 @@ class Maintenance:
         self._lock=Lock();self._stop=Event();self._thread=None
         self._phase='PAUSED';self._research=False;self._level='reduced'
         self._cursor='';self._prune_cursor='';self._attempted=set()
-        self._next_search=0.;self._events=deque(maxlen=32)
+        self._next_search=0.;self._next_codec=0.;self._events=deque(maxlen=32)
+        self._cache_receipt=None
         self._counts=dict(batches=0,scanned=0,added=0,duplicates=0,pruned=0,
-                          overflow=0,errors=0,stored=0,searches=0,learned=0)
+                          overflow=0,errors=0,stored=0,searches=0,learned=0,
+                          cache_evicted=0,cache_released_bytes=0,cache_codec_trials=0)
 
     def _event(self,status):
         self._phase=status
@@ -33,6 +35,7 @@ class Maintenance:
             stopping=bool(self._thread and self._thread.is_alive() and self._stop.is_set()),
             status=self._phase,level=self._level,research=self._research,
             counts=dict(self._counts),events=list(self._events),
+            token_cache=None if self._cache_receipt is None else dict(self._cache_receipt),
             original_sources_deleted=0,facts_verified=False,action_authorized=False)
 
     def status(self):
@@ -85,9 +88,35 @@ class Maintenance:
                 return fn()
         finally:lock.release()
 
+    def _maintain_cache(self):
+        engine=getattr(self.kernel,'vsa',None)
+        maintain=getattr(engine,'maintain_token_cache',None)
+        gate=getattr(getattr(engine,'wave_monitor',None),'auxiliary',None)
+        if maintain is None or gate is None:return
+        def batch():
+            probe=self.clock()>=self._next_codec
+            target=(32 if self._level=='reduced' else 64)*1024**2
+            row=gate.session().run(maintain,target_bytes=target,
+                  max_evict=128 if self._level=='reduced' else 256,
+                  probe=probe,check=self._check)
+            if not row or row.get('status')=='CACHE_BUSY':return
+            previous=(self._cache_receipt or {}).get('codec_comparison')
+            self._cache_receipt=dict(row)
+            comparison=row.get('codec_comparison')
+            if comparison is not None:
+                self._next_codec=self.clock()+60
+                self._counts['cache_codec_trials']+=1
+            elif previous is not None:
+                self._cache_receipt['codec_comparison']=previous
+            self._counts['cache_evicted']+=row['evicted']
+            self._counts['cache_released_bytes']+=row['released_payload_bytes']
+            if row['evicted']:self._event('CACHE_RECLAIMED')
+        self._transaction(batch)
+
     def cycle(self):
         from moac_conceptual_memory import ConceptualIndex
         from memory_maintenance import step,admit_research
+        self._maintain_cache()
         if not self.path.is_file():
             with self._lock:self._event('NO_PUBLIC_MEMORY')
             return
