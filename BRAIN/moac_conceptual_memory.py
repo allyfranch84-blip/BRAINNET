@@ -442,8 +442,12 @@ class ConceptualIndex:
                     subjects.setdefault(s,{'subject':roles['entity'],'alias':'','source_id':sid,'reference':reference,'label':label})
                     profile=profiles.setdefault(s,{'source_id':sid,'title':label,'url':reference,'claims':[]})
                     if 0<=start<end<=len(bodies[sid]):
-                        profile['claims'].append({'facet':roles['facet'],'value':roles['value'],'unit_id':uid,
-                                                   'evidence':bodies[sid][start:end],'claim':gloss})
+                        span=bodies[sid][start:end]
+                        # Keep proposals visible, but don't feed long/qualified
+                        # fragments into cross-source affinity and abstraction.
+                        if public_value_kind('facet:'+roles['facet'],roles['value'])!='description' and not PUBLIC_QUALIFIED.search(span):
+                            profile['claims'].append({'facet':roles['facet'],'value':roles['value'],'unit_id':uid,
+                                                       'evidence':span,'claim':gloss})
                         if roles['facet']=='domain':
                             domains=nodes[s].setdefault('domains',[])
                             value=normalized(roles['value'])
