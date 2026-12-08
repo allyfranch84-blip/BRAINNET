@@ -6,3 +6,5 @@ Base 4d5ed4316573bb3e94e5770b4922ddb4ac84865d. Testes de campo do usuário demon
 - Testes com pixels sintéticos e modelo simulado; não comprova qualidade OCR ou latência real. Fusão UIA+visual de controles externos permanece pendente. Não altera memória/WAVES. Instalação local não verificada.
 
 Primeira revisão 59be277f5c9bb9ce238b30838fc8918eb3cd7f99: Linux 267 testes + 4 subtestes aprovados, build GUI aprovado. Segunda revisão adiciona testes do consumidor do Kernel (IDs existentes/inexistentes, truncamento, contexto alterado e captura inválida), diagnóstico da interpretação, limites explícitos dos fragmentos e referências geométricas. Revalida vínculo nativo após inferência; hipótese sobre amostra anterior não vira descrição atual. Nova revisão exige nova validação.
+
+Validação final: 631efb7febf588e32f997125d39949c337556c4c, run 47949369680, Linux 272 + 4 subtestes (5.08s), Windows 272 + 4 (10.65s), build aprovado. Publicação condicionada ao HEAD; somente este registro documental muda após CI. Instalação e sensores locais não verificados.
