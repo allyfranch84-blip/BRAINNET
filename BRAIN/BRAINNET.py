@@ -1545,6 +1545,12 @@ class BrainnetBridge:
                 try:
                     budget.check_active()
                     scan.update(scan_frame(frame,number))
+                    # Neural evidence is optional, local and never part of the zero-model drawing route.
+                    if not include_visual_map and os.getenv('BRAINNET_VISUAL_YOLOX_ONNX') and budget.deadline_monotonic-time.monotonic()>=1:
+                        from visual_object_detector import detect_configured
+                        detected=detect_configured(frame,active=lambda: not budget.cancellation_event.is_set() and time.monotonic()<budget.deadline_monotonic and valid())
+                        scan['summary']['object_detector']=detected
+                        scan['summary']['model_calls']+=detected['model_calls']
                 except Exception as exc:
                     scan['failure']=type(exc).__name__
             if on_frame is not None:on_frame(frame)
@@ -1567,6 +1573,10 @@ class BrainnetBridge:
             extra['visual_features']=info
             if include_visual_map:extra['visual_map']=scan['visual']
             reply+='\n\n**Abstração visual CPU:** '+str(info['edge_regions'])+' regiões de contorno candidatas; energia espectral baixa/média/alta: '+', '.join(str(round(v*100,1))+'%' for v in info['radial_power'])+'. Não identifica objetos nem funções.'
+            detected=info.get('object_detector')
+            if detected is not None:
+                labels=', '.join(c['label'] for c in detected['candidates'])
+                reply+='\n\n**Detector neural local (amostra limitada):** '+detected['status']+('. Candidatos COCO: '+labels if labels else '')+'. Rótulos são hipóteses, não identidades ou funções verificadas.'
         return {'status':result['status'],'reply':reply,'visual_sample':result,'sample_rect':tuple(rect),
                 'logs':[],'dispatched':False,**extra}
 
