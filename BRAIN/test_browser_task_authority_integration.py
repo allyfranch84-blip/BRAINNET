@@ -105,3 +105,56 @@ class BrowserTaskAuthorityIntegrationTests(TestCase):
             resume(bridge,ctx,budget)
         bridge._situated_web_request.assert_not_called()
         self.assertIsNone(bridge._browser_task_plan)
+
+
+    def test_scope_loss_during_write_never_accepts_receipt(self):
+        for change in ('chat','expiry'):
+            with self.subTest(change=change):
+                bridge,plan,ctx,budget=self.fixture(('write','send'))
+                def effect(*args,**kwargs):
+                    if change=='chat':bridge._active_workspace_chat='other'
+                    else:plan['expires']=time.monotonic()-1
+                    return {'status':'EFFECT_VERIFIED','composition_receipt':{
+                        'insert_requested':True,'exact':True,'focused':True,'submit_requested':False}}
+                bridge._situated_web_request.side_effect=effect
+                with authorization_scope(threading.Event()):
+                    result=resume(bridge,ctx,budget)
+                self.assertEqual(result['status'],'TARGET_CHANGED')
+                self.assertEqual(result['task_plan']['completed'],0)
+                self.assertEqual(result['task_plan']['receipts'],[])
+                self.assertEqual(bridge._situated_web_request.call_count,1)
+                self.assertIsNone(bridge._browser_task_plan)
+
+    def test_read_reply_cannot_deliver_into_different_chat(self):
+        bridge,plan,ctx,budget=self.fixture(('read_reply',))
+        def observe(*args,**kwargs):
+            bridge._active_workspace_chat='other'
+            return {'status':'OBSERVED','reply':'private fixture response',
+                    'dialogue_receipt':{'observed':True}}
+        bridge._situated_web_request.side_effect=observe
+        result=resume(bridge,ctx,budget)
+        self.assertEqual(result['status'],'TARGET_CHANGED')
+        self.assertNotIn('private fixture response',str(result))
+        self.assertNotIn('dialogue_receipt',result)
+        self.assertEqual(result['task_plan']['completed'],0)
+        self.assertEqual(bridge._situated_web_request.call_count,1)
+
+    @patch('situated_web_intent.situation')
+    def test_scope_loss_during_post_send_observation_stops_dependents(self,situation):
+        for change in ('chat','revoked'):
+            with self.subTest(change=change):
+                bridge,plan,ctx,budget=self.fixture(('send','read_reply'))
+                token=threading.Event()
+                bridge._situated_web_request.return_value={'status':'EFFECT_VERIFIED',
+                    'submission_receipt':{'dispatch_confirmed':True,'editor_cleared':True}}
+                def observe(*args,**kwargs):
+                    if change=='chat':bridge._active_workspace_chat='other'
+                    else:token.set()
+                    return ctx
+                situation.side_effect=observe
+                with authorization_scope(token):
+                    result=resume(bridge,ctx,budget)
+                self.assertEqual(result['status'],'TARGET_CHANGED' if change=='chat' else 'PARTIAL')
+                self.assertFalse(result['goal_verified'])
+                self.assertEqual(bridge._situated_web_request.call_count,1)
+                self.assertIsNone(bridge._browser_task_plan)
