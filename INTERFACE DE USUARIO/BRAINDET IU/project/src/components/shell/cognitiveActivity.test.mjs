@@ -99,3 +99,23 @@ test("long response retains the current terminal receipt and only its own trace"
  }
  assert.equal(longResultFields({...result,task_budget:undefined},0).cognitiveTrace,undefined);
 });
+
+import {correlatedResultTrace} from "./cognitiveActivity.mjs";
+test("ordinary and long responses share the same exact trace identity boundary",()=>{
+ const trace={schema:"OC.1",task_id:"a",events:[{kind:"inference_completed",output_tokens:0}]};
+ const result={reply:"ok",long_task_id:"draft",task_budget:{task_id:"a"},cognitive_trace:trace};
+ assert.equal(correlatedResultTrace(result),trace);
+ assert.equal(longResultFields(result,0).cognitiveTrace,trace);
+ for(const bad of [
+  {...result,task_budget:undefined},
+  {...result,task_budget:{task_id:""}},
+  {...result,task_budget:{task_id:1}},
+  {...result,cognitive_trace:{...trace,task_id:"b"}},
+  {...result,cognitive_trace:{...trace,schema:"OC.2"}},
+  {...result,cognitive_trace:null},
+  null
+ ]){
+  assert.equal(correlatedResultTrace(bad),undefined);
+  if(bad)assert.equal(longResultFields(bad,0).cognitiveTrace,undefined);
+ }
+});

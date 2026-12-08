@@ -49,7 +49,7 @@ import "./shell/p51.css";
 import RichText from "./shell/RichText";
 import ProgressiveReply from "./shell/ProgressiveReply";
 import {acceptStream,visibleStreamText,finalSeed,PREVIEW_MARKER} from "./shell/moacStream.mjs";
-import {taskEventTarget,reportedTokenCount,longResultFields} from "./shell/cognitiveActivity.mjs";
+import {taskEventTarget,reportedTokenCount,longResultFields,correlatedResultTrace} from "./shell/cognitiveActivity.mjs";
 import BrowserDockLayout from "./shell/BrowserDockLayout";
 import StructuredVisual from "./shell/StructuredVisual";
 import BrowserPane from "./shell/BrowserPane";
@@ -2297,7 +2297,7 @@ export default function MasterShell() {
         setMessages(previous => previous.some(message => message.id === id)
           ? previous.map(message => message.id === id ? { ...message, ...finalFields } : message)
           : [...previous, { id, role:'ai', timestamp:Date.now(), ...finalFields }]);
-      } else if (res?.reply) pushMessage({ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status, cognitiveTrace:res.cognitive_trace, liveProgressive:!!res.chat_vehicle, ...(res.visual?{visual:res.visual}:{}), ...(res.note_ref?{noteRef:res.note_ref}:{}), ...(res.document_evidence?{documentEvidence:res.document_evidence}:{}), ...(res.status==='RESPONSE_CHOICE_REQUIRED'&&res.response_choice?{responseChoice:res.response_choice}:{}) });
+      } else if (res?.reply) pushMessage({ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status, cognitiveTrace:correlatedResultTrace(res), liveProgressive:!!res.chat_vehicle, ...(res.visual?{visual:res.visual}:{}), ...(res.note_ref?{noteRef:res.note_ref}:{}), ...(res.document_evidence?{documentEvidence:res.document_evidence}:{}), ...(res.status==='RESPONSE_CHOICE_REQUIRED'&&res.response_choice?{responseChoice:res.response_choice}:{}) });
       if(res?.status==="BROWSER_CHOICE_REQUIRED"&&res.browser_choice&&["google","duckduckgo","youtube"].includes(res.browser_choice.engine)&&typeof res.browser_choice.query==="string"){
         setBrowserChoice({...res.browser_choice,chat:archive.id});
         if(!selected)setView("chat");
