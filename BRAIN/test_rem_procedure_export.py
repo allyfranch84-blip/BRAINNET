@@ -48,7 +48,7 @@ def test_ineligible_routes_never_export(pdag,tmp_path,mode):
     intent="x"*40+" final" if mode=="long" else "rota teste"
     key="trajectory:"+intent[:40]
     if mode=="unverified":
-        pdag.record_human_demonstration(key,intent,{"passos":[{"acao":"WAIT"}]})
+        pdag.record_human_demonstration(key,intent,{"passos":[{"acao":"CLICK"}]})
     else:
         _record_verified_fixture(pdag,key,"outro" if mode=="mismatch" else intent)
         if mode=="retracted":
