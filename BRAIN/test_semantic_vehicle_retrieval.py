@@ -293,3 +293,38 @@ def test_encoder_calibration_requires_explicit_identity():
     from semantic_vehicle_retrieval import calibrate_retrieval_pilot
     with pytest.raises(ValueError, match="INVALID_CALIBRATION_ENCODER"):
         calibrate_retrieval_pilot(_selective_calibration_fixture(), encode=lambda *_: [])
+
+
+def test_calibration_reports_true_reject_all_control_without_extra_encoder_calls():
+    from semantic_vehicle_retrieval import calibrate_retrieval_pilot
+    rows = _selective_calibration_fixture()
+    calls = []
+    def encode(question, descriptions):
+        calls.append(question)
+        return [[1.,0.]] + [[1.,float(i+1)] for i in range(len(descriptions))]
+    r = calibrate_retrieval_pilot(rows, encode=encode, encoder_id="synthetic")
+    assert len(calls) == len(rows)
+    for split in ("validation", "test"):
+        control = r["reject_all_control"][split]
+        assert control["exact"] == control["negative_count"] == 4
+        assert control["positive_abstentions"] == control["positive_count"] == 4
+        assert control["accepted"] == control["tp"] == control["fp"] == 0
+        assert control["fn"] == 6
+        assert control["coverage"] == 0 and control["negative_false_accepts"] == 0
+        assert all(x["status"] == "REJECT_ALL_CONTROL" and not x["selected_ids"]
+                   for x in control["details"])
+        for m in r["methods"].values():
+            assert m[split + "_exact_delta_vs_reject_all"] == m[split]["exact"] - control["exact"]
+
+
+def test_reject_all_control_does_not_change_classical_floor():
+    from semantic_vehicle_retrieval import calibrate_classical_pilot
+    rows = _selective_calibration_fixture()
+    result = calibrate_classical_pilot(rows)
+    # These floors and exact counts were already measured by CI 47973474195.
+    for method, floor, exact in (("lexical", .2, 2),
+                                 ("bm25", 2.2749915566404195, 3),
+                                 ("trigram_cosine", .31980107453341566, 4)):
+        assert result["methods"][method]["floor"] == pytest.approx(floor)
+        assert result["methods"][method]["test"]["exact"] == exact
+        assert result["methods"][method]["test_exact_delta_vs_reject_all"] == exact - 4

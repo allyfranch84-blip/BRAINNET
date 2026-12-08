@@ -134,10 +134,12 @@ def calibrate_retrieval_pilot(rows, *, top_k=2, encode=None, encoder_id=None):
             scored.append((row["id"], required, ranks))
         return scored
 
-    def measure(scored, method, floor):
+    def measure(scored, method, floor, *, reject_all=False):
         details = []
         for i, required, ranks in scored:
-            if floor is None:
+            if reject_all:
+                selected, status = [], "REJECT_ALL_CONTROL"
+            elif floor is None:
                 selected = [r["id"] for r in ranks[method][:top_k]]
                 status = "FIXED_K"
             else:
@@ -163,7 +165,8 @@ def calibrate_retrieval_pilot(rows, *, top_k=2, encode=None, encoder_id=None):
     frozen = {}
     for method in methods:
         values = sorted({r["score"] for _, _, ranks in validation for r in ranks[method]})
-        # Include the explicit reject-all alternative. No test-derived cutoffs.
+        # Include a floor above all VALIDATION scores. It does not imply
+        # reject-all on unseen data. The true reject-all control is separate.
         candidates = values + [math.nextafter(values[-1], math.inf)]
         trials = [(floor, measure(validation, method, floor)) for floor in candidates]
         # Predeclared objective: exact set match incl. empty negatives; break ties
@@ -178,12 +181,20 @@ def calibrate_retrieval_pilot(rows, *, top_k=2, encode=None, encoder_id=None):
     for method, record in frozen.items():
         record["test"] = measure(test, method, record["floor"])
         record["fixed_k_test"] = measure(test, method, None)
+
+    reject_all = {"validation": measure(validation, "lexical", None, reject_all=True),
+                  "test": measure(test, "lexical", None, reject_all=True)}
+    for record in frozen.values():
+        for split in ("validation", "test"):
+            record[split + "_exact_delta_vs_reject_all"] = (
+                record[split]["exact"] - reject_all[split]["exact"])
     return {"schema": ("brainnet.selective_retrieval_calibration.v1" if encode is not None
                        else "brainnet.selective_classical_calibration.v1"),
             "encoder_id": encoder_id,
             "top_k": top_k, "fit_split": "validation", "evaluation_split": "test",
             "selection_objective": "exact_count_then_fewer_negative_false_accepts_then_positive_exact_then_higher_floor",
             "source_group_disjoint": True, "methods": frozen,
+            "reject_all_control": reject_all,
             "independent_test_verified": False, "calibration_generalizes": False,
             "facts_verified": False, "automatic_promotion": False, "action_authorized": False}
 
