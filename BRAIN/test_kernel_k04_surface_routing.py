@@ -87,3 +87,69 @@ def test_unbound_field_does_not_act_on_different_window():
     assert not out['dispatched'] and not out['surface_observation']['action_authorized']
     b._read_visible_content.assert_not_called()
     b._read_contextual_browser.assert_not_called()
+
+
+@pytest.mark.parametrize('sample_status,rows,expected',[
+    ('PARTIAL',[],'INCONCLUSIVE'),
+    ('OBSERVED_SAMPLE',[],'INCONCLUSIVE'),
+    ('EMPTY_SAMPLE',[],'EMPTY_SAMPLE'),
+    ('PARTIAL',[{'text':'fixture','rect':[0,0,20,20]}],'OBSERVED'),
+])
+def test_existing_dom_to_ocr_recovery_preserves_sample_quality(sample_status,rows,expected):
+    from browser_context_read import read_active_browser
+    ctx={'ok':True,'kind':'NATIVE_TAB','scope':'INTERNAL_BROWSER','status':'LOADED',
+         'tab_id':'fixture','url':'https://example.org/','generation':1}
+    host=Mock()
+    host.call.side_effect=[{'ok':True,'request_id':'r'},
+        {'ok':True,'status':'EMPTY_SAMPLE'},ctx,{'ok':True},ctx,
+        {'ok':True,'fusion':{'status':sample_status,'ocr_rows':rows}}]
+    r=read_active_browser(host,ctx)
+    assert r['status']==expected
+    assert host.call.call_count==6
+    if expected=='OBSERVED':
+        assert r['sample_status']=='PARTIAL' and r['truncated'] and r['source']=='OCR_SAMPLE'
+    else:
+        assert r['blocks']==[]
+
+
+@pytest.mark.parametrize('boundary',['visible_read_start','visible_read_poll','fuse_viewport','status'])
+def test_read_recovery_cancellation_never_delivers_late_evidence(boundary):
+    import time
+    from threading import Event
+    from adaptive_resource_controller import SharedTaskBudget,ExecutionLimits,BudgetExhausted
+    from browser_context_read import read_active_browser
+    ctx={'ok':True,'kind':'NATIVE_TAB','scope':'INTERNAL_BROWSER','status':'LOADED',
+         'tab_id':'fixture','url':'https://example.org/','generation':1}
+    cancel=Event()
+    budget=SharedTaskBudget('read-fixture','BALANCED',time.monotonic()+60,cancel,
+                            ExecutionLimits(1,0,0,0))
+    host=Mock()
+    def call(action,*args):
+        if action==boundary:cancel.set()
+        return {'visible_read_start':{'ok':True,'request_id':'r'},
+                'visible_read_poll':{'ok':True,'status':'EMPTY_SAMPLE'},
+                'active_context':ctx,'fuse_viewport':{'ok':True},
+                'status':{'ok':True,'fusion':{'status':'OBSERVED_SAMPLE',
+                    'ocr_rows':[{'text':'late fixture','rect':[0,0,20,20]}]}}}[action]
+    host.call.side_effect=call
+    with pytest.raises(BudgetExhausted):
+        read_active_browser(host,ctx,budget)
+    assert host.call.call_args.args[0]==boundary
+
+
+def test_structural_drawing_never_realizes_expired_native_observation(monkeypatch):
+    import browser_context_read as reader
+    now=[10.]
+    monkeypatch.setattr(reader.time,'monotonic',lambda:now[0])
+    ctx={'ok':True,'kind':'NATIVE_TAB','scope':'INTERNAL_BROWSER','status':'LOADED',
+         'tab_id':'fixture','url':'https://example.org/','generation':1}
+    host=Mock()
+    def call(action,*args):
+        if action=='visible_read_start':return {'ok':True,'request_id':'r'}
+        assert action=='visible_read_poll'
+        now[0]=16.
+        return {'ok':True,'status':'OBSERVED','graph':{'parts':[{}]}}
+    host.call.side_effect=call
+    r=reader.draw_observed_browser(host,ctx)
+    assert r['status']=='PERCEPTION_INCOMPLETE' and 'visual' not in r
+    assert host.call.call_count==2

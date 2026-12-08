@@ -262,6 +262,8 @@ def read_active_browser(host,context,budget=None):
 
     check()
     start=host.call('visible_read_start',key,{**expected,'authorized':True})
+    check()
+    if time.monotonic()>=deadline:return {'ok':False,'status':'TIMEOUT'}
     if not start.get('ok'):return start
     request_id=start.get('request_id')
     if not isinstance(request_id,str):return {'ok':False,'status':'UNAVAILABLE'}
@@ -269,6 +271,8 @@ def read_active_browser(host,context,budget=None):
     while time.monotonic()<deadline:
         check()
         result=host.call('visible_read_poll',key,{**expected,'request_id':request_id})
+        check()
+        if time.monotonic()>=deadline:return {'ok':False,'status':'TIMEOUT'}
         if not result.get('ok') or result.get('status')!='PENDING':break
         wait()
     if result.get('status')=='PENDING':return {'ok':False,'status':'TIMEOUT'}
@@ -277,24 +281,35 @@ def read_active_browser(host,context,budget=None):
     # an empty sample, unsupported channel or timeout with an empty page.
     check()
     live=host.call('active_context')
+    check()
+    if time.monotonic()>=deadline:return {'ok':False,'status':'TIMEOUT'}
     if any(live.get(k)!=context.get(k) for k in ('tab_id','url','generation','status','scope')) or not live.get('ok'):
         return {'ok':False,'status':'TARGET_CHANGED'}
-    fusion=host.call('fuse_viewport',key,{'authorized':True,**expected})
-    if not fusion.get('ok'):return {'ok':False,'status':'PERCEPTION_UNAVAILABLE'}
     deadline=min(time.monotonic()+35,budget.deadline_monotonic) if budget is not None else time.monotonic()+35
+    fusion=host.call('fuse_viewport',key,{'authorized':True,**expected})
+    check()
+    if time.monotonic()>=deadline:return {'ok':False,'status':'TIMEOUT'}
+    if not fusion.get('ok'):return {'ok':False,'status':'PERCEPTION_UNAVAILABLE'}
     while time.monotonic()<deadline:
         check()
         live=host.call('active_context')
+        check()
+        if time.monotonic()>=deadline:return {'ok':False,'status':'TIMEOUT'}
         if not live.get('ok') or any(live.get(k)!=context.get(k) for k in ('tab_id','url','generation','status','scope')):
             return {'ok':False,'status':'TARGET_CHANGED'}
         status=host.call('status',key)
+        check()
+        if time.monotonic()>=deadline:return {'ok':False,'status':'TIMEOUT'}
         if not status.get('ok'):return {'ok':False,'status':'PERCEPTION_UNAVAILABLE'}
         sample=status.get('fusion') or {}
         if sample.get('status') in ('OBSERVED_SAMPLE','PARTIAL','EMPTY_SAMPLE'):
             blocks=_blocks(sample.get('ocr_rows') or [],'OCR · amostra')
             if blocks:
                 return {'ok':True,'status':'OBSERVED','source':'OCR_SAMPLE','title':'Texto da amostra visual',
-                    'url':context['url'],'blocks':blocks,'truncated':True}
+                    'url':context['url'],'blocks':blocks,'truncated':True,
+                    'sample_status':sample['status']}
+            if sample['status']!='EMPTY_SAMPLE':
+                return {'ok':False,'status':'INCONCLUSIVE','source':'DOM_OCR_SAMPLE','blocks':[]}
             return {'ok':True,'status':'EMPTY_SAMPLE','source':'DOM_OCR_SAMPLE','blocks':[]}
         if sample.get('status') in ('TARGET_CHANGED','UNAVAILABLE','INCONCLUSIVE','LAYOUT_CHANGED','TIMEOUT','CANCELLED'):
             return {'ok':False,'status':sample['status']}
@@ -313,17 +328,24 @@ def draw_observed_browser(host,context,*,budget=None,source='browser'):
     deadline=min(time.monotonic()+5,budget.deadline_monotonic) if budget is not None else time.monotonic()+5
     if budget is not None:budget.check_active()
     start=host.call('visible_read_start',key,{**expected,'authorized':True,'structure_only':True})
+    if budget is not None:budget.check_active()
+    if time.monotonic()>=deadline:return reply('PERCEPTION_INCOMPLETE','O prazo de observação terminou; não inventei o desenho.')
     if not start.get('ok') or not isinstance(start.get('request_id'),str):
         return reply('UNAVAILABLE','A observação estrutural não iniciou.')
     while time.monotonic()<deadline:
         if budget is not None:budget.check_active()
         result=host.call('visible_read_poll',key,{**expected,'request_id':start['request_id']})
+        if budget is not None:budget.check_active()
+        if time.monotonic()>=deadline:return reply('PERCEPTION_INCOMPLETE','O prazo de observação terminou; não inventei o desenho.')
         if not result.get('ok'):return reply('PERCEPTION_INCOMPLETE','A observação estrutural não foi confirmada.')
         if result.get('status')=='PENDING':
             if budget is not None:budget.cancellation_event.wait(.08)
             else:time.sleep(.08)
             continue
-        if not still_matches(context,None,host.call('active_context')):
+        live=host.call('active_context')
+        if budget is not None:budget.check_active()
+        if time.monotonic()>=deadline:return reply('PERCEPTION_INCOMPLETE','O prazo de observação terminou; não inventei o desenho.')
+        if not still_matches(context,None,live):
             return reply('TARGET_CHANGED','A aba mudou durante a observação; não desenhei a cena antiga.')
         if result.get('status')!='OBSERVED' or not result.get('graph',{}).get('parts'):
             return reply('PERCEPTION_INCOMPLETE','Não confirmei elementos estruturais visíveis; isso não prova que a página está vazia.')
@@ -332,6 +354,8 @@ def draw_observed_browser(host,context,*,budget=None,source='browser'):
         try:visual=render_observed_layout(graph)
         except (ValueError,TypeError,KeyError,OverflowError):
             return reply('VISUAL_INVALID','A estrutura observada não pôde ser convertida em desenho válido.')
+        if budget is not None:budget.check_active()
+        if time.monotonic()>=deadline:return reply('PERCEPTION_INCOMPLETE','O prazo de observação terminou; não inventei o desenho.')
         scope='A tela inteira não foi observada. ' if source=='screen' else ''
         return reply('VISUAL_READY',scope+'Desenhei uma representação estrutural da aba interna observada. Cinza representa regiões de texto, azul controles, verde-azulado campos editáveis e laranja regiões visuais. As cores são simbólicas; não reproduzi pixels, textos ou detalhes gráficos. Renderização na GUI ainda não verificada.',
             visual=visual,observation_receipt={'source':'DOM_LAYOUT','elements':len(graph['parts']),'shapes':len(visual['shapes']),
