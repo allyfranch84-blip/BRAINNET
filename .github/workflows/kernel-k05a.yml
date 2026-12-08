@@ -1,7 +1,7 @@
 name: Kernel K05a model roles and pixel spectrum
 on:
   push:
-    branches: [review/kernel-k05a, review/kernel-k05c-visual-detector, review/moac-semantic-expansion-s01, review/r01-integration-preflight]
+    branches: [review/kernel-k05a, review/kernel-k05c-visual-detector, review/moac-semantic-expansion-s01, review/r01-integration-preflight, review/c4-native-functional-preflight-b99c0f3]
 permissions:
   contents: read
 jobs:

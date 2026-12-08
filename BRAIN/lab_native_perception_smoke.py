@@ -39,6 +39,115 @@ def fixture(ready):
     win32gui.PumpMessages()
 
 
+def functional_fixture(ready):
+    """Only synthetic labels and an empty edit; no input handlers or web service."""
+    import win32api
+    import win32con
+    import win32gui
+    instance=win32api.GetModuleHandle(None)
+    cls=win32gui.WNDCLASS()
+    cls.hInstance=instance
+    cls.lpszClassName='BrainnetFunctionalSmokeFixture'
+    cls.lpfnWndProc=win32gui.DefWindowProc
+    atom=win32gui.RegisterClass(cls)
+    hwnd=win32gui.CreateWindow(atom,'Brainnet functional fixture',
+        win32con.WS_POPUP | win32con.WS_BORDER,40,40,360,160,0,0,instance,None)
+    label=win32gui.CreateWindow('STATIC','&Mensagem',
+        win32con.WS_CHILD | win32con.WS_VISIBLE | win32con.WS_GROUP,
+        20,20,200,24,hwnd,101,instance,None)
+    edit=win32gui.CreateWindow('EDIT','',
+        win32con.WS_CHILD | win32con.WS_VISIBLE | win32con.WS_BORDER |
+        win32con.WS_TABSTOP | win32con.ES_AUTOHSCROLL,
+        20,50,210,32,hwnd,102,instance,None)
+    button=win32gui.CreateWindow('BUTTON','Enviar',
+        win32con.WS_CHILD | win32con.WS_VISIBLE | win32con.WS_TABSTOP | win32con.BS_PUSHBUTTON,
+        240,50,90,32,hwnd,103,instance,None)
+    # Explicit native sibling ordering for the standard static/edit label.
+    flags=win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE
+    win32gui.SetWindowPos(label,win32con.HWND_TOP,0,0,0,0,flags)
+    win32gui.SetWindowPos(edit,label,0,0,0,0,flags)
+    win32gui.SetWindowPos(button,edit,0,0,0,0,flags)
+    win32gui.ShowWindow(hwnd,win32con.SW_SHOWNOACTIVATE)
+    win32gui.UpdateWindow(hwnd)
+    temp=ready.with_suffix('.tmp')
+    temp.write_text(json.dumps({'hwnd':int(hwnd),'pid':os.getpid()}),encoding='utf-8')
+    temp.replace(ready)
+    win32gui.PumpMessages()
+
+
+def run_functional():
+    from perception_eye import PerceptionEye,HAS_UIA_NATIVE
+    from uia_chat_readonly import inspect_window,window_binding,observation_fresh
+    from situated_desktop_intent import candidates
+    from situated_scene_context import native_functional_context,scene_context,functional_prompt_context
+    if os.name!='nt' or not HAS_UIA_NATIVE:
+        raise RuntimeError('WINDOWS_NATIVE_REQUIRED')
+    with tempfile.TemporaryDirectory(prefix='brainnet-functional-smoke-') as tmp:
+        ready=Path(tmp)/'ready.json'
+        proc=subprocess.Popen([sys.executable,str(Path(__file__).resolve()),
+                               '--functional-fixture',str(ready)])
+        try:
+            deadline=time.monotonic()+20
+            while not ready.is_file():
+                if proc.poll() is not None or time.monotonic()>=deadline:
+                    raise RuntimeError('FUNCTIONAL_FIXTURE_UNAVAILABLE')
+                time.sleep(.05)
+            ids=json.loads(ready.read_text(encoding='utf-8'))
+            assert ids['pid']==proc.pid
+            binding=window_binding(inspect_window(ids['hwnd']))
+            assert binding and binding['pid']==proc.pid and proc.poll() is None
+            window={**binding,'app':'synthetic-fixture'}
+            started=time.monotonic()
+            # The only sensitive-property read is the exact disposable fixture
+            # with artificial labels, never an operator or external window.
+            eye=PerceptionEye.__new__(PerceptionEye)
+            rows=eye.scan_uia_properties(ids['hwnd'],max_controls=20,include_sensitive=True)
+            assert window_binding(inspect_window(ids['hwnd']))==binding
+            assert observation_fresh(started,time.monotonic())
+            assert 0<len(rows)<20 and all(r.get('process_id')==proc.pid for r in rows)
+            controls=candidates(rows,window,{},'','focus_field','text_entry')
+            functions=native_functional_context(window,rows,controls)
+            scene=scene_context(window,rows,controls)
+            projected=functional_prompt_context(functions)
+            supported=[k for k,v in projected.items() if v['concept']=='message_composer']
+            report=dict(schema='brainnet.native.functional_context_smoke.v1',
+                native_fixture=True,real_uia=True,synthetic_labels=True,
+                observed_count=len(rows),editable_candidates=len(controls),
+                supported_count=len(supported),graph_present=scene is not None,
+                edit_name_observed=any(r.get('control_type')=='EditControl' and
+                    'mensagem' in str(r.get('name') or '').casefold() for r in rows),
+                send_name_observed=any(r.get('control_type')=='ButtonControl' and
+                    'enviar' in str(r.get('name') or '').casefold() for r in rows),
+                no_authority=all(v.get('action_authorized') is False and
+                    v.get('semantic_verified') is False for v in projected.values()),
+                elapsed_ms=(time.monotonic()-started)*1000)
+            print(json.dumps(report,allow_nan=False),flush=True)
+            assert report['edit_name_observed'] and report['send_name_observed']
+            assert len(controls)==1 and len(supported)==1
+            ref=supported[0]
+            assert 'send_affordance' in projected[ref]['evidence']
+            assert scene and scene['action_authorized'] is False and not scene['partial']
+            assert any(n['ref']==ref and n['kind']=='Textbox' for n in scene['nodes'])
+            assert report['no_authority']
+            assert all(set(v)<= {'concept','evidence','sources','semantic_verified','action_authorized'}
+                       for v in projected.values())
+            # Controlled removal of the send-label evidence must not retain
+            # the composer hypothesis just because the same field is editable.
+            reduced=[{**r,'name':''} if r.get('control_type')=='ButtonControl' else dict(r)
+                     for r in rows]
+            negative=native_functional_context(window,reduced,controls)
+            assert negative[ref]['concept']!='message_composer'
+            assert window_binding(inspect_window(ids['hwnd']))==binding
+            assert observation_fresh(started,time.monotonic())
+            print(json.dumps({'schema':'brainnet.native.functional_context_check.v1',
+                'native_positive':True,'synthetic_negative_perturbation':True,
+                'no_authority':True,'real_input_executed':False},allow_nan=False),flush=True)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+            proc.wait(timeout=10)
+
+
 def logical_dump(path):
     with closing(sqlite3.connect(path)) as con:
         return tuple(con.iterdump())
@@ -187,7 +296,10 @@ def run():
 if __name__ == '__main__':
     if len(sys.argv)==3 and sys.argv[1]=='--fixture':
         fixture(Path(sys.argv[2]))
+    elif len(sys.argv)==3 and sys.argv[1]=='--functional-fixture':
+        functional_fixture(Path(sys.argv[2]))
     elif len(sys.argv)==1:
         run()
+        run_functional()
     else:
         raise SystemExit('invalid arguments')
