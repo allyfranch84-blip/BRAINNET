@@ -240,3 +240,33 @@ def test_qualified_surface_requires_consistent_article_title():
     corrupted=replace(rows[0],source_title='Banco (finanças)')
     with pytest.raises(PlanError,match='NO_REUSABLE_SOURCE_RELATIONS'):
         memory_plan('Banco (móvel)',(corrupted,))
+
+
+@pytest.mark.parametrize('subject,verb,number',[
+    ('Bateria','é constituída por','singular'),
+    ('Motor','é constituído por','singular'),
+    ('Bateria','é formada por','singular'),
+    ('Motor','é formado por','singular'),
+    ('Baterias','possuem','plural'),
+])
+def test_public_component_acquisition_reaches_moac(subject,verb,number):
+    from moac_semantic import source_candidates
+    topic=subject[:-1] if number=='plural' else subject
+    span=f'{subject} {verb} um rotor.'
+    rows,_=source_candidates([{'title':topic,'extract':span,
+        'url':'https://pt.wikipedia.org/?oldid=45'}],'candidate:fixture')
+    assert len(rows)==1 and rows[0].relation.predicate=='has_part'
+    plan,refs,urls=memory_plan(topic,rows)
+    claim=plan.sections[0][1][0]
+    assert claim.predicate=='has_part' and claim.number==number
+    assert claim.object=='um rotor' and refs[0]['span']==span
+    assert urls==['https://pt.wikipedia.org/?oldid=45']
+    text,spans=realize(plan)
+    assert verify_realization(plan,text,spans)
+
+
+def test_component_candidate_cannot_use_unrelated_copular_verb():
+    from moac_vehicle import PlanError
+    row=replace(candidate('motor','has_part','rotor'),source_span='motor é um instrumento.')
+    with pytest.raises(PlanError,match='NO_REUSABLE_SOURCE_RELATIONS'):
+        memory_plan('motor',(row,))

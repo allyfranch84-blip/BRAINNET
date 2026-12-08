@@ -258,7 +258,8 @@ def memory_plan(topic,candidates):
     morphology rather than invent it. Source text is evidence, not certainty.
     """
     from moac_semantic import (canonical,PUBLIC_URL,source_plain,source_forms,
-                               public_source_forms,PUBLIC_FUNCTION_PATTERN,PUBLIC_FUNCTION_VERBS)
+                               public_source_forms,PUBLIC_FUNCTION_PATTERN,PUBLIC_FUNCTION_VERBS,
+                               PUBLIC_PART_PATTERN,PUBLIC_PART_VERBS)
     topic_key=canonical(topic)
     buckets=OrderedDict()
     refs=[];seen=set();urls=set()
@@ -283,6 +284,9 @@ def memory_plan(topic,candidates):
         verb=r"(?:é composta por|é composto por|são compostas por|são compostos por|possui|possuem|contém|contêm|consiste em|consistem em|é|são|tem como função|têm como função)"
         if r.predicate=="has_function":
             verb="(?:"+PUBLIC_FUNCTION_PATTERN+")"
+        elif r.predicate=="has_part":
+            # Preserve already supported plural forms from older receipts.
+            verb="(?:"+PUBLIC_PART_PATTERN+"|são compostas por|são compostos por|consistem em)"
         m=re.search(r"\b("+subject+r")\s+("+verb+r")\b",source_plain(c.source_span),re.I)
         if not m:continue
         subj=m[1]

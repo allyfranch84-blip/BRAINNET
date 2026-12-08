@@ -16,6 +16,10 @@ MAX_PUBLIC_SOURCES=4
 PUBLIC_FUNCTION_VERBS=(("tem como função","tem a função de","serve para"),
                        ("têm como função","têm a função de","servem para"))
 PUBLIC_FUNCTION_PATTERN="|".join(re.escape(v) for group in PUBLIC_FUNCTION_VERBS for v in group)
+PUBLIC_PART_VERBS=(("é composta por","é composto por","é constituída por","é constituído por",
+                    "é formada por","é formado por","consiste em","possui","contém"),
+                   ("possuem","contêm"))
+PUBLIC_PART_PATTERN="|".join(re.escape(v) for group in PUBLIC_PART_VERBS for v in group)
 WORD=r"[^\W\d_]{1,32}"
 SUBJECT=rf"{WORD}(?: {WORD}){{0,5}}?"
 COMPLEMENT=rf"{WORD}(?: {WORD}){{0,31}}"
@@ -271,7 +275,7 @@ def source_candidates(rows, scope):
                     for name in names:append(sid,"has_part",name,span,title,url,alias)
                 else:counters["unsupported"]+=1
                 continue
-            composition=re.fullmatch(rf"({SUBJECT}) (?:é composta por|é composto por|é constituída por|é constituído por|é formada por|é formado por|consiste em|possui|possuem|contém|contêm) (.+)",plain,re.I)
+            composition=re.fullmatch(rf"({SUBJECT}) (?:{PUBLIC_PART_PATTERN}) (.+)",plain,re.I)
             if composition and source_subject_matches(composition.group(1),forms):
                 names=_public_parts(composition.group(2))
                 if names:
