@@ -70,3 +70,47 @@ def test_no_retry_or_baseline_on_truncated_plan():
     with pytest.raises(ValueError,match="PLANNER_NOT_COMPLETE"):
         run_case(fixture(),generate=generate,count_tokens=lambda _:1,planner_model="small",baseline_model="large")
     assert len(calls)==1
+
+
+# R01 published source pilot: run the actual Python parser, realizer and
+# lexical selector, not just the remote JS approximation.
+def _r01_pilot():
+    import json
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "docs" / "fixtures"
+    corpus = json.loads((root / "R01_S01_SOURCE_PILOT.json").read_text(encoding="utf-8"))
+    diagnostic = json.loads((root / "R01_S01_LEXICAL_DIAGNOSTIC.json").read_text(encoding="utf-8"))
+    return corpus["cases"], {row["id"]: row for row in diagnostic["rows"]}
+
+
+@pytest.mark.parametrize("index", range(12))
+def test_r01_source_pilot_preflight(index):
+    from semantic_vehicle_retrieval import compare
+    cases, diagnostic = _r01_pilot()
+    assert len(cases) == len(diagnostic) == 12
+    row = cases[index]
+    case = row["case"]
+    _, blocks, required = prepare_case(case)
+    assert len(blocks) == 5 and 1 <= len(required) <= 2
+    ids = case["required_ids"]
+    text, refs = assemble(ids, blocks)
+    expected_refs = [ref for i in ids for ref in blocks[i][2]]
+    assert text.strip() and refs == expected_refs
+    assert all(ref.startswith("https://docs.python.org/3.12/") for ref in refs)
+    assert 2 <= len(refs) <= 6
+    # Reference claims must be complete in the deterministic realizer.
+    for i in ids:
+        for _, claims in blocks[i][1].sections:
+            for claim in claims:
+                assert claim.object in text
+    for k in (1, 2, 3):
+        result = compare(case, top_k=k)
+        baseline = result["lexical"]
+        frozen = diagnostic[row["id"]]["results"][k-1]
+        assert baseline["selected_ids"] == frozen["ids"]
+        assert baseline["precision"] == pytest.approx(frozen["precision"])
+        assert baseline["recall"] == pytest.approx(frozen["recall"])
+        assert baseline["structural_verified"]
+        assert result["neural"] is None
+        assert not result["facts_verified"] and not result["quality_verified"]
+        assert not result["automatic_promotion"] and not result["action_authorized"]
