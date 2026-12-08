@@ -350,3 +350,34 @@ def test_c1_auto_consumers_preserve_observed_roles_through_selection(monkeypatch
     assert choose.call_args.args[0] is out['model_roles']
     assert coder.call_args.args[0] is out['model_roles']
     assert out['residency_before'] is None and opener.call_count==2
+
+
+@pytest.mark.parametrize('effort,expected',[('FAST','qwen2.5-coder:3b'),('DEEP','qwen2.5-coder:7b')])
+def test_c1_coder_skips_unused_residency_probe(monkeypatch,effort,expected):
+    import io,json,inference_backend,neural_specialist
+    endpoint='http://127.0.0.1:11435'
+    catalog={'models':[{'name':'qwen2.5:1.5b'},{'name':'qwen2.5-coder:3b'},{'name':'qwen2.5-coder:7b'}]}
+    opener=Mock(return_value=io.BytesIO(json.dumps(catalog).encode()))
+    monkeypatch.setattr(inference_backend,'local_http_opener',lambda:opener)
+    inventory=Mock(side_effect=AssertionError('no residency needed'))
+    monkeypatch.setattr(neural_specialist,'resident_inventory',inventory)
+    run,ns=_c1_local_catalog_consumer('auto',endpoint)
+    ns['budget'].reasoning_mode=effort
+    out=run()
+    assert out['model']==expected and out['specialist_role']=='CODING'
+    assert out['residency_before'] is None
+    assert opener.call_count==1 and opener.call_args.args==(endpoint+'/api/tags',)
+    inventory.assert_not_called()
+
+
+def test_c1_general_question_avoids_residency_probe(monkeypatch):
+    import io,json,inference_backend
+    endpoint='http://127.0.0.1:11435'
+    opener=Mock(return_value=io.BytesIO(json.dumps({'models':[{'name':'qwen2.5:1.5b'}]}).encode()))
+    monkeypatch.setattr(inference_backend,'local_http_opener',lambda:opener)
+    run,ns=_c1_local_catalog_consumer('auto',endpoint)
+    ns['specialist_question']='O que é uma árvore?'
+    out=run()
+    assert out['model']=='qwen2.5:1.5b' and out['specialist_role']=='GENERAL'
+    assert out['residency_before'] is None and opener.call_count==1
+    assert opener.call_args.args==(endpoint+'/api/tags',)

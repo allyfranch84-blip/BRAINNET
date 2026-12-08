@@ -5690,7 +5690,8 @@ class BrainnetBridge:
                         residents={}
                         try:
                             remaining=budget.deadline_monotonic-time.monotonic()
-                            if remaining>0 and not budget.cancellation_event.is_set():
+                            # Only BALANCED consumes residency to choose a coder.
+                            if budget.reasoning_mode=='BALANCED' and remaining>0 and not budget.cancellation_event.is_set():
                                 with opener(endpoint+'/api/ps',timeout=min(.35,remaining)) as response:
                                     resident_payload=json.loads(response.read(1024*1024))
                                 budget.check_active()
