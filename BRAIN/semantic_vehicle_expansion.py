@@ -110,7 +110,80 @@ def assemble(ids, blocks):
     return "\n\n".join(pieces), refs
 
 
-def evaluate_proposition_coverage(case, selected_ids, *, objectives, optional_claims=None):
+def assemble_propositions(selection, blocks):
+    """Realize an explicitly chosen subset of existing claims, in source order.
+
+    A reference is [block_id, flattened zero-based claim index]. Preserve
+    subjects, predicates, objects, connectors and source references exactly.
+    A nontrivial discourse connector requires its preceding source claim.
+    This guards explicit discourse continuity only, not semantic dependency.
+    No new proposition, source, fact verification or operational authority.
+    """
+    catalog = {}
+    for i, (_, plan, evidence) in blocks.items():
+        index = 0
+        for section_index, (heading, claims) in enumerate(plan.sections):
+            for j, claim in enumerate(claims):
+                catalog[(i, index)] = (section_index, j, claim, evidence[index])
+                index += 1
+    if not isinstance(selection, list) or len(selection) > len(catalog):
+        raise ValueError("INVALID_PROPOSITION_SELECTION")
+    chosen = set()
+    for row in selection:
+        if (not isinstance(row, list) or len(row) != 2
+                or any(type(v) is not int for v in row)
+                or tuple(row) not in catalog or tuple(row) in chosen):
+            raise ValueError("INVALID_PROPOSITION_SELECTION")
+        chosen.add(tuple(row))
+    # Validate the entire selection before any realizer call.
+    for i, index in chosen:
+        _, j, claim, _ = catalog[(i, index)]
+        if claim.connector != "none" and (j == 0 or (i, index-1) not in chosen):
+            raise ValueError("PROPOSITION_CONTEXT_REQUIRED")
+    pieces, trace = [], []
+    offset = 0
+    for i, (_, plan, _) in blocks.items():
+        if not any(b == i for b, _ in chosen):
+            continue
+        sections, mapping = [], {}
+        flat = 0
+        for heading, claims in plan.sections:
+            kept = []
+            for claim in claims:
+                if (i, flat) in chosen:
+                    mapping[(len(sections), len(kept))] = flat
+                    kept.append(vars(claim))
+                flat += 1
+            if kept:
+                sections.append({"heading": heading, "claims": kept})
+        projected = parse_plan(json.dumps({"title":plan.title, "sections":sections},
+                                          ensure_ascii=False))
+        text, spans = realize(projected)
+        if not verify_realization(projected, text, spans) or len(spans) != len(mapping):
+            raise ValueError("STRUCTURAL_VERIFICATION_FAILED")
+        if pieces:
+            offset += 2
+        for span in spans:
+            flat = mapping[(span["section"], span["claim"])]
+            trace.append({"claim_ref":[i, flat], "source_ref":catalog[(i, flat)][3],
+                          **{k:offset+span[k] for k in
+                             ("start","end","object_start","object_end")}})
+        pieces.append(text)
+        offset += len(text)
+    if {tuple(r["claim_ref"]) for r in trace} != chosen or len(trace) != len(chosen):
+        raise ValueError("PROPOSITION_TRACE_MISMATCH")
+    return {"schema":"brainnet.proposition_realization.v1",
+            "status":"REALIZED" if chosen else "ABSTAIN_EMPTY_SELECTION",
+            "text":"\n\n".join(pieces) if chosen else None,
+            "claim_trace":trace,
+            "selected_claims":[r["claim_ref"] for r in trace],
+            "structural_verified":bool(chosen), "semantic_dependencies_verified":False,
+            "semantic_verified":False, "facts_verified":False, "quality_verified":False,
+            "automatic_promotion":False, "action_authorized":False}
+
+
+def evaluate_proposition_coverage(case, selected_ids=None, *, objectives, optional_claims=None,
+                                  selected_claims=None):
     """Laboratory oracle audit over existing MOAC plans, not entailment.
 
     Each claim reference is [block_id, zero-based flattened claim index].
@@ -120,8 +193,15 @@ def evaluate_proposition_coverage(case, selected_ids, *, objectives, optional_cl
     The oracle cannot select, rewrite or authorize a response.
     """
     _, blocks, required_blocks = prepare_case(case, allow_empty_required=True)
-    if selected_ids != []:
-        _validated_ids(selected_ids, blocks)
+    if selected_claims is not None:
+        if selected_ids is not None:
+            raise ValueError("AMBIGUOUS_SELECTION_MODE")
+        receipt = assemble_propositions(selected_claims, blocks)
+        selected_ids = list(dict.fromkeys(r[0] for r in receipt["selected_claims"]))
+    else:
+        receipt = None
+        if selected_ids != []:
+            _validated_ids(selected_ids, blocks)
     if not isinstance(objectives, list) or len(objectives) > 32:
         raise ValueError("INVALID_OBJECTIVES")
     universe = {(i, j) for i, (_, plan, _) in blocks.items()
@@ -161,10 +241,11 @@ def evaluate_proposition_coverage(case, selected_ids, *, objectives, optional_cl
         raise ValueError("OPTIONAL_WITHOUT_OBJECTIVE")
 
     selected = set(selected_ids)
-    offered = {ref for ref in universe if ref[0] in selected}
+    offered = ({tuple(r) for r in receipt["selected_claims"]} if receipt is not None
+               else {ref for ref in universe if ref[0] in selected})
     # Verify realization using the existing contract, without changing
     # selection or rendering a new plan. Empty selection is abstention.
-    if selected_ids:
+    if selected_ids and receipt is None:
         _, refs = assemble(selected_ids, blocks)
         if len(refs) != len(offered):
             raise ValueError("PROPOSITION_TRACE_MISMATCH")
@@ -176,6 +257,8 @@ def evaluate_proposition_coverage(case, selected_ids, *, objectives, optional_cl
     relevant = offered & (needed | optional)
     return {"schema": "brainnet.proposition_coverage.v1",
             "selected_ids": list(selected_ids),
+            "selection_unit": "claim" if receipt is not None else "block",
+            "selected_claims": ordered(offered),
             "required_claims": len(needed), "covered_required": len(needed & offered),
             "required_recall": len(needed & offered) / len(needed) if needed else None,
             "emitted_claims": len(offered), "optional_emitted": len(optional & offered),
