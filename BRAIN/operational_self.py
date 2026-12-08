@@ -18,6 +18,9 @@ def operational_state(bridge,model=None):
         'interface_observation':cap('_read_contextual_browser',browser,'Observar DOM e controles da aba carregada'),
         'visual_diagram':cap('_generate_explanatory_visual',True,'Produzir diagramas e ilustrações vetoriais declarativas'),
         'observed_drawing':cap('_draw_situated_browser',browser or (sensor('perceptual_present') and vision),'Reconstruir estrutura observada da página ou amostra geométrica do monitor'),
+        'video_comprehension':{'status':'NO_GENERAL_ADAPTER','effect':'Compreensão audiovisual contínua de vídeos não demonstrada no perfil atual; OCR de um quadro não equivale a assistir'},
+        'visual_imagination':cap('_generate_explanatory_visual',True,'Compor representações conceituais vetoriais a partir de ideias, sem afirmar experiência subjetiva ou geração raster'),
+        'own_selector':cap('_select_own_shell_option',shell,'Identificar opção de controle registrado da interface própria e verificar estado; não clique físico'},
         'image_generation':{'status':'NO_VERIFIED_PROVIDER','effect':'Geração de foto ou imagem raster por IA sem provedor verificado'},
     }
     return {'model':model if isinstance(model,str) and model else 'NOT_SELECTED','host':'BRAINNET',
@@ -32,7 +35,7 @@ def model_context(bridge,model):
         'Não negue capacidade registrada porque o modelo isolado não a possui; explique pré-condições. '
         'Não alegue visão, clique, desenho ou execução sem recibo observado. '
         'Se uma rota falhar, informe a falha, não uma incapacidade geral. Movimento de cursor próprio não equivale a clique. '
-        'Perguntas sobre capacidades não autorizam ações.\n'+
+        'Perguntas sobre capacidades não autorizam ações. Responda a cada capacidade específica perguntada, inclusive as não demonstradas; não apenas repita o inventário.\n'+
         '\n'.join(k+': '+v['status']+' — '+v['effect'] for k,v in s['capabilities'].items())+'\n')
 
 def capability_query(text):

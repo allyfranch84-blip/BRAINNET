@@ -83,7 +83,7 @@ def classify_message(text):
 # Small deterministic competencies: no model, browser, memory admission or
 # actuator. Full matches deliberately avoid interpreting a compound request
 # as a greeting or silently discarding a requested range.
-def local_conversation(text, *, randint=None):
+def local_conversation(text, *, randint=None, model_settings=None):
     s=normalize(text).rstrip("?.!").strip()
     def reply(body,skill):
         return {"status":"CONVERSATION","reply":body,"logs":[],"dispatched":False,
@@ -91,7 +91,12 @@ def local_conversation(text, *, randint=None):
     if re.fullmatch(r"(?:oi|ola|opa|saudacoes|bom dia|boa tarde|boa noite)(?:[, ]+(?:como (?:vai|voce esta)|tudo bem))?",s):
         return reply("Olá! Estou pronta para conversar ou ajudar com uma tarefa.","greeting")
     if re.fullmatch(r"(?:qual (?:e )?o seu nome|qual (?:e )?seu nome|como voce se chama|quem e voce|que e voce)",s):
-        return reply("Sou a BRAINNET, sua assistente cognitiva local.","identity")
+        model=model_settings.get('model') if isinstance(model_settings,dict) else None
+        body='Sou um modelo de linguagem integrado ao ambiente cognitivo local BRAINNET.'
+        if isinstance(model,str) and model:
+            body+=' Modelo configurado: '+model+'.'
+            if model_settings.get('automatic'):body+=' A seleção automática pode escolher outro modelo por tarefa.'
+        return reply(body,'identity')
     integer=r"-?(?:\d{1,3}(?:\.\d{3}){1,2}|\d{1,9})"
     m=re.fullmatch(r"(?:escolha|escolhe|gere|sorteie|me de|diga) (?:um )?numero(?: (aleatorio))?(?: (?:entre|de) ("+integer+r") (?:e|a|ate) ("+integer+r"))?",s)
     if m and (m[1] or m[2] is not None):

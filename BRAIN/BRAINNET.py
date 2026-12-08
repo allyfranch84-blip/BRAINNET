@@ -809,7 +809,9 @@ class BrainnetBridge:
             task_deadline=max(task_deadline,300)
         from cognitive_artifact_intent import artifact_intent
         artifact=artifact_intent(text)
-        if artifact and artifact.kind=='observed_visual':task_deadline=max(task_deadline,45)
+        if artifact and artifact.kind=='observed_visual':
+            task_deadline=max(task_deadline,80)
+            chat_extra=max(chat_extra,1400)
         if artifact and artifact.kind=='conceptual_visual':
             from conversation_policy import visual_generation_limits
             extended_generation=visual_generation_limits(effective)
@@ -915,7 +917,7 @@ class BrainnetBridge:
                     result=self._resume_browser_search_goal(text)
                     if result is None and chat_mode=='auto':
                         from conversation_router import local_conversation
-                        result=local_conversation(text)
+                        result=local_conversation(text,model_settings=self.get_conversation_status())
                     if (result is None and getattr(kernel,'minimal_mode',False)
                             and isinstance(command_chat_scope,str)
                             and not getattr(self,'_workspace_context_ids',())):
@@ -931,6 +933,8 @@ class BrainnetBridge:
                                 'summary':'Solicitação explicativa reconhecida; encaminhando à conversa e à memória, sem ação motora.'})
                             result=self._vehicle_chat(text,())
                 deliberated=False
+                if result is None and candidate_request(text):
+                    result=self._select_own_shell_option(text,task_budget)
                 if result is None and candidate_request(text):
                     from control_surface_routing import scoped_desktop_request
                     scoped=scoped_desktop_request(self,text)
@@ -1475,7 +1479,7 @@ class BrainnetBridge:
                 'research_origin':'wikipedia_extracts',
                 'goal_verified':False,'logs':[],'dispatched':False}
 
-    def _read_visible_content(self, *, number=None, app_name=None, foreground_binding=None):
+    def _read_visible_content(self, *, number=None, app_name=None, foreground_binding=None, on_frame=None):
         from adaptive_resource_controller import current_task_budget
         from foveal_readout import monitor_rect, resolve_window, sample_visible_text, format_readout
         import psutil
@@ -1534,7 +1538,7 @@ class BrainnetBridge:
             result=sample_visible_text(self._kernel.vision,rect,revalidate=valid,
                 cancelled=budget.cancellation_event.is_set,
                 deadline_seconds=max(.001,min(20,budget.deadline_monotonic-time.monotonic())),authorized=True,
-                preserve_historical=number is not None)
+                preserve_historical=number is not None,on_frame=on_frame)
         except Exception as exc:
             return {'status':'UNAVAILABLE','reply':f'Leitura visual indisponível ({type(exc).__name__}).','logs':[],'dispatched':False}
         reply=format_readout(label,result)
@@ -1745,7 +1749,7 @@ class BrainnetBridge:
         # Preserve explicit LLM/hybrid/C/D comparison modes unchanged.
         if not physical_lab and getattr(self,'_vehicle_chat_mode','auto')=='auto':
             from conversation_router import local_conversation,self_model_query
-            local_reply=local_conversation(prompt_raw)
+            local_reply=local_conversation(prompt_raw,model_settings=self.get_conversation_status())
             if self_model_query(prompt_raw):
                 model=self.get_conversation_status()
                 local_reply={'status':'CONVERSATION','reply':'Modelo conversacional configurado: '+model['model']+
@@ -2846,6 +2850,12 @@ class BrainnetBridge:
                     except (InferenceError,ValueError,RuntimeError,AttributeError):
                         result['screen_interpretation']['status']='INFERENCE_UNAVAILABLE'
         return result
+
+    def _select_own_shell_option(self,text,budget):
+        from shell_selection import select_observed_option
+        if _shell_browser_for_command.get() or getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED':
+            return None
+        return select_observed_option(self,text,budget)
 
     def _describe_unbound_field_surface(self,question=None):
         """Resolve a visible own composer only, or preserve ambiguity."""
@@ -4319,12 +4329,36 @@ class BrainnetBridge:
         if number is None:
             return {'status':'TARGET_REQUIRED','reply':'Não confirmei qual monitor observar. Indique o monitor. Nenhum desenho inventado.',
                     'logs':[],'dispatched':False}
-        result=self._read_visible_content(number=number,foreground_binding=binding) if binding else self._read_visible_content(number=number)
-        visual=render_sample(result.get('visual_sample'),result.get('sample_rect'),number)
+        frames=[]
+        capture_args={'number':number,'on_frame':lambda image:frames.append(image)}
+        if binding:capture_args['foreground_binding']=binding
+        result=self._read_visible_content(**capture_args)
+        sample=result.get('visual_sample') or {}
+        reconstruction={'status':'FRAME_UNAVAILABLE'}
+        if frames and sample.get('status') in ('OBSERVED_SAMPLE','EMPTY_SAMPLE','PARTIAL'):
+            from screen_visual_projection import reconstruct_frame
+            from vision_eye import OLLAMA_CHAT_URL
+            from adaptive_resource_controller import BudgetExhausted
+            budget=current_task_budget.get()
+            if budget is not None:
+                try:
+                    reconstruction=reconstruct_frame(self._kernel.vision,frames[0],budget,endpoint=OLLAMA_CHAT_URL)
+                except BudgetExhausted:
+                    if budget.cancellation_event.is_set():raise
+                    reconstruction={'status':'BUDGET_INSUFFICIENT'}
+        frames.clear()
+        if reconstruction['status']=='VISUAL_HYPOTHESIS':
+            return {**result,'status':'VISUAL_READY','visual':reconstruction['visual'],
+                    'reply':'Reconstrução vetorial aproximada do quadro capturado de DISPLAY'+str(number)+
+                            ', proposta pelo modelo visual local. Não é uma fotografia nem uma identificação verificada de controles.\n\n'+result['reply'],
+                    'visual_representation_kind':'PIXEL_GROUNDED_HYPOTHESIS','goal_verified':False,
+                    'observation_receipt':{'source':'LOCAL_VLM_MONITOR','model_calls':1,'pixel_fidelity_verified':False,
+                        'semantic_verified':False,'render_observed':False,'action_authorized':False}}
+        visual=render_sample(sample,result.get('sample_rect'),number)
         if visual is None:
             return {**result,'reply':'Não confirmei regiões de texto suficientes para reconstruir a amostra.\n\n'+result['reply']}
         return {**result,'status':'VISUAL_READY','visual':visual,
-                'reply':'Representação geométrica da amostra OCR de DISPLAY'+str(number)+
+                'reply':'Reconstrução visual não confirmada ('+reconstruction['status']+'). Representação geométrica da amostra OCR de DISPLAY'+str(number)+
                         '. Os retângulos correspondem às regiões de texto reconhecidas, não a janelas ou controles confirmados. Não reproduzi pixels nem aparência completa.\n\n'+result['reply'],
                 'visual_representation_kind':'OCR_LAYOUT','goal_verified':False,
                 'observation_receipt':{'source':'OCR_MONITOR','model_calls':0,'window_attribution_verified':False,

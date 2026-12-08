@@ -72,7 +72,7 @@ def _coverage(rects):
 
 
 def sample_visible_text(vision, rect, *, revalidate, cancelled=lambda:False, clock=time.monotonic,
-                        deadline_seconds=12, max_regions=8, authorized=False, preserve_historical=False):
+                        deadline_seconds=12, max_regions=8, authorized=False, preserve_historical=False, on_frame=None):
     if authorized is not True:
         raise PermissionError('EXPLICIT_CAPTURE_AUTHORIZATION_REQUIRED')
     if (len(rect)!=4 or any(type(n) is not int for n in rect) or rect[2]<=rect[0] or rect[3]<=rect[1]
@@ -112,6 +112,9 @@ def sample_visible_text(vision, rect, *, revalidate, cancelled=lambda:False, clo
             return result('TARGET_CHANGED',discard=True,reason='CAPTURE_CONTEXT_CHANGED')
     except Exception:
         return result('UNAVAILABLE',reason='CAPTURE_FAILED')
+    if on_frame is not None:
+        # Only the already validated, explicitly requested frame; never a new capture.
+        on_frame(frame)
     # Crop from the same transient pixels. No new screenshots during OCR.
     def changed():
         if preserve_historical is True and rows:
