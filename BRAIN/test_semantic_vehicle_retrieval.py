@@ -384,3 +384,39 @@ def test_claim_unit_comparison_on_frozen_source_pilot(index):
         assert arm["claim"]["realization"]["structural_verified"]
         assert not arm["claim"]["audit"]["facts_verified"]
     assert not r["timing_comparable_end_to_end"] and not r["automatic_promotion"]
+
+
+def test_mixed_proposition_pilot_reports_every_case_and_keeps_failures():
+    from lab_r01_proposition_units import run
+    r = run()
+    assert len(r["rows"]) == 24 and r["synthetic"] and not r["calibrated_abstention"]
+    for k, methods in r["summary"].items():
+        for name, arms in methods.items():
+            for unit, m in arms.items():
+                assert m["cases"] == 12
+                assert m["positive_cases"] == 9 and m["negative_cases"] == 3
+                assert m["required"] == 15
+                assert 0 <= m["covered"] <= m["required"]
+                assert 0 <= m["outside"] <= m["emitted"]
+                assert 0 <= m["negative_false_accepts"] <= 3
+                assert m["acceptable_complete"] <= m["positive_complete"] <= 9
+            assert arms["block"]["blocked"] == 0
+            assert arms["block"]["negative_false_accepts"] == 3
+            assert arms["claim"]["blocked"] == sum(
+                row["methods"][name]["claim"] is None for row in r["rows"] if row["k"] == int(k))
+    assert not r["facts_verified"] and not r["automatic_promotion"]
+
+
+@pytest.mark.parametrize("index", range(12))
+def test_mixed_proposition_pilot_has_valid_explicit_annotations(index):
+    import json
+    from pathlib import Path
+    from semantic_vehicle_expansion import evaluate_proposition_coverage
+    path = Path(__file__).resolve().parents[1] / "docs/fixtures/R01_PROPOSITION_MIXED_SYNTHETIC.json"
+    row = json.loads(path.read_text(encoding="utf-8"))["cases"][index]
+    required = sorted({tuple(ref) for obj in row["objectives"] for ref in obj["claims"]})
+    result = evaluate_proposition_coverage(row["case"], selected_claims=[list(ref) for ref in required],
+        objectives=row["objectives"], optional_claims=row["optional_claims"])
+    assert result["acceptable_complete_selection"] and result["exact_required_selection"]
+    assert result["structural_verified"] == bool(required)
+    assert not result["facts_verified"]
