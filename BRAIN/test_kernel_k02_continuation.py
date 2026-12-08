@@ -161,7 +161,7 @@ class Host:
             return {'ok':True,'status':'EVENT_DISPATCHED'}
         raise AssertionError(action)
 
-def automatic_fixture(*,already_loaded=False,sponsored=False,new_tab=False):
+def automatic_fixture(*,already_loaded=False,sponsored=False,new_tab=False,bus=None):
     from browser_goal_planner import BrowserGoalTracker
     from browser_task_plan import begin_grounded_search
     from situated_web_intent import internal_browser_sequence
@@ -169,6 +169,8 @@ def automatic_fixture(*,already_loaded=False,sponsored=False,new_tab=False):
     host.sponsored=sponsored;host.new_tab=new_tab
     bridge=NS(_active_workspace_chat='chat',_embedded_browser=host,_browser_goal_tracker=tracker,
               _browser_goal_sequence=None)
+    if bus is not None:
+        bridge._kernel=NS(vsa=NS(wave_monitor=NS(temporal=bus)))
     initial=dict(CTX) if already_loaded else {**CTX,'generation':1,'url':'https://example.net/'}
     budget=NS(check_active=lambda:None)
     def navigate(url,*,goal,semantic_context,complete_discovery,reserved_tab_id):
@@ -315,3 +317,27 @@ def test_destination_read_after_context_loss_never_verifies(grant,monkeypatch,ch
         follow_verified_result(b,p,CTX,{'value':1,'rank_scope':'all'},grant)
     click.assert_called_once()
     host.call.assert_called_once_with('active_context')
+
+
+@pytest.mark.parametrize('cancel',[False,True])
+def test_existing_browser_worker_correlates_wave_context_without_payload(cancel):
+    import json
+    from temporal_evidence import TemporalEvidence
+    from wave_task_context import wave_task, current_wave_context
+    bus=TemporalEvidence()
+    @wave_task
+    def command():
+        b,t,host=automatic_fixture(bus=bus)
+        return b,t,host
+    b,t,host=command()
+    assert current_wave_context() is None
+    if cancel:cancel_browser_task(b)
+    t.observe('status','tab',{'ok':True,'visible':True,'status':'LOADED','url':URL,'generation':2})
+    wait_worker(b)
+    snap=bus.snapshot()
+    assert snap['channels']['host_action']['status']==('CANCELLED' if cancel else 'COMPLETED')
+    assert snap['task_correlation']['scoped_receipts']==1
+    assert snap['task_correlation']['contexts']==1
+    assert host.effects==([] if cancel else ['pointer_path','pointer_event'])
+    assert URL not in json.dumps(snap) and DEST not in json.dumps(snap)
+    assert not snap['action_authorized']

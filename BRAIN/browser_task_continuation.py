@@ -8,6 +8,7 @@ from threading import Lock, Thread
 from execution_authority import issue_browser_result_grant, browser_result_scope
 from browser_goal_planner import same_destination
 from browser_goal_sequence import same_search
+from wave_task_context import bind_wave_context
 
 def progress(bridge, plan, grant, status, detail):
     if getattr(bridge,'_browser_task_progress',{}).get('task_id')==plan['task_id']:
@@ -33,7 +34,7 @@ def launch(bridge,plan,result):
             grant.revoke();lock.release();return
         bridge._browser_task_progress={'task_id':plan['task_id'],'tab_id':tab,
             'status':'WAIT_SEARCH','detail':'Aguardando pesquisa carregada para selecionar o resultado autorizado.'}
-        Thread(target=_run,args=(bridge,plan,grant,lock),name='browser-task-continuation',daemon=True).start()
+        Thread(target=bind_wave_context(_run),args=(bridge,plan,grant,lock),name='browser-task-continuation',daemon=True).start()
         result['reply']=result['reply'].split('\nPlano preservado.')[0]+' Continuarei após confirmar a pesquisa; não repetirei um clique incerto.'
         result['task_plan']['continuation']='AUTOMATIC_SCOPED'
     except Exception:
@@ -52,6 +53,7 @@ def _check(bridge,plan,grant):
 def _run(bridge,plan,grant,lock):
     from browser_task_plan import resume
     from situated_web_intent import situation
+    started=time.monotonic()
     status='PARTIAL';detail='Continuação não confirmada; nenhuma repetição automática.'
     try:
         while True:
@@ -93,8 +95,19 @@ def _run(bridge,plan,grant,lock):
     finally:
         grant.revoke()
         if getattr(bridge,'_browser_task_plan',None) is plan:bridge._browser_task_plan=None
-        progress(bridge,plan,grant,status,detail)
-        lock.release()
+        try:
+            progress(bridge,plan,grant,status,detail)
+        finally:
+            try:
+                from temporal_evidence import publish_temporal
+                # Diagnostic envelope, including the wait for the search receipt.
+                # Completion is not a new proof of physical or semantic success.
+                observed={'PLAN_COMPLETED':'COMPLETED','CANCELLED_OR_EXPIRED':'CANCELLED'}.get(status,'PARTIAL')
+                publish_temporal(bridge._kernel,'host_action',observed,started,time.monotonic())
+            except Exception:
+                pass
+            finally:
+                lock.release()
 
 def follow_verified_result(bridge,plan,context,step,grant):
     from browser_link_grounding import resolve_visible_link,click_observed_link
