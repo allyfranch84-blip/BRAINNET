@@ -56,3 +56,16 @@ Base de inspeção operacional 079a678dfff905b7c7651611802b05ec5c9cbdae; cumulat
 | 12 | NOT_RUN | nova sessão, recuperação, revalidação, efeitos e chamadas | Chat 2; Chat 1 consumidor; Chat 4 validação |
 
 Atribuições são propostas de encaminhamento, não alteração das responsabilidades centrais. O log Chat 3 não existia na inspeção inicial; foi criado na base b8dea73. Mapa vigente: [FOUR_CHAT_INTEGRATION_MAP.md](FOUR_CHAT_INTEGRATION_MAP.md); Chat 3 é proprietário de inferência/MOAC/HN, Chat 2 de memória e percepção. Confirmar dono atual antes de editar qualquer módulo. Prioridade: utilizar roteiro nativo já documentado, com autorização contextual e sessão controlada; não criar outro protocolo. Atualizar os recibos nesta matriz quando disponíveis. Não exigir serviços externos que proíbam a operação.
+
+## C4 — atualização das evidências controladas (08/12/2026)
+
+O estado nativo dos 12 cenários da tabela permanece NOT_RUN. Estes incrementos **não** substituem o roteiro de aceitação, nem provam uso da instalação A:\BRAINNET. São evidências adicionais para localizar falhas antes da sessão nativa.
+
+| Cenários relacionados | Evidência adicional e SHA | Modalidade / limite |
+|---|---|---|
+| 04, 09 | 701755c6d60fbe32f8d5a92009b4976730351a75, CI 48097985406 verde | Recepção GUI de autorização/incompleto, teste JS; não comprova bloqueio de gesto real |
+| 08, 10 | 519268df6a9a970a84a4323af46760607a8a6727, CI 48097501087 verde | Fence de recibos do navegador; não comprova efeito real ou identidade nativa |
+| 08, 09, 11 | 83c33322b3107e144a07b9e4764f8dc4312648e5, CI 48097238727 verde; 916c62d418346e960c04e67c3f1cc5b60abe35d9, CI 48099663600 verde | Streaming e interrupção de fila com operações pendentes, eventos controlados |
+| 12 | 03587fcafe0e0a27b64c04ba44946376a0b57bf8, CI 48099421611 verde | P-DAG/SQLite real temporário + trecho AST do Kernel + orçamento real; aquisição sintética, recuperação e invalidação entre instâncias, sem revalidação motora nem economia global |
+
+Pendências de integração concretas: Chat1 aplicar patch de recibos e leitura única do ConceptCortex (ab345284c741c73ac81f3e357c27e6aa22add7ac, CI isolada 48101438951 verde), conferir o consumidor de export REM por versão/digest (handoff Chat2) e ligar competência ao planejador existente sem conceder autoridade. Chat4 incluir testes de recibo após aplicação. Chat3 preservar contagens independentes e demonstrar custo real. Nenhum cenário novo marcado PASS; fechamento exige recibos nativos ou aceitação explícita das limitações pelo operador.

@@ -49,7 +49,7 @@ import "./shell/p51.css";
 import RichText from "./shell/RichText";
 import ProgressiveReply from "./shell/ProgressiveReply";
 import {acceptStream,visibleStreamText,finalSeed,PREVIEW_MARKER} from "./shell/moacStream.mjs";
-import {taskEventTarget,reportedTokenCount} from "./shell/cognitiveActivity.mjs";
+import {taskEventTarget,reportedTokenCount,longResultFields} from "./shell/cognitiveActivity.mjs";
 import BrowserDockLayout from "./shell/BrowserDockLayout";
 import StructuredVisual from "./shell/StructuredVisual";
 import BrowserPane from "./shell/BrowserPane";
@@ -2265,7 +2265,7 @@ export default function MasterShell() {
     executionRef.current.processing = true;
     activeTask.current=null;setTaskTelemetry(null);
     const continuation = text.match(/^\/continue\s+([0-9a-f]{32})$/i);
-    if (continuation) setMessages(previous => previous.map(message => message.id === `long:${continuation[1].toLowerCase()}` ? { ...message, longDone: false, longResumable: false } : message));
+    if (continuation) setMessages(previous => previous.map(message => message.id === `long:${continuation[1].toLowerCase()}` ? { ...message, longDone: false, longResumable: false, resultStatus:undefined, cognitiveTrace:undefined, taskId:undefined, durationMs:undefined } : message));
     pushMessage({ role: "user", text });
     setIsProcessing(true);
     try {
@@ -2293,9 +2293,10 @@ export default function MasterShell() {
       }
       if (res?.reply && res?.long_task_id) {
         const id = `long:${res.long_task_id}`;
+        const finalFields=longResultFields(res,roundtripMs);
         setMessages(previous => previous.some(message => message.id === id)
-          ? previous.map(message => message.id === id ? { ...message, text: res.reply, taskId:res?.task_budget?.task_id, longDone: true, longTaskId:res.long_task_id, longResumable:['PARTIAL_ERROR','CANCELLED'].includes(res.status) } : message)
-          : [...previous, { id, role:'ai', text:res.reply, taskId:res?.task_budget?.task_id, longDone:true, longTaskId:res.long_task_id, longResumable:['PARTIAL_ERROR','CANCELLED'].includes(res.status) }]);
+          ? previous.map(message => message.id === id ? { ...message, ...finalFields } : message)
+          : [...previous, { id, role:'ai', timestamp:Date.now(), ...finalFields }]);
       } else if (res?.reply) pushMessage({ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status, cognitiveTrace:res.cognitive_trace, liveProgressive:!!res.chat_vehicle, ...(res.visual?{visual:res.visual}:{}), ...(res.note_ref?{noteRef:res.note_ref}:{}), ...(res.document_evidence?{documentEvidence:res.document_evidence}:{}), ...(res.status==='RESPONSE_CHOICE_REQUIRED'&&res.response_choice?{responseChoice:res.response_choice}:{}) });
       if(res?.status==="BROWSER_CHOICE_REQUIRED"&&res.browser_choice&&["google","duckduckgo","youtube"].includes(res.browser_choice.engine)&&typeof res.browser_choice.query==="string"){
         setBrowserChoice({...res.browser_choice,chat:archive.id});

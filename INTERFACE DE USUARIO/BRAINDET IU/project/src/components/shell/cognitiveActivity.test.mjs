@@ -80,3 +80,22 @@ test("telemetry preserves zero and distinguishes unknown counts",()=>{
  for(const n of [0,7,123])assert.equal(reportedTokenCount(n),n);
  for(const n of [null,undefined,false,true,-1,1.5,"7",NaN,Infinity,Number.MAX_SAFE_INTEGER+1])assert.equal(reportedTokenCount(n),undefined);
 });
+
+import {longResultFields} from "./cognitiveActivity.mjs";
+test("long response retains the current terminal receipt and only its own trace",()=>{
+ const trace={schema:"OC.1",task_id:"new",events:[{kind:"inference_completed",input_tokens:0,output_tokens:7}]};
+ const result={reply:"texto final",long_task_id:"draft",task_budget:{task_id:"new"},status:"PARTIAL_ERROR",cognitive_trace:trace};
+ const fields=longResultFields(result,42);
+ assert.equal(fields.text,"texto final");
+ assert.equal(fields.resultStatus,"PARTIAL_ERROR");
+ assert.equal(fields.taskId,"new");assert.equal(fields.durationMs,42);
+ assert.equal(fields.longDone,true);assert.equal(fields.longResumable,true);
+ assert.equal(fields.cognitiveTrace,trace);
+ for(const status of ["CANCELLED","COMPLETED","INCOMPLETE"]){
+  const current=longResultFields({...result,status,cognitive_trace:{...trace,task_id:"old"}},NaN);
+  assert.equal(current.resultStatus,status);
+  assert.equal(current.longResumable,status==="CANCELLED");
+  assert.equal(current.cognitiveTrace,undefined);assert.equal(current.durationMs,undefined);
+ }
+ assert.equal(longResultFields({...result,task_budget:undefined},0).cognitiveTrace,undefined);
+});

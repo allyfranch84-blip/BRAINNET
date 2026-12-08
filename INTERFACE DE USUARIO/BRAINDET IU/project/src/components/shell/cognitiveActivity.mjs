@@ -51,3 +51,16 @@ export function taskEventTarget(activeId,value){
 export function reportedTokenCount(value){
  return Number.isSafeInteger(value)&&value>=0?value:undefined;
 }
+
+// Use the current call receipt, not the preceding generation's telemetry.
+export function longResultFields(result, durationMs){
+ const taskId=result?.task_budget?.task_id;
+ const trace=result?.cognitive_trace;
+ return {
+  text:result.reply, taskId, longDone:true, longTaskId:result.long_task_id,
+  longResumable:["PARTIAL_ERROR","CANCELLED"].includes(result.status),
+  resultStatus:result.status,
+  durationMs:Number.isFinite(durationMs)&&durationMs>=0?durationMs:undefined,
+  cognitiveTrace:typeof taskId==="string"&&taskId&&trace?.task_id===taskId&&trace.schema==="OC.1"?trace:undefined
+ };
+}
