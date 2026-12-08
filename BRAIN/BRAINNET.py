@@ -3241,7 +3241,9 @@ class BrainnetBridge:
             if native is not None:
                 rid=tuple(native.get('runtime_id') or ())
                 known=(known_functions or {}).get(rid)
-                if known and known['concept'] not in ('text_entry','unknown',requested):
+                from situated_scene_context import functional_conflict,reobserve_native_function
+                fresh_function=reobserve_native_function(self,target,native,requested,budget)
+                if functional_conflict(known,requested) or functional_conflict(fresh_function,requested):
                     return reply('TARGET_REQUIRED','A visão e a estrutura nativa discordam sobre a função do objeto. Não executei entrada.',situated_stage='FUNCTIONAL_CONFLICT')
                 # Reuse the common scene graph to represent the two observations.
                 from ui_scene_graph import build_scene_graph
@@ -3438,11 +3440,15 @@ class BrainnetBridge:
             if control is None:
                 return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline,known_functions=known_functions)
             if requested!='other':
+                from situated_scene_context import reobserve_native_function
                 grounded=known_functions.get(tuple(control.get('runtime_id') or ()))
                 if not grounded or grounded['concept']!=requested:
                     return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline,known_functions=known_functions)
-                receipt['functional_fusion']={'concept':requested,'sources':grounded['sources'],
-                    'evidence':grounded['evidence'],'semantic_verified':False,'action_authorized':False}
+                fresh_function=reobserve_native_function(self,target,control,requested,budget)
+                if not fresh_function or fresh_function['concept']!=requested:
+                    return incomplete('TARGET_CHANGED','Não reconfirmei a função do campo antes do movimento. Nenhum gesto executado.','FUNCTIONAL_EVIDENCE_CHANGED')
+                receipt['functional_fusion']={'concept':requested,'sources':fresh_function['sources'],
+                    'evidence':fresh_function['evidence'],'reobserved':True,'semantic_verified':False,'action_authorized':False}
             if not matches_role(control,plan['target_role']):
                 return incomplete('TARGET_REQUIRED','O controle candidato não possui a função solicitada. Não movi o cursor.','SITUATED_AFFORDANCE_MISMATCH')
             control={**control,'target_role':plan['target_role']}

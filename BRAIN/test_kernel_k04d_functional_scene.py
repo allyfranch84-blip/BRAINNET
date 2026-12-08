@@ -86,19 +86,86 @@ def test_visual_semantics_required_without_memory():
     v._consultar_visual_json.return_value={**proposal,'concept':'message_composer','context':'assistant_chat','relations':['send_control']}
     assert locate(w,monitors,plan,v,b,**kw)['concept']=='message_composer'
 
-def test_kernel_typed_function_rejects_unrelated_edit_before_focus(monkeypatch):
+def bridge_method(monkeypatch,name):
+    import ast
+    import os
+    import logging
+    from pathlib import Path
+    from contextvars import ContextVar
+    tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8-sig'))
+    cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='BrainnetBridge')
+    node=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name==name)
+    scope={'os':os,'time':time,'logger':logging.getLogger('fixture'),
+           '_shell_browser_for_command':ContextVar('test_shell',default=None)}
+    exec(compile(ast.Module(body=[node],type_ignores=[]),'BRAINNET.py:desktop_methods','exec'),scope)
+    return scope[name]
+
+
+def integrated_bridge(monkeypatch,*,field='Mensagem',button='Enviar'):
     import json
-    from adaptive_resource_controller import current_task_budget
-    from test_p59_situated_desktop_intent import integrated_bridge
-    b,focus=integrated_bridge(monkeypatch)
-    b._kernel.eye.scan_uia_properties.return_value[0]['name']='Pesquisa'
-    b._budgeted_conversation.side_effect=[NS(text=json.dumps({'action':'focus_field','window':'w0','monitor':'m0',
-        'target':'barra de chat','target_role':'text_entry','target_concept':'message_composer'}),finish_reason='stop')]
+    import situated_desktop_intent as native
+    import uia_control_executor
+    import cognitive_context
+    w,rows,c=fixture(name=field,button=button)
+    w={**w,'owned':False,'minimized':False}
+    topo={'status':'OBSERVED','monitors':[{'id':'DISPLAY1','rect':w['rect'],'primary':True}]}
+    snap={'channels':{'windows':{'status':'OBSERVED'}},'windows':[w]}
+    b=NS(_window=object(),_chat_history=[],_kernel=NS(perceptual_present=NS(snapshot=lambda:snap),
+        eye=NS(scan_uia_properties=Mock(return_value=rows))),_get_global_proprioception=lambda:NS(snapshot=lambda:topo))
+    b._budgeted_conversation=Mock(side_effect=[
+        NS(text=json.dumps({'action':'focus_field','window':'w0','monitor':'m0','target':'barra de chat',
+             'target_role':'text_entry','target_concept':'message_composer'}),finish_reason='stop'),
+        NS(text='{"control":"c0"}',finish_reason='stop')])
     b._visual_desktop_target=Mock(return_value={'status':'TARGET_REQUIRED','reply':'no confirmed target'})
+    b._move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED'})
+    monkeypatch.setattr(native,'same_geometry',lambda _:True)
+    focus=Mock(side_effect=[{'status':'TARGET_OBSERVED'},{'status':'EFFECT_VERIFIED','effect_verified':True,'focus_requested':True}])
+    monkeypatch.setattr(native,'native_control',focus)
+    monkeypatch.setattr(uia_control_executor,'last_input_snapshot',lambda:{'tick':1,'idle_ms':900})
+    monkeypatch.setattr(cognitive_context,'deliberation_context',lambda *a,**kw:{})
+    return b,focus,rows
+
+
+def test_kernel_typed_function_rejects_unrelated_edit_before_focus(monkeypatch):
+    from adaptive_resource_controller import current_task_budget
+    b,focus,rows=integrated_bridge(monkeypatch,field='Pesquisa',button='Buscar')
+    method=bridge_method(monkeypatch,'_translate_desktop_goal')
     token=current_task_budget.set(Mock(deadline_monotonic=time.monotonic()+60))
-    try:out=b._translate_desktop_goal('No ChatGPT clique na barra de chat')
+    try:out=method(b,'No Unseen clique na barra de chat')
     finally:current_task_budget.reset(token)
     assert out['status']=='TARGET_REQUIRED'
     b._move_desktop_cursor.assert_not_called();focus.assert_not_called()
     known=b._visual_desktop_target.call_args.kwargs['known_functions']
     assert next(iter(known.values()))['concept']=='search_query'
+
+
+@pytest.mark.parametrize('changed',[False,True])
+def test_kernel_reobserves_function_before_effect(monkeypatch,changed):
+    from adaptive_resource_controller import current_task_budget
+    b,focus,rows=integrated_bridge(monkeypatch)
+    if changed:b._kernel.eye.scan_uia_properties.side_effect=[rows,[{**rows[0],'name':'Pesquisa'},{**rows[1],'name':'Buscar'}]]
+    method=bridge_method(monkeypatch,'_translate_desktop_goal')
+    token=current_task_budget.set(Mock(deadline_monotonic=time.monotonic()+60))
+    try:out=method(b,'No Unseen clique na barra de chat')
+    finally:current_task_budget.reset(token)
+    assert b._kernel.eye.scan_uia_properties.call_count==2
+    if changed:
+        assert out['code']=='FUNCTIONAL_EVIDENCE_CHANGED'
+        b._move_desktop_cursor.assert_not_called();focus.assert_not_called()
+    else:
+        assert out['status']=='EFFECT_VERIFIED' and out['situated_goal']['functional_fusion']['reobserved']
+        b._move_desktop_cursor.assert_called_once()
+        assert focus.call_count==2
+
+
+def test_registered_visual_and_native_nodes_are_one_hypothesis():
+    from ui_scene_graph import build_scene_graph
+    w,rows,c=fixture()
+    box=rows[0]['rect']
+    graph=build_scene_graph(app={'hwnd':w['hwnd'],'pid':w['pid']},frame={'registration_id':'r'},
+        uia=[rows[0]],visual=[{'role':'textbox','bbox':box,'coordinate_space':'screen_physical','registration_id':'r',
+                               'state':{'concept':'message_composer'}}])
+    assert len(graph.elements)==1
+    assert {e.source for e in graph.elements[0].evidence}=={'UIA','VISION'}
+    assert graph.elements[0].to_dict()['action_authorized'] is False
+    assert all(not e.verified for e in graph.elements[0].evidence)
