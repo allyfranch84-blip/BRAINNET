@@ -1,36 +1,55 @@
 """R01 bounded synthetic mixed-claim report; no model or network."""
+import argparse
 import json
 from pathlib import Path
 from semantic_vehicle_retrieval import compare_proposition_units
 
 
-def run():
+METHODS = ("lexical", "bm25", "trigram_cosine")
+# Predeclared in the previous contract tests: exclude zero scores only.
+# This is a diagnostic floor, not a calibrated relevance threshold.
+DIAGNOSTIC_FLOOR = 1e-12
+
+
+def run(*, selective=False):
     path = Path(__file__).resolve().parents[1] / "docs/fixtures/R01_PROPOSITION_MIXED_SYNTHETIC.json"
     corpus = json.loads(path.read_text(encoding="utf-8"))
     if len(corpus["cases"]) != 12:
         raise ValueError("UNEXPECTED_CORPUS_SIZE")
     rows = []
+    floors = dict.fromkeys(METHODS, DIAGNOSTIC_FLOOR) if selective else None
     for row in corpus["cases"]:
         for k in (1, 2):
             result = compare_proposition_units(row["case"], top_k=k,
-                objectives=row["objectives"], optional_claims=row["optional_claims"])
+                objectives=row["objectives"], optional_claims=row["optional_claims"],
+                selective_claim_floors=floors)
             methods = {}
             for method, arms in result["methods"].items():
                 methods[method] = {"budget":arms["matched_claim_budget"],
                     "block":arms["block"]["audit"],
                     "claim":arms["claim"]["audit"],
                     "claim_status":arms["claim"]["status"]}
+                if selective:
+                    chosen = arms["selective_claim"]
+                    methods[method]["selective_claim"] = chosen["audit"]
+                    methods[method]["selection_status"] = chosen["status"]
+                    methods[method]["unused_budget"] = chosen["unused_budget"]
+                    methods[method]["context_only_claims"] = chosen["context_only_claims"]
             rows.append({"id":row["id"],"kind":row["kind"],"k":k,"methods":methods})
     summary = {}
     for k in (1,2):
         summary[str(k)] = {}
-        for method in ("lexical","bm25","trigram_cosine"):
+        for method in METHODS:
             summary[str(k)][method] = {}
-            for unit in ("block","claim"):
+            for unit in (("block","claim","selective_claim") if selective else ("block","claim")):
                 counts = dict(cases=0, positive_cases=0, negative_cases=0,
                     blocked=0, required=0, covered=0, emitted=0, outside=0,
                     positive_complete=0, acceptable_complete=0,
                     negative_false_accepts=0)
+                if unit == "selective_claim":
+                    counts.update(budget=0, unused_budget=0, context_only=0,
+                        context_outside_oracle=0, positive_empty=0, negative_empty=0,
+                        statuses={})
                 for row in rows:
                     if row["k"] != k:
                         continue
@@ -45,6 +64,16 @@ def run():
                     if audit is None:
                         counts["blocked"] += 1
                         continue
+                    if unit == "selective_claim":
+                        counts["budget"] += arms["budget"]
+                        counts["unused_budget"] += arms["unused_budget"]
+                        context = {tuple(ref) for ref in arms["context_only_claims"]}
+                        counts["context_only"] += len(context)
+                        counts["context_outside_oracle"] += len(context & {
+                            tuple(ref) for ref in audit["outside_oracle_claims"]})
+                        status = arms["selection_status"]
+                        counts["statuses"][status] = counts["statuses"].get(status, 0) + 1
+                        counts["positive_empty" if positive else "negative_empty"] += audit["emitted_claims"] == 0
                     counts["covered"] += audit["covered_required"]
                     counts["emitted"] += audit["emitted_claims"]
                     counts["outside"] += len(audit["outside_oracle_claims"])
@@ -55,14 +84,27 @@ def run():
                 counts["annotated_relevance_precision"] = (
                     (counts["emitted"]-counts["outside"])/counts["emitted"] if counts["emitted"] else None)
                 summary[str(k)][method][unit] = counts
-    return {"schema":"brainnet.r01.proposition_mixed_report.v1",
+    receipt = {"schema":"brainnet.r01.proposition_mixed_report.v1",
             "summary":summary,"rows":rows,"synthetic":True,
             "fixed_k":True,"calibrated_abstention":False,
             "independent_test_verified":False,"facts_verified":False,
             "automatic_promotion":False,"action_authorized":False}
+    if selective:
+        receipt.update(schema="brainnet.r01.proposition_mixed_selective_report.v1",
+            fixed_k=False, diagnostic_floors=floors, paired_budgets=True,
+            no_calibration=True, test_reused=True)
+        for methods in summary.values():
+            for arms in methods.values():
+                chosen, fixed = arms["selective_claim"], arms["claim"]
+                chosen["delta_vs_fixed_claim"] = {key:chosen[key]-fixed[key]
+                    for key in ("covered","emitted","outside","positive_complete",
+                                "acceptable_complete","negative_false_accepts")}
+    return receipt
 
 
 if __name__ == "__main__":
-    report = run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--selective", action="store_true")
+    report = run(selective=parser.parse_args().selective)
     # CI logs need only aggregates; the function retains per-case receipts.
     print(json.dumps({k:v for k,v in report.items() if k != "rows"}, allow_nan=False))

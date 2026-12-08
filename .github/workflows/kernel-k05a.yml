@@ -45,6 +45,11 @@ jobs:
         run: |
           python BRAIN/lab_r01_proposition_units.py
           exit $LASTEXITCODE
+      - name: R01 selective proposition diagnostic
+        shell: pwsh
+        run: |
+          python BRAIN/lab_r01_proposition_units.py --selective
+          exit $LASTEXITCODE
       - name: R01 synthetic appearance receipt reproduction
         shell: pwsh
         run: |

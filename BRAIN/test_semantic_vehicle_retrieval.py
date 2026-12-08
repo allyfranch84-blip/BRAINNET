@@ -541,3 +541,44 @@ def test_selective_claim_on_mixed_pilot_respects_budget_and_trace(index):
             assert selected == ({tuple(x) for x in chosen["ranked_root_claims"]} |
                                 {tuple(x) for x in chosen["context_only_claims"]})
             assert not chosen["semantic_dependencies_verified"]
+
+
+def test_selective_mixed_report_preserves_baselines_and_budget_accounting():
+    from lab_r01_proposition_units import run, METHODS, DIAGNOSTIC_FLOOR
+    before, report = run(), run(selective=True)
+    assert report["schema"] == "brainnet.r01.proposition_mixed_selective_report.v1"
+    assert report["diagnostic_floors"] == dict.fromkeys(METHODS, DIAGNOSTIC_FLOOR)
+    assert report["test_reused"] and report["no_calibration"] and report["paired_budgets"]
+    assert not report["calibrated_abstention"] and not report["independent_test_verified"]
+    assert not report["automatic_promotion"] and not report["action_authorized"]
+    assert len(report["rows"]) == len(before["rows"]) == 24
+    for k, methods in report["summary"].items():
+        for method, arms in methods.items():
+            assert arms["block"] == before["summary"][k][method]["block"]
+            assert arms["claim"] == before["summary"][k][method]["claim"]
+            selected = arms["selective_claim"]
+            assert selected["budget"] == selected["emitted"] + selected["unused_budget"]
+            assert selected["budget"] == arms["block"]["emitted"]
+            assert sum(selected["statuses"].values()) == 12
+            assert selected["required"] == 15 and selected["blocked"] == 0
+            assert selected["negative_empty"] + selected["negative_false_accepts"] == 3
+            assert 0 <= selected["positive_empty"] <= 9
+            assert 0 <= selected["context_outside_oracle"] <= selected["context_only"] <= selected["emitted"]
+            assert selected["context_outside_oracle"] <= selected["outside"]
+            for key, delta in selected["delta_vs_fixed_claim"].items():
+                assert delta == selected[key] - arms["claim"][key]
+
+
+def test_selective_mixed_report_per_case_distinguishes_empty_and_partial():
+    from lab_r01_proposition_units import run
+    for row in run(selective=True)["rows"]:
+        for arms in row["methods"].values():
+            audit = arms["selective_claim"]
+            status = arms["selection_status"]
+            assert audit is not None
+            assert arms["budget"] == audit["emitted_claims"] + arms["unused_budget"]
+            assert bool(audit["emitted_claims"]) == (not status.startswith("ABSTAIN_"))
+            assert audit["structural_verified"] == bool(audit["emitted_claims"])
+            if status.startswith("PARTIAL_"):
+                assert audit["emitted_claims"] > 0
+            assert not audit["facts_verified"] and not audit["quality_verified"]
