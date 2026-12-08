@@ -39,15 +39,32 @@ def verified_receipt(plan,result):
     if any(s['action'] not in ALLOWED for s in steps):
         return None
     groups=result.get('sequence_results')
+    # The central executor uses sequence receipts for multi-step plans
+    # containing open_app/move_to. A global status cannot replace them.
+    needs_groups=len(steps)>1 and any(s['action']!='move' for s in steps)
+    if needs_groups and groups is None:
+        return None
     if groups is not None:
-        if (not isinstance(groups,list) or result.get('completed_steps')!=len(steps)
-                or result.get('total_steps')!=len(steps)):
+        if (not isinstance(groups,list) or not groups
+                or type(result.get('completed_steps')) is not int
+                or type(result.get('total_steps')) is not int
+                or result['completed_steps']!=len(steps)
+                or result['total_steps']!=len(steps)
+                or type(result.get('input_only_steps')) is not int
+                or result['input_only_steps']!=0):
             return None
         actual=[]
         for group in groups:
-            if group.get('status')!='EFFECT_VERIFIED' or group.get('start_step')!=len(actual)+1:
+            if (not isinstance(group,dict) or group.get('status')!='EFFECT_VERIFIED'
+                    or group.get('postconditions_verified') is not True
+                    or type(group.get('start_step')) is not int
+                    or group['start_step']!=len(actual)+1
+                    or not isinstance(group.get('steps'),list) or not group['steps']
+                    or group.get('expected')!=[['effect_verified'] for _ in group['steps']]):
                 return None
-            actual.extend(group.get('steps',[]))
+            actual.extend(group['steps'])
+            if len(actual)>len(steps) or actual!=steps[:len(actual)]:
+                return None
         if actual!=steps:
             return None
     window=result.get('context_window') or {}

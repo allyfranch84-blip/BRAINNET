@@ -224,3 +224,37 @@ def test_damaged_experience_cannot_become_concept_card(tmp_path):
         card=describe_experience(root,ident)
         assert card['status']=='INCONCLUSIVE' and 'stages' not in card
         assert not card['execution_authorized'] and path.read_bytes()==before
+
+
+def test_experience_journal_uses_complete_production_sequence_receipt(tmp_path):
+    from copy import deepcopy
+    from experience_journal import ExperienceJournal
+    from motor_sequence import execute_sequence
+    steps=[{'action':'open_app','target':'paint'},
+           {'action':'move_to','target':'Ampliar','app':'paint'}]
+    plan={'status':'execute','steps':steps}
+    receipt=execute_sequence(plan,lambda group,prior:{'status':'EFFECT_VERIFIED','dispatched':True},
+                             check_active=lambda:None)
+    assert receipt['status']=='EFFECT_VERIFIED'
+    journal=ExperienceJournal(tmp_path)
+    invalid=[]
+    invalid.append({'status':'EFFECT_VERIFIED'})
+    for field,value in [('input_only_steps',1),('completed_steps',2.0),('total_steps',True)]:
+        invalid.append({**receipt,field:value})
+    for field,value in [('postconditions_verified',False),('postconditions_verified',1),
+                        ('expected',[]),('start_step',True),('steps',[])]:
+        damaged=deepcopy(receipt)
+        damaged['sequence_results'][0][field]=value
+        invalid.append(damaged)
+    invalid.append({**receipt,'sequence_results':[None]})
+    for bad in invalid:
+        assert journal.append('fixture',plan,bad) is None
+    assert not journal.path.exists()
+    ident=journal.append('fixture',plan,receipt)
+    assert ident
+    from experience_journal import describe_experience
+    r=read_record(tmp_path,'verified_experiences',ident)
+    assert r['integrity_status']=='CHECKSUM_MATCH' and not r['execution_authorized']
+    card=describe_experience(tmp_path,ident)
+    assert card['stages']==['Disponibilizar janela','Localizar controle e posicionar cursor']
+    assert not card['execution_authorized']
