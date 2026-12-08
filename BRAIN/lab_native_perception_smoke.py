@@ -79,7 +79,11 @@ def run_functional():
     from perception_eye import PerceptionEye,HAS_UIA_NATIVE
     from uia_chat_readonly import inspect_window,window_binding,observation_fresh
     from situated_desktop_intent import candidates
-    from situated_scene_context import native_functional_context,scene_context,functional_prompt_context
+    from situated_scene_context import native_functional_context,scene_context,functional_prompt_context,reobserve_native_function
+    from adaptive_resource_controller import SharedTaskBudget,ExecutionLimits
+    from threading import Event
+    from types import SimpleNamespace
+    from unittest.mock import Mock
     if os.name!='nt' or not HAS_UIA_NATIVE:
         raise RuntimeError('WINDOWS_NATIVE_REQUIRED')
     with tempfile.TemporaryDirectory(prefix='brainnet-functional-smoke-') as tmp:
@@ -142,6 +146,44 @@ def run_functional():
             print(json.dumps({'schema':'brainnet.native.functional_context_check.v1',
                 'native_positive':True,'synthetic_negative_perturbation':True,
                 'no_authority':True,'real_input_executed':False},allow_nan=False),flush=True)
+
+            # Reuse the real pre-action observer; the host is only a minimal
+            # fixture, and the wrapper counts calls to the real UIA provider.
+            budget=SharedTaskBudget('native-functional-reobserve','BALANCED',
+                time.monotonic()+30,Event(),ExecutionLimits(1,0,0,0))
+            def bounded_scan(hwnd,**kwargs):
+                assert hwnd==ids['hwnd'] and proc.poll() is None
+                assert window_binding(inspect_window(hwnd))==binding
+                assert kwargs=={'max_controls':1200,'max_depth':24}
+                return eye.scan_uia_properties(hwnd,**kwargs)
+            scanner=Mock(side_effect=bounded_scan)
+            host=SimpleNamespace(_kernel=SimpleNamespace(
+                eye=SimpleNamespace(scan_uia_properties=scanner),vision=None))
+            start=time.monotonic()
+            fresh=reobserve_native_function(host,window,controls[ref],
+                'message_composer',budget)
+            elapsed=(time.monotonic()-start)*1000
+            assert fresh and fresh['concept']=='message_composer'
+            assert fresh['semantic_verified'] is False and fresh['action_authorized'] is False
+            assert 'send_affordance' in fresh['evidence']
+            scanner.assert_called_once_with(ids['hwnd'],max_controls=1200,max_depth=24)
+            # Only terminate our own fixture. An old descriptor must not
+            # acquire new evidence or authorize anything after native loss.
+            proc.terminate()
+            proc.wait(timeout=10)
+            assert inspect_window(ids['hwnd']) is None
+            lost=reobserve_native_function(host,window,controls[ref],
+                'message_composer',budget)
+            assert lost is None
+            assert scanner.call_count==1
+            assert budget.snapshot()['inference_calls_used']==0
+            print(json.dumps(dict(schema='brainnet.native.functional_reobservation.v1',
+                native_fixture=True,real_uia=True,host_minimal=True,
+                current_hypothesis='message_composer',semantic_verified=False,
+                action_authorized=False,elapsed_ms=elapsed,
+                native_window_absent=True,stale_hypothesis_rejected=True,
+                new_scans_after_loss=0,inference_calls=0,
+                real_input_executed=False),allow_nan=False),flush=True)
         finally:
             if proc.poll() is None:
                 proc.terminate()
