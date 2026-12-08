@@ -381,3 +381,36 @@ def test_c1_general_question_avoids_residency_probe(monkeypatch):
     assert out['model']=='qwen2.5:1.5b' and out['specialist_role']=='GENERAL'
     assert out['residency_before'] is None and opener.call_count==1
     assert opener.call_args.args==(endpoint+'/api/tags',)
+
+
+@pytest.mark.parametrize('cancelled',[False,True])
+def test_c1_memory_concept_uses_task_budget_with_real_history(tmp_path,monkeypatch,cancelled):
+    import time
+    from threading import Event
+    from adaptive_resource_controller import SharedTaskBudget,ExecutionLimits
+    import experience_journal
+    from test_memory_recall import _stored_experience
+    path,ident=_stored_experience(tmp_path)
+    before=path.read_bytes()
+    event=Event()
+    if cancelled:event.set()
+    budget=SharedTaskBudget('concept-fixture','BALANCED',time.monotonic()+60,event,ExecutionLimits(1,0,0,0))
+    describe=Mock(wraps=experience_journal.describe_experience)
+    monkeypatch.setattr(experience_journal,'describe_experience',describe)
+    branch=next(n for n in ast.walk(source()) if isinstance(n,ast.If)
+                and ast.unparse(n.test)=="p_norm.startswith('/memory concept ')")
+    node=ast.parse('def consume(prompt_raw,p_norm):\n    pass')
+    node.body[0].body=[branch]
+    ns={'__file__':str(tmp_path/'BRAINNET.py'),'current_task_budget':NS(get=lambda:budget)}
+    exec(compile(ast.fix_missing_locations(node),'concept_contract','exec'),ns)
+    command='/memory concept '+ident
+    out=ns['consume'](command,command)
+    describe.assert_called_once_with(tmp_path,ident,budget=budget)
+    assert out['dispatched'] is False and out['concept']['execution_authorized'] is False
+    if cancelled:
+        assert out['status']=='CANCELLED_OR_EXPIRED'
+        assert 'stages' not in out['concept'] and 'Disponibilizar janela' not in out['reply']
+    else:
+        assert out['status']=='OBSERVED' and out['concept']['stages']==['Disponibilizar janela']
+        assert out['concept']['goal_verified'] is False
+    assert path.read_bytes()==before

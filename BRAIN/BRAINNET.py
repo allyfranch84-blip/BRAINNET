@@ -2174,7 +2174,8 @@ class BrainnetBridge:
             from pathlib import Path
             from experience_journal import describe_experience
             try:
-                concept = describe_experience(Path(__file__).resolve().parent, prompt_raw.split(maxsplit=2)[2])
+                concept = describe_experience(Path(__file__).resolve().parent, prompt_raw.split(maxsplit=2)[2],
+                                              budget=current_task_budget.get())
             except ValueError:
                 return {'status': 'TARGET_REQUIRED', 'reply': 'Use /memory concept <ID da experiência>.', 'logs': []}
             if concept['status'] == 'OBSERVED':
