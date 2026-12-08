@@ -357,3 +357,50 @@ def test_rem_web_consolidation_rejects_invalid_threshold_before_opening_db(tmp_p
     with pytest.raises(ValueError,match="invalid web salience"):
         _recycle_legacy_web(path,threshold)
     assert not path.exists()
+
+
+def test_rem_consumer_reloads_current_export_and_retains_revocation_across_sessions(tmp_path):
+    from pdag_engine import MyelinatedPDAGEngine
+    from skill_loader import DynamicSkillLoader
+    path=tmp_path/"core1_pdag.db"
+    skills=tmp_path/"skills"
+    skills.mkdir()
+    intent="rota teste"
+    key="trajectory:"+intent
+    first=MyelinatedPDAGEngine(str(path),max_nodes=16,dim=16)
+    try:
+        _record_verified_fixture(first,key,intent)
+        assert export(first,skills)==["rota_teste"]
+        original=(skills/"auto_rota_teste.py").read_bytes()
+        loader=DynamicSkillLoader(skills)
+        result=_bridge_run_skill(SimpleNamespace(skill_loader=loader,pdag=first),"rota_teste")
+        receipt=result["result"]
+        assert not result["ok"] and receipt["status"]=="PROPOSAL_ONLY"
+        assert not receipt["execution_authorized"]
+        assert receipt["context_revalidation_required"]
+        snapshot=dump(first)
+    finally:
+        first.close()
+    second=MyelinatedPDAGEngine(str(path),max_nodes=16,dim=16)
+    try:
+        loader=DynamicSkillLoader(skills)
+        result=_bridge_run_skill(SimpleNamespace(skill_loader=loader,pdag=second),"rota_teste")
+        assert not result["ok"] and result["result"]==receipt
+        assert dump(second)==snapshot
+        assert second.apply_user_report_penalty(intent)["status"]=="PENALTY_APPLIED"
+        assert second.flush_pending_writes(5.)
+        revoked=dump(second)
+    finally:
+        second.close()
+    third=MyelinatedPDAGEngine(str(path),max_nodes=16,dim=16)
+    try:
+        loader=DynamicSkillLoader(skills)
+        result=_bridge_run_skill(SimpleNamespace(skill_loader=loader,pdag=third),"rota_teste")
+        assert not result["ok"]
+        assert result["result"]["status"]=="PROPOSAL_UNAVAILABLE"
+        assert "payload" not in result["result"]
+        assert not result["result"]["execution_authorized"]
+        assert (skills/"auto_rota_teste.py").read_bytes()==original
+        assert dump(third)==revoked
+    finally:
+        third.close()
