@@ -112,17 +112,34 @@ def _validate_splits(projection, splits):
         raise ValueError("EXACT_TRAIN_EVAL_OVERLAP")
 
 
-def evaluate_increment(projection, engine, *, old_train, new_train, old_eval, new_eval):
+def evaluate_increment(projection, engine, *, old_train, new_train, old_eval, new_eval,
+                       old_test=None, new_test=None):
     """Compare retention and acquisition with held-out samples.
     A candidate is accepted in this experiment only if no previously correct
-    old item is lost and new held-out accuracy increases. No production promotion.
+    old item is lost and new validation accuracy increases. Optional separate
+    test partitions report the frozen decision; they never select a candidate.
+    Without them, results are validation-only. No production promotion.
     """
     splits = dict(old_train=old_train, new_train=new_train, old_eval=old_eval, new_eval=new_eval)
+    has_test = old_test is not None or new_test is not None
+    if has_test:
+        if old_test is None or new_test is None:
+            raise ValueError("BOTH_FINAL_TEST_SPLITS_REQUIRED")
+        splits.update(old_test=old_test, new_test=new_test)
     _validate_splits(projection, splits)
+    if has_test:
+        validation_vectors = {projection.unit(r["embedding"]).tobytes()
+                              for r in (*old_eval, *new_eval)}
+        final_vectors = {projection.unit(r["embedding"]).tobytes()
+                         for r in (*old_test, *new_test)}
+        if validation_vectors & final_vectors:
+            raise ValueError("EXACT_VALIDATION_TEST_OVERLAP")
     old_labels = {r["label"] for r in old_train}
     new_labels = {r["label"] for r in new_train} - old_labels
     if (not new_labels or not {r["label"] for r in old_eval} <= old_labels
-            or not {r["label"] for r in new_eval} <= new_labels):
+            or not {r["label"] for r in new_eval} <= new_labels
+            or (has_test and (not {r["label"] for r in old_test} <= old_labels
+                             or not {r["label"] for r in new_test} <= new_labels))):
         raise ValueError("INVALID_CLASS_INCREMENT")
     def correctness(model, rows):
         return [model.predict(r["embedding"]) == r["label"] for r in rows]
@@ -150,7 +167,22 @@ def evaluate_increment(projection, engine, *, old_train, new_train, old_eval, ne
                            "retained_class_count": len(selected.sums),
                            "retained_training_count": sum(selected.counts.values()),
                            "seconds": time.perf_counter()-started}
+        if has_test:
+            test_started = time.perf_counter()
+            def report_final(rows):
+                before = correctness(original, rows)
+                after = correctness(candidate, rows)
+                # Selection is frozen before this partition is evaluated.
+                return {"total": len(rows), "original_correct": sum(before),
+                        "candidate_correct": sum(after),
+                        "selected_correct": sum(after if accepted else before),
+                        "lost_previously_correct": sum(a and not b for a,b in zip(before,after))}
+            results[method]["final_test"] = {
+                "old": report_final(old_test), "new": report_final(new_test),
+                "selected": "candidate" if accepted else "original",
+                "seconds": time.perf_counter()-test_started}
     return {"schema":"brainnet.hn_increment_experiment.v1", "projection":projection.metadata(),
-            "methods":results, "weights_trained":False, "temporal_dynamics":False,
+            "methods":results, "independent_test_supplied":has_test,
+            "selection_partition":"validation", "weights_trained":False, "temporal_dynamics":False,
             "production_promoted":False, "persistent_memory_written":False,
             "semantic_identity_verified":False, "action_authorized":False}
