@@ -1,0 +1,396 @@
+{
+  "schema": "brainnet.k05c5.annotated_pilot.v1",
+  "commit": "2987a01847df84ec6163427889bcf0d272e9b453",
+  "annotation_revision": "da25bae9407d42e18f84872a851d2b483f8924ab",
+  "annotation_sha256": "e8c7f7908f1d7278341fae127d0da654f102f11bd7b21d8aeefa635b8c810b6f",
+  "annotation_source": "COCO val2017 mirror; digest published by mirror, not signed upstream",
+  "manifest_sha256": "c0d82bad66ea77f06cdaf477879c14652d2974c9d94a32ccd44bdcde0020e762",
+  "manifest": [
+    {
+      "id": 322829,
+      "file_name": "000000322829.jpg",
+      "size": [
+        640,
+        427
+      ],
+      "license_id": 4,
+      "annotations": [
+        {
+          "class_id": 13,
+          "box": [
+            0.127,
+            0.11180327868852459,
+            0.8438125,
+            0.78807962529274
+          ]
+        }
+      ],
+      "annotation_ids": [
+        576117
+      ],
+      "stratum": "single"
+    },
+    {
+      "id": 122745,
+      "file_name": "000000122745.jpg",
+      "size": [
+        480,
+        640
+      ],
+      "license_id": 4,
+      "annotations": [
+        {
+          "class_id": 11,
+          "box": [
+            0.4505,
+            0.172328125,
+            0.7437708333333333,
+            0.3945625
+          ]
+        }
+      ],
+      "annotation_ids": [
+        271021
+      ],
+      "stratum": "single"
+    },
+    {
+      "id": 166642,
+      "file_name": "000000166642.jpg",
+      "size": [
+        640,
+        480
+      ],
+      "license_id": 4,
+      "annotations": [
+        {
+          "class_id": 20,
+          "box": [
+            0.07903125,
+            0.11883333333333333,
+            0.8391249999999999,
+            0.6861041666666667
+          ]
+        }
+      ],
+      "annotation_ids": [
+        580122
+      ],
+      "stratum": "single"
+    },
+    {
+      "id": 120584,
+      "file_name": "000000120584.jpg",
+      "size": [
+        480,
+        640
+      ],
+      "license_id": 4,
+      "annotations": [
+        {
+          "class_id": 74,
+          "box": [
+            0.55625,
+            0.315875,
+            0.7085208333333334,
+            0.432265625
+          ]
+        }
+      ],
+      "annotation_ids": [
+        336106
+      ],
+      "stratum": "single"
+    },
+    {
+      "id": 246454,
+      "file_name": "000000246454.jpg",
+      "size": [
+        640,
+        640
+      ],
+      "license_id": 4,
+      "annotations": [
+        {
+          "class_id": 16,
+          "box": [
+            0,
+            0.42284375,
+            0.497328125,
+            0.674796875
+          ]
+        },
+        {
+          "class_id": 16,
+          "box": [
+            0.004296875,
+            0.342484375,
+            0.5064375,
+            0.921890625
+          ]
+        },
+        {
+          "class_id": 26,
+          "box": [
+            0.68484375,
+            0.52796875,
+            0.927140625,
+            0.9445781249999999
+          ]
+        },
+        {
+          "class_id": 0,
+          "box": [
+            0,
+            0.0033750000000000004,
+            0.14865625,
+            0.5304062500000001
+          ]
+        },
+        {
+          "class_id": 0,
+          "box": [
+            0.182203125,
+            0.024234375,
+            0.8653281249999999,
+            0.8735937500000001
+          ]
+        }
+      ],
+      "annotation_ids": [
+        10245,
+        16435,
+        1173364,
+        1729349,
+        2155447
+      ],
+      "stratum": "multiple"
+    },
+    {
+      "id": 318238,
+      "file_name": "000000318238.jpg",
+      "size": [
+        478,
+        640
+      ],
+      "license_id": 4,
+      "annotations": [
+        {
+          "class_id": 16,
+          "box": [
+            0.005418410041841004,
+            0.45253125,
+            0.935878661087866,
+            0.894953125
+          ]
+        },
+        {
+          "class_id": 16,
+          "box": [
+            0.3520292887029289,
+            0.2545,
+            0.7281171548117156,
+            0.5309062499999999
+          ]
+        },
+        {
+          "class_id": 59,
+          "box": [
+            0,
+            0.14115625,
+            1,
+            0.98903125
+          ]
+        },
+        {
+          "class_id": 15,
+          "box": [
+            0.5188702928870293,
+            0.16684375,
+            0.7474476987447699,
+            0.328515625
+          ]
+        }
+      ],
+      "annotation_ids": [
+        12430,
+        16916,
+        317641,
+        1816433
+      ],
+      "stratum": "multiple"
+    },
+    {
+      "id": 129113,
+      "file_name": "000000129113.jpg",
+      "size": [
+        640,
+        480
+      ],
+      "license_id": 4,
+      "annotations": [
+        {
+          "class_id": 60,
+          "box": [
+            0,
+            0.005625000000000001,
+            1,
+            0.989875
+          ]
+        },
+        {
+          "class_id": 44,
+          "box": [
+            0.035390624999999995,
+            0.31460416666666663,
+            0.9556250000000001,
+            0.6449374999999999
+          ]
+        }
+      ],
+      "annotation_ids": [
+        391138,
+        1529722
+      ],
+      "stratum": "multiple"
+    },
+    {
+      "id": 12280,
+      "file_name": "000000012280.jpg",
+      "size": [
+        480,
+        640
+      ],
+      "license_id": 4,
+      "annotations": [
+        {
+          "class_id": 0,
+          "box": [
+            0.2981875,
+            0.37709375,
+            0.40247916666666667,
+            0.5780625
+          ]
+        },
+        {
+          "class_id": 28,
+          "box": [
+            0.3631041666666667,
+            0.49057812500000003,
+            0.4670625,
+            0.5824687500000001
+          ]
+        },
+        {
+          "class_id": 62,
+          "box": [
+            0.0012916666666666667,
+            0.197984375,
+            0.11835416666666666,
+            0.29848437499999997
+          ]
+        },
+        {
+          "class_id": 0,
+          "box": [
+            0.7078125,
+            0.39103125,
+            0.7374583333333333,
+            0.488875
+          ]
+        },
+        {
+          "class_id": 0,
+          "box": [
+            0.6405625,
+            0.43851562499999996,
+            0.6630416666666668,
+            0.465921875
+          ]
+        }
+      ],
+      "annotation_ids": [
+        426225,
+        1185876,
+        1624294,
+        1705693,
+        2022239
+      ],
+      "stratum": "multiple"
+    }
+  ],
+  "selection_seed": "brainnet-k05c5-r01-fixed-v1",
+  "weight_sha256": "c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d",
+  "profile": "bgr_raw_v1",
+  "iou_threshold": 0.5,
+  "setup_seconds": 1.5854133249999975,
+  "opencv": "4.12.0",
+  "peak_rss_bytes": 255094784,
+  "rows": [
+    {
+      "id": 322829,
+      "evaluation": null,
+      "detector_receipt": null,
+      "failure": "URLError:<urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: Hostname mismatch, certificate is not valid for 'images.cocodataset.org'. (_ssl.c:101"
+    },
+    {
+      "id": 122745,
+      "evaluation": null,
+      "detector_receipt": null,
+      "failure": "URLError:<urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: Hostname mismatch, certificate is not valid for 'images.cocodataset.org'. (_ssl.c:101"
+    },
+    {
+      "id": 166642,
+      "evaluation": null,
+      "detector_receipt": null,
+      "failure": "URLError:<urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: Hostname mismatch, certificate is not valid for 'images.cocodataset.org'. (_ssl.c:101"
+    },
+    {
+      "id": 120584,
+      "evaluation": null,
+      "detector_receipt": null,
+      "failure": "URLError:<urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: Hostname mismatch, certificate is not valid for 'images.cocodataset.org'. (_ssl.c:101"
+    },
+    {
+      "id": 246454,
+      "evaluation": null,
+      "detector_receipt": null,
+      "failure": "URLError:<urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: Hostname mismatch, certificate is not valid for 'images.cocodataset.org'. (_ssl.c:101"
+    },
+    {
+      "id": 318238,
+      "evaluation": null,
+      "detector_receipt": null,
+      "failure": "URLError:<urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: Hostname mismatch, certificate is not valid for 'images.cocodataset.org'. (_ssl.c:101"
+    },
+    {
+      "id": 129113,
+      "evaluation": null,
+      "detector_receipt": null,
+      "failure": "URLError:<urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: Hostname mismatch, certificate is not valid for 'images.cocodataset.org'. (_ssl.c:101"
+    },
+    {
+      "id": 12280,
+      "evaluation": null,
+      "detector_receipt": null,
+      "failure": "URLError:<urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: Hostname mismatch, certificate is not valid for 'images.cocodataset.org'. (_ssl.c:101"
+    }
+  ],
+  "metrics": {
+    "scheduled": 8,
+    "scored": 0,
+    "failed": 8,
+    "tp": 0,
+    "fp": 0,
+    "fn": 0,
+    "precision": null,
+    "recall": null,
+    "complete": false
+  },
+  "annotation_truth_verified": false,
+  "independent_of_detector_training_verified": false,
+  "negative_images_evaluated": false,
+  "coco_ap_measured": false,
+  "production_promoted": false,
+  "action_authorized": false
+}
