@@ -529,9 +529,35 @@ def test_daily_vehicle_footer_rejects_partial_or_inconsistent_neural_total(chang
 def test_daily_vehicle_footer_complete_zero_never_divides():
     from moac_vehicle import chat_footer
     receipt={**_cost_footer_fixture(),"input_subtotal":0,"output_subtotal":0,"total_tokens":0}
-    meta={"path":"chat_benchmark_plan","mode":"auto","words":0",
+    meta={"path":"chat_benchmark_plan","mode":"auto","words":0,
           "benchmark":{"chars":0,"limit":400,"fill":0.,"token_cap":264,
                        "truncated":False,"size_eligible":False}}
     text=chat_footer(meta,{"neural_cost":receipt,"inference_calls_used":2},1.)
     assert "total de tokens neurais rastreados 0" in text
     assert "Razão caracteres/token indefinida" in text
+
+
+def test_c3_closure_real_budget_snapshot_reaches_daily_footer():
+    import time, threading
+    from adaptive_resource_controller import SharedTaskBudget, ExecutionLimits
+    from moac_vehicle import chat_footer
+    budget=SharedTaskBudget("closure","BALANCED",time.monotonic()+60,threading.Event(),ExecutionLimits(1,5,0,500))
+    first=budget.begin_inference(estimated_tokens=20)
+    second=budget.begin_inference(estimated_tokens=20)
+    budget.finish_inference(first,reported_tokens=0,reported_input_tokens=12)
+    budget.finish_inference(second,reported_tokens=7,confirmed=False)
+    tool=budget.begin_tool("fixture")
+    budget.finish_inference(tool,reported_tokens=999,reported_input_tokens=999)
+    meta={"path":"chat_benchmark_plan","mode":"auto","words":4,
+          "benchmark":{"chars":400,"limit":400,"fill":1.0,"token_cap":264,
+                       "truncated":False,"size_eligible":True}}
+    partial=chat_footer(meta,budget.snapshot(),1.)
+    assert "custo total desconhecido" in partial
+    assert "tokens de entrada reportados (subtotal) 12 (1/2 operações)" in partial
+    assert "tokens de saída reportados (subtotal) 7 (2/2 operações)" in partial
+    budget.finish_inference(second,reported_tokens=7,reported_input_tokens=0)
+    budget.finish_inference(second,reported_tokens=999,reported_input_tokens=999)
+    complete=chat_footer(meta,budget.snapshot(),1.)
+    assert "total de tokens neurais rastreados 19" in complete
+    assert "ferramentas 1" in complete
+    assert "21.05 caracteres por token neural rastreado" in complete

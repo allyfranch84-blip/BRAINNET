@@ -214,6 +214,14 @@ class HTTPInferenceBackend(InferenceBackend):
             logger.warning("inference request_id=%s outcome=timeout", rid)
             raise InferenceTimeout("Prazo de inferencia excedido", rid)
 
+    def _dispatch_timeout(self, rid, cancel, deadline):
+        """Recheck after request construction without renewing the HTTP budget."""
+        self._check(rid, cancel, deadline)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise InferenceTimeout("Prazo de inferencia excedido", rid)
+        return remaining
+
     def _http_error(self, exc, rid):
         if self.supervisor is not None:
             self.supervisor.raise_if_failed(rid)
@@ -308,7 +316,7 @@ class HTTPInferenceBackend(InferenceBackend):
             self._check(rid, event, deadline)
             req = Request(self.endpoint + path, data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json"})
             try:
-                with self._opener(req, timeout=request.timeout) as response:
+                with self._opener(req, timeout=self._dispatch_timeout(rid, event, deadline)) as response:
                     if streaming:
                         done = False
                         terminal = {}
@@ -462,7 +470,7 @@ class HTTPInferenceBackend(InferenceBackend):
             req=Request(self.endpoint+"/api/embed",data=json.dumps(body).encode("utf-8"),
                         headers={"Content-Type":"application/json"})
             try:
-                with self._opener(req,timeout=request.timeout) as response:
+                with self._opener(req,timeout=self._dispatch_timeout(rid,event,deadline)) as response:
                     raw=response.read(2_000_001)
                 self._check(rid,event,deadline)
                 if len(raw)>2_000_000:

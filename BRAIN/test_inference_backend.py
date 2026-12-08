@@ -499,3 +499,43 @@ def test_c3_complete_closes_retained_generator_explicitly():
         with patch.object(backend,"_run",return_value=retained):
             result=(backend.chat if chat else backend.generate)(InferenceRequest(prompt="x"))
         assert result.text=="fixture" and closed==[True]
+
+
+def test_c3_closure_http_dispatch_preserves_deadline_and_cancellation():
+    from inference_backend import EmbeddingRequest
+    import threading
+    import inference_backend as ib
+    for mode in ("generate","chat","stream_events","embed"):
+        for scenario in ("remaining","expired","cancelled"):
+            clock=[100.]
+            stop=threading.Event()
+            model="all-minilm:latest" if mode=="embed" else "qwen2.5:1.5b"
+            payload={"model":model,"response":"ok","message":{"content":"ok"},
+                     "done":True,"done_reason":"stop","eval_count":1,"prompt_eval_count":2}
+            if mode=="embed":
+                payload={"model":model,"embeddings":[[1.,0.]],"prompt_eval_count":2}
+            raw=json.dumps(payload).encode()
+            class BoundedResponse(Response):
+                def read(self,*args):return self.data
+            opener=Mock(return_value=BoundedResponse(raw,lines=[raw+b"\n"]))
+            backend=HTTPInferenceBackend("http://127.0.0.1:11435",model,"ollama",opener=opener)
+            req=(EmbeddingRequest(inputs=("x",),timeout=5.,request_id="closure",cancellation_event=stop)
+                 if mode=="embed" else InferenceRequest(prompt="x",messages=[{"role":"user","content":"x"}],
+                     timeout=5.,request_id="closure",cancellation_event=stop))
+            original=ib.Request
+            def prepare(*args,**kwargs):
+                clock[0]+=5. if scenario=="expired" else 2.
+                if scenario=="cancelled":stop.set()
+                return original(*args,**kwargs)
+            def run():
+                result=getattr(backend,mode)(req)
+                return list(result) if mode=="stream_events" else result
+            with patch("inference_backend.time.monotonic",side_effect=lambda:clock[0]),patch("inference_backend.Request",side_effect=prepare):
+                if scenario=="remaining":
+                    run()
+                    assert opener.call_args.kwargs["timeout"]==3.
+                else:
+                    with unittest.TestCase().assertRaises(InferenceCancelled if scenario=="cancelled" else InferenceTimeout):
+                        run()
+                    opener.assert_not_called()
+            assert not backend.cancel("closure")
