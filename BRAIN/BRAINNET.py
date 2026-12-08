@@ -6747,12 +6747,17 @@ class BrainnetBridge:
                 learning_text = {"ROUTE_REINFORCEMENT_REQUESTED": "Reforço solicitado; persistência não confirmada.",
                                  "STEP_EVIDENCE_ONLY": "Somente evidência dos passos.",
                                  "LEARNING_UNCONFIRMED": "Aprendizagem não confirmada."}[learning_state]
+                semantic_skill_committed = (learning_state == "ROUTE_REINFORCEMENT_REQUESTED"
+                                            and res_traj.get("semantic_skill_evidence_committed") is True)
+                if semantic_skill_committed:
+                    learning_text += " Evidência da habilidade semântica vinculada registrada."
                 self._falar_seguro(observation)
                 return {"reply": msg_final + "\n**Aprendizagem:** " + learning_text,
                         "logs": [{"level": "INFO", "core": "CausalTrajectory", "msg": observation}],
                         "goal_state": "APP_TARGET_OBSERVED" if app_observed else "GOAL_NOT_VERIFIED",
                         "steps_observed": res_traj.get("steps_observed") is True,
-                        "learning_state": learning_state}
+                        "learning_state": learning_state,
+                        "semantic_skill_evidence_committed": semantic_skill_committed}
             else:
                 detalhes_safe = res_traj.get("detalhes", []) if isinstance(res_traj, dict) else []
                 passos_safe = res_traj.get("passos_concluidos", "0/0") if isinstance(res_traj, dict) else "0/0"

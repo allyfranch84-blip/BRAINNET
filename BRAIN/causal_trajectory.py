@@ -1067,6 +1067,7 @@ class CausalTrajectoryEngine:
                     elapsed_ms = (time.perf_counter_ns() - t0) / 1_000_000.0
                     learn = self._route_reinforcement_eligible(
                         objetivo, route_key, passos_mielinizados, goal_observation)
+                    semantic_skill_committed = False
                     if learn:
                         require_action_allowed("EXECUTE", is_background)
                         self.pdag.record_execution(
@@ -1074,13 +1075,14 @@ class CausalTrajectoryEngine:
                                                  "goal_observation": "APP_TARGET_OBSERVED"},
                             reinforcement=1.0, vsa_engine=self.vsa,
                         )
-                        await asyncio.to_thread(self.pdag.validate_semantic_skill, route_key, passos_mielinizados,
+                        semantic_skill_committed = await asyncio.to_thread(self.pdag.validate_semantic_skill, route_key, passos_mielinizados,
                                                 trajectory_id=semantic_route_id, objective=objetivo)
                     return {
                         "status": "CONCLUIDO",
                         "monologo": ["Reflexo neuromotor: passos observados pelo verificador factual."],
                         **goal_observation, "steps_observed": True,
                         "learning_state": "ROUTE_REINFORCEMENT_REQUESTED" if learn else "STEP_EVIDENCE_ONLY",
+                        "semantic_skill_evidence_committed": semantic_skill_committed is True,
                         "rota_mielinizada": habito.get("__meta__", {}).get("is_myelinated", True), "sucesso_real": True,
                         "passos_concluidos": f"{len(passos_mielinizados)}/{len(passos_mielinizados)}",
                         "tempo_total_ms": round(elapsed_ms, 2),
@@ -1177,6 +1179,7 @@ class CausalTrajectoryEngine:
         # Step transitions remain independently recorded. Do not reward an
         # unverified objective or punish merely missing final evidence.
         learn = self._route_reinforcement_eligible(objetivo, chave_pdag, passos, goal_observation)
+        semantic_skill_committed = False
         if learn:
             require_action_allowed("EXECUTE", is_background)
             self.pdag.record_execution(
@@ -1192,7 +1195,7 @@ class CausalTrajectoryEngine:
                 logger.warning(f"[GHRR]: Falha ao salvar rota sintática: {e}")
         if learn:
             v_sucesso = self.vsa.bind(self.vsa.text_to_hypervector(objetivo), self.vsa.text_to_hypervector("__SOMATIC_RELIEF_REWARD__"))
-            await asyncio.to_thread(self.pdag.validate_semantic_skill, chave_pdag, passos,
+            semantic_skill_committed = await asyncio.to_thread(self.pdag.validate_semantic_skill, chave_pdag, passos,
                                     trajectory_id=semantic_route_id, objective=objetivo)
             self.vsa.register_cleanup(f"TRAJ_{int(time.time())}", v_sucesso)
 
@@ -1200,6 +1203,7 @@ class CausalTrajectoryEngine:
             "status": "CONCLUIDO",
             **goal_observation, "steps_observed": True,
             "learning_state": "ROUTE_REINFORCEMENT_REQUESTED" if learn else "STEP_EVIDENCE_ONLY",
+            "semantic_skill_evidence_committed": semantic_skill_committed is True,
             "monologo": monologo,
             "rota_mielinizada": False, "sucesso_real": True,
             "passos_concluidos": f"{len(passos)}/{len(passos)}",

@@ -343,8 +343,9 @@ def test_semantic_skill_executor_requires_persisted_transition_evidence(pdag,mod
     if mode=="not_observed":
         with closing(sqlite3.connect(pdag.db_path)) as conn, conn:
             conn.execute("UPDATE transitions SET source='synthetic' WHERE trajectory_id='fixture-traj'")
-    pdag.validate_semantic_skill(key,steps,trajectory_id="fixture-traj",
+    committed=pdag.validate_semantic_skill(key,steps,trajectory_id="fixture-traj",
                                  objective="other" if mode=="other_route" else objective)
+    assert (committed is True)==(mode=="complete")
     with closing(sqlite3.connect(pdag.db_path)) as conn:
         assert conn.execute("SELECT status_habilidade FROM concepts WHERE id='teste'").fetchone()[0]==(2 if mode=="complete" else 1)
 
@@ -515,3 +516,47 @@ def test_ui_reports_learning_request_without_claiming_persistence(receipt,observ
     exec(compile(ast.Module(body=branch.body[start:start+3],type_ignores=[]),"learning_ui","exec"),env)
     assert env["learning_state"]==expected
     assert env["learning_text"]
+
+
+def test_semantic_skill_receipt_without_linked_concept_is_not_confirmed(pdag):
+    from pdag_engine import trajectory_storage_key
+    assert pdag.validate_semantic_skill(trajectory_storage_key("rota teste"),
+        [{"acao":"WAIT","feedback":{"lambda_obs":1,"ncd_real":.5}}],
+        trajectory_id="fixture",objective="rota teste") is not True
+
+
+def test_semantic_skill_receipt_reaches_both_trajectory_success_paths():
+    import ast
+    from pathlib import Path
+    tree=ast.parse(Path(__file__).with_name("causal_trajectory.py").read_text(encoding="utf-8-sig"))
+    fn=next(n for n in ast.walk(tree) if isinstance(n,ast.AsyncFunctionDef)
+            and n.name=="executar_trajetoria_completa")
+    fields=[value for n in ast.walk(fn) if isinstance(n,ast.Return) and isinstance(n.value,ast.Dict)
+        for key,value in zip(n.value.keys,n.value.values) if isinstance(key,ast.Constant)
+        and key.value=="semantic_skill_evidence_committed"]
+    assert len(fields)==2
+    assert all(ast.unparse(x)=="semantic_skill_committed is True" for x in fields)
+    calls=[n for n in ast.walk(fn) if isinstance(n,ast.Assign)
+        and isinstance(n.value,ast.Await) and "validate_semantic_skill" in ast.unparse(n.value)]
+    assert len(calls)==2
+    assert all(ast.unparse(n.targets[0])=="semantic_skill_committed" for n in calls)
+
+
+@pytest.mark.parametrize("value,state,expected",[
+    (True,"ROUTE_REINFORCEMENT_REQUESTED",True),
+    (None,"ROUTE_REINFORCEMENT_REQUESTED",False),
+    (1,"ROUTE_REINFORCEMENT_REQUESTED",False),
+    (True,"STEP_EVIDENCE_ONLY",False)])
+def test_ui_reports_only_confirmed_linked_skill_receipt(value,state,expected):
+    import ast
+    from pathlib import Path
+    tree=ast.parse(Path(__file__).with_name("BRAINNET.py").read_text(encoding="utf-8-sig"))
+    branch=next(n for n in ast.walk(tree) if isinstance(n,ast.If)
+        and "res_traj" in ast.unparse(n.test) and "SUCESSO_MIELINIZADO" in ast.unparse(n.test))
+    start=next(i for i,n in enumerate(branch.body) if isinstance(n,ast.Assign)
+        and any(isinstance(x,ast.Name) and x.id=="semantic_skill_committed" for x in n.targets))
+    env={"res_traj":{"semantic_skill_evidence_committed":value},
+         "learning_state":state,"learning_text":"Reforço solicitado."}
+    exec(compile(ast.Module(body=branch.body[start:start+2],type_ignores=[]),"skill_ui","exec"),env)
+    assert env["semantic_skill_committed"] is expected
+    assert ("Evidência da habilidade" in env["learning_text"]) is expected

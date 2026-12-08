@@ -641,6 +641,8 @@ class MyelinatedPDAGEngine:
         The trajectory executor supplies its exact identity. Require one
         persisted observed transition for each step, matching the actual
         step and objective. Legacy explicit callers retain their contract.
+        True means a linked concept update committed, not that the entire
+        task or durable route reinforcement has been verified.
         """
         feedbacks = [step.get("feedback", {}) for step in steps]
         if not feedbacks or not all(f.get("lambda_obs") == 1 for f in feedbacks):
@@ -691,7 +693,13 @@ class MyelinatedPDAGEngine:
                     current={k:v for k,v in step.items() if k not in ("feedback","prior_feedback")}
                     if not isinstance(stored,dict) or stored.get("executed_step")!=current:
                         return
-                conn.execute("UPDATE concepts SET status_habilidade = 2 WHERE id IN (SELECT concept_id FROM concept_skill_routes WHERE route_key = ?)", (route_key,))
+                changed = conn.execute(
+                    "UPDATE concepts SET status_habilidade = 2 WHERE id IN "
+                    "(SELECT concept_id FROM concept_skill_routes WHERE route_key = ?)",
+                    (route_key,)).rowcount
+            # Connection context commits before returning; only the exact
+            # trajectory contract can report a committed concept update.
+            return changed > 0
         except (sqlite3.Error,ValueError,TypeError,AttributeError,OverflowError):
             # Lack of durable evidence never changes a measured action result.
             logger.debug("Persisted semantic skill evidence unavailable",exc_info=True)
