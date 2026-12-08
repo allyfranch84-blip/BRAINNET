@@ -420,3 +420,124 @@ def test_mixed_proposition_pilot_has_valid_explicit_annotations(index):
     assert result["acceptable_complete_selection"] and result["exact_required_selection"]
     assert result["structural_verified"] == bool(required)
     assert not result["facts_verified"]
+
+
+def test_selective_claim_context_counts_predecessor_and_preserves_fixed_arm(monkeypatch):
+    import semantic_vehicle_retrieval as module
+    from test_semantic_vehicle_expansion import _claim_subset_fixture
+    case = _claim_subset_fixture()
+    monkeypatch.setattr(module, "lexical_scores",
+        lambda q, d: [1.,0.,0.] if len(d)==3 else [0.,0.,1.,0.,0.])
+    opts = dict(top_k=1, objectives=[{"id":"a","claims":[[1,0],[3,0]]}])
+    fixed = module.compare_proposition_units(case, **opts)["methods"]["lexical"]
+    r = module.compare_proposition_units(case, selective_claim_floors={"lexical":.01}, **opts)
+    arm = r["methods"]["lexical"]
+    chosen = arm["selective_claim"]
+    assert arm["claim"] == fixed["claim"] and arm["block"] == fixed["block"]
+    assert chosen["selected_claims"] == [[1,1],[1,2]]
+    assert chosen["ranked_root_claims"] == [[1,2]]
+    assert chosen["context_only_claims"] == [[1,1]]
+    assert chosen["unused_budget"] == 1
+    assert chosen["realization"]["structural_verified"]
+    assert not chosen["calibration_verified"] and not chosen["action_authorized"]
+
+
+def test_selective_claim_context_refuses_dependency_over_budget(monkeypatch):
+    import semantic_vehicle_retrieval as module
+    from test_semantic_vehicle_expansion import _claim_subset_fixture
+    monkeypatch.setattr(module, "lexical_scores",
+        lambda q, d: [0.,1.,0.] if len(d)==3 else [0.,0.,1.,.5,0.])
+    r = module.compare_proposition_units(_claim_subset_fixture(), top_k=1,
+        objectives=[{"id":"a","claims":[[1,0],[3,0]]}], selective_claim_floors={"lexical":.01})
+    chosen = r["methods"]["lexical"]["selective_claim"]
+    assert chosen["status"] == "ABSTAIN_BUDGET_OR_TIE"
+    assert chosen["selected_claims"] == []
+    assert chosen["realization"]["text"] is None
+    assert chosen["audit"]["covered_required"] == 0
+
+
+def test_selective_claim_context_transitive_closure(monkeypatch):
+    import semantic_vehicle_retrieval as module
+    from test_semantic_vehicle_expansion import _claim_subset_fixture
+    case = _claim_subset_fixture()
+    case["blocks"][0]["plan"]["sections"][0]["claims"][1]["connector"] = "addition"
+    monkeypatch.setattr(module, "lexical_scores",
+        lambda q, d: [1.,0.,0.] if len(d)==3 else [0.,0.,1.,0.,0.])
+    r = module.compare_proposition_units(case, top_k=1,
+        objectives=[{"id":"a","claims":[[1,0],[3,0]]}], selective_claim_floors={"lexical":.01})
+    chosen = r["methods"]["lexical"]["selective_claim"]
+    assert chosen["selected_claims"] == [[1,0],[1,1],[1,2]]
+    assert chosen["context_only_claims"] == [[1,0],[1,1]]
+    assert chosen["unused_budget"] == 0
+
+
+def test_selective_claim_context_boundary_tie_not_resolved_by_id(monkeypatch):
+    import semantic_vehicle_retrieval as module
+    from test_semantic_vehicle_expansion import _claim_subset_fixture
+    monkeypatch.setattr(module, "lexical_scores",
+        lambda q, d: [0.,1.,0.] if len(d)==3 else [0.,0.,0.,1.,1.])
+    r = module.compare_proposition_units(_claim_subset_fixture(), top_k=1,
+        objectives=[{"id":"a","claims":[[1,0],[3,0]]}], selective_claim_floors={"lexical":.01})
+    chosen = r["methods"]["lexical"]["selective_claim"]
+    assert chosen["status"] == "ABSTAIN_BUDGET_OR_TIE"
+    assert not chosen["selected_claims"]
+
+
+def test_selective_claim_floor_is_not_oracle(monkeypatch):
+    import semantic_vehicle_retrieval as module
+    from test_semantic_vehicle_expansion import _claim_subset_fixture
+    case = _claim_subset_fixture()
+    monkeypatch.setattr(module, "lexical_scores",
+        lambda q, d: [1.,0.,0.] if len(d)==3 else [1.,0.,0.,0.,0.])
+    kw = dict(top_k=1, selective_claim_floors={"lexical":.01})
+    a = module.compare_proposition_units(case, objectives=[{"id":"a","claims":[[1,0],[3,0]]}], **kw)
+    case["required_ids"] = []
+    b = module.compare_proposition_units(case, objectives=[], **kw)
+    x,y = [r["methods"]["lexical"]["selective_claim"] for r in (a,b)]
+    assert x["selected_claims"] == y["selected_claims"] == [[1,0]]
+    assert y["audit"]["negative_false_accept"] is True
+
+
+def test_selective_claim_no_score_abstains(monkeypatch):
+    import semantic_vehicle_retrieval as module
+    from test_semantic_vehicle_expansion import _claim_subset_fixture
+    case = _claim_subset_fixture()
+    case["required_ids"] = []
+    monkeypatch.setattr(module, "lexical_scores", lambda q,d:[0.]*len(d))
+    r = module.compare_proposition_units(case, top_k=1, objectives=[],
+        selective_claim_floors={"lexical":.01})
+    chosen = r["methods"]["lexical"]["selective_claim"]
+    assert chosen["status"] == "ABSTAIN_BELOW_FLOOR"
+    assert not chosen["selected_claims"] and chosen["audit"]["negative_false_accept"] is False
+
+
+@pytest.mark.parametrize("floors", [{}, {"neural":.1}, {"lexical":0},
+                                    {"bm25":True}, {"lexical":float("nan")}])
+def test_selective_claim_rejects_invalid_floor(floors):
+    from semantic_vehicle_retrieval import compare_proposition_units
+    from test_semantic_vehicle_expansion import _claim_subset_fixture
+    with pytest.raises(ValueError,match="INVALID_SELECTIVE_CLAIM_FLOORS"):
+        compare_proposition_units(_claim_subset_fixture(),top_k=1,
+            objectives=[{"id":"a","claims":[[1,0],[3,0]]}],selective_claim_floors=floors)
+
+
+@pytest.mark.parametrize("index", range(12))
+def test_selective_claim_on_mixed_pilot_respects_budget_and_trace(index):
+    import json
+    from pathlib import Path
+    from semantic_vehicle_retrieval import compare_proposition_units
+    path = Path(__file__).resolve().parents[1] / "docs/fixtures/R01_PROPOSITION_MIXED_SYNTHETIC.json"
+    row = json.loads(path.read_text(encoding="utf-8"))["cases"][index]
+    for k in (1,2):
+        r = compare_proposition_units(row["case"], top_k=k, objectives=row["objectives"],
+            optional_claims=row["optional_claims"],
+            selective_claim_floors={"lexical":1e-12,"bm25":1e-12,"trigram_cosine":1e-12})
+        for arm in r["methods"].values():
+            chosen = arm["selective_claim"]
+            selected = {tuple(x) for x in chosen["selected_claims"]}
+            assert len(selected) + chosen["unused_budget"] == arm["matched_claim_budget"]
+            assert len(selected) <= arm["matched_claim_budget"]
+            assert selected == {tuple(x["claim_ref"]) for x in chosen["realization"]["claim_trace"]}
+            assert selected == ({tuple(x) for x in chosen["ranked_root_claims"]} |
+                                {tuple(x) for x in chosen["context_only_claims"]})
+            assert not chosen["semantic_dependencies_verified"]

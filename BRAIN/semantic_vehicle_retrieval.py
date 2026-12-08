@@ -299,7 +299,73 @@ def compare(case, *, top_k, encode=None, encoder_id=None, classical_controls=Fal
             "automatic_promotion": False, "action_authorized": False}
 
 
-def compare_proposition_units(case, *, top_k, objectives, optional_claims=None):
+def _select_claim_context(ranked, blocks, budget, floor):
+    """Opt-in lab selection: explicit connector closure within the same budget.
+
+    Equal-score groups are indivisible (no arbitrary ID selection at a tie).
+    Stop at the first group that cannot fit; do not replace it with a lower
+    ranked group. Context-only claims consume budget even below the floor.
+    This is syntactic continuity, not semantic sufficiency or confidence.
+    """
+    predecessor = {}
+    invalid = set()
+    for i, (_, plan, _) in blocks.items():
+        flat = 0
+        for _, claims in plan.sections:
+            for j, claim in enumerate(claims):
+                ref = (i, flat)
+                if claim.connector != "none":
+                    if j == 0:
+                        invalid.add(ref)
+                    else:
+                        predecessor[ref] = (i, flat - 1)
+                flat += 1
+
+    eligible = [(tuple(ref), float(score)) for ref, score in ranked
+                if score >= floor]
+    chosen, roots = set(), set()
+    stopped = None
+    pos = 0
+    while pos < len(eligible):
+        end = pos + 1
+        while end < len(eligible) and abs(eligible[end][1]-eligible[pos][1]) <= 1e-12:
+            end += 1
+        group = {ref for ref, _ in eligible[pos:end]}
+        closure = set(group)
+        pending = list(group)
+        while pending:
+            ref = pending.pop()
+            if ref in invalid:
+                stopped = "INVALID_EXPLICIT_CONTEXT"
+                break
+            parent = predecessor.get(ref)
+            if parent is not None and parent not in closure:
+                closure.add(parent)
+                pending.append(parent)
+        if stopped is not None:
+            break
+        if len(chosen | closure) > budget:
+            stopped = "BUDGET_OR_TIE"
+            break
+        chosen.update(closure)
+        roots.update(group)
+        pos = end
+
+    if not chosen:
+        status = "ABSTAIN_" + (stopped or "BELOW_FLOOR")
+    else:
+        status = "PARTIAL_" + stopped if stopped else "CANDIDATES"
+    return {"status":status, "floor":floor, "claim_budget":budget,
+            "selected_claims":[list(ref) for ref in sorted(chosen)],
+            "ranked_root_claims":[list(ref) for ref in sorted(roots)],
+            "context_only_claims":[list(ref) for ref in sorted(chosen-roots)],
+            "unused_budget":budget-len(chosen), "stopped_reason":stopped,
+            "semantic_dependencies_verified":False,
+            "calibration_verified":False, "action_authorized":False}
+
+
+def compare_proposition_units(case, *, top_k, objectives, optional_claims=None,
+                              selective_claim_floors=None):
     """Compare classical block retrieval and claim retrieval at equal claim count.
 
     Exploratory laboratory only. Each method's top-k block arm supplies the
@@ -322,6 +388,12 @@ def compare_proposition_units(case, *, top_k, objectives, optional_claims=None):
                 j += 1
     if len(refs) > 128:
         raise ValueError("PROPOSITION_CATALOG_CAPACITY")
+    if selective_claim_floors is not None:
+        if (not isinstance(selective_claim_floors, dict) or not selective_claim_floors
+                or set(selective_claim_floors) - {"lexical", "bm25", "trigram_cosine"}
+                or any(type(v) not in (int, float) or not math.isfinite(v) or v <= 0
+                       for v in selective_claim_floors.values())):
+            raise ValueError("INVALID_SELECTIVE_CLAIM_FLOORS")
     started = time.perf_counter()
     block_result = compare(case, top_k=top_k, classical_controls=True,
                            allow_unanswerable=True)
@@ -338,9 +410,12 @@ def compare_proposition_units(case, *, top_k, objectives, optional_claims=None):
         ids = arm["selected_ids"]
         budget = sum(ref[0] in ids for ref in refs)
         ranked = sorted(zip(refs, scores), key=lambda row: (-row[1], tuple(row[0])))
-        selections[name] = (ids, budget, [ref for ref, _ in ranked[:budget]])
+        selective = None
+        if selective_claim_floors is not None and name in selective_claim_floors:
+            selective = _select_claim_context(ranked, blocks, budget, selective_claim_floors[name])
+        selections[name] = (ids, budget, [ref for ref, _ in ranked[:budget]], selective)
     methods = {}
-    for name, (ids, budget, selected) in selections.items():
+    for name, (ids, budget, selected, selective) in selections.items():
         block_audit = evaluate_proposition_coverage(case, ids, objectives=objectives,
                                                    optional_claims=optional_claims)
         try:
@@ -359,6 +434,12 @@ def compare_proposition_units(case, *, top_k, objectives, optional_claims=None):
         methods[name] = {"matched_claim_budget":budget,
                          "block":{"selected_ids":ids,"audit":block_audit},
                          "claim":claim_arm}
+        if selective is not None:
+            refs_selected = selective["selected_claims"]
+            selective["realization"] = assemble_propositions(refs_selected, blocks)
+            selective["audit"] = evaluate_proposition_coverage(case, selected_claims=refs_selected,
+                objectives=objectives, optional_claims=optional_claims)
+            methods[name]["selective_claim"] = selective
     return {"schema":"brainnet.proposition_unit_comparison.v1",
             "top_k_blocks":top_k,"candidate_blocks":len(blocks),
             "candidate_claims":len(refs),"methods":methods,
