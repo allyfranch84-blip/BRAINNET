@@ -101,13 +101,17 @@ def compare_adapters(base, engine, *, metric_train, prototype_train, validation_
     """
     _validate_splits(base,dict(metric_train=metric_train,prototype_train=prototype_train,
                                 validation_eval=validation_eval,test_eval=test_eval))
+    val_vectors = {base.unit(r["embedding"]).tobytes() for r in validation_eval}
+    test_vectors = {base.unit(r["embedding"]).tobytes() for r in test_eval}
+    if val_vectors & test_vectors:
+        raise ValueError("EXACT_VALIDATION_TEST_OVERLAP")
     classes = {r["label"] for r in prototype_train}
-    if not classes or not {r["label"] for r in validation_eval+test_eval} <= classes:
+    if not classes or not {r["label"] for r in (*validation_eval,*test_eval)} <= classes:
         raise ValueError("INVALID_EVALUATION_CLASSES")
     t = time.perf_counter()
     learned, training = fit_projection(base,metric_train,steps=steps,rate=rate)
     training["seconds"] = time.perf_counter()-t
-    results, val_flags, test_flags = {},{},{}
+    results, val_flags = {},{}
     for name,proj,method in (("real_fixed",base,"real"),("fhrr_fixed",base,"fhrr"),
                              ("real_learned",learned,"real"),("fhrr_learned",learned,"fhrr")):
         t=time.perf_counter()
@@ -126,7 +130,6 @@ def compare_adapters(base, engine, *, metric_train, prototype_train, validation_
         # Test is diagnostic only; never used to choose or fit weights.
         t=time.perf_counter()
         te,ta=evaluate(test_eval)
-        test_flags[name]=te
         results[name].update(test_correct=sum(te),test_abstained=ta,
                              test_seconds=time.perf_counter()-t)
     for method in ("real","fhrr"):
