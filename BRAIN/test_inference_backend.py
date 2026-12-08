@@ -321,3 +321,43 @@ def test_visual_stream_cancelled_before_request_never_dispatches():
     with unittest.TestCase().assertRaises(InferenceCancelled):
         list(backend.stream_events(InferenceRequest(prompt='compose',cancellation_event=event)))
     opener.assert_not_called()
+
+
+def test_invalid_backend_response_shapes_are_typed_and_release_request():
+    cases=[
+        ('ollama',False,[]),
+        ('ollama',False,{'error':'fixture','done':True,'response':'ignored'}),
+        ('ollama',True,{'done':True,'message':None}),
+        ('llamacpp',True,{'choices':[{'message':[]}]}),
+    ]
+    for kind,chat,data in cases:
+        backend=HTTPInferenceBackend('http://127.0.0.1:11435','m',kind,
+            opener=Mock(return_value=Response(json.dumps(data).encode())))
+        req=InferenceRequest(prompt='x',messages=[{'role':'user','content':'x'}],request_id='shape')
+        with unittest.TestCase().assertRaises(InvalidResponse) as error:
+            (backend.chat if chat else backend.generate)(req)
+        assert error.exception.request_id=='shape'
+        assert not backend.cancel('shape')
+
+
+def test_invalid_backend_stream_shapes_never_emit_completion():
+    cases=[
+        ('ollama',False,b'\xff\n'),
+        ('ollama',False,b'[DONE]\n'),
+        ('ollama',False,b'null\n'),
+        ('ollama',False,b'{"error":"fixture","done":true}\n'),
+        ('ollama',True,b'{"message":null,"done":true}\n'),
+        ('ollama',False,b'{"response":0,"done":true}\n'),
+        ('llamacpp',True,b'{"choices":[]}\n'),
+        ('llamacpp',True,b'{"choices":[{"delta":[],"finish_reason":"stop"}]}\n'),
+    ]
+    for kind,chat,line in cases:
+        backend=HTTPInferenceBackend('http://127.0.0.1:11435','m',kind,
+            opener=Mock(return_value=Response(lines=[line])))
+        req=InferenceRequest(prompt='x',messages=[{'role':'user','content':'x'}],request_id='shape-stream')
+        received=[]
+        with unittest.TestCase().assertRaises(InvalidResponse) as error:
+            for event in backend.stream_events(req,chat=chat):
+                received.append(event)
+        assert error.exception.request_id=='shape-stream'
+        assert not received and not backend.cancel('shape-stream')

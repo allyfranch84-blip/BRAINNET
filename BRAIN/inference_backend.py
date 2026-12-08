@@ -276,36 +276,53 @@ class HTTPInferenceBackend(InferenceBackend):
                             self._check(rid, event, deadline)
                             if not line:
                                 break
-                            line = line.decode("utf-8").strip()
+                            try:
+                                line = line.decode("utf-8").strip()
+                            except (UnicodeError, AttributeError) as exc:
+                                raise InvalidResponse("Fragmento de streaming invalido", rid) from exc
                             if not line or line.startswith(":"):
                                 continue
                             if line.startswith("data:"):
                                 line = line[5:].strip()
                             if line == "[DONE]":
+                                if self.kind == "ollama":
+                                    raise InvalidResponse("Marcador de conclusao incompativel", rid)
                                 done = True
                                 break
                             try:
                                 data = json.loads(line)
                             except (ValueError, UnicodeError) as exc:
                                 raise InvalidResponse("Fragmento de streaming invalido", rid) from exc
+                            if not isinstance(data, dict) or "error" in data:
+                                raise InvalidResponse("Objeto de streaming invalido", rid)
                             thinking = ''
                             if self.kind == "ollama":
-                                text = data.get("message", {}).get("content", "") if chat else data.get("response", "")
-                                thinking = data.get("message", {}).get("thinking", "") if chat else data.get('thinking', '')
+                                message = data.get("message", {}) if chat else {}
+                                if not isinstance(message, dict):
+                                    raise InvalidResponse("Mensagem de streaming invalida", rid)
+                                text = message.get("content", "") if chat else data.get("response", "")
+                                thinking = message.get("thinking", "") if chat else data.get('thinking', '')
                                 done = data.get("done") is True
                             elif chat:
-                                delta = data.get("choices", [{}])[0].get("delta", {})
-                                text = delta.get("content") or ""
-                                thinking = delta.get("reasoning_content") or ""
-                                done = bool(data.get("choices", [{}])[0].get("finish_reason"))
+                                choices = data.get("choices")
+                                if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                                    raise InvalidResponse("Escolhas de streaming invalidas", rid)
+                                delta = choices[0].get("delta", {})
+                                if not isinstance(delta, dict):
+                                    raise InvalidResponse("Delta de streaming invalido", rid)
+                                text = delta.get("content")
+                                thinking = delta.get("reasoning_content")
+                                done = bool(choices[0].get("finish_reason"))
                             else:
                                 text = data.get("content", "")
                                 done = data.get("stop") is True
+                            if thinking is not None and not isinstance(thinking, str):
+                                raise InvalidResponse("Fragmento de pensamento invalido", rid)
+                            if text is not None and not isinstance(text, str):
+                                raise InvalidResponse("Fragmento nao textual", rid)
                             if thinking and structured:
-                                if not isinstance(thinking, str): raise InvalidResponse("Fragmento de pensamento invalido", rid)
                                 yield {'channel':'THINKING','text':thinking}
                             if text:
-                                if not isinstance(text, str): raise InvalidResponse("Fragmento nao textual", rid)
                                 yield {'channel':'CONTENT','text':text} if structured else text
                             if done:
                                 terminal = {'finish_reason': data.get('done_reason') if self.kind == 'ollama' else
@@ -330,12 +347,26 @@ class HTTPInferenceBackend(InferenceBackend):
                         except (ValueError, UnicodeError) as exc:
                             raise InvalidResponse("Resposta JSON invalida", rid) from exc
                         self._check(rid, event, deadline)
+                        if not isinstance(data, dict) or "error" in data:
+                            raise InvalidResponse("Objeto de resposta invalido", rid)
+                        message = {}
+                        choice = {}
                         if self.kind == "ollama":
                             if data.get("done") is not True: raise InvalidResponse("Resposta incompleta", rid)
-                            text = data.get("message", {}).get("content") if chat else data.get("response")
+                            if chat:
+                                message = data.get("message")
+                                if not isinstance(message, dict):
+                                    raise InvalidResponse("Resposta de chat invalida", rid)
+                            text = message.get("content") if chat else data.get("response")
                         elif chat:
-                            try: text = data["choices"][0]["message"]["content"]
-                            except (KeyError, IndexError, TypeError) as exc: raise InvalidResponse("Resposta de chat invalida", rid) from exc
+                            try:
+                                choice = data["choices"][0]
+                                message = choice["message"]
+                                text = message["content"]
+                            except (KeyError, IndexError, TypeError) as exc:
+                                raise InvalidResponse("Resposta de chat invalida", rid) from exc
+                            if not isinstance(choice, dict) or not isinstance(message, dict):
+                                raise InvalidResponse("Resposta de chat invalida", rid)
                         else: text = data.get("content")
                         if not isinstance(text, str): raise InvalidResponse("Resposta textual ausente", rid)
                         def count(value):
@@ -343,8 +374,8 @@ class HTTPInferenceBackend(InferenceBackend):
                         usage = data.get('usage') if isinstance(data.get('usage'), dict) else {}
                         output_tokens = count(data.get('eval_count') if self.kind == 'ollama' else usage.get('completion_tokens'))
                         input_tokens = count(data.get('prompt_eval_count') if self.kind == 'ollama' else usage.get('prompt_tokens'))
-                        reason = data.get('done_reason') if self.kind == 'ollama' else (data.get('choices', [{}])[0].get('finish_reason') if chat else data.get('stop_type'))
-                        native=(data.get('message',{}).get('thinking') if chat else data.get('thinking')) if self.kind=='ollama' else (data.get('choices',[{}])[0].get('message',{}).get('reasoning_content') if chat else None)
+                        reason = data.get('done_reason') if self.kind == 'ollama' else (choice.get('finish_reason') if chat else data.get('stop_type'))
+                        native=(message.get('thinking') if chat else data.get('thinking')) if self.kind=='ollama' else (message.get('reasoning_content') if chat else None)
                         native_chars=len(native) if isinstance(native,str) else 0
                         yield InferenceResult(rid, model, text, self.kind, output_tokens, input_tokens, reason if isinstance(reason, str) else None,
                             'RECEIVED' if native_chars else 'NOT_PROVIDED',native_chars)
