@@ -17,7 +17,7 @@ import time
 from typing import Iterator, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import Request, urlopen, HTTPRedirectHandler, ProxyHandler, build_opener
 import uuid
 
 logger = logging.getLogger("BRAINNET_Inference")
@@ -169,12 +169,22 @@ def _local_endpoint(endpoint: str) -> str:
     return endpoint.rstrip("/")
 
 
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise HTTPError(req.full_url, code, "Redirect refused", headers, fp)
+
+
+def local_http_opener():
+    """No environment proxy or HTTP redirect on the local inference path."""
+    return build_opener(ProxyHandler({}), NoRedirect()).open
+
+
 class HTTPInferenceBackend(InferenceBackend):
-    def __init__(self, endpoint: str, model: Optional[str], kind: str, *, opener=urlopen, supervisor=None):
+    def __init__(self, endpoint: str, model: Optional[str], kind: str, *, opener=None, supervisor=None):
         self.endpoint = _local_endpoint(endpoint)
         self.model = model
         self.kind = kind
-        self._opener = opener
+        self._opener = local_http_opener() if opener is None else opener
         self.supervisor = supervisor
         self._lock = threading.Lock()
         self._requests = {}

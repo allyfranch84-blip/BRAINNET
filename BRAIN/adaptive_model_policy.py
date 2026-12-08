@@ -3,7 +3,8 @@ import argparse
 import json
 import time
 from urllib.error import HTTPError
-from urllib.request import Request, HTTPRedirectHandler, ProxyHandler, build_opener
+from urllib.request import Request
+from inference_backend import NoRedirect, local_http_opener
 
 ENDPOINT = 'http://127.0.0.1:11435'
 PREFERENCES = {
@@ -19,11 +20,6 @@ PROBES = (
 )
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise HTTPError(req.full_url, code, 'Redirect refused', headers, fp)
-
-
 def local_json(path, payload=None, timeout=5):
     if path not in ('/api/version', '/api/tags', '/api/ps', '/api/generate'):
         raise ValueError('Unsupported endpoint')
@@ -31,7 +27,7 @@ def local_json(path, payload=None, timeout=5):
         raise ValueError('Invalid method')
     req = Request(ENDPOINT + path, data=None if payload is None else json.dumps(payload).encode(),
                   headers={'Content-Type': 'application/json'})
-    with build_opener(ProxyHandler({}), NoRedirect()).open(req, timeout=timeout) as response:
+    with local_http_opener()(req, timeout=timeout) as response:
         raw = response.read(2 * 1024 * 1024 + 1)
     if len(raw) > 2 * 1024 * 1024:
         raise ValueError('Response too large')

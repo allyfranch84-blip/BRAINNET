@@ -361,3 +361,22 @@ def test_invalid_backend_stream_shapes_never_emit_completion():
                 received.append(event)
         assert error.exception.request_id=='shape-stream'
         assert not received and not backend.cancel('shape-stream')
+
+
+def test_c3_default_inference_transport_has_no_proxy_or_redirect():
+    from urllib.request import Request,ProxyHandler
+    from urllib.error import HTTPError
+    from inference_backend import NoRedirect,local_http_opener
+    with patch("inference_backend.build_opener") as build:
+        opener=local_http_opener()
+        proxy,redirect=build.call_args.args
+        assert isinstance(proxy,ProxyHandler) and proxy.proxies=={}
+        assert isinstance(redirect,NoRedirect)
+        assert opener is build.return_value.open
+        backend=HTTPInferenceBackend("http://127.0.0.1:11435","qwen2.5:7b","ollama")
+        assert backend._opener is build.return_value.open
+    req=Request("http://127.0.0.1:11435/api/generate")
+    for status in (301,302,303,307,308):
+        with unittest.TestCase().assertRaises(HTTPError) as error:
+            NoRedirect().redirect_request(req,None,status,"redirect",{},"https://example.invalid")
+        assert error.exception.code==status
