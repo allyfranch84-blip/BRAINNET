@@ -482,3 +482,53 @@ def test_c3_compact_stream_repeated_prefix_still_checks_budget():
     with pytest.raises(Expired):
         preview.feed(json.dumps(row),check)
     assert preview.sections==1
+
+
+def test_c3_fit_plan_uses_one_realization_and_keeps_exact_prefixes(monkeypatch):
+    import moac_benchmark as bench
+    rows=[
+        {"s":"O motor","n":"s","p":"is","o":"uma máquina"},
+        {"s":"O motor","n":"s","p":"part","o":"um rotor"},
+        {"s":"O motor","n":"s","p":"part","o":"um eixo"},
+        {"s":"O rotor","n":"s","p":"fn","o":"transmitir movimento"},
+        {"s":"O eixo","n":"s","p":"fn","o":"transmitir força"},
+        {"s":"O eixo","n":"s","p":"needs","o":"um apoio"},
+        {"s":"O apoio","n":"s","p":"is","o":"um componente"},
+        {"s":"O apoio","n":"s","p":"fn","o":"sustentar o eixo"},
+    ]
+    plan=bench.rows_plan(rows)
+    full,spans=realize(plan,body_only=True)
+    calls=[]
+    def tracked(*args,**kwargs):
+        calls.append(1)
+        return realize(*args,**kwargs)
+    monkeypatch.setattr(bench,"realize",tracked)
+    for boundary in range(1,len(full)+2):
+        calls.clear()
+        expected_count=sum(s["end"]<=boundary for s in spans)
+        if not expected_count:
+            with pytest.raises(bench.PlanError,match="BENCHMARK_FIRST_RELATION_TOO_LONG"):
+                bench.fit_plan(plan,boundary)
+        else:
+            fitted,cut=bench.fit_plan(plan,boundary)
+            body,actual=realize(fitted,body_only=True)
+            assert body==full[:spans[expected_count-1]["end"]]
+            assert len(actual)==expected_count
+            assert cut==(expected_count<len(rows))
+            assert verify_realization(fitted,body,actual,body_only=True)
+        assert len(calls)==1
+
+
+def test_c3_fit_plan_preserves_cooperative_cancellation():
+    import moac_benchmark as bench
+    plan=bench.rows_plan([
+        {"s":"O motor","n":"s","p":"is","o":"uma máquina"},
+        {"s":"O motor","n":"s","p":"part","o":"um rotor"}])
+    calls=[]
+    class Cancelled(RuntimeError):
+        pass
+    def check():
+        calls.append(1)
+        if len(calls)==3:raise Cancelled()
+    with pytest.raises(Cancelled):
+        bench.fit_plan(plan,800,check)

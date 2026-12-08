@@ -112,19 +112,27 @@ def recover_compact(raw):
 
 
 def fit_plan(plan,limit,check=lambda:None):
-    """Keep complete relations only; never chop a realized proposition."""
+    """Keep complete body-only relations, using existing realization spans.
+
+    Body-only realization does not coordinate adjacent claims: each span end
+    is the exact length of the corresponding prefix. Final realization and
+    verification remain the responsibility of the consumer.
+    """
+    check()
+    _,spans=realize(plan,check,body_only=True)
+    ends={(span["section"],span["claim"]):span["end"] for span in spans}
     sections=[]
-    for heading,claims in plan.sections:
+    for section,(heading,claims) in enumerate(plan.sections):
         kept=[]
-        for claim in claims:
+        for index,claim in enumerate(claims):
             check()
-            candidate=Plan(plan.title,tuple(sections+[(heading,tuple(kept+[claim]))]))
-            if len(realize(candidate,check,body_only=True)[0])>limit:
+            if ends[(section,index)]>limit:
                 if kept:sections.append((heading,tuple(kept)))
                 if not sections:raise PlanError("BENCHMARK_FIRST_RELATION_TOO_LONG")
                 return Plan(plan.title,tuple(sections)),True
             kept.append(claim)
         sections.append((heading,tuple(kept)))
+    check()
     return plan,False
 
 
