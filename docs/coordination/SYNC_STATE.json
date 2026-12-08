@@ -26,12 +26,29 @@
       "status": "ACTIVE",
       "scope": "integração global",
       "ack": "Operador designou explicitamente nesta conversa"
+    },
+    "LAB-A": {
+      "status": "ACTIVE",
+      "scope": "synthetic concurrency validation only"
     }
   },
-  "tasks": {},
-  "reservations": {},
+  "tasks": {
+    "LAB-LAB-A": {
+      "owner": "LAB-A",
+      "status": "ACTIVE",
+      "depends_on": []
+    }
+  },
+  "reservations": {
+    "LAB-LAB-A": {
+      "paths": [
+        "docs/coordination/__sync_validation_only__"
+      ],
+      "owner": "LAB-A"
+    }
+  },
   "resources": {
-    "codex": null,
+    "codex": "LAB-LAB-A",
     "rx580": null,
     "colab": null,
     "local_test": null
@@ -76,7 +93,7 @@
     }
   ],
   "validation": {
-    "status": "PENDING_REMOTE_TEST",
+    "status": "REMOTE_RACE_IN_PROGRESS",
     "real_chat_ack_count": 0
   }
 }
