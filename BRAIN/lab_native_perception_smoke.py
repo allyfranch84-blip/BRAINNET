@@ -46,6 +46,7 @@ def run():
     from moac_semantic import source_candidates
     from perception_eye import PerceptionEye, HAS_UIA_NATIVE
     from uia_chat_readonly import inspect_window, scan_explicit_concept, scan_explicit_window
+    from ui_world_model import observe_explicit_window_world
     if not HAS_UIA_NATIVE:
         raise RuntimeError('UIA_PROVIDER_UNAVAILABLE')
     with tempfile.TemporaryDirectory(prefix='brainnet-native-smoke-') as tmp:
@@ -108,6 +109,26 @@ def run():
             assert report['action_authorized'] is False and report['facts_verified'] is False
             assert report['inference_calls']==0
 
+            # Exercise the existing world-model consumer of this same native
+            # control. A single button is insufficient to identify an app;
+            # require structural evidence, not a classified application.
+            world_start = time.perf_counter()
+            world = observe_explicit_window_world(ids['hwnd'], proc.pid,
+                scanner=scan, provider_available=HAS_UIA_NATIVE)
+            world_ms = (time.perf_counter()-world_start)*1000
+            assert 'graph' in world and 'rows' not in world, world.get('status')
+            assert world['control_count']==1 and world['kinds'].get('Button')==1
+            assert world['action_authorized'] is False and world['execution_authorized'] is False
+            assert world['learned'] is None and world['spatial_memory_updates']==0
+            assert 'PRIVATE_FIXTURE_LABEL' not in repr(world)
+            assert len(calls)==2 and calls[-1]['button_count']==1 and logical_dump(path)==before
+            print(json.dumps(dict(schema='brainnet.native.ui_world_smoke.v1',
+                native_fixture=True, real_uia=True, world_status=world['status'],
+                button_count=world['kinds']['Button'], graph_present=True,
+                private_label_absent=True, implicit_learning=False,
+                action_authorized=False, elapsed_ms=world_ms,
+                database_unchanged=True),allow_nan=False),flush=True)
+
             # End only the disposable fixture process we created. The real HWND
             # must no longer be accepted, even with the prior exact PID.
             proc.terminate()
@@ -130,11 +151,17 @@ def run():
             assert stale['goal_verified'] is False and stale['semantic_learning_blocked'] is True
             assert stale['action_authorized'] is False and stale['dispatched'] is False
             assert not stale.get('source_urls') and 'controle de interface' not in stale['reply']
+            lost_world = observe_explicit_window_world(ids['hwnd'], ids['pid'],
+                scanner=scan, provider_available=HAS_UIA_NATIVE)
+            assert lost_world['status']=='TARGET_INVALID', lost_world
+            assert 'graph' not in lost_world and 'rows' not in lost_world
+            assert lost_world['action_authorized'] is False and lost_world['execution_authorized'] is False
             assert len(calls)==scan_count and logical_dump(path)==before
             print(json.dumps(dict(schema='brainnet.native.context_loss.v1',
                 native_context_loss=True, own_fixture_terminated=True,
                 native_window_absent=True, raw_status=invalid['status'],
-                concept_status=stale['status'], new_scans=len(calls)-scan_count,
+                concept_status=stale['status'], world_status=lost_world['status'],
+                new_scans=len(calls)-scan_count,
                 database_unchanged=True, action_authorized=False,
                 host_callbacks_simulated=True),allow_nan=False),flush=True)
         finally:
