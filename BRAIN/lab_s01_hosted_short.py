@@ -100,7 +100,8 @@ def main():
                                    finish_reason=reason)
         try:
             result = run_case(row["case"], generate=generate, count_tokens=count,
-                planner_model=MODEL, baseline_model=MODEL, context_tokens=CONTEXT)
+                planner_model=MODEL, baseline_model=MODEL, context_tokens=CONTEXT,
+                diagnostic_baseline_on_selection_failure=True)
         except ValueError as exc:
             # Preserve failed planner outputs; do not repair JSON, retry or
             # substitute an oracle. Report the paired run as incomplete.
@@ -109,14 +110,14 @@ def main():
             rows.append({"id":row["id"],"status":result["status"],"result":result,"calls":calls})
     if len(rows) != len(CASES):
         raise ValueError("MISSING_SELECTED_CASE")
-    report = {"schema":"brainnet.r01.s01_hosted_short.v1","commit":os.environ.get("GITHUB_SHA"),
+    report = {"schema":"brainnet.r01.s01_hosted_short.v2","commit":os.environ.get("GITHUB_SHA"),
               "model":MODEL,"revision":REVISION,"artifact_hashes":hashes,
               "fixture_sha256":digest(fixture),"device":"cpu","threads":2,"dtype":"float32",
               "torch":torch.__version__,"transformers":transformers.__version__,
               "download_and_hash_seconds":download_s,"tokenizer_setup_seconds":tokenizer_s,
               "model_setup_seconds":setup_s,"peak_process_rss_bytes":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024,
               "oracle_preflight":preflight,"cases":rows,
-              "same_model_comparison":True,"json_grammar_enforced":False,
+              "same_model_comparison":True,"baseline_on_selection_failure":True,"json_grammar_enforced":False,
               "independent_test":False,"facts_verified":False,"quality_verified":False,
               "speedup_verified":False,"automatic_promotion":False,"action_authorized":False}
     Path(sys.argv[1]).write_text(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False),encoding="utf-8")

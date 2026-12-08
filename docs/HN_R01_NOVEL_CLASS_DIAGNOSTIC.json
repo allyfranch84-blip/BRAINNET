@@ -1,0 +1,167 @@
+{
+  "schema": "brainnet.r01.hn02.novel_class_diagnostic.v1",
+  "source_artifact": 16128315232,
+  "embedding_sha256": "e82a9999d1852d72cc23d20bf825fe535bc05e7816af01fd2b2a73cfa2a0ffac",
+  "zip_sha256": "0e6b6b5d68e4d6f4e59d9228ec66dbe158f25ec7aab4987af7a766c3a21ceb59",
+  "code_blobs": {
+    "hn_incremental": "45130fc94f9d7fd0d8fd578349b4527849b6d7be",
+    "hn_learned_projection": "62280be7c3bac9b501a825062b991107639e4a3e"
+  },
+  "projection": {
+    "dimension": 1024,
+    "seed": 42
+  },
+  "engine": "Injected exact NumPy fallback similarity formula, no complete FHRR engine",
+  "method": "Post-hoc diagnostic on same published pilot, no model/threshold tuning. PrototypeTrial before and after fixed class increment; each row lists true label, before and after predictions.",
+  "rows": {
+    "real": {
+      "validation_eval": [
+        [
+          "backup",
+          "backup",
+          "backup"
+        ],
+        [
+          "cache",
+          "cache",
+          "cache"
+        ],
+        [
+          "checksum",
+          "backup",
+          "encryption"
+        ],
+        [
+          "compression",
+          "cache",
+          "cache"
+        ],
+        [
+          "encryption",
+          "checksum",
+          "encryption"
+        ],
+        [
+          "sync",
+          "backup",
+          "backup"
+        ]
+      ],
+      "test_eval": [
+        [
+          "backup",
+          "backup",
+          "backup"
+        ],
+        [
+          "cache",
+          "checksum",
+          "checksum"
+        ],
+        [
+          "checksum",
+          "checksum",
+          "checksum"
+        ],
+        [
+          "compression",
+          "backup",
+          "compression"
+        ],
+        [
+          "encryption",
+          "checksum",
+          "encryption"
+        ],
+        [
+          "sync",
+          "backup",
+          "sync"
+        ]
+      ]
+    },
+    "fhrr": {
+      "validation_eval": [
+        [
+          "backup",
+          "backup",
+          "backup"
+        ],
+        [
+          "cache",
+          "checksum",
+          "checksum"
+        ],
+        [
+          "checksum",
+          "cache",
+          "encryption"
+        ],
+        [
+          "compression",
+          "checksum",
+          "compression"
+        ],
+        [
+          "encryption",
+          "checksum",
+          "encryption"
+        ],
+        [
+          "sync",
+          "backup",
+          "backup"
+        ]
+      ],
+      "test_eval": [
+        [
+          "backup",
+          "backup",
+          "backup"
+        ],
+        [
+          "cache",
+          "checksum",
+          "checksum"
+        ],
+        [
+          "checksum",
+          "checksum",
+          "checksum"
+        ],
+        [
+          "compression",
+          "backup",
+          "compression"
+        ],
+        [
+          "encryption",
+          "checksum",
+          "encryption"
+        ],
+        [
+          "sync",
+          "checksum",
+          "sync"
+        ]
+      ]
+    }
+  },
+  "unknown_before": {
+    "real": {
+      "validation_forced": 3,
+      "test_forced": 3,
+      "abstained": 0
+    },
+    "fhrr": {
+      "validation_forced": 3,
+      "test_forced": 3,
+      "abstained": 0
+    }
+  },
+  "unknown_samples_per_method": 6,
+  "independent_test": false,
+  "threshold_fitted": false,
+  "production_promoted": false,
+  "action_authorized": false
+}
