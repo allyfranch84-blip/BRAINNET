@@ -341,3 +341,36 @@ def test_existing_browser_worker_correlates_wave_context_without_payload(cancel)
     assert host.effects==([] if cancel else ['pointer_path','pointer_event'])
     assert URL not in json.dumps(snap) and DEST not in json.dumps(snap)
     assert not snap['action_authorized']
+
+
+@pytest.mark.parametrize('event,location,expected',[
+    ({'ok':False,'status':'UNAVAILABLE'},DEST,'MOTOR_UNCONFIRMED'),
+    ({'ok':True,'status':'EVENT_DISPATCHED'},'https://example.org/other','BROWSER_REQUESTED'),
+    ({'ok':True,'status':'EVENT_DISPATCHED'},DEST,'OBSERVED'),
+    ({'ok':False,'status':'TARGET_CHANGED_OR_CANCELLED','events_dispatched':2},DEST,'OBSERVED'),
+])
+def test_existing_link_adapter_requires_dispatch_and_exact_destination(event,location,expected):
+    from browser_link_grounding import click_observed_link
+    modes=[]
+    host=Mock()
+    def call(action,key=None,data=None):
+        if action=='pointer_job_start':
+            modes.append(data['mode'])
+            return {'ok':True,'request_id':data['mode']}
+        if action=='pointer_job_poll':
+            if data['request_id']=='pointer_path':
+                return {'ok':True,'status':'PATH_OBSERVED','trajectory':[[20,20]]}
+            return event
+        assert action=='active_context'
+        return {'ok':True,'scope':'INTERNAL_BROWSER','tab_id':'tab',
+                'generation':3,'status':'LOADED','url':location}
+    host.call.side_effect=call
+    viewport=Mock(return_value={'ok':True,'url':URL,'width':100,'height':100})
+    budget=NS(check_active=Mock(),deadline_monotonic=time.monotonic()+10,
+              cancellation_event=threading.Event())
+    with authorization_scope(budget.cancellation_event):
+        r=click_observed_link(host,CTX,TARGET,budget=budget,operation=viewport)
+    assert r['status']==expected
+    assert modes==['pointer_path','pointer_event']
+    reads=[c for c in host.call.call_args_list if c.args[0]=='active_context']
+    assert len(reads)==(0 if expected=='MOTOR_UNCONFIRMED' else 1)

@@ -318,11 +318,21 @@ def click_observed_link(host,context,target,*,budget=None,operation=run_local_op
         return reply('MOTOR_UNCONFIRMED','Movimento não confirmado ('+str(moved.get('status'))+').')
     event=run('pointer_event',{**point,'gesture':'click_esquerdo','expected_link':target['href'],
         'allow_expected_popup':target.get('new_tab',False),'expected_sponsored':confirmed_sponsored is True and target.get('sponsored') is True})
+    if budget is not None:budget.check_active()
+    if cancel.is_set():return reply('MOTOR_UNCONFIRMED','Tarefa interrompida após tentativa de gesto; não repeti.')
+    # A page changing independently of a gesture is not evidence of its dispatch.
+    dispatched=(event.get('ok') is True and event.get('status')=='EVENT_DISPATCHED')
+    queued=(type(event.get('events_dispatched')) is int and event['events_dispatched']==2)
+    if task_grant is not None:
+        queued=task_grant.click_dispatch_observed()
+    if not (dispatched or queued):
+        return reply('MOTOR_UNCONFIRMED','Clique não confirmado ('+str(event.get('status'))+'); não repeti o gesto.',motor_status=event.get('status'))
     live=host.call('active_context')
-    if live.get('ok') and live.get('tab_id')==key and type(live.get('generation')) is int and live['generation']>context['generation']:
-        if live.get('status')=='LOADED' and urlsplit(live.get('url','')).hostname==urlsplit(target['url']).hostname:
-            return reply('OBSERVED','O cursor próprio atuou e a página candidata foi carregada. Identidade oficial não confirmada.',motor_status=event.get('status'))
-        return reply('BROWSER_REQUESTED','Observei mudança da navegação após o gesto; carregamento final ainda não confirmado.',motor_status=event.get('status'))
-    if event.get('ok') and event.get('status')=='EVENT_DISPATCHED':
-        return reply('BROWSER_REQUESTED','Clique do cursor próprio enviado em “'+target['label']+'”; efeito ainda não confirmado.',motor_status=event['status'])
-    return reply('MOTOR_UNCONFIRMED','Clique não confirmado ('+str(event.get('status'))+'); não repeti o gesto.',motor_status=event.get('status'))
+    if budget is not None:budget.check_active()
+    if cancel.is_set():return reply('MOTOR_UNCONFIRMED','Tarefa interrompida durante observação posterior; não repeti.')
+    if live.get('ok') is True and live.get('scope')=='INTERNAL_BROWSER' and live.get('tab_id')==key and type(live.get('generation')) is int and live['generation']>context['generation']:
+        from browser_goal_planner import same_destination
+        if live.get('status')=='LOADED' and same_destination(live.get('url'),target['url']):
+            return reply('OBSERVED','Destino exato observado após despacho do gesto. Identidade oficial não confirmada.',motor_status=event.get('status'))
+        return reply('BROWSER_REQUESTED','Observei mudança da navegação após o gesto; destino exato ainda não confirmado.',motor_status=event.get('status'))
+    return reply('BROWSER_REQUESTED','Despacho do clique observado; efeito ainda não confirmado.',motor_status=event.get('status'))
