@@ -6280,33 +6280,32 @@ class BrainnetBridge:
         # ----------------------------------------------------------------------
         if p_norm.startswith(("/report", "/repot", "/repor", "/falha")):
             explicacao = re.sub(r"^/(?:report|repot|repor|falha)\s*", "", prompt_raw, flags=re.IGNORECASE).strip() or "Erro relatado pelo operador"
-            tarefa_falha = self._last_executed_task or "última ação executada"
-
-            ctx_hash = self._kernel.pdag.hash_context(f"trajectory:{tarefa_falha.lower().strip()[:40]}")
-            with self._kernel.pdag._conn:
-                self._kernel.pdag._conn.execute(
-                    "UPDATE habits SET myelination_weight = MAX(0.1, myelination_weight - 0.5), is_myelinated = 0 WHERE context_hash = ?;",
-                    (ctx_hash,)
-                )
-
-            snap = self._kernel.blackbox.registrar_falha_e_punir(
-                intencao_original=tarefa_falha,
-                acao_executada={"tipo": "USER_REPORT"},
-                estado_esperado={"conclusao": True},
-                estado_observado={"feedback": explicacao},
-                motivo_punicao=explicacao
-            )
-            cura = self._kernel.blackbox.disparar_auto_cura(snap)
-
-            resp_report = (
-                f"🛑 **Falha Gravada no P-DAG (SQLite WAL):**\n"
-                f"• **Tarefa:** '{tarefa_falha}'\n"
-                f"• **Seu Feedback:** '{explicacao}'\n"
-                f"• **Penalidade Factual:** Aresta rebaixada no banco de dados e rota desmielinizada.\n"
-                f"• **Diagnóstico Causal:** {cura.get('causa_raiz', 'Causa aprendida e isolada no P-DAG')}."
-            )
-            self._falar_seguro("Falha registrada no banco de dados e rota desmielinizada.")
-            return {"reply": resp_report, "logs": [{"level": "WARN", "core": "P-DAG", "msg": f"Punido: {tarefa_falha}"}]}
+            tarefa_falha = getattr(self, '_last_executed_task', None)
+            if not isinstance(tarefa_falha, str) or not tarefa_falha.strip():
+                return {"status":"TARGET_REQUIRED","reply":"Nenhuma tarefa anterior identificada para vincular o relato.","logs":[],"dispatched":False}
+            try:
+                snap = self._kernel.blackbox.registrar_falha_e_punir(
+                    intencao_original=tarefa_falha,
+                    acao_executada={"tipo":"USER_REPORT"},
+                    estado_esperado={"conclusao":True},
+                    estado_observado={"feedback":explicacao},
+                    motivo_punicao=explicacao)
+            except Exception:
+                logger.exception("[FEEDBACK] Registro da falha indisponível")
+                snap = {}
+            state = snap.get("penalty_state") if isinstance(snap, dict) else None
+            if state == "PENALTY_APPLIED":
+                detail = "Penalidade confirmada no P-DAG; a versão anterior foi preservada. A rota não está automaticamente autorizada."
+            elif state == "NOT_FOUND":
+                detail = "Nenhuma rota histórica correspondente foi encontrada; não confirmei penalidade."
+            else:
+                state = "UNAVAILABLE"
+                detail = "Não foi possível confirmar a persistência da penalidade; nenhuma alteração é presumida."
+            # A human report is an attestation, not physical verification.
+            # Generated repairs require a separate reviewed development flow.
+            return {"status":state,"reply":detail+" Nenhum reparo automático iniciado.",
+                    "logs":[],"dispatched":False,"feedback_source":"HUMAN_REPORT",
+                    "penalty_confirmed":state=="PENALTY_APPLIED","goal_verified":False}
 
         if p_norm in ("/certo", "/correto", "/perfeito", "/certo!") or p_norm.startswith("/certo"):
             tarefa_acerto = self._last_executed_task or "última ação executada"
