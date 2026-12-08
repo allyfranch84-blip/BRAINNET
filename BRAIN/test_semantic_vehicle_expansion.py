@@ -114,3 +114,68 @@ def test_r01_source_pilot_preflight(index):
         assert result["neural"] is None
         assert not result["facts_verified"] and not result["quality_verified"]
         assert not result["automatic_promotion"] and not result["action_authorized"]
+
+
+def test_context_preflight_checks_both_prompts_before_neural_call():
+    calls = []
+    def generate(*args):
+        calls.append(args)
+        pytest.fail("model called despite insufficient context")
+    with pytest.raises(ValueError, match="REFERENCE_CONTEXT_BUDGET_EXCEEDED"):
+        run_case(fixture(), generate=generate, count_tokens=lambda _: 100,
+                 planner_model="small", baseline_model="large", context_tokens=4096)
+    assert not calls
+
+
+@pytest.mark.parametrize("context", [True, 0, 32769])
+def test_invalid_context_budget(context):
+    from semantic_vehicle_expansion import check_context_budget
+    with pytest.raises(ValueError, match="INVALID_CONTEXT_BUDGET"):
+        check_context_budget("test", 1000, count_tokens=lambda _: 2, context_tokens=context)
+
+
+@pytest.mark.parametrize("finish,body,out,complete", [
+    ("stop", "Resposta.", 5, True),
+    ("length", "Resposta parcial.", 4096, False),
+    (None, "Resposta.", 5, False),
+    ("stop", " ", 5, False),
+    ("stop", "Resposta.", 0, False),
+])
+def test_baseline_completion_and_token_accounting(finish, body, out, complete):
+    def generate(model,prompt,cap,structured):
+        if structured:
+            return NS(text='{"ids":[1,3]}',input_tokens=100,output_tokens=10,finish_reason="stop")
+        return NS(text=body,input_tokens=300,output_tokens=out,finish_reason=finish)
+    r = run_case(fixture(), generate=generate,count_tokens=lambda _: 100,
+                 planner_model="small",baseline_model="large",context_tokens=8192)
+    assert r["baseline_complete"] == complete
+    assert r["comparison_complete"] == complete
+    assert r["hybrid"]["neural_total_tokens"] == 110
+    assert r["baseline"]["neural_total_tokens"] == 300 + out
+    assert r["context_preflight"]["reference_input_estimates"] == {"planner":100,"baseline":100}
+    assert r["context_preflight"]["reported_totals_within_budget"]
+    assert not r["context_preflight"]["backend_context_verified"]
+    assert (r["status"] == "INCOMPLETE_COMPARISON") == (not complete)
+    assert not r["facts_verified"] and not r["speedup_verified"]
+
+
+def test_reported_context_overrun_marks_comparison_incomplete():
+    def generate(model,prompt,cap,structured):
+        if structured:
+            return NS(text='{"ids":[1,3]}',input_tokens=100,output_tokens=10,finish_reason="stop")
+        return NS(text="Resposta.",input_tokens=8190,output_tokens=10,finish_reason="stop")
+    r = run_case(fixture(),generate=generate,count_tokens=lambda _:100,
+                 planner_model="small",baseline_model="large",context_tokens=8192)
+    assert r["baseline_complete"]
+    assert not r["comparison_complete"]
+    assert not r["context_preflight"]["reported_totals_within_budget"]
+
+
+def test_baseline_output_over_cap_is_rejected():
+    def generate(model,prompt,cap,structured):
+        if structured:
+            return NS(text='{"ids":[1]}',input_tokens=100,output_tokens=10,finish_reason="stop")
+        return NS(text="Resposta.",input_tokens=200,output_tokens=4097,finish_reason="stop")
+    with pytest.raises(ValueError,match="BASELINE_BUDGET_EXCEEDED"):
+        run_case(fixture(),generate=generate,count_tokens=lambda _:100,
+                 planner_model="small",baseline_model="large")
