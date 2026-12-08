@@ -102,3 +102,83 @@ def test_r01_classical_controls_match_frozen_diagnostic(index):
             assert actual["recall"] == pytest.approx(metric["recall"])
             assert actual["structural_verified"]
         assert result["neural"] is None and not result["automatic_promotion"]
+
+
+def test_negative_case_requires_explicit_mode_and_legacy_still_forces_candidates():
+    case = fixture()
+    case["required_ids"] = []
+    with pytest.raises(ValueError, match="INVALID_ORACLE"):
+        compare(case, top_k=1)
+    r = compare(case, top_k=1, allow_unanswerable=True)
+    assert not r["oracle_has_relevant_blocks"]
+    assert r["lexical"]["selected_ids"]
+    assert r["lexical"]["precision"] == 0
+    assert r["lexical"]["recall"] is None
+    assert r["selective"] is None
+
+
+def test_selective_negative_abstention_does_not_realize_empty_plan():
+    case = fixture()
+    case["question"] = "zzzz"
+    case["required_ids"] = []
+    r = compare(case, top_k=1, allow_unanswerable=True,
+                selective_floors={"lexical": .01})
+    arm = r["selective"]["lexical"]
+    assert arm["status"] == "ABSTAIN_BELOW_FLOOR"
+    assert arm["selected_ids"] == [] and arm["text"] is None
+    assert arm["false_accept"] is False and arm["exact_selection"]
+    assert arm["recall"] is None and arm["precision"] is None
+    assert not arm["structural_verified"] and not arm["calibration_verified"]
+
+
+def test_selective_reports_false_accept_and_missed_required_without_using_oracle():
+    case = fixture()
+    a = compare(case, top_k=1, selective_floors={"lexical": .01})
+    case["required_ids"] = []
+    b = compare(case, top_k=1, allow_unanswerable=True,
+                selective_floors={"lexical": .01})
+    x, y = a["selective"]["lexical"], b["selective"]["lexical"]
+    assert x["selected_ids"] == y["selected_ids"] == [1]
+    assert x["missed_required"] == 1 and x["false_accept"] is None
+    assert y["false_accept"] is True and not y["exact_selection"]
+
+
+def test_selective_boundary_tie_abstains_instead_of_using_id_order():
+    r = compare(fixture(), top_k=1,
+                encode=lambda *_: [[1,0],[1,0],[1,0],[-1,0]],
+                selective_floors={"neural": .5})
+    assert r["neural"]["selected_ids"] == [1]
+    arm = r["selective"]["neural"]
+    assert arm["status"] == "ABSTAIN_BOUNDARY_TIE"
+    assert arm["selected_ids"] == [] and arm["missed_required"] == 2
+    assert arm["recall"] == 0 and not arm["exact_selection"]
+
+
+def test_selective_unavailable_encoder_is_not_abstention_or_success():
+    r = compare(fixture(), top_k=1, encode=lambda *_: [[0,0]],
+                selective_floors={"neural": .5})
+    assert r["status"] == "ENCODER_UNAVAILABLE"
+    arm = r["selective"]["neural"]
+    assert arm["status"] == "METHOD_UNAVAILABLE"
+    assert arm["selected_ids"] is None and arm["exact_selection"] is None
+
+
+@pytest.mark.parametrize("floors", [{}, {"unknown": .1}, {"neural": .1},
+                                      {"lexical": True}, {"lexical": float("nan")},
+                                      {"bm25": .1}])
+def test_selective_rejects_invalid_or_unavailable_method_configuration(floors):
+    with pytest.raises(ValueError, match="INVALID_SELECTIVE_FLOORS"):
+        compare(fixture(), top_k=1, selective_floors=floors)
+
+
+def test_selective_all_controls_are_experimental_and_preserve_fixed_k():
+    case = fixture()
+    kwargs = {"top_k": 2, "classical_controls": True}
+    a = compare(case, **kwargs)
+    b = compare(case, **kwargs, selective_floors={"lexical": .01, "bm25": .01,
+                                                 "trigram_cosine": .01})
+    assert a["lexical"]["selected_ids"] == b["lexical"]["selected_ids"]
+    for name in ("bm25", "trigram_cosine"):
+        assert a["classical_controls"][name]["selected_ids"] == b["classical_controls"][name]["selected_ids"]
+    assert all(not x["calibration_verified"] and not x["action_authorized"]
+               for x in b["selective"].values())

@@ -5,6 +5,7 @@ Encoder ranking is a candidate selection diagnostic, not semantic verification.
 """
 import argparse
 import json
+import math
 import time
 from pathlib import Path
 
@@ -68,12 +69,30 @@ def cosine_scores(vectors, count):
     return np.clip(unit[1:] @ unit[0], -1., 1.).tolist()
 
 
-def compare(case, *, top_k, encode=None, encoder_id=None, classical_controls=False):
+def compare(case, *, top_k, encode=None, encoder_id=None, classical_controls=False,
+            allow_unanswerable=False, selective_floors=None):
     """encode(question, descriptions)->query vector followed by document vectors.
     top_k is fixed by the caller, never inferred from the evaluation oracle.
     No neural failure is silently converted into a neural success.
+    Empty oracles are permitted only in explicit negative-case experiments.
+    Selective floors are caller-provided, uncalibrated laboratory controls,
+    never confidence estimates or authority. The oracle is evaluation only.
     """
-    q, blocks, required = prepare_case(case)
+    if type(allow_unanswerable) is not bool:
+        raise ValueError("INVALID_NEGATIVE_CASE_MODE")
+    q, blocks, required = prepare_case(case, allow_empty_required=allow_unanswerable)
+    if selective_floors is not None:
+        permitted = {"lexical"}
+        if classical_controls:
+            permitted.update(("bm25", "trigram_cosine"))
+        if encode is not None:
+            permitted.add("neural")
+        if (not isinstance(selective_floors, dict) or not selective_floors
+                or not set(selective_floors) <= permitted):
+            raise ValueError("INVALID_SELECTIVE_FLOORS")
+        for value in selective_floors.values():
+            if type(value) not in (float, int) or not math.isfinite(value):
+                raise ValueError("INVALID_SELECTIVE_FLOORS")
     if type(top_k) is not int or not 1 <= top_k <= len(blocks):
         raise ValueError("INVALID_TOP_K")
     ids = list(blocks)
@@ -85,7 +104,7 @@ def compare(case, *, top_k, encode=None, encoder_id=None, classical_controls=Fal
         text, refs = assemble(selected, blocks)
         return {"method": method, "ranked": [{"id": i, "score": s} for i,s in ranked],
                 "selected_ids": selected, "precision": hits / top_k,
-                "recall": hits / len(required), "ranking_seconds": elapsed,
+                "recall": hits / len(required) if required else None, "ranking_seconds": elapsed,
                 "text": text, "evidence_refs": refs, "structural_verified": True}
     started = time.perf_counter()
     lexical = lexical_scores(q, descriptions)
@@ -112,10 +131,43 @@ def compare(case, *, top_k, encode=None, encoder_id=None, classical_controls=Fal
         else:
             neural = evaluate(scores, "ENCODER_COSINE", elapsed)
             status = "COMPARISON_AVAILABLE"
+    selective = None
+    if selective_floors is not None:
+        available = {"lexical": baseline, "neural": neural}
+        if controls is not None:
+            available.update({name: controls[name] for name in ("bm25", "trigram_cosine")})
+        selective = {}
+        for name, floor in selective_floors.items():
+            arm = available[name]
+            if arm is None:
+                selective[name] = {"status": "METHOD_UNAVAILABLE", "selected_ids": None,
+                                   "false_accept": None, "exact_selection": None,
+                                   "text": None, "structural_verified": False}
+                continue
+            eligible = [row for row in arm["ranked"] if row["score"] >= floor]
+            selected = [row["id"] for row in eligible[:top_k]]
+            state = "CANDIDATES" if selected else "ABSTAIN_BELOW_FLOOR"
+            if (len(eligible) > top_k and
+                    abs(eligible[top_k-1]["score"] - eligible[top_k]["score"]) <= 1e-12):
+                selected, state = [], "ABSTAIN_BOUNDARY_TIE"
+            hits = len(set(selected) & required)
+            rendered, refs = assemble(selected, blocks) if selected else (None, [])
+            selective[name] = {
+                "status": state, "score_floor": floor, "selected_ids": selected,
+                "precision": hits / len(selected) if selected else None,
+                "recall": hits / len(required) if required else None,
+                "exact_selection": set(selected) == required,
+                "false_accept": bool(selected) if not required else None,
+                "missed_required": len(required) - hits,
+                "text": rendered, "evidence_refs": refs,
+                "structural_verified": bool(selected),
+                "calibration_verified": False, "semantic_verified": False,
+                "action_authorized": False}
     return {"schema": "brainnet.semantic_retrieval_experiment.v1",
             "status": status, "encoder_id": encoder_id, "encoder_failure": failure,
             "top_k": top_k, "candidate_count": len(ids), "lexical": baseline,
             "neural": neural, "classical_controls": controls,
+            "oracle_has_relevant_blocks": bool(required), "selective": selective,
             "facts_verified": False, "quality_verified": False,
             "automatic_promotion": False, "action_authorized": False}
 

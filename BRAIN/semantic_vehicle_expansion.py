@@ -31,7 +31,7 @@ def check_context_budget(prompt, cap, *, count_tokens, context_tokens):
     return estimated
 
 
-def prepare_case(case):
+def prepare_case(case, *, allow_empty_required=False):
     if not isinstance(case, dict) or set(case) != {"question", "blocks", "required_ids"}:
         raise ValueError("INVALID_CASE")
     q = case["question"]
@@ -62,7 +62,7 @@ def prepare_case(case):
             seen.add(key)
         prepared[i] = (desc, plan, tuple(refs))
     required = case["required_ids"]
-    if (not isinstance(required, list) or not required or
+    if (not isinstance(required, list) or (not required and not allow_empty_required) or
         any(type(i) is not int or i not in prepared for i in required) or
         len(set(required)) != len(required)):
         raise ValueError("INVALID_ORACLE")
