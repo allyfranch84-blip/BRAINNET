@@ -18,7 +18,7 @@
 | HN01/HN02 | CI aprovada, revisão | [checkpoint](docs/HN01_HN02_CHECKPOINT.md); projeção estática e protótipos incrementais, teste com embeddings reais pendente |
 | HN03 | CI aprovada, revisão | [checkpoint](docs/HN03_LEARNED_PROJECTION.md); parâmetros de camada diagonal aprendidos; corpus real pendente |
 | HN04 | CI aprovada, revisão | [checkpoint](docs/HN04_WAVES_TEMPORAL.md); [run 47963438947](https://github.com/allyfranch84-blip/BRAINNET/actions/runs/47963438947) Windows/Linux/GUI success; evolução fase em diagnóstico explícito, não resultado de produção |
-| HN05a | código publicado, CI a confirmar | [checkpoint](docs/HN05A_FREQUENCY_CALIBRATION.md); calibração escalar supervisionada, não rede oscilatória treinada nem acoplamento |
+| HN05a | CI do código aprovada, revisão | [checkpoint](docs/HN05A_FREQUENCY_CALIBRATION.md); calibração escalar supervisionada, não rede oscilatória treinada nem acoplamento; [run 47964018090](https://github.com/allyfranch84-blip/BRAINNET/actions/runs/47964018090) success |
 | S03/HN05b/HN06–09 | pendentes | realização neural, frequência por dimensão ou acoplamento se ganho demonstrado, consolidação REM, integração e transferência |
 
 Relato Codex mais recente disponível: Windows Python 3.12, 18 testes focais S01/K05c.0 em 3,10 s, sem falhas/skips, checkout temporário SHA 39bd5c16ba927758ae8b1a541e94f5d06efef457. OpenCV 5.0.0 disponibiliza cv2.dnn. Nenhum listener 11434/11435; Ollama instalado, não iniciado. Operacional local então em 7fb2877; atualização para f73a50d não confirmada no PC. CI hospedada não substitui execução local. Não houve medição semântica/visual real, pesos e corpus pendentes.
