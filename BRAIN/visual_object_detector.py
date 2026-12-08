@@ -80,6 +80,10 @@ def decode(raw, extent):
                min(rw, cx+bw/2)/rw, min(rh, cy+bh/2)/rh)
         if box[2] <= box[0] or box[3] <= box[1]:
             continue
+        # A box must remain non-degenerate at the published precision.
+        rounded = tuple(round(float(v), 4) for v in box)
+        if rounded[2] <= rounded[0] or rounded[3] <= rounded[1]:
+            continue
         cls = int(classes[i])
         def overlaps(other):
             p = other[0]
