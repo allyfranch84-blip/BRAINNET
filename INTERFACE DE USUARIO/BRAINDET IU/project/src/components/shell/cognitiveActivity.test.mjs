@@ -27,3 +27,33 @@ function fixtures(){
  ];
 }
 for(const [name,actual,expected] of fixtures())test(name,()=>assert.equal(actual,expected));
+
+test("terminal result classification uses actual Kernel phase and result separately",()=>{
+ const cases=[
+  ["CANCELLED","Tarefa interrompida"],["CANCELLED_OR_EXPIRED","Tarefa interrompida"],
+  ["ACTION_FAILED","Resultado bloqueado ou falho"],["ACTION_BLOCKED","Resultado bloqueado ou falho"],
+  ["FAILED","Resultado bloqueado ou falho"],["UNAVAILABLE","Resultado bloqueado ou falho"],
+  ["CAPABILITY_REQUIRED","Resultado bloqueado ou falho"],["CONTEXT_CHANGED","Resultado bloqueado ou falho"],
+  ["TARGET_CHANGED","Resultado bloqueado ou falho"],["MODEL_ROLE_MISMATCH","Resultado bloqueado ou falho"],
+  ["GOAL_UNVERIFIED","Resultado não confirmado"],["EFFECT_UNVERIFIED","Resultado não confirmado"],
+  ["OBSERVATION_UNVERIFIED","Resultado não confirmado"],["PARTIAL_EFFECT_VERIFIED","Resultado não confirmado"],
+  ["PARTIAL","Resultado não confirmado"],["PERCEPTION_INCOMPLETE","Resultado não confirmado"],
+  ["VISUAL_INCOMPLETE","Resultado não confirmado"]
+ ];
+ for(const [result_status,label] of cases){
+  const task={phase:"FINISHED",budget:{task_id:"a"},result_status};
+  const event={kind:"task_finished",state:"FINISHED",task_id:"a",timestamp:2,result_status};
+  for(const input of [{task},{events:[event]},{task,events:[event]}]){
+   const actual=describeActivity({pending:true,taskId:"a",...input});
+   assert.equal(actual.id,"blocked",result_status);
+   assert.equal(actual.label,label,result_status);
+  }
+ }
+});
+test("finished observation does not imply goal verification; foreign failure ignored",()=>{
+ const task={phase:"FINISHED",budget:{task_id:"a"},result_status:"OBSERVED"};
+ const event={kind:"task_finished",state:"FINISHED",task_id:"other",timestamp:2,result_status:"FAILED"};
+ const actual=describeActivity({pending:true,taskId:"a",task,events:[event]});
+ assert.equal(actual.id,"returning");
+ assert.match(actual.detail,/não necessariamente verificado/);
+});

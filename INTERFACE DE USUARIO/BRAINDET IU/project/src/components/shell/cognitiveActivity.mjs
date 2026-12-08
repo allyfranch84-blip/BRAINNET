@@ -16,6 +16,10 @@ export function describeActivity({pending,stopping,taskId,events,stream,task}={}
  if(finalPhase==="FINISHED"){
   const result=last?.kind==="task_finished"?last.result_status:correlatedTask?.result_status;
   if(result==="BUDGET_EXHAUSTED")return state("blocked","Limite atingido","O orçamento da tarefa se esgotou.");
+  // FINISHED is the end of a call, not a successful operational result.
+  if(result==="CANCELLED"||result==="CANCELLED_OR_EXPIRED")return state("blocked","Tarefa interrompida","O Kernel retornou encerramento; efeitos anteriores não são presumidos revertidos.");
+  if(["ACTION_FAILED","ACTION_BLOCKED","FAILED","UNAVAILABLE","CAPABILITY_REQUIRED","CONTEXT_CHANGED","TARGET_CHANGED","MODEL_ROLE_MISMATCH"].includes(result))return state("blocked","Resultado bloqueado ou falho","O Kernel retornou "+result+"; objetivo não confirmado.");
+  if(["GOAL_UNVERIFIED","EFFECT_UNVERIFIED","OBSERVATION_UNVERIFIED","PARTIAL_EFFECT_VERIFIED","PARTIAL","PERCEPTION_INCOMPLETE","VISUAL_INCOMPLETE"].includes(result))return state("blocked","Resultado não confirmado","O Kernel retornou "+result+"; a conclusão integral não foi verificada.");
   return state("returning","Recebendo resultado","A tarefa retornou; efeito ou objetivo não necessariamente verificado.");
  }
  if(last?.kind==="inference_error"&&last.state==="INFERENCE_FAILED")return state("blocked","Falha de inferência","O modelo registrou um erro; resultado da tarefa ainda não confirmado.");

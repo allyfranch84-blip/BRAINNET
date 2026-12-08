@@ -35,3 +35,24 @@ Esta ordem é um roteiro, não um recibo e não autoriza início de serviço, ca
 4. Um recibo por cenário: ID 01–12; SHA instalado; perfil; modelo efetivamente utilizado (ou zero chamadas comprovadas); modalidade (mock/fixture nativa/real autorizada); versão WebView2/OS quando pertinente; precondição; resultado esperado; resultado observado; estado PASS/FAIL/BLOCKED/NOT_RUN; duração; contagem de inferências; despacho observado; efeito confirmado; evidência de contexto e cancelamento; motivo de bloqueio. Usar somente identificadores de teste e categorias de estado, sem URLs privadas, prints de chat, credenciais, mensagens ou conteúdo de controles. Registrar diferença entre efeito local e objetivo global, e limitações da fixture. Não persistir recibos em bancos operacionais nem alterar a política de aceitação para aprovar um teste.
 5. Retornar resultados reais dos 12 cenários em tabela, com SHA e limitações; só propor fechamento da missão após evidência de cada critério relevante ou aceitação explícita pelo operador de um bloqueio restante. Se o PC não estiver acessível, retornar NOT_RUN, e não afirmar integração física ou reinício. A próxima missão não depende de retestar indefinidamente contratos já verdes, mas não pode vender a primeira como concluída.
 
+
+## C4-R01 — registro de fechamento em andamento (08/12/2026)
+
+Base de inspeção operacional 079a678dfff905b7c7651611802b05ec5c9cbdae; cumulativa b8dea73c2010616d1d62200711757f49d380d446. CI da cumulativa ee1142b 48093984420: Windows/Linux/GUI success. A classificação abaixo não promove resultados históricos: nenhuma evidência nativa nova no PC, nenhuma instalação ou reinício. SHA validado por cenário nativo: **não disponível** para todos os 12; referências automatizadas constam na tabela oficial acima.
+
+| ID | Estado nativo | Bloqueio/ensaio independente restante | Proprietário da correção se falhar |
+|---|---|---|---|
+| 01 | NOT_RUN | aba/janela real observada e carregada | Chat 1 |
+| 02 | NOT_RUN | consulta correspondente em fixture autorizada | Chat 1 |
+| 03 | NOT_RUN | resultado elegível, despacho único, destino | Chat 1 |
+| 04 | NOT_RUN | anúncio bloqueado, sem ação substituta | Chat 1 |
+| 05 | NOT_RUN | interface de teste autorizada identificada | Chat 1; Chat 4 GUI |
+| 06 | NOT_RUN | campo funcional único, revalidado | Chat 1; Chat 3 percepção conforme propriedade atual |
+| 07 | NOT_RUN | rascunho observado e confirmação de envio em fixture | Chat 1 |
+| 08 | NOT_RUN | observação independente do efeito e objetivo | Chat 1; Chat 4 representação GUI |
+| 09 | NOT_RUN | revogação real; ausência de novos gestos | Chat 1; Chat 4 GUI |
+| 10 | NOT_RUN | mudança real de documento/aba impede dependentes | Chat 1 |
+| 11 | NOT_RUN | falha controlada e recuperação limitada | Chat 1; Chat 2 retenção e feedback |
+| 12 | NOT_RUN | nova sessão, recuperação, revalidação, efeitos e chamadas | Chat 2; Chat 1 consumidor; Chat 4 validação |
+
+Atribuições são propostas de encaminhamento, não alteração das responsabilidades centrais. Chat 3: log não encontrado nas duas branches consultadas; confirmar dono atual antes de editar qualquer módulo. Prioridade: utilizar roteiro nativo já documentado, com autorização contextual e sessão controlada; não criar outro protocolo. Atualizar os recibos nesta matriz quando disponíveis. Não exigir serviços externos que proíbam a operação.
