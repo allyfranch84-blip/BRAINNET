@@ -10,23 +10,24 @@ from visual_temporal import associate_object_samples
 CLASSES = frozenset((39, 41, 45, 56, 57, 63, 64, 66, 73))
 
 
-def _descriptor(frame, box):
+def _descriptor(frame, box, *, spatial=False):
     w, h = frame.size
     x, y, X, Y = box
     roi = (math.floor(x*w), math.floor(y*h), math.ceil(X*w), math.ceil(Y*h))
     if min(roi[2]-roi[0], roi[3]-roi[1]) < 8:
         return None
     reduced = frame.crop(roi).convert('RGB').resize((32, 32), Image.Resampling.BOX)
-    counts = [0]*64
+    counts = [0]*(256 if spatial else 64)
     pixels = reduced.tobytes()
-    for r,g,b in zip(pixels[::3],pixels[1::3],pixels[2::3]):
-        counts[(r//64)*16+(g//64)*4+b//64] += 1
+    for k,(r,g,b) in enumerate(zip(pixels[::3],pixels[1::3],pixels[2::3])):
+        cell = ((k//32)//16)*2 + (k%32)//16 if spatial else 0
+        counts[cell*64+(r//64)*16+(g//64)*4+b//64] += 1
     return counts
 
 
 def compare_appearance(previous, current, previous_frame, current_frame, *,
                        previous_scope, current_scope, previous_at, current_at,
-                       authorized=False):
+                       authorized=False, spatial=False):
     """Fixed thresholds for a synthetic laboratory ablation, not confidence.
 
     Caller must attest the receipts belong to these frames and scope. No
@@ -40,6 +41,8 @@ def compare_appearance(previous, current, previous_frame, current_frame, *,
 
     if authorized is not True:
         return rejected('AUTHORIZATION_REQUIRED')
+    if type(spatial) is not bool:
+        return rejected('INVALID_APPEARANCE_MODE')
     gate = associate_object_samples(previous, current, previous_scope=previous_scope,
         current_scope=current_scope, previous_at=previous_at, current_at=current_at)
     if gate['status'] != 'COMPARED':
@@ -50,9 +53,9 @@ def compare_appearance(previous, current, previous_frame, current_frame, *,
         return rejected('FRAME_MISMATCH')
     a,b = previous['candidates'],current['candidates']
     try:
-        da = {i:_descriptor(previous_frame,r['box']) for i,r in enumerate(a)
+        da = {i:_descriptor(previous_frame,r['box'],spatial=spatial) for i,r in enumerate(a)
               if r['class_id'] in CLASSES}
-        db = {j:_descriptor(current_frame,r['box']) for j,r in enumerate(b)
+        db = {j:_descriptor(current_frame,r['box'],spatial=spatial) for j,r in enumerate(b)
               if r['class_id'] in CLASSES}
     except (OSError, ValueError, TypeError):
         return rejected('APPEARANCE_UNAVAILABLE')
@@ -80,7 +83,8 @@ def compare_appearance(previous, current, previous_frame, current_frame, *,
                 current_unassociated=[j for j in range(len(b)) if j not in used_b],
                 ambiguous_previous=sorted({i for i,j in edges}-used_a),
                 ambiguous_current=sorted({j for i,j in edges}-used_b),
-                appearance_method='rgb64_histogram_intersection_v1',
+                appearance_method=('rgb64_grid2x2_intersection_v1' if spatial
+                                   else 'rgb64_histogram_intersection_v1'),
                 appearance_threshold=.85, center_distance_limit=.2,
                 appearance_previous_eligible=sum(v is not None for v in da.values()),
                 appearance_current_eligible=sum(v is not None for v in db.values()),

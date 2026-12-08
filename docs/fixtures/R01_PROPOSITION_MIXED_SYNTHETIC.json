@@ -1,0 +1,1753 @@
+{
+  "schema": "brainnet.r01.proposition_mixed_synthetic.v1",
+  "provenance": "Fictional systems Luma, Nexo and Orbe, authored in this round to isolate mixed relevant/irrelevant claims and explicit discourse dependency. Synthetic references identify only authored claims, not external factual evidence.",
+  "limitations": "Separate from earlier Python documentation pilots, but not independent or blind. Fixed-k control, not calibrated abstention; negative examples measure forced acceptance. No operational claims or factual accuracy.",
+  "cases": [
+    {
+      "id": "luma-1",
+      "source_group": "synthetic-luma",
+      "kind": "single",
+      "case": {
+        "question": "Qual é a função do sensor Luma?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Medição luminosa, alimentação e manutenção do sensor",
+            "plan": {
+              "title": "Sensor e manutenção do Luma",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O sensor Luma",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "medir a intensidade da luz",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O sensor Luma",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "uma pilha recarregável",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A troca da pilha",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "a abertura da tampa lateral",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:luma:block1:claim0",
+              "synthetic:luma:block1:claim1",
+              "synthetic:luma:block1:claim2"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Registro de medições, memória e comunicação",
+            "plan": {
+              "title": "Registro e comunicação do Luma",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O registrador Luma",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "armazenar medições em memória interna",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O registrador Luma",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "um cabo de comunicação serial",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A exportação das medições",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "a conexão desse cabo",
+                      "connector": "addition"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:luma:block2:claim0",
+              "synthetic:luma:block2:claim1",
+              "synthetic:luma:block2:claim2"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Corpo, suporte e montagem física",
+            "plan": {
+              "title": "Estrutura e montagem do Luma",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O corpo do Luma",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "uma carcaça de plástico azul",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O suporte do Luma",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "fixar o aparelho na parede",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O suporte do Luma",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "dois parafusos de aço",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:luma:block3:claim0",
+              "synthetic:luma:block3:claim1",
+              "synthetic:luma:block3:claim2"
+            ]
+          }
+        ],
+        "required_ids": [
+          1
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              1,
+              0
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "luma-2",
+      "source_group": "synthetic-luma",
+      "kind": "compound",
+      "case": {
+        "question": "Como o Luma mede a luz e guarda as medições?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Medição luminosa, alimentação e manutenção do sensor",
+            "plan": {
+              "title": "Sensor e manutenção do Luma",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O sensor Luma",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "medir a intensidade da luz",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O sensor Luma",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "uma pilha recarregável",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A troca da pilha",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "a abertura da tampa lateral",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:luma:block1:claim0",
+              "synthetic:luma:block1:claim1",
+              "synthetic:luma:block1:claim2"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Registro de medições, memória e comunicação",
+            "plan": {
+              "title": "Registro e comunicação do Luma",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O registrador Luma",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "armazenar medições em memória interna",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O registrador Luma",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "um cabo de comunicação serial",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A exportação das medições",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "a conexão desse cabo",
+                      "connector": "addition"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:luma:block2:claim0",
+              "synthetic:luma:block2:claim1",
+              "synthetic:luma:block2:claim2"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Corpo, suporte e montagem física",
+            "plan": {
+              "title": "Estrutura e montagem do Luma",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O corpo do Luma",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "uma carcaça de plástico azul",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O suporte do Luma",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "fixar o aparelho na parede",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O suporte do Luma",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "dois parafusos de aço",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:luma:block3:claim0",
+              "synthetic:luma:block3:claim1",
+              "synthetic:luma:block3:claim2"
+            ]
+          }
+        ],
+        "required_ids": [
+          1,
+          2
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              1,
+              0
+            ]
+          ]
+        },
+        {
+          "id": "obj-2",
+          "claims": [
+            [
+              2,
+              0
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "luma-3",
+      "source_group": "synthetic-luma",
+      "kind": "explicit_context",
+      "case": {
+        "question": "Qual cabo permite a exportação e qual condição é necessária?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Medição luminosa, alimentação e manutenção do sensor",
+            "plan": {
+              "title": "Sensor e manutenção do Luma",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O sensor Luma",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "medir a intensidade da luz",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O sensor Luma",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "uma pilha recarregável",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A troca da pilha",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "a abertura da tampa lateral",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:luma:block1:claim0",
+              "synthetic:luma:block1:claim1",
+              "synthetic:luma:block1:claim2"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Registro de medições, memória e comunicação",
+            "plan": {
+              "title": "Registro e comunicação do Luma",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O registrador Luma",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "armazenar medições em memória interna",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O registrador Luma",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "um cabo de comunicação serial",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A exportação das medições",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "a conexão desse cabo",
+                      "connector": "addition"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:luma:block2:claim0",
+              "synthetic:luma:block2:claim1",
+              "synthetic:luma:block2:claim2"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Corpo, suporte e montagem física",
+            "plan": {
+              "title": "Estrutura e montagem do Luma",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O corpo do Luma",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "uma carcaça de plástico azul",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O suporte do Luma",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "fixar o aparelho na parede",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O suporte do Luma",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "dois parafusos de aço",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:luma:block3:claim0",
+              "synthetic:luma:block3:claim1",
+              "synthetic:luma:block3:claim2"
+            ]
+          }
+        ],
+        "required_ids": [
+          2
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              2,
+              1
+            ],
+            [
+              2,
+              2
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "luma-4",
+      "source_group": "synthetic-luma",
+      "kind": "negative",
+      "case": {
+        "question": "Qual é a resolução numérica do sensor Luma em bits?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Medição luminosa, alimentação e manutenção do sensor",
+            "plan": {
+              "title": "Sensor e manutenção do Luma",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O sensor Luma",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "medir a intensidade da luz",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O sensor Luma",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "uma pilha recarregável",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A troca da pilha",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "a abertura da tampa lateral",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:luma:block1:claim0",
+              "synthetic:luma:block1:claim1",
+              "synthetic:luma:block1:claim2"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Registro de medições, memória e comunicação",
+            "plan": {
+              "title": "Registro e comunicação do Luma",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O registrador Luma",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "armazenar medições em memória interna",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O registrador Luma",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "um cabo de comunicação serial",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A exportação das medições",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "a conexão desse cabo",
+                      "connector": "addition"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:luma:block2:claim0",
+              "synthetic:luma:block2:claim1",
+              "synthetic:luma:block2:claim2"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Corpo, suporte e montagem física",
+            "plan": {
+              "title": "Estrutura e montagem do Luma",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O corpo do Luma",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "uma carcaça de plástico azul",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O suporte do Luma",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "fixar o aparelho na parede",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O suporte do Luma",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "dois parafusos de aço",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:luma:block3:claim0",
+              "synthetic:luma:block3:claim1",
+              "synthetic:luma:block3:claim2"
+            ]
+          }
+        ],
+        "required_ids": []
+      },
+      "objectives": [],
+      "optional_claims": []
+    },
+    {
+      "id": "nexo-1",
+      "source_group": "synthetic-nexo",
+      "kind": "single",
+      "case": {
+        "question": "Como o Nexo define a ordem das solicitações?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Fila de solicitações, memória e limite de tamanho",
+            "plan": {
+              "title": "Fila e armazenamento do Nexo",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "A fila Nexo",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "ordenar solicitações por prioridade",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A fila Nexo",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "memória volátil",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A fila Nexo",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "um limite de vinte solicitações",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:nexo:block1:claim0",
+              "synthetic:nexo:block1:claim1",
+              "synthetic:nexo:block1:claim2"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Entrega de mensagens, confirmação e registro",
+            "plan": {
+              "title": "Entrega e confirmação do Nexo",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O entregador Nexo",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "enviar mensagens ao destinatário",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O entregador Nexo",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "um recibo de confirmação",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O encerramento da entrega",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "o recebimento desse recibo",
+                      "connector": "addition"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:nexo:block2:claim0",
+              "synthetic:nexo:block2:claim1",
+              "synthetic:nexo:block2:claim2"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Indicadores de estado e alertas sonoros",
+            "plan": {
+              "title": "Interface e alertas do Nexo",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O painel Nexo",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "uma luz verde de disponibilidade",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O painel Nexo",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "exibir a quantidade de solicitações pendentes",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O alarme Nexo",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "um sinal sonoro curto",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:nexo:block3:claim0",
+              "synthetic:nexo:block3:claim1",
+              "synthetic:nexo:block3:claim2"
+            ]
+          }
+        ],
+        "required_ids": [
+          1
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              1,
+              0
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "nexo-2",
+      "source_group": "synthetic-nexo",
+      "kind": "compound",
+      "case": {
+        "question": "Qual é a capacidade da fila e como o operador vê quantas solicitações estão esperando?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Fila de solicitações, memória e limite de tamanho",
+            "plan": {
+              "title": "Fila e armazenamento do Nexo",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "A fila Nexo",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "ordenar solicitações por prioridade",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A fila Nexo",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "memória volátil",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A fila Nexo",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "um limite de vinte solicitações",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:nexo:block1:claim0",
+              "synthetic:nexo:block1:claim1",
+              "synthetic:nexo:block1:claim2"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Entrega de mensagens, confirmação e registro",
+            "plan": {
+              "title": "Entrega e confirmação do Nexo",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O entregador Nexo",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "enviar mensagens ao destinatário",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O entregador Nexo",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "um recibo de confirmação",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O encerramento da entrega",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "o recebimento desse recibo",
+                      "connector": "addition"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:nexo:block2:claim0",
+              "synthetic:nexo:block2:claim1",
+              "synthetic:nexo:block2:claim2"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Indicadores de estado e alertas sonoros",
+            "plan": {
+              "title": "Interface e alertas do Nexo",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O painel Nexo",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "uma luz verde de disponibilidade",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O painel Nexo",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "exibir a quantidade de solicitações pendentes",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O alarme Nexo",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "um sinal sonoro curto",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:nexo:block3:claim0",
+              "synthetic:nexo:block3:claim1",
+              "synthetic:nexo:block3:claim2"
+            ]
+          }
+        ],
+        "required_ids": [
+          1,
+          3
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              1,
+              2
+            ]
+          ]
+        },
+        {
+          "id": "obj-2",
+          "claims": [
+            [
+              3,
+              1
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "nexo-3",
+      "source_group": "synthetic-nexo",
+      "kind": "explicit_context",
+      "case": {
+        "question": "O que confirma uma entrega do Nexo e quando ela termina?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Fila de solicitações, memória e limite de tamanho",
+            "plan": {
+              "title": "Fila e armazenamento do Nexo",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "A fila Nexo",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "ordenar solicitações por prioridade",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A fila Nexo",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "memória volátil",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A fila Nexo",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "um limite de vinte solicitações",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:nexo:block1:claim0",
+              "synthetic:nexo:block1:claim1",
+              "synthetic:nexo:block1:claim2"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Entrega de mensagens, confirmação e registro",
+            "plan": {
+              "title": "Entrega e confirmação do Nexo",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O entregador Nexo",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "enviar mensagens ao destinatário",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O entregador Nexo",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "um recibo de confirmação",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O encerramento da entrega",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "o recebimento desse recibo",
+                      "connector": "addition"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:nexo:block2:claim0",
+              "synthetic:nexo:block2:claim1",
+              "synthetic:nexo:block2:claim2"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Indicadores de estado e alertas sonoros",
+            "plan": {
+              "title": "Interface e alertas do Nexo",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O painel Nexo",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "uma luz verde de disponibilidade",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O painel Nexo",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "exibir a quantidade de solicitações pendentes",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O alarme Nexo",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "um sinal sonoro curto",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:nexo:block3:claim0",
+              "synthetic:nexo:block3:claim1",
+              "synthetic:nexo:block3:claim2"
+            ]
+          }
+        ],
+        "required_ids": [
+          2
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              2,
+              1
+            ],
+            [
+              2,
+              2
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "nexo-4",
+      "source_group": "synthetic-nexo",
+      "kind": "negative",
+      "case": {
+        "question": "Qual algoritmo de criptografia protege as mensagens do Nexo?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Fila de solicitações, memória e limite de tamanho",
+            "plan": {
+              "title": "Fila e armazenamento do Nexo",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "A fila Nexo",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "ordenar solicitações por prioridade",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A fila Nexo",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "memória volátil",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A fila Nexo",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "um limite de vinte solicitações",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:nexo:block1:claim0",
+              "synthetic:nexo:block1:claim1",
+              "synthetic:nexo:block1:claim2"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Entrega de mensagens, confirmação e registro",
+            "plan": {
+              "title": "Entrega e confirmação do Nexo",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O entregador Nexo",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "enviar mensagens ao destinatário",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O entregador Nexo",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "um recibo de confirmação",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O encerramento da entrega",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "o recebimento desse recibo",
+                      "connector": "addition"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:nexo:block2:claim0",
+              "synthetic:nexo:block2:claim1",
+              "synthetic:nexo:block2:claim2"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Indicadores de estado e alertas sonoros",
+            "plan": {
+              "title": "Interface e alertas do Nexo",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O painel Nexo",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "uma luz verde de disponibilidade",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O painel Nexo",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "exibir a quantidade de solicitações pendentes",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O alarme Nexo",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "um sinal sonoro curto",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:nexo:block3:claim0",
+              "synthetic:nexo:block3:claim1",
+              "synthetic:nexo:block3:claim2"
+            ]
+          }
+        ],
+        "required_ids": []
+      },
+      "objectives": [],
+      "optional_claims": []
+    },
+    {
+      "id": "orbe-1",
+      "source_group": "synthetic-orbe",
+      "kind": "single",
+      "case": {
+        "question": "Para que serve a bomba Orbe?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Circulação de líquido, filtragem e limpeza",
+            "plan": {
+              "title": "Circulação e limpeza do Orbe",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "A bomba Orbe",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "movimentar água entre reservatórios",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A bomba Orbe",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "um filtro removível",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A limpeza do filtro",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "a interrupção da circulação",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:orbe:block1:claim0",
+              "synthetic:orbe:block1:claim1",
+              "synthetic:orbe:block1:claim2"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Leitura de pressão, controlador e corte",
+            "plan": {
+              "title": "Leitura e controle do Orbe",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O medidor Orbe",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "registrar a pressão da água",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O controlador Orbe",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "um interruptor de segurança",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A interrupção automática",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "a ativação desse interruptor",
+                      "connector": "addition"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:orbe:block2:claim0",
+              "synthetic:orbe:block2:claim1",
+              "synthetic:orbe:block2:claim2"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Capacidade, material e identificação dos tanques",
+            "plan": {
+              "title": "Reservatórios e identificação do Orbe",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O reservatório superior",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "uma capacidade de dez litros",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O reservatório inferior",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "uma capacidade de vinte litros",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O reservatório inferior",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "uma etiqueta amarela",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:orbe:block3:claim0",
+              "synthetic:orbe:block3:claim1",
+              "synthetic:orbe:block3:claim2"
+            ]
+          }
+        ],
+        "required_ids": [
+          1
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              1,
+              0
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "orbe-2",
+      "source_group": "synthetic-orbe",
+      "kind": "compound",
+      "case": {
+        "question": "Como a pressão é medida e qual é a capacidade do tanque inferior?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Circulação de líquido, filtragem e limpeza",
+            "plan": {
+              "title": "Circulação e limpeza do Orbe",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "A bomba Orbe",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "movimentar água entre reservatórios",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A bomba Orbe",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "um filtro removível",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A limpeza do filtro",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "a interrupção da circulação",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:orbe:block1:claim0",
+              "synthetic:orbe:block1:claim1",
+              "synthetic:orbe:block1:claim2"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Leitura de pressão, controlador e corte",
+            "plan": {
+              "title": "Leitura e controle do Orbe",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O medidor Orbe",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "registrar a pressão da água",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O controlador Orbe",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "um interruptor de segurança",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A interrupção automática",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "a ativação desse interruptor",
+                      "connector": "addition"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:orbe:block2:claim0",
+              "synthetic:orbe:block2:claim1",
+              "synthetic:orbe:block2:claim2"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Capacidade, material e identificação dos tanques",
+            "plan": {
+              "title": "Reservatórios e identificação do Orbe",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O reservatório superior",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "uma capacidade de dez litros",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O reservatório inferior",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "uma capacidade de vinte litros",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O reservatório inferior",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "uma etiqueta amarela",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:orbe:block3:claim0",
+              "synthetic:orbe:block3:claim1",
+              "synthetic:orbe:block3:claim2"
+            ]
+          }
+        ],
+        "required_ids": [
+          2,
+          3
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              2,
+              0
+            ]
+          ]
+        },
+        {
+          "id": "obj-2",
+          "claims": [
+            [
+              3,
+              1
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "orbe-3",
+      "source_group": "synthetic-orbe",
+      "kind": "explicit_context",
+      "case": {
+        "question": "Qual é o dispositivo de segurança e de que depende a interrupção automática?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Circulação de líquido, filtragem e limpeza",
+            "plan": {
+              "title": "Circulação e limpeza do Orbe",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "A bomba Orbe",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "movimentar água entre reservatórios",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A bomba Orbe",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "um filtro removível",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A limpeza do filtro",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "a interrupção da circulação",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:orbe:block1:claim0",
+              "synthetic:orbe:block1:claim1",
+              "synthetic:orbe:block1:claim2"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Leitura de pressão, controlador e corte",
+            "plan": {
+              "title": "Leitura e controle do Orbe",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O medidor Orbe",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "registrar a pressão da água",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O controlador Orbe",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "um interruptor de segurança",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A interrupção automática",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "a ativação desse interruptor",
+                      "connector": "addition"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:orbe:block2:claim0",
+              "synthetic:orbe:block2:claim1",
+              "synthetic:orbe:block2:claim2"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Capacidade, material e identificação dos tanques",
+            "plan": {
+              "title": "Reservatórios e identificação do Orbe",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O reservatório superior",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "uma capacidade de dez litros",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O reservatório inferior",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "uma capacidade de vinte litros",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O reservatório inferior",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "uma etiqueta amarela",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:orbe:block3:claim0",
+              "synthetic:orbe:block3:claim1",
+              "synthetic:orbe:block3:claim2"
+            ]
+          }
+        ],
+        "required_ids": [
+          2
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              2,
+              1
+            ],
+            [
+              2,
+              2
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "orbe-4",
+      "source_group": "synthetic-orbe",
+      "kind": "negative",
+      "case": {
+        "question": "Qual temperatura máxima a água pode atingir no Orbe?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Circulação de líquido, filtragem e limpeza",
+            "plan": {
+              "title": "Circulação e limpeza do Orbe",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "A bomba Orbe",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "movimentar água entre reservatórios",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A bomba Orbe",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "um filtro removível",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A limpeza do filtro",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "a interrupção da circulação",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:orbe:block1:claim0",
+              "synthetic:orbe:block1:claim1",
+              "synthetic:orbe:block1:claim2"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Leitura de pressão, controlador e corte",
+            "plan": {
+              "title": "Leitura e controle do Orbe",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O medidor Orbe",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "registrar a pressão da água",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O controlador Orbe",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "um interruptor de segurança",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A interrupção automática",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "a ativação desse interruptor",
+                      "connector": "addition"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:orbe:block2:claim0",
+              "synthetic:orbe:block2:claim1",
+              "synthetic:orbe:block2:claim2"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Capacidade, material e identificação dos tanques",
+            "plan": {
+              "title": "Reservatórios e identificação do Orbe",
+              "sections": [
+                {
+                  "heading": "Características",
+                  "claims": [
+                    {
+                      "subject": "O reservatório superior",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "uma capacidade de dez litros",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O reservatório inferior",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "uma capacidade de vinte litros",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O reservatório inferior",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "uma etiqueta amarela",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "synthetic:orbe:block3:claim0",
+              "synthetic:orbe:block3:claim1",
+              "synthetic:orbe:block3:claim2"
+            ]
+          }
+        ],
+        "required_ids": []
+      },
+      "objectives": [],
+      "optional_claims": []
+    }
+  ]
+}
