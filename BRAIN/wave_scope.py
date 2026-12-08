@@ -111,6 +111,56 @@ class ScopedWaveField:
             return None
         return np.sum(parts, axis=0) / len(PRODUCERS)
 
+    def compare_temporal(self, *, task_id, query, candidates, frequency_hz):
+        """HN04 shadow comparison on the current task, not a recall decision.
+        Candidates must already be eligible under the caller's ordinary route.
+        Four arms: query-only, static context, decay, decay plus phase.
+        No raw vectors, task IDs, external I/O or authority in the receipt.
+        """
+        empty = lambda status: {"schema":"waves.hn04.v1","status":status,
+                                "production_result_changed":False,"action_authorized":False}
+        if not valid_task(task_id) or task_scope.get() != task_id:
+            return empty("SCOPE_REQUIRED")
+        try:
+            q = ActiveWaveField._normalize
+            # The ordinary field supplies the normalization contract.
+            with self._lock:
+                now = self.clock()
+                self._expire(now)
+                fields = [f for (t,_),(f,_,_) in self._fields.items() if t == task_id]
+                if not fields:
+                    return empty("EMPTY")
+                unit = q(fields[0], query)
+                if unit is None or not isinstance(candidates,(list,tuple)) or not 2 <= len(candidates) <= 16:
+                    return empty("INVALID_CANDIDATES")
+                vectors = [q(fields[0],v) for v in candidates]
+                if any(v is None or v.shape != unit.shape for v in vectors):
+                    return empty("INVALID_CANDIDATES")
+                parts = [f.temporal_contexts(frequency_hz,now=now) for f in fields]
+            parts = [p for p in parts if p is not None]
+            if not parts:
+                return empty("EMPTY")
+            if any(p["static"].shape != unit.shape for p in parts):
+                return empty("DIMENSION_MISMATCH")
+            matrix = np.stack(vectors)
+            base = np.real(matrix.conj() @ unit)
+            scores = {"query_only":base}
+            for arm in ("static","decay","phase"):
+                context = np.sum([p[arm] for p in parts],axis=0)/len(PRODUCERS)
+                # Keep absolute decay; renormalizing the context would hide it.
+                scores[arm] = base + .15*np.real(matrix.conj() @ context)
+            def describe(values):
+                order = sorted(range(len(values)),key=lambda i:(-float(values[i]),i))
+                top = order[0] if values[order[0]]-values[order[1]]>1e-6 else None
+                return {"scores":[float(x) for x in values],"top_index":top}
+            arms = {k:describe(v) for k,v in scores.items()}
+            return {**empty("EXPERIMENTAL"),"candidate_count":len(vectors),
+                    "producer_count":len(parts),"context_strength":.15,"arms":arms,
+                    "phase_changes_top":arms["phase"]["top_index"]!=arms["decay"]["top_index"],
+                    "semantic_identity_verified":False,"frequency_learned":False}
+        except (ValueError,TypeError,OverflowError):
+            return empty("INVALID_INPUT")
+
     def latest_projection(self):
         """One latest retained task only; no identifiers or full vectors leave the field."""
         from wave_multipolar import encode, probe
