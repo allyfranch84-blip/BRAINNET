@@ -394,3 +394,39 @@ def test_c3_benchmark_catalog_rejects_duplicate_identities():
         {'name':'alias','capabilities':['embedding']}]}])
     with pytest.raises(ValueError,match='Ambiguous'):
         catalog(api)
+
+
+@pytest.mark.parametrize('expiry,eligible',[
+    ('2026-12-08T16:00:01Z',True),
+    ('2026-12-08T16:00:00+00:00',False),
+    ('2026-12-08T12:59:59-03:00',False),
+    ('2026-12-08T16:01:00',False),
+    ('invalid',False),
+    (None,False),
+])
+def test_c3_residency_preference_respects_reported_expiration(expiry,eligible):
+    from datetime import datetime,timezone
+    from neural_specialist import resident_inventory,choose_coder
+    small,large='qwen2.5-coder:3b','qwen2.5-coder:7b'
+    payload={'models':[{'name':large,'model':large,'size':200,'size_vram':200,
+                        'context_length':8192,'expires_at':expiry}]}
+    rows=resident_inventory(payload,now=datetime(2026,12,8,16,tzinfo=timezone.utc))
+    assert (large in rows)==eligible
+    assert choose_coder([small,large],'BALANCED',rows,4096)==(large if eligible else small)
+
+
+def test_c3_residency_conflicting_model_identity_never_promotes_specialist():
+    from neural_specialist import resident_inventory,choose_coder
+    small,large='qwen2.5-coder:3b','qwen2.5-coder:7b'
+    rows=resident_inventory({'models':[{'name':large,'model':small,'size':200,
+                                        'size_vram':200,'context_length':8192}]})
+    assert rows=={}
+    assert choose_coder([small,large],'BALANCED',rows,4096)==small
+
+
+@pytest.mark.parametrize('context',[True,'8192',-1,None,8192.0])
+def test_c3_invalid_resident_context_never_promotes_specialist(context):
+    from neural_specialist import choose_coder
+    small,large='qwen2.5-coder:3b','qwen2.5-coder:7b'
+    assert choose_coder([small,large],'BALANCED',
+        {large:{'placement':'GPU','context_tokens':context}},4096)==small
