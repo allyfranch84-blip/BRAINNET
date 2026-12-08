@@ -287,3 +287,31 @@ def test_actual_navigation_method_reserves_new_tab_and_observes_loaded_search():
             assert b._browser_goal_tracker.summary()['tab_id']=='tab'
             assert b._browser_goal_tracker.summary()['status']=='DESTINATION_LOADED'
     finally:current_task_budget.reset(token)
+
+
+@pytest.mark.parametrize('change',['revoked','chat','plan','tracker'])
+def test_destination_read_after_context_loss_never_verifies(grant,monkeypatch,change):
+    import browser_link_grounding as links
+    b,p,host=fixture(grant)
+    monkeypatch.setattr(links,'resolve_visible_link',Mock(return_value={'status':'OBSERVED','target':TARGET}))
+    def native_click(*args,**kwargs):
+        bind(grant)
+        grant.claim_native('pointer_job_start','tab',payload(grant,mode='pointer_path',points=[[10,10],[20,20]]))
+        grant.claim_native('pointer_job_start','tab',payload(grant,mode='pointer_event',gesture='click_esquerdo',x=20,y=20,expected_link=DEST))
+        assert grant.note_native_click_dispatch('tab',URL,2,DEST,2)
+        return {'status':'BROWSER_REQUESTED'}
+    click=Mock(side_effect=native_click)
+    monkeypatch.setattr(links,'click_observed_link',click)
+    def native_read(action):
+        assert action=='active_context'
+        if change=='revoked':grant.revoke()
+        elif change=='chat':b._active_workspace_chat='other'
+        elif change=='plan':b._browser_task_plan={}
+        else:b._browser_goal_tracker=object()
+        return {'ok':True,'scope':'INTERNAL_BROWSER','tab_id':'tab','generation':3,
+                'url':DEST,'status':'LOADED'}
+    host.call.side_effect=native_read
+    with pytest.raises(PermissionError):
+        follow_verified_result(b,p,CTX,{'value':1,'rank_scope':'all'},grant)
+    click.assert_called_once()
+    host.call.assert_called_once_with('active_context')

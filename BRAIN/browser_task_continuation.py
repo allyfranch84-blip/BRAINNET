@@ -126,6 +126,9 @@ def follow_verified_result(bridge,plan,context,step,grant):
     while time.monotonic()<end:
         _check(bridge,plan,grant)
         live=host.call('active_context')
+        # A native read can return after revocation, chat switch or plan replacement.
+        # Its historical result cannot certify the current task in that case.
+        _check(bridge,plan,grant)
         if not live.get('ok') or live.get('scope')!='INTERNAL_BROWSER' or live.get('tab_id')!=grant.tab_id:
             return reply('TARGET_CHANGED','Aba perdeu o contexto após o gesto.')
         generation=live.get('generation')
