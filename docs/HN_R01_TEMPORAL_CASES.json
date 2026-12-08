@@ -1,0 +1,481 @@
+{
+  "schema": "brainnet.hn.r01.scripted_text.v1",
+  "language": "pt-BR",
+  "provenance": "Cenários originais escritos para ensaio controlado; nenhuma captura real, nenhum timestamp observado, nenhum embedding pré-calculado. Rótulos explícitos e teste publicado: diagnóstico congelado, não teste cego.",
+  "splits": {
+    "train": [
+      {
+        "id": "train-1",
+        "source_group": "biblioteca",
+        "kind": "retencao",
+        "events": [
+          {
+            "at": 0,
+            "producer": "hmem",
+            "operation": "binding",
+            "text": "Manter a devolução do livro de astronomia como tarefa principal."
+          },
+          {
+            "at": 0.9,
+            "producer": "reasoning",
+            "operation": "bundling",
+            "text": "A revista de viagens está disponível, mas é apenas uma sugestão."
+          }
+        ],
+        "query": "Qual publicação devo devolver?",
+        "candidates": [
+          "Revista de viagens",
+          "Livro de astronomia"
+        ],
+        "expected_index": 1,
+        "query_at": 2.2
+      },
+      {
+        "id": "train-2",
+        "source_group": "horta",
+        "kind": "mudanca",
+        "events": [
+          {
+            "at": 0,
+            "producer": "hmem",
+            "operation": "binding",
+            "text": "O regador azul foi separado para irrigar as mudas."
+          },
+          {
+            "at": 1.1,
+            "producer": "reasoning",
+            "operation": "bundling",
+            "text": "O regador azul vazou; substituir pelo regador verde."
+          }
+        ],
+        "query": "Qual regador usar agora?",
+        "candidates": [
+          "Regador verde",
+          "Regador azul"
+        ],
+        "expected_index": 0,
+        "query_at": 3.3
+      },
+      {
+        "id": "train-3",
+        "source_group": "cozinha",
+        "kind": "continuidade",
+        "events": [
+          {
+            "at": 0,
+            "producer": "hmem",
+            "operation": "binding",
+            "text": "Preparar sopa de legumes; deixar o bolo para outro dia."
+          },
+          {
+            "at": 0.7,
+            "producer": "reasoning",
+            "operation": "bundling",
+            "text": "A panela precisa de tampa durante o cozimento da sopa."
+          }
+        ],
+        "query": "Qual prato está sendo preparado?",
+        "candidates": [
+          "Bolo",
+          "Sopa de legumes"
+        ],
+        "expected_index": 1,
+        "query_at": 4.1
+      },
+      {
+        "id": "train-4",
+        "source_group": "museu",
+        "kind": "mudanca",
+        "events": [
+          {
+            "at": 0,
+            "producer": "hmem",
+            "operation": "binding",
+            "text": "A visita foi planejada para a sala de pinturas."
+          },
+          {
+            "at": 2.1,
+            "producer": "reasoning",
+            "operation": "bundling",
+            "text": "A exposição de esculturas passou a ser a prioridade da visita."
+          }
+        ],
+        "query": "Qual exposição visitar primeiro?",
+        "candidates": [
+          "Esculturas",
+          "Pinturas"
+        ],
+        "expected_index": 0,
+        "query_at": 4.7
+      },
+      {
+        "id": "train-5",
+        "source_group": "bicicleta",
+        "kind": "retencao",
+        "events": [
+          {
+            "at": 0,
+            "producer": "hmem",
+            "operation": "binding",
+            "text": "A manutenção necessária é calibrar o pneu dianteiro."
+          },
+          {
+            "at": 1.8,
+            "producer": "reasoning",
+            "operation": "bundling",
+            "text": "O selim já foi ajustado; não requer trabalho."
+          }
+        ],
+        "query": "O que ainda precisa de manutenção?",
+        "candidates": [
+          "Ajustar o selim",
+          "Calibrar o pneu dianteiro"
+        ],
+        "expected_index": 1,
+        "query_at": 3
+      },
+      {
+        "id": "train-6",
+        "source_group": "musica",
+        "kind": "mudanca",
+        "events": [
+          {
+            "at": 0,
+            "producer": "hmem",
+            "operation": "binding",
+            "text": "O ensaio começa com a flauta."
+          },
+          {
+            "at": 1.4,
+            "producer": "reasoning",
+            "operation": "bundling",
+            "text": "Foi confirmado que o ensaio começará com o violão no lugar da flauta."
+          }
+        ],
+        "query": "Qual instrumento inicia o ensaio?",
+        "candidates": [
+          "Violão",
+          "Flauta"
+        ],
+        "expected_index": 0,
+        "query_at": 2.9
+      }
+    ],
+    "validation": [
+      {
+        "id": "validation-1",
+        "source_group": "papelaria",
+        "kind": "retencao",
+        "events": [
+          {
+            "at": 0,
+            "producer": "hmem",
+            "operation": "binding",
+            "text": "A encomenda principal contém envelopes."
+          },
+          {
+            "at": 1.3,
+            "producer": "reasoning",
+            "operation": "bundling",
+            "text": "A fita adesiva foi oferecida como item adicional não solicitado."
+          }
+        ],
+        "query": "Qual item pertence à encomenda principal?",
+        "candidates": [
+          "Envelopes",
+          "Fita adesiva"
+        ],
+        "expected_index": 0,
+        "query_at": 3.8
+      },
+      {
+        "id": "validation-2",
+        "source_group": "estacao",
+        "kind": "mudanca",
+        "events": [
+          {
+            "at": 0,
+            "producer": "hmem",
+            "operation": "binding",
+            "text": "O ponto de encontro combinado é a plataforma dois."
+          },
+          {
+            "at": 0.6,
+            "producer": "reasoning",
+            "operation": "bundling",
+            "text": "A equipe mudou o encontro para a plataforma quatro."
+          }
+        ],
+        "query": "Onde é o encontro atualizado?",
+        "candidates": [
+          "Plataforma dois",
+          "Plataforma quatro"
+        ],
+        "expected_index": 1,
+        "query_at": 1.9
+      },
+      {
+        "id": "validation-3",
+        "source_group": "jardinagem",
+        "kind": "retencao",
+        "events": [
+          {
+            "at": 0,
+            "producer": "hmem",
+            "operation": "binding",
+            "text": "A tarefa atual é transplantar o alecrim."
+          },
+          {
+            "at": 2.4,
+            "producer": "reasoning",
+            "operation": "bundling",
+            "text": "A hortelã recebeu água, e essa tarefa já terminou."
+          }
+        ],
+        "query": "Qual planta ainda precisa ser transplantada?",
+        "candidates": [
+          "Alecrim",
+          "Hortelã"
+        ],
+        "expected_index": 0,
+        "query_at": 5.3
+      },
+      {
+        "id": "validation-4",
+        "source_group": "fotografia",
+        "kind": "mudanca",
+        "events": [
+          {
+            "at": 0,
+            "producer": "hmem",
+            "operation": "binding",
+            "text": "A sessão estava prevista para retratos."
+          },
+          {
+            "at": 1.7,
+            "producer": "reasoning",
+            "operation": "bundling",
+            "text": "O cliente confirmou que deseja fotografias de produtos em vez de retratos."
+          }
+        ],
+        "query": "Qual é o tema confirmado?",
+        "candidates": [
+          "Retratos",
+          "Produtos"
+        ],
+        "expected_index": 1,
+        "query_at": 2.5
+      },
+      {
+        "id": "validation-5",
+        "source_group": "costura",
+        "kind": "retencao",
+        "events": [
+          {
+            "at": 0,
+            "producer": "hmem",
+            "operation": "binding",
+            "text": "O tecido reservado para a bolsa é lona."
+          },
+          {
+            "at": 0.8,
+            "producer": "reasoning",
+            "operation": "bundling",
+            "text": "A seda será utilizada num projeto posterior."
+          }
+        ],
+        "query": "Qual tecido foi separado para a bolsa?",
+        "candidates": [
+          "Lona",
+          "Seda"
+        ],
+        "expected_index": 0,
+        "query_at": 4.6
+      },
+      {
+        "id": "validation-6",
+        "source_group": "oficina",
+        "kind": "mudanca",
+        "events": [
+          {
+            "at": 0,
+            "producer": "hmem",
+            "operation": "binding",
+            "text": "Inicialmente a peça de reposição seria a pequena."
+          },
+          {
+            "at": 2.6,
+            "producer": "reasoning",
+            "operation": "bundling",
+            "text": "A medição confirmou a necessidade da peça grande."
+          }
+        ],
+        "query": "Qual tamanho foi confirmado?",
+        "candidates": [
+          "Pequena",
+          "Grande"
+        ],
+        "expected_index": 1,
+        "query_at": 5.8
+      }
+    ],
+    "test": [
+      {
+        "id": "test-1",
+        "source_group": "aquario",
+        "kind": "retencao",
+        "events": [
+          {
+            "at": 0,
+            "producer": "hmem",
+            "operation": "binding",
+            "text": "A prioridade de hoje é limpar o filtro."
+          },
+          {
+            "at": 1.9,
+            "producer": "reasoning",
+            "operation": "bundling",
+            "text": "A troca de decoração foi anotada como ideia para a semana seguinte."
+          }
+        ],
+        "query": "Qual manutenção está pendente hoje?",
+        "candidates": [
+          "Trocar decoração",
+          "Limpar filtro"
+        ],
+        "expected_index": 1,
+        "query_at": 4.2
+      },
+      {
+        "id": "test-2",
+        "source_group": "teatro",
+        "kind": "mudanca",
+        "events": [
+          {
+            "at": 0,
+            "producer": "hmem",
+            "operation": "binding",
+            "text": "O ensaio usaria o palco menor."
+          },
+          {
+            "at": 0.5,
+            "producer": "reasoning",
+            "operation": "bundling",
+            "text": "A organização transferiu o ensaio para o palco principal."
+          }
+        ],
+        "query": "Onde ocorrerá o ensaio atualizado?",
+        "candidates": [
+          "Palco principal",
+          "Palco menor"
+        ],
+        "expected_index": 0,
+        "query_at": 2.8
+      },
+      {
+        "id": "test-3",
+        "source_group": "correspondencia",
+        "kind": "retencao",
+        "events": [
+          {
+            "at": 0,
+            "producer": "hmem",
+            "operation": "binding",
+            "text": "O documento a enviar é o formulário de inscrição."
+          },
+          {
+            "at": 2.2,
+            "producer": "reasoning",
+            "operation": "bundling",
+            "text": "O folheto informativo foi anexado apenas para consulta."
+          }
+        ],
+        "query": "Qual documento deve ser enviado?",
+        "candidates": [
+          "Folheto informativo",
+          "Formulário de inscrição"
+        ],
+        "expected_index": 1,
+        "query_at": 3.5
+      },
+      {
+        "id": "test-4",
+        "source_group": "ceramica",
+        "kind": "mudanca",
+        "events": [
+          {
+            "at": 0,
+            "producer": "hmem",
+            "operation": "binding",
+            "text": "O acabamento inicialmente escolhido foi fosco."
+          },
+          {
+            "at": 1.2,
+            "producer": "reasoning",
+            "operation": "bundling",
+            "text": "O artesão aprovou o acabamento brilhante no lugar do fosco."
+          }
+        ],
+        "query": "Qual acabamento foi aprovado?",
+        "candidates": [
+          "Brilhante",
+          "Fosco"
+        ],
+        "expected_index": 0,
+        "query_at": 4.9
+      },
+      {
+        "id": "test-5",
+        "source_group": "caminhada",
+        "kind": "retencao",
+        "events": [
+          {
+            "at": 0,
+            "producer": "hmem",
+            "operation": "binding",
+            "text": "O percurso principal termina na ponte."
+          },
+          {
+            "at": 0.9,
+            "producer": "reasoning",
+            "operation": "bundling",
+            "text": "A praça é uma parada opcional para outro passeio."
+          }
+        ],
+        "query": "Qual é o destino final do percurso principal?",
+        "candidates": [
+          "Praça",
+          "Ponte"
+        ],
+        "expected_index": 1,
+        "query_at": 5.1
+      },
+      {
+        "id": "test-6",
+        "source_group": "encadernacao",
+        "kind": "mudanca",
+        "events": [
+          {
+            "at": 0,
+            "producer": "hmem",
+            "operation": "binding",
+            "text": "A capa prevista era de papelão."
+          },
+          {
+            "at": 2.8,
+            "producer": "reasoning",
+            "operation": "bundling",
+            "text": "A prova foi aprovada com capa de tecido, substituindo o papelão."
+          }
+        ],
+        "query": "Qual capa será utilizada?",
+        "candidates": [
+          "Tecido",
+          "Papelão"
+        ],
+        "expected_index": 0,
+        "query_at": 4.4
+      }
+    ]
+  }
+}
