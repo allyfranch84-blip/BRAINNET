@@ -28,6 +28,11 @@ def fixture(ready):
     win32gui.CreateWindow('BUTTON', 'PRIVATE_FIXTURE_LABEL',
         win32con.WS_CHILD | win32con.WS_VISIBLE | win32con.BS_PUSHBUTTON,
         20, 20, 180, 40, hwnd, 0, instance, None)
+    # A second, inert control exercises structural edit-field recognition.
+    # Its synthetic contents are never requested by our read-only scanner.
+    win32gui.CreateWindow('EDIT', 'PRIVATE_FIXTURE_EDIT_VALUE',
+        win32con.WS_CHILD | win32con.WS_VISIBLE | win32con.WS_BORDER | win32con.ES_AUTOHSCROLL,
+        20, 80, 240, 28, hwnd, 0, instance, None)
     win32gui.ShowWindow(hwnd, win32con.SW_SHOWNOACTIVATE)
     win32gui.UpdateWindow(hwnd)
     ready.write_text(json.dumps({'hwnd': int(hwnd), 'pid': os.getpid()}), encoding='utf-8')
@@ -81,7 +86,9 @@ def run():
                 rows = eye.scan_uia_properties(hwnd, **kwargs)
                 calls.append({'row_count':len(rows), 'button_count':sum(
                     r.get('control_type')=='ButtonControl' for r in rows),
-                    'sensitive_absent':all(r.get('name') is None and r.get('automation_id') is None for r in rows)})
+                    'edit_count':sum(r.get('control_type')=='EditControl' for r in rows),
+                    'sensitive_absent':all(r.get('name') is None and r.get('automation_id') is None for r in rows),
+                    'edit_sensitive_absent':all(r.get('value_readonly') is None and r.get('keyboard_focusable') is None and r.get('is_password') is None for r in rows if r.get('control_type')=='EditControl')})
                 assert calls[-1]['sensitive_absent']
                 return rows
             start = time.perf_counter()
@@ -104,27 +111,33 @@ def run():
             print(json.dumps(report,ensure_ascii=True,allow_nan=False),flush=True)
             assert result['status']=='PERCEPTUAL_CONCEPT_READY'
             assert len(calls)==1 and calls[0]['button_count']==1
+            assert calls[0]['edit_count']==1 and calls[0]['edit_sensitive_absent']
+            assert 'PRIVATE_FIXTURE_EDIT_VALUE' not in repr(result)
             assert same and report['structural_verified'] and report['private_label_absent']
             assert report['expected_source'] and report['expected_phrase']
             assert report['action_authorized'] is False and report['facts_verified'] is False
             assert report['inference_calls']==0
 
             # Exercise the existing world-model consumer of this same native
-            # control. A single button is insufficient to identify an app;
+            # fixture. Two generic controls do not identify a specific app;
             # require structural evidence, not a classified application.
             world_start = time.perf_counter()
             world = observe_explicit_window_world(ids['hwnd'], proc.pid,
                 scanner=scan, provider_available=HAS_UIA_NATIVE)
             world_ms = (time.perf_counter()-world_start)*1000
             assert 'graph' in world and 'rows' not in world, world.get('status')
-            assert world['control_count']==1 and world['kinds'].get('Button')==1
+            assert world['control_count']==2 and world['kinds'].get('Button')==1
+            assert world['kinds'].get('Textbox')==1
+            assert calls[-1]['edit_count']==1 and calls[-1]['edit_sensitive_absent']
             assert world['action_authorized'] is False and world['execution_authorized'] is False
             assert world['learned'] is None and world['spatial_memory_updates']==0
             assert 'PRIVATE_FIXTURE_LABEL' not in repr(world)
+            assert 'PRIVATE_FIXTURE_EDIT_VALUE' not in repr(world)
             assert len(calls)==2 and calls[-1]['button_count']==1 and logical_dump(path)==before
             print(json.dumps(dict(schema='brainnet.native.ui_world_smoke.v1',
                 native_fixture=True, real_uia=True, world_status=world['status'],
-                button_count=world['kinds']['Button'], graph_present=True,
+                button_count=world['kinds']['Button'], textbox_count=world['kinds']['Textbox'],
+                structural_edit_only=True, edit_sensitive_absent=True, graph_present=True,
                 private_label_absent=True, implicit_learning=False,
                 action_authorized=False, elapsed_ms=world_ms,
                 database_unchanged=True),allow_nan=False),flush=True)
