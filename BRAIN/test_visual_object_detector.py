@@ -72,3 +72,52 @@ def test_forward_fixture_and_cancel(monkeypatch):
     assert r['status']=='CANDIDATES' and r['model_calls']==1 and not r['action_authorized'] and not r['semantic_verified']
     checks=iter([True,True,False]); r=d.detect_configured(Image.new('RGB',(416,416)),active=lambda:next(checks))
     assert r['status']=='CANCELLED' and not r['candidates'] and r['model_calls']==1
+
+
+@pytest.mark.parametrize('draw', [False, True])
+def test_kernel_monitor_consumer(monkeypatch, draw):
+    import ast
+    import os
+    import time
+    from pathlib import Path
+    from threading import Event
+    from types import SimpleNamespace as NS
+    from unittest.mock import Mock
+    import adaptive_resource_controller
+    import perceptual_present
+    tree = ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8-sig'))
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'BrainnetBridge')
+    fn = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == '_read_visible_content')
+    ns = {'os': os, 'time': time}
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), 'kernel_readout', 'exec'), ns)
+    rect = (0, 0, 200, 100)
+    snap = {'channels': {'spatial': {'status': 'OBSERVED', 'value': {'monitors': [{'device': 'DISPLAY1', 'rect': rect}]}}}}
+    monkeypatch.setattr(perceptual_present, 'describe_monitor', lambda *a: {'reply': 'inventário de teste'})
+    v = NS(capture_screen_region=Mock(return_value=Image.new('RGB', (200, 100))),
+           extrair_texto_e_coordenadas=Mock(return_value=[]))
+    b = NS(_kernel=NS(perceptual_present=NS(snapshot=lambda: snap), vision=v, get_foveal_attention=Mock()))
+    receipt = d._receipt('CANDIDATES', model_calls=1,
+                         candidates=[{'label': 'car', 'class_id': 2, 'box': [.1, .1, .5, .5], 'score': .8}])
+    def detector(frame, *, active):
+        assert frame is v.capture_screen_region.return_value and active()
+        return receipt
+    detect = Mock(side_effect=detector)
+    monkeypatch.setattr(d, 'detect_configured', detect)
+    monkeypatch.setenv('BRAINNET_VISUAL_YOLOX_ONNX', 'fixture')
+    budget = NS(cancellation_event=Event(), deadline_monotonic=time.monotonic()+30, check_active=Mock())
+    token = adaptive_resource_controller.current_task_budget.set(budget)
+    try:
+        out = ns[fn.name](b, number=1, include_visual_map=draw)
+    finally:
+        adaptive_resource_controller.current_task_budget.reset(token)
+    v.capture_screen_region.assert_called_once_with(rect)
+    assert not out['dispatched']
+    if draw:
+        detect.assert_not_called()
+        assert out['status'] == 'FRAME_OBSERVED' and out['visual_features']['model_calls'] == 0
+    else:
+        detect.assert_called_once()
+        assert out['status'] == 'EMPTY_SAMPLE'
+        assert out['visual_features']['object_detector'] == receipt
+        assert out['visual_features']['model_calls'] == 1
+        assert 'Candidatos COCO: car' in out['reply']
