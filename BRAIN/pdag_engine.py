@@ -251,6 +251,9 @@ class MyelinatedPDAGEngine:
             with closing(sqlite3.connect(self.db_path, timeout=5)) as conn, conn:
                 key = self._route_key(conn, intent)
                 conn.execute("UPDATE pdag_nodes SET is_active = 0 WHERE context_key = ?", (key,))
+                # Status is concept-wide, not per route. Conservatively
+                # require revalidation of linked concepts on revocation.
+                conn.execute("UPDATE concepts SET status_habilidade = 1 WHERE status_habilidade = 2 AND id IN (SELECT concept_id FROM concept_skill_routes WHERE route_key = ?)", (key,))
             idx = self.id_to_index.get(key)
             if idx is not None:
                 self.is_active[idx] = False
@@ -330,6 +333,9 @@ class MyelinatedPDAGEngine:
                                     float(i["weight"]), int(i["successes"]), int(i["myelin"]), int(i.get("is_permanent", False)),
                                     float(i["time"]), float(i["time"]), float(i["alpha"]), float(i["beta"]), int(i.get("teacher_verified", False))
                                 ))
+                                if int(i["successes"]) == 0:
+                                    # Invalidate in the same writer transaction.
+                                    conn.execute("UPDATE concepts SET status_habilidade = 1 WHERE status_habilidade = 2 AND id IN (SELECT concept_id FROM concept_skill_routes WHERE route_key = ?)", (i["key"],))
                                 if revision:
                                     conn.execute("""UPDATE pdag_nodes SET version = COALESCE(
                                         (SELECT MAX(version) + 1 FROM habits_history WHERE context_key = ?), 1),
@@ -669,6 +675,15 @@ class MyelinatedPDAGEngine:
                 return
             with closing(sqlite3.connect(self.db_path,timeout=.25)) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
+                # Bind to the current active route, not an obsolete run.
+                route=conn.execute(
+                    "SELECT intent,pipeline_spec FROM pdag_nodes WHERE context_key=? AND is_active=1",
+                    (route_key,)).fetchone()
+                if (not route or route[0].strip()!=objective.strip()):
+                    return
+                pipeline=json.loads(route[1])
+                if not isinstance(pipeline,dict) or pipeline.get("passos")!=json.loads(json.dumps(steps)):
+                    return
                 rows=conn.execute(
                     "SELECT step_index,step_count,intent,lambda_obs,ncd,steps_json,execution_id "
                     "FROM transitions WHERE trajectory_id=? AND source='observed' "

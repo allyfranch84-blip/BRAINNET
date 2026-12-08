@@ -319,7 +319,8 @@ def test_real_trajectory_uses_shared_storage_key_and_no_truncated_ghrr():
 
 
 @pytest.mark.parametrize("mode",["complete","missing","duplicate","wrong_objective",
-    "wrong_step","wrong_ncd","wrong_count","other_route","not_observed"])
+    "wrong_step","wrong_ncd","wrong_count","other_route","not_observed",
+    "missing_route","retracted_route","changed_route"])
 def test_semantic_skill_executor_requires_persisted_transition_evidence(pdag,mode):
     import sqlite3
     import json
@@ -331,6 +332,11 @@ def test_semantic_skill_executor_requires_persisted_transition_evidence(pdag,mod
         conn.execute("INSERT INTO concept_skill_routes VALUES ('teste',?)",(key,))
     steps=[{"acao":"WAIT","feedback":{"lambda_obs":1,"ncd_real":.3}},
            {"acao":"WAIT","feedback":{"lambda_obs":1,"ncd_real":.4}}]
+    if mode!="missing_route":
+        stored=[{"acao":"CLICK","feedback":steps[0]["feedback"]},steps[1]] if mode=="changed_route" else steps
+        pdag.record_execution(key,objective,{"passos":stored},.85)
+        assert pdag.flush_pending_writes(5.)
+        if mode=="retracted_route":pdag.deactivate_route(key)
     for i,step in enumerate(steps):
         if mode=="missing" and i==1:continue
         for repeat in range(2 if mode=="duplicate" and i==1 else 1):
@@ -361,3 +367,28 @@ def test_both_trajectory_paths_pass_identity_to_existing_skill_validator():
     for call in calls:
         assert {kw.arg:ast.unparse(kw.value) for kw in call.keywords}=={
             "trajectory_id":"semantic_route_id","objective":"objetivo"}
+
+
+@pytest.mark.parametrize("mode",["retract","negative"])
+def test_invalidated_route_downgrades_linked_skill_without_removing_history(pdag,mode):
+    import sqlite3
+    objective="rota teste"
+    key="trajectory:"+objective
+    _record_verified_fixture(pdag,key,objective)
+    with closing(sqlite3.connect(pdag.db_path)) as conn, conn:
+        conn.execute("INSERT INTO concepts (id,definicao,status_habilidade) VALUES ('linked','fixture',2)")
+        conn.execute("INSERT INTO concepts (id,definicao,status_habilidade) VALUES ('other','fixture',2)")
+        conn.execute("INSERT INTO concept_skill_routes VALUES ('linked',?)",(key,))
+    pdag.record_transition("before","action","after",1,.3,"fixture",
+                           execution_id="old-run",intent=objective)
+    assert pdag.flush_pending_writes(5.)
+    if mode=="retract":
+        pdag.deactivate_route(key)
+    else:
+        pdag.record_execution(key,objective,{"passos":[{"acao":"CLICK"}]},0.)
+        assert pdag.flush_pending_writes(5.)
+    with closing(sqlite3.connect(pdag.db_path)) as conn:
+        assert dict(conn.execute("SELECT id,status_habilidade FROM concepts"))=={"linked":1,"other":2}
+        assert conn.execute("SELECT COUNT(*) FROM concept_skill_routes WHERE route_key=?",(key,)).fetchone()[0]==1
+        assert conn.execute("SELECT COUNT(*) FROM pdag_nodes WHERE context_key=?",(key,)).fetchone()[0]==1
+        assert conn.execute("SELECT COUNT(*) FROM transitions WHERE execution_id='old-run'").fetchone()[0]==1
