@@ -384,3 +384,80 @@ def test_r01_replay_frozen_proposition_receipts(variant, index):
             assert actual["all_objectives_complete"] == expected["complete"]
             assert actual["acceptable_complete_selection"] == expected["acceptable_complete"]
             assert not actual["facts_verified"] and not actual["automatic_promotion"]
+
+
+def _claim_subset_fixture():
+    case = fixture()
+    block = case["blocks"][0]
+    claims = block["plan"]["sections"][0]["claims"]
+    claims.extend([
+        {"subject":"O lápis","number":"singular","predicate":"has_function",
+         "object":"desenhar","connector":"none"},
+        {"subject":"O lápis","number":"singular","predicate":"has_part",
+         "object":"uma borracha","connector":"addition"},
+    ])
+    block["evidence_refs"] = ["fixture:def","fixture:draw","fixture:eraser"]
+    return case
+
+
+def test_claim_subset_realizes_only_selected_propositions_with_exact_trace():
+    from semantic_vehicle_expansion import assemble_propositions
+    _, blocks, _ = prepare_case(_claim_subset_fixture())
+    r = assemble_propositions([[3,0],[1,1]], blocks)
+    assert r["selected_claims"] == [[1,1],[3,0]]
+    assert "desenhar" in r["text"] and "material de escrita" in r["text"]
+    assert "um instrumento de escrita" not in r["text"]
+    assert "borracha" not in r["text"]
+    assert [t["source_ref"] for t in r["claim_trace"]] == ["fixture:draw","fixture:3"]
+    for t, obj in zip(r["claim_trace"], ["desenhar","um material de escrita"]):
+        assert r["text"][t["object_start"]:t["object_end"]] == obj
+    assert r["structural_verified"] and not r["semantic_dependencies_verified"]
+    assert not r["facts_verified"] and not r["action_authorized"]
+
+
+def test_claim_subset_rejects_missing_connector_predecessor():
+    from semantic_vehicle_expansion import assemble_propositions
+    _, blocks, _ = prepare_case(_claim_subset_fixture())
+    with pytest.raises(ValueError, match="PROPOSITION_CONTEXT_REQUIRED"):
+        assemble_propositions([[1,2]], blocks)
+    r = assemble_propositions([[1,2],[1,1]], blocks)
+    assert r["selected_claims"] == [[1,1],[1,2]]
+    assert "Além disso" in r["text"]
+
+
+@pytest.mark.parametrize("selection", [None, [[1,0],[1,0]], [[1,99]], [[True,0]],
+                                       [[1,-1]], [[9,0]], [(1,0)], [1]])
+def test_claim_subset_rejects_invalid_selection(selection):
+    from semantic_vehicle_expansion import assemble_propositions
+    _, blocks, _ = prepare_case(_claim_subset_fixture())
+    with pytest.raises(ValueError, match="INVALID_PROPOSITION_SELECTION"):
+        assemble_propositions(selection, blocks)
+
+
+def test_claim_subset_empty_is_abstention():
+    from semantic_vehicle_expansion import assemble_propositions
+    _, blocks, _ = prepare_case(_claim_subset_fixture())
+    r = assemble_propositions([], blocks)
+    assert r["status"] == "ABSTAIN_EMPTY_SELECTION"
+    assert r["text"] is None and r["claim_trace"] == []
+    assert not r["structural_verified"]
+
+
+def test_claim_subset_audit_distinguishes_partial_block_and_exact_required():
+    from semantic_vehicle_expansion import evaluate_proposition_coverage
+    case = _claim_subset_fixture()
+    objectives = [{"id":"definition","claims":[[1,0]]},
+                  {"id":"material","claims":[[3,0]]}]
+    full = evaluate_proposition_coverage(case, [1,3], objectives=objectives)
+    subset = evaluate_proposition_coverage(case, selected_claims=[[1,0],[3,0]],
+                                           objectives=objectives)
+    assert full["outside_oracle_claims"] == [[1,1],[1,2]]
+    assert subset["outside_oracle_claims"] == []
+    assert subset["selection_unit"] == "claim"
+    assert subset["all_objectives_complete"] and subset["exact_required_selection"]
+    partial = evaluate_proposition_coverage(case, selected_claims=[[1,1],[3,0]],
+                                            objectives=objectives)
+    assert partial["missing_required_claims"] == [[1,0]]
+    assert not partial["all_objectives_complete"]
+    with pytest.raises(ValueError, match="AMBIGUOUS_SELECTION_MODE"):
+        evaluate_proposition_coverage(case, [1], selected_claims=[[1,0]], objectives=objectives)
