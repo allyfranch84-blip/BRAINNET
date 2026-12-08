@@ -86,6 +86,13 @@ def task_active(budget):
         return False
 
 
+def observation_fresh(started, now):
+    """Shared validity bound for a single explicit UIA observation and its consumers."""
+    return (type(started) in (int,float) and type(now) in (int,float)
+            and math.isfinite(started) and math.isfinite(now)
+            and 0 <= now-started <= 5.0)
+
+
 def window_binding(value):
     """Freeze the relevant native identity, without retaining mutable callbacks."""
     if not isinstance(value,dict) or not _valid_rect(value.get('rect')):
@@ -114,10 +121,7 @@ def scan_explicit_window(hwnd, pid, *, scanner, provider_available, inspector=No
     # The existing concept observer has a five-second validity window.
     # Use the same bound for explicit UIA receipts, not a provider timeout.
     def fresh():
-        now = clock()
-        return (type(started_at) in (int,float) and type(now) in (int,float)
-                and math.isfinite(started_at) and math.isfinite(now)
-                and 0 <= now-started_at <= 5.0)
+        return observation_fresh(started_at, clock())
     result = {"status": "TARGET_INVALID", "hwnd": hwnd, "pid": pid,
               "control_count": None, "types": [], "examples": [],
               "execution_authorized": False}
@@ -266,7 +270,7 @@ def scan_explicit_concept(hwnd,pid,kind,*,scanner,provider_available,index,
         if scan['status']!='OBSERVED':return done(scan['status'])
         if not isinstance(rows,list) or len(rows)>=100:return done('OBSERVATION_INCOMPLETE')
         def check():
-            if identity()!=before or not 0<=clock()-start<=5:
+            if identity()!=before or not observation_fresh(start,clock()):
                 raise ValueError('CONTEXT_CHANGED')
         check()
         # Do not let a discarded invalid rectangle hide an ambiguous category.

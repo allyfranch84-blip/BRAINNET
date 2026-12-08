@@ -151,3 +151,51 @@ class ExplicitUIAFreshnessTests(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertIsNone(window_binding({**window,**change}))
 
+
+
+def test_explicit_world_discards_expired_interpretation_before_learning(tmp_path,monkeypatch):
+    import ui_world_model as world
+    now=[10.]
+    window={'hwnd':42,'pid':2341,'started':123.,'rect':(0,0,100,100)}
+    original=world.interpret_ui_world
+    def slow(**kwargs):
+        result=original(**kwargs)
+        now[0]=15.1
+        return result
+    learner=Mock(side_effect=AssertionError('stale learning'))
+    monkeypatch.setattr(world,'interpret_ui_world',slow)
+    monkeypatch.setattr(world,'learn_from_world',learner)
+    r=world.observe_explicit_window_world(42,2341,
+        scanner=lambda *a,**k:[{'control_type':'ButtonControl','rect':(1,1,9,9)}],
+        provider_available=True,inspector=lambda _:window,clock=lambda:now[0],
+        learn_dir=tmp_path)
+    assert r['status']=='OBSERVATION_EXPIRED'
+    assert 'graph' not in r and 'rows' not in r and not r['execution_authorized']
+    learner.assert_not_called()
+    assert list(tmp_path.iterdir())==[]
+
+
+def test_explicit_world_rejects_changed_binding_before_interpretation(monkeypatch):
+    import ui_world_model as world
+    window={'hwnd':42,'pid':2341,'started':123.,'rect':(0,0,100,100)}
+    bindings=iter([window,window,{**window,'started':124.}])
+    interpret=Mock(side_effect=AssertionError('stale interpretation'))
+    monkeypatch.setattr(world,'interpret_ui_world',interpret)
+    r=world.observe_explicit_window_world(42,2341,
+        scanner=lambda *a,**k:[{'control_type':'ButtonControl','rect':(1,1,9,9)}],
+        provider_available=True,inspector=lambda _:next(bindings),clock=lambda:10.)
+    assert r['status']=='CONTEXT_CHANGED' and 'graph' not in r
+    interpret.assert_not_called()
+
+
+def test_explicit_world_fresh_read_only_consumer_keeps_graph(monkeypatch):
+    import ui_world_model as world
+    window={'hwnd':42,'pid':2341,'started':123.,'rect':(0,0,100,100)}
+    learner=Mock(side_effect=AssertionError('implicit learning'))
+    monkeypatch.setattr(world,'learn_from_world',learner)
+    r=world.observe_explicit_window_world(42,2341,
+        scanner=lambda *a,**k:[{'control_type':'ButtonControl','rect':(1,1,9,9)}],
+        provider_available=True,inspector=lambda _:window,clock=lambda:10.)
+    assert 'graph' in r and 'rows' not in r and not r['execution_authorized']
+    assert r['learned'] is None
+    learner.assert_not_called()
