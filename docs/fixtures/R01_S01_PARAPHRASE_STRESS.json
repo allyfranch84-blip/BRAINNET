@@ -1,0 +1,2393 @@
+{
+  "schema": "brainnet.r01.s01.paraphrase_stress.v1",
+  "source_commit": "f14fdaf5944b23eb25f1e5ef07f0e7a31e492c48",
+  "source_corpus_blob": "d70cd8b79370db258fdb8055d0e534b8474b3269",
+  "provenance": "Novas perguntas elaboradas pelo Chat 1 antes da execução E5 neste conjunto, mantendo blocos e oráculos do piloto S01. Referências originais preservadas.",
+  "limitations": "Teste de robustez pareado, não corpus independente: mesmos 8 blocos e 12 objetivos conhecidos. Não mede consultas sem resposta; contrastes contêm distratores e negação explícita. Não selecionar parâmetros com esses resultados.",
+  "cases": [
+    {
+      "id": "stress-hash-01",
+      "kind": "paraphrase",
+      "original_id": "hash-01",
+      "case": {
+        "question": "Recebo fragmentos sucessivos de uma mensagem e quero obter ao final sua impressão digital em base dezesseis. Quais operações uso?",
+        "blocks": [
+          {
+            "id": 6,
+            "description": "Adler-32 e sua limitação criptográfica",
+            "plan": {
+              "title": "Soma de verificação",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O resultado de Adler-32",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "um inteiro sem sinal de 32 bits",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O parâmetro value de adler32",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "o cálculo incremental da soma de verificação",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O algoritmo Adler-32",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma soma de verificação sem força criptográfica",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Resumo de arquivo aberto em modo binário e seleção do algoritmo",
+            "plan": {
+              "title": "Hash de arquivo",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "A função file-digest do hashlib",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "um objeto de arquivo aberto para leitura binária",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A função file-digest do hashlib",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "o cálculo de um resumo a partir do conteúdo de um arquivo",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html#hashlib.file_digest",
+              "https://docs.python.org/3.12/library/hashlib.html#hashlib.file_digest"
+            ]
+          },
+          {
+            "id": 5,
+            "description": "Controle de compressão e tamanho da janela da biblioteca zlib",
+            "plan": {
+              "title": "Compressão de bytes",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O nível de compressão 0",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma configuração sem compressão",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O nível de compressão 9",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "a configuração de compressão mais alta entre os níveis numerados",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O parâmetro wbits de compress",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "controlar o tamanho da janela e a inclusão de cabeçalho e rodapé",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress"
+            ]
+          },
+          {
+            "id": 1,
+            "description": "Cálculo de resumos de bytes por etapas e consulta do resultado",
+            "plan": {
+              "title": "Hash incremental",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método update",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "incorporar novos bytes ao cálculo do hash",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método digest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo acumulado em bytes",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método hexdigest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo em caracteres hexadecimais",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html#hash.update",
+              "https://docs.python.org/3.12/library/hashlib.html#hash.digest",
+              "https://docs.python.org/3.12/library/hashlib.html#hash.hexdigest"
+            ]
+          },
+          {
+            "id": 8,
+            "description": "Contadores de acertos e falhas e limpeza de cache",
+            "plan": {
+              "title": "Diagnóstico de cache",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método cache-info",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "informar acertos, falhas, tamanho máximo e tamanho atual",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método cache-clear",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "limpar o cache da função decorada",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache",
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache"
+            ]
+          }
+        ],
+        "required_ids": [
+          1
+        ]
+      }
+    },
+    {
+      "id": "stress-hash-02",
+      "kind": "paraphrase",
+      "original_id": "hash-02",
+      "case": {
+        "question": "Já tenho um objeto de entrada em mãos: como obter sua impressão digital lendo os octetos, sem precisar alimentar manualmente o algoritmo?",
+        "blocks": [
+          {
+            "id": 4,
+            "description": "Duplicação recursiva de uma árvore de diretórios",
+            "plan": {
+              "title": "Cópia de diretórios",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "A função copytree",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "copiar recursivamente uma árvore de diretórios",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A configuração padrão de copytree",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "a função copy2 para copiar arquivos individuais",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copytree",
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copytree"
+            ]
+          },
+          {
+            "id": 7,
+            "description": "Reutilização de cálculos e retenção de referências em cache LRU",
+            "plan": {
+              "title": "Cache de resultados",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O decorador LRU",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "reutilizar resultados calculados anteriormente",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O cache LRU",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "um limite configurável de tamanho",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O cache LRU",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "reter referências aos argumentos e resultados até a expulsão ou limpeza",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache",
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache",
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Resumo de arquivo aberto em modo binário e seleção do algoritmo",
+            "plan": {
+              "title": "Hash de arquivo",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "A função file-digest do hashlib",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "um objeto de arquivo aberto para leitura binária",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A função file-digest do hashlib",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "o cálculo de um resumo a partir do conteúdo de um arquivo",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html#hashlib.file_digest",
+              "https://docs.python.org/3.12/library/hashlib.html#hashlib.file_digest"
+            ]
+          },
+          {
+            "id": 1,
+            "description": "Cálculo de resumos de bytes por etapas e consulta do resultado",
+            "plan": {
+              "title": "Hash incremental",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método update",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "incorporar novos bytes ao cálculo do hash",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método digest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo acumulado em bytes",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método hexdigest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo em caracteres hexadecimais",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html#hash.update",
+              "https://docs.python.org/3.12/library/hashlib.html#hash.digest",
+              "https://docs.python.org/3.12/library/hashlib.html#hash.hexdigest"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Cópia de conteúdo e tentativa de preservação de metadados",
+            "plan": {
+              "title": "Cópia de arquivos",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "A função copyfile",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "copiar o conteúdo de um arquivo sem seus metadados",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A função copy2",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "copiar um arquivo e tentar preservar seus metadados",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A preservação de metadados por copy2",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "recursos disponíveis na plataforma",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copyfile",
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copy2",
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copy2"
+            ]
+          }
+        ],
+        "required_ids": [
+          2
+        ]
+      }
+    },
+    {
+      "id": "stress-copy-01",
+      "kind": "contrast",
+      "original_id": "copy-01",
+      "case": {
+        "question": "Não quero um resumo do arquivo nem compactar os bytes. Quero entender a diferença entre duplicar apenas o conteúdo e conservar atributos do original.",
+        "blocks": [
+          {
+            "id": 4,
+            "description": "Duplicação recursiva de uma árvore de diretórios",
+            "plan": {
+              "title": "Cópia de diretórios",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "A função copytree",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "copiar recursivamente uma árvore de diretórios",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A configuração padrão de copytree",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "a função copy2 para copiar arquivos individuais",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copytree",
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copytree"
+            ]
+          },
+          {
+            "id": 6,
+            "description": "Adler-32 e sua limitação criptográfica",
+            "plan": {
+              "title": "Soma de verificação",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O resultado de Adler-32",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "um inteiro sem sinal de 32 bits",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O parâmetro value de adler32",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "o cálculo incremental da soma de verificação",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O algoritmo Adler-32",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma soma de verificação sem força criptográfica",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Resumo de arquivo aberto em modo binário e seleção do algoritmo",
+            "plan": {
+              "title": "Hash de arquivo",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "A função file-digest do hashlib",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "um objeto de arquivo aberto para leitura binária",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A função file-digest do hashlib",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "o cálculo de um resumo a partir do conteúdo de um arquivo",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html#hashlib.file_digest",
+              "https://docs.python.org/3.12/library/hashlib.html#hashlib.file_digest"
+            ]
+          },
+          {
+            "id": 5,
+            "description": "Controle de compressão e tamanho da janela da biblioteca zlib",
+            "plan": {
+              "title": "Compressão de bytes",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O nível de compressão 0",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma configuração sem compressão",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O nível de compressão 9",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "a configuração de compressão mais alta entre os níveis numerados",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O parâmetro wbits de compress",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "controlar o tamanho da janela e a inclusão de cabeçalho e rodapé",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Cópia de conteúdo e tentativa de preservação de metadados",
+            "plan": {
+              "title": "Cópia de arquivos",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "A função copyfile",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "copiar o conteúdo de um arquivo sem seus metadados",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A função copy2",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "copiar um arquivo e tentar preservar seus metadados",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A preservação de metadados por copy2",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "recursos disponíveis na plataforma",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copyfile",
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copy2",
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copy2"
+            ]
+          }
+        ],
+        "required_ids": [
+          3
+        ]
+      }
+    },
+    {
+      "id": "stress-copy-02",
+      "kind": "paraphrase",
+      "original_id": "copy-02",
+      "case": {
+        "question": "Como replicar uma hierarquia de pastas com todos os descendentes? Qual rotina é usada por padrão nos itens individuais?",
+        "blocks": [
+          {
+            "id": 4,
+            "description": "Duplicação recursiva de uma árvore de diretórios",
+            "plan": {
+              "title": "Cópia de diretórios",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "A função copytree",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "copiar recursivamente uma árvore de diretórios",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A configuração padrão de copytree",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "a função copy2 para copiar arquivos individuais",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copytree",
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copytree"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Cópia de conteúdo e tentativa de preservação de metadados",
+            "plan": {
+              "title": "Cópia de arquivos",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "A função copyfile",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "copiar o conteúdo de um arquivo sem seus metadados",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A função copy2",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "copiar um arquivo e tentar preservar seus metadados",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A preservação de metadados por copy2",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "recursos disponíveis na plataforma",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copyfile",
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copy2",
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copy2"
+            ]
+          },
+          {
+            "id": 5,
+            "description": "Controle de compressão e tamanho da janela da biblioteca zlib",
+            "plan": {
+              "title": "Compressão de bytes",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O nível de compressão 0",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma configuração sem compressão",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O nível de compressão 9",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "a configuração de compressão mais alta entre os níveis numerados",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O parâmetro wbits de compress",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "controlar o tamanho da janela e a inclusão de cabeçalho e rodapé",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress"
+            ]
+          },
+          {
+            "id": 8,
+            "description": "Contadores de acertos e falhas e limpeza de cache",
+            "plan": {
+              "title": "Diagnóstico de cache",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método cache-info",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "informar acertos, falhas, tamanho máximo e tamanho atual",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método cache-clear",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "limpar o cache da função decorada",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache",
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache"
+            ]
+          },
+          {
+            "id": 1,
+            "description": "Cálculo de resumos de bytes por etapas e consulta do resultado",
+            "plan": {
+              "title": "Hash incremental",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método update",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "incorporar novos bytes ao cálculo do hash",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método digest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo acumulado em bytes",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método hexdigest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo em caracteres hexadecimais",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html#hash.update",
+              "https://docs.python.org/3.12/library/hashlib.html#hash.digest",
+              "https://docs.python.org/3.12/library/hashlib.html#hash.hexdigest"
+            ]
+          }
+        ],
+        "required_ids": [
+          4
+        ]
+      }
+    },
+    {
+      "id": "stress-zlib-01",
+      "kind": "paraphrase",
+      "original_id": "zlib-01",
+      "case": {
+        "question": "Como ajustar o quanto um fluxo encolhe e a extensão do histórico usado para compactá-lo?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Cálculo de resumos de bytes por etapas e consulta do resultado",
+            "plan": {
+              "title": "Hash incremental",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método update",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "incorporar novos bytes ao cálculo do hash",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método digest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo acumulado em bytes",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método hexdigest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo em caracteres hexadecimais",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html#hash.update",
+              "https://docs.python.org/3.12/library/hashlib.html#hash.digest",
+              "https://docs.python.org/3.12/library/hashlib.html#hash.hexdigest"
+            ]
+          },
+          {
+            "id": 7,
+            "description": "Reutilização de cálculos e retenção de referências em cache LRU",
+            "plan": {
+              "title": "Cache de resultados",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O decorador LRU",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "reutilizar resultados calculados anteriormente",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O cache LRU",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "um limite configurável de tamanho",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O cache LRU",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "reter referências aos argumentos e resultados até a expulsão ou limpeza",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache",
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache",
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Cópia de conteúdo e tentativa de preservação de metadados",
+            "plan": {
+              "title": "Cópia de arquivos",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "A função copyfile",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "copiar o conteúdo de um arquivo sem seus metadados",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A função copy2",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "copiar um arquivo e tentar preservar seus metadados",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A preservação de metadados por copy2",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "recursos disponíveis na plataforma",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copyfile",
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copy2",
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copy2"
+            ]
+          },
+          {
+            "id": 5,
+            "description": "Controle de compressão e tamanho da janela da biblioteca zlib",
+            "plan": {
+              "title": "Compressão de bytes",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O nível de compressão 0",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma configuração sem compressão",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O nível de compressão 9",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "a configuração de compressão mais alta entre os níveis numerados",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O parâmetro wbits de compress",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "controlar o tamanho da janela e a inclusão de cabeçalho e rodapé",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress"
+            ]
+          },
+          {
+            "id": 6,
+            "description": "Adler-32 e sua limitação criptográfica",
+            "plan": {
+              "title": "Soma de verificação",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O resultado de Adler-32",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "um inteiro sem sinal de 32 bits",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O parâmetro value de adler32",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "o cálculo incremental da soma de verificação",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O algoritmo Adler-32",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma soma de verificação sem força criptográfica",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32"
+            ]
+          }
+        ],
+        "required_ids": [
+          5
+        ]
+      }
+    },
+    {
+      "id": "stress-zlib-02",
+      "kind": "contrast",
+      "original_id": "zlib-02",
+      "case": {
+        "question": "Não preciso de proteção criptográfica. Quero saber como acumular uma soma Adler, qual tipo numérico obtenho e se ela oferece segurança criptográfica.",
+        "blocks": [
+          {
+            "id": 5,
+            "description": "Controle de compressão e tamanho da janela da biblioteca zlib",
+            "plan": {
+              "title": "Compressão de bytes",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O nível de compressão 0",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma configuração sem compressão",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O nível de compressão 9",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "a configuração de compressão mais alta entre os níveis numerados",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O parâmetro wbits de compress",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "controlar o tamanho da janela e a inclusão de cabeçalho e rodapé",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress"
+            ]
+          },
+          {
+            "id": 6,
+            "description": "Adler-32 e sua limitação criptográfica",
+            "plan": {
+              "title": "Soma de verificação",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O resultado de Adler-32",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "um inteiro sem sinal de 32 bits",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O parâmetro value de adler32",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "o cálculo incremental da soma de verificação",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O algoritmo Adler-32",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma soma de verificação sem força criptográfica",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32"
+            ]
+          },
+          {
+            "id": 8,
+            "description": "Contadores de acertos e falhas e limpeza de cache",
+            "plan": {
+              "title": "Diagnóstico de cache",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método cache-info",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "informar acertos, falhas, tamanho máximo e tamanho atual",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método cache-clear",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "limpar o cache da função decorada",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache",
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Resumo de arquivo aberto em modo binário e seleção do algoritmo",
+            "plan": {
+              "title": "Hash de arquivo",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "A função file-digest do hashlib",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "um objeto de arquivo aberto para leitura binária",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A função file-digest do hashlib",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "o cálculo de um resumo a partir do conteúdo de um arquivo",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html#hashlib.file_digest",
+              "https://docs.python.org/3.12/library/hashlib.html#hashlib.file_digest"
+            ]
+          },
+          {
+            "id": 1,
+            "description": "Cálculo de resumos de bytes por etapas e consulta do resultado",
+            "plan": {
+              "title": "Hash incremental",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método update",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "incorporar novos bytes ao cálculo do hash",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método digest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo acumulado em bytes",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método hexdigest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo em caracteres hexadecimais",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html#hash.update",
+              "https://docs.python.org/3.12/library/hashlib.html#hash.digest",
+              "https://docs.python.org/3.12/library/hashlib.html#hash.hexdigest"
+            ]
+          }
+        ],
+        "required_ids": [
+          6
+        ]
+      }
+    },
+    {
+      "id": "stress-cache-01",
+      "kind": "paraphrase",
+      "original_id": "cache-01",
+      "case": {
+        "question": "Uma função é chamada repetidamente com os mesmos argumentos. Como evitar refazer o trabalho e quando seus argumentos e resultados deixam de ficar referenciados?",
+        "blocks": [
+          {
+            "id": 2,
+            "description": "Resumo de arquivo aberto em modo binário e seleção do algoritmo",
+            "plan": {
+              "title": "Hash de arquivo",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "A função file-digest do hashlib",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "um objeto de arquivo aberto para leitura binária",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A função file-digest do hashlib",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "o cálculo de um resumo a partir do conteúdo de um arquivo",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html#hashlib.file_digest",
+              "https://docs.python.org/3.12/library/hashlib.html#hashlib.file_digest"
+            ]
+          },
+          {
+            "id": 4,
+            "description": "Duplicação recursiva de uma árvore de diretórios",
+            "plan": {
+              "title": "Cópia de diretórios",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "A função copytree",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "copiar recursivamente uma árvore de diretórios",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A configuração padrão de copytree",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "a função copy2 para copiar arquivos individuais",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copytree",
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copytree"
+            ]
+          },
+          {
+            "id": 7,
+            "description": "Reutilização de cálculos e retenção de referências em cache LRU",
+            "plan": {
+              "title": "Cache de resultados",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O decorador LRU",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "reutilizar resultados calculados anteriormente",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O cache LRU",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "um limite configurável de tamanho",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O cache LRU",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "reter referências aos argumentos e resultados até a expulsão ou limpeza",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache",
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache",
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache"
+            ]
+          },
+          {
+            "id": 6,
+            "description": "Adler-32 e sua limitação criptográfica",
+            "plan": {
+              "title": "Soma de verificação",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O resultado de Adler-32",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "um inteiro sem sinal de 32 bits",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O parâmetro value de adler32",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "o cálculo incremental da soma de verificação",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O algoritmo Adler-32",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma soma de verificação sem força criptográfica",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32"
+            ]
+          },
+          {
+            "id": 8,
+            "description": "Contadores de acertos e falhas e limpeza de cache",
+            "plan": {
+              "title": "Diagnóstico de cache",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método cache-info",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "informar acertos, falhas, tamanho máximo e tamanho atual",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método cache-clear",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "limpar o cache da função decorada",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache",
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache"
+            ]
+          }
+        ],
+        "required_ids": [
+          7
+        ]
+      }
+    },
+    {
+      "id": "stress-cache-02",
+      "kind": "contrast",
+      "original_id": "cache-02",
+      "case": {
+        "question": "Não quero uma explicação de como reutilizar cálculos. Quero inspecionar estatísticas do armazenamento temporário de resultados e zerar esse armazenamento.",
+        "blocks": [
+          {
+            "id": 6,
+            "description": "Adler-32 e sua limitação criptográfica",
+            "plan": {
+              "title": "Soma de verificação",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O resultado de Adler-32",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "um inteiro sem sinal de 32 bits",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O parâmetro value de adler32",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "o cálculo incremental da soma de verificação",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O algoritmo Adler-32",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma soma de verificação sem força criptográfica",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32"
+            ]
+          },
+          {
+            "id": 5,
+            "description": "Controle de compressão e tamanho da janela da biblioteca zlib",
+            "plan": {
+              "title": "Compressão de bytes",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O nível de compressão 0",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma configuração sem compressão",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O nível de compressão 9",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "a configuração de compressão mais alta entre os níveis numerados",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O parâmetro wbits de compress",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "controlar o tamanho da janela e a inclusão de cabeçalho e rodapé",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress"
+            ]
+          },
+          {
+            "id": 8,
+            "description": "Contadores de acertos e falhas e limpeza de cache",
+            "plan": {
+              "title": "Diagnóstico de cache",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método cache-info",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "informar acertos, falhas, tamanho máximo e tamanho atual",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método cache-clear",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "limpar o cache da função decorada",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache",
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache"
+            ]
+          },
+          {
+            "id": 1,
+            "description": "Cálculo de resumos de bytes por etapas e consulta do resultado",
+            "plan": {
+              "title": "Hash incremental",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método update",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "incorporar novos bytes ao cálculo do hash",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método digest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo acumulado em bytes",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método hexdigest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo em caracteres hexadecimais",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html#hash.update",
+              "https://docs.python.org/3.12/library/hashlib.html#hash.digest",
+              "https://docs.python.org/3.12/library/hashlib.html#hash.hexdigest"
+            ]
+          },
+          {
+            "id": 7,
+            "description": "Reutilização de cálculos e retenção de referências em cache LRU",
+            "plan": {
+              "title": "Cache de resultados",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O decorador LRU",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "reutilizar resultados calculados anteriormente",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O cache LRU",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "um limite configurável de tamanho",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O cache LRU",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "reter referências aos argumentos e resultados até a expulsão ou limpeza",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache",
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache",
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache"
+            ]
+          }
+        ],
+        "required_ids": [
+          8
+        ]
+      }
+    },
+    {
+      "id": "stress-combined-01",
+      "kind": "compound",
+      "original_id": "combined-01",
+      "case": {
+        "question": "Preciso duplicar documentos com ou sem atributos e, em outra operação, replicar uma hierarquia completa de pastas. Quais são as diferenças entre as rotinas?",
+        "blocks": [
+          {
+            "id": 3,
+            "description": "Cópia de conteúdo e tentativa de preservação de metadados",
+            "plan": {
+              "title": "Cópia de arquivos",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "A função copyfile",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "copiar o conteúdo de um arquivo sem seus metadados",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A função copy2",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "copiar um arquivo e tentar preservar seus metadados",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A preservação de metadados por copy2",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "recursos disponíveis na plataforma",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copyfile",
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copy2",
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copy2"
+            ]
+          },
+          {
+            "id": 1,
+            "description": "Cálculo de resumos de bytes por etapas e consulta do resultado",
+            "plan": {
+              "title": "Hash incremental",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método update",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "incorporar novos bytes ao cálculo do hash",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método digest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo acumulado em bytes",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método hexdigest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo em caracteres hexadecimais",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html#hash.update",
+              "https://docs.python.org/3.12/library/hashlib.html#hash.digest",
+              "https://docs.python.org/3.12/library/hashlib.html#hash.hexdigest"
+            ]
+          },
+          {
+            "id": 6,
+            "description": "Adler-32 e sua limitação criptográfica",
+            "plan": {
+              "title": "Soma de verificação",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O resultado de Adler-32",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "um inteiro sem sinal de 32 bits",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O parâmetro value de adler32",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "o cálculo incremental da soma de verificação",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O algoritmo Adler-32",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma soma de verificação sem força criptográfica",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32"
+            ]
+          },
+          {
+            "id": 7,
+            "description": "Reutilização de cálculos e retenção de referências em cache LRU",
+            "plan": {
+              "title": "Cache de resultados",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O decorador LRU",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "reutilizar resultados calculados anteriormente",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O cache LRU",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "um limite configurável de tamanho",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O cache LRU",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "reter referências aos argumentos e resultados até a expulsão ou limpeza",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache",
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache",
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache"
+            ]
+          },
+          {
+            "id": 4,
+            "description": "Duplicação recursiva de uma árvore de diretórios",
+            "plan": {
+              "title": "Cópia de diretórios",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "A função copytree",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "copiar recursivamente uma árvore de diretórios",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A configuração padrão de copytree",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "a função copy2 para copiar arquivos individuais",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copytree",
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copytree"
+            ]
+          }
+        ],
+        "required_ids": [
+          3,
+          4
+        ]
+      }
+    },
+    {
+      "id": "stress-combined-02",
+      "kind": "compound",
+      "original_id": "combined-02",
+      "case": {
+        "question": "Compare o acumulador que oferece uma impressão digital em bytes ou hexadecimal com a soma Adler de 32 bits: explique atualização por fragmentos e a limitação de segurança da segunda.",
+        "blocks": [
+          {
+            "id": 6,
+            "description": "Adler-32 e sua limitação criptográfica",
+            "plan": {
+              "title": "Soma de verificação",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O resultado de Adler-32",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "um inteiro sem sinal de 32 bits",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O parâmetro value de adler32",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "o cálculo incremental da soma de verificação",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O algoritmo Adler-32",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma soma de verificação sem força criptográfica",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32"
+            ]
+          },
+          {
+            "id": 5,
+            "description": "Controle de compressão e tamanho da janela da biblioteca zlib",
+            "plan": {
+              "title": "Compressão de bytes",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O nível de compressão 0",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma configuração sem compressão",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O nível de compressão 9",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "a configuração de compressão mais alta entre os níveis numerados",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O parâmetro wbits de compress",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "controlar o tamanho da janela e a inclusão de cabeçalho e rodapé",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress"
+            ]
+          },
+          {
+            "id": 8,
+            "description": "Contadores de acertos e falhas e limpeza de cache",
+            "plan": {
+              "title": "Diagnóstico de cache",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método cache-info",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "informar acertos, falhas, tamanho máximo e tamanho atual",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método cache-clear",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "limpar o cache da função decorada",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache",
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache"
+            ]
+          },
+          {
+            "id": 1,
+            "description": "Cálculo de resumos de bytes por etapas e consulta do resultado",
+            "plan": {
+              "title": "Hash incremental",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método update",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "incorporar novos bytes ao cálculo do hash",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método digest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo acumulado em bytes",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método hexdigest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo em caracteres hexadecimais",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html#hash.update",
+              "https://docs.python.org/3.12/library/hashlib.html#hash.digest",
+              "https://docs.python.org/3.12/library/hashlib.html#hash.hexdigest"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Resumo de arquivo aberto em modo binário e seleção do algoritmo",
+            "plan": {
+              "title": "Hash de arquivo",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "A função file-digest do hashlib",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "um objeto de arquivo aberto para leitura binária",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A função file-digest do hashlib",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "o cálculo de um resumo a partir do conteúdo de um arquivo",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html#hashlib.file_digest",
+              "https://docs.python.org/3.12/library/hashlib.html#hashlib.file_digest"
+            ]
+          }
+        ],
+        "required_ids": [
+          1,
+          6
+        ]
+      }
+    },
+    {
+      "id": "stress-combined-03",
+      "kind": "compound",
+      "original_id": "combined-03",
+      "case": {
+        "question": "Quero evitar repetir trabalho numa função, saber quando os resultados ficam guardados, consultar as estatísticas de utilização e descartar o armazenamento temporário.",
+        "blocks": [
+          {
+            "id": 7,
+            "description": "Reutilização de cálculos e retenção de referências em cache LRU",
+            "plan": {
+              "title": "Cache de resultados",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O decorador LRU",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "reutilizar resultados calculados anteriormente",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O cache LRU",
+                      "number": "singular",
+                      "predicate": "has_part",
+                      "object": "um limite configurável de tamanho",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O cache LRU",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "reter referências aos argumentos e resultados até a expulsão ou limpeza",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache",
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache",
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache"
+            ]
+          },
+          {
+            "id": 4,
+            "description": "Duplicação recursiva de uma árvore de diretórios",
+            "plan": {
+              "title": "Cópia de diretórios",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "A função copytree",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "copiar recursivamente uma árvore de diretórios",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A configuração padrão de copytree",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "a função copy2 para copiar arquivos individuais",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copytree",
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copytree"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Resumo de arquivo aberto em modo binário e seleção do algoritmo",
+            "plan": {
+              "title": "Hash de arquivo",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "A função file-digest do hashlib",
+                      "number": "singular",
+                      "predicate": "depends_on",
+                      "object": "um objeto de arquivo aberto para leitura binária",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A função file-digest do hashlib",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "o cálculo de um resumo a partir do conteúdo de um arquivo",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html#hashlib.file_digest",
+              "https://docs.python.org/3.12/library/hashlib.html#hashlib.file_digest"
+            ]
+          },
+          {
+            "id": 5,
+            "description": "Controle de compressão e tamanho da janela da biblioteca zlib",
+            "plan": {
+              "title": "Compressão de bytes",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O nível de compressão 0",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma configuração sem compressão",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O nível de compressão 9",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "a configuração de compressão mais alta entre os níveis numerados",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O parâmetro wbits de compress",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "controlar o tamanho da janela e a inclusão de cabeçalho e rodapé",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress"
+            ]
+          },
+          {
+            "id": 8,
+            "description": "Contadores de acertos e falhas e limpeza de cache",
+            "plan": {
+              "title": "Diagnóstico de cache",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método cache-info",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "informar acertos, falhas, tamanho máximo e tamanho atual",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método cache-clear",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "limpar o cache da função decorada",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache",
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache"
+            ]
+          }
+        ],
+        "required_ids": [
+          7,
+          8
+        ]
+      }
+    },
+    {
+      "id": "stress-combined-04",
+      "kind": "compound",
+      "original_id": "combined-04",
+      "case": {
+        "question": "Quero ajustar a compactação de um fluxo de dados e, separadamente, replicar uma hierarquia de pastas com seus descendentes. Explique os dois mecanismos.",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Cálculo de resumos de bytes por etapas e consulta do resultado",
+            "plan": {
+              "title": "Hash incremental",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método update",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "incorporar novos bytes ao cálculo do hash",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método digest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo acumulado em bytes",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método hexdigest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo em caracteres hexadecimais",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html#hash.update",
+              "https://docs.python.org/3.12/library/hashlib.html#hash.digest",
+              "https://docs.python.org/3.12/library/hashlib.html#hash.hexdigest"
+            ]
+          },
+          {
+            "id": 6,
+            "description": "Adler-32 e sua limitação criptográfica",
+            "plan": {
+              "title": "Soma de verificação",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O resultado de Adler-32",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "um inteiro sem sinal de 32 bits",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O parâmetro value de adler32",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "o cálculo incremental da soma de verificação",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O algoritmo Adler-32",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma soma de verificação sem força criptográfica",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.adler32"
+            ]
+          },
+          {
+            "id": 5,
+            "description": "Controle de compressão e tamanho da janela da biblioteca zlib",
+            "plan": {
+              "title": "Compressão de bytes",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O nível de compressão 0",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma configuração sem compressão",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O nível de compressão 9",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "a configuração de compressão mais alta entre os níveis numerados",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O parâmetro wbits de compress",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "controlar o tamanho da janela e a inclusão de cabeçalho e rodapé",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress",
+              "https://docs.python.org/3.12/library/zlib.html#zlib.compress"
+            ]
+          },
+          {
+            "id": 4,
+            "description": "Duplicação recursiva de uma árvore de diretórios",
+            "plan": {
+              "title": "Cópia de diretórios",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "A função copytree",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "copiar recursivamente uma árvore de diretórios",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A configuração padrão de copytree",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "a função copy2 para copiar arquivos individuais",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copytree",
+              "https://docs.python.org/3.12/library/shutil.html#shutil.copytree"
+            ]
+          },
+          {
+            "id": 8,
+            "description": "Contadores de acertos e falhas e limpeza de cache",
+            "plan": {
+              "title": "Diagnóstico de cache",
+              "sections": [
+                {
+                  "heading": "Características documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método cache-info",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "informar acertos, falhas, tamanho máximo e tamanho atual",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método cache-clear",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "limpar o cache da função decorada",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache",
+              "https://docs.python.org/3.12/library/functools.html#functools.lru_cache"
+            ]
+          }
+        ],
+        "required_ids": [
+          4,
+          5
+        ]
+      }
+    }
+  ]
+}

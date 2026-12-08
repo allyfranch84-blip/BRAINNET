@@ -42,7 +42,7 @@ def main():
         raise ValueError("MODEL_HASH_MISMATCH")
     download_hash_s = time.perf_counter() - start
     root = Path(__file__).resolve().parents[1]
-    fixture = root / "docs/fixtures/R01_S01_SOURCE_PILOT.json"
+    fixture = root / "docs/fixtures/R01_S01_PARAPHRASE_STRESS.json"
     cases = json.loads(fixture.read_text(encoding="utf-8"))["cases"]
     if len(cases) != 12:
         raise ValueError("INVALID_PILOT_SIZE")
@@ -88,7 +88,7 @@ def main():
             summary[name].append({"k":k,"macro_precision":sum(v["precision"] for v in values)/len(values),
                 "macro_recall":sum(v["recall"] for v in values)/len(values),
                 "complete":sum(v["recall"] == 1 for v in values)})
-    report = {"schema":"brainnet.r01.hosted_s02_pilot.v1","commit":os.environ.get("GITHUB_SHA"),
+    report = {"schema":"brainnet.r01.hosted_s02_stress.v1","commit":os.environ.get("GITHUB_SHA"),
         "model":MODEL,"revision":REVISION,"artifact_hashes":hashes,
         "fixture_sha256":sha256(fixture),"device":"cpu","threads":2,
         "torch":torch.__version__,"transformers":transformers.__version__,"numpy":np.__version__,
@@ -98,7 +98,48 @@ def main():
         "cases":rows,"summary":summary,"independent_test":False,
         "facts_verified":False,"quality_verified":False,"automatic_promotion":False,
         "action_authorized":False}
+    # Separate classification artifact: all samples use passage: convention,
+    # not the mixed query/passage retrieval space above. The original local
+    # artifact is unavailable to the chats; this is a new hosted extraction.
+    classification = root / "docs/fixtures/R01_SEMANTIC_PILOT_PT.json"
+    fixture_data = json.loads(classification.read_text(encoding="utf-8"))
+    samples = fixture_data["samples"]
+    if len(samples) != 30 or len({s["id"] for s in samples}) != 30:
+        raise ValueError("INVALID_CLASSIFICATION_FIXTURE")
+    rows_class = []
+    classification_start = time.perf_counter()
+    for offset in range(0, len(samples), 8):
+        batch = samples[offset:offset+8]
+        vectors = encoder("controle descartado", [s["text"] for s in batch])[1:]
+        if vectors.shape != (len(batch), 384) or not np.isfinite(vectors).all():
+            raise ValueError("INVALID_CLASSIFICATION_OUTPUT")
+        norms = np.linalg.norm(vectors, axis=1)
+        if np.any(norms <= 1e-12) or not np.isfinite(norms).all():
+            raise ValueError("ZERO_CLASSIFICATION_OUTPUT")
+        normalized = (vectors / norms[:, None]).astype(np.float32)
+        rows_class.extend({**{key: sample[key] for key in ("id","label","split","source_group")},
+                            "embedding": vector.tolist()}
+                           for sample, vector in zip(batch, normalized))
+    classification_s = time.perf_counter() - classification_start
     output = Path(sys.argv[1])
+    embedding_file = output.with_name("R01_E5_HOSTED_EMBEDDINGS.json")
+    embedding_report = {
+        "schema":"brainnet.r01.embeddings.v1",
+        "corpus":{"path":"docs/fixtures/R01_SEMANTIC_PILOT_PT.json",
+                  "sha256":sha256(classification), "provenance":fixture_data["provenance"],"pilot":True},
+        "model":{"id":MODEL,"revision_or_digest":REVISION,"artifact_hashes":hashes,
+                 "embedding_dim":384,"pooling":"attention-mask mean","prefix":"passage: ",
+                 "normalization":"L2 float32","device":"cpu",
+                 "versions":{"torch":torch.__version__,"transformers":transformers.__version__,"numpy":np.__version__}},
+        "metrics":{"load_seconds":setup_s,"extraction_seconds":classification_s,
+                   "batch_seconds":None,"rss_peak_bytes":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024,
+                   "sample_count":len(rows_class)},
+        "samples":rows_class,"hosted_reproduction":True,"commit":os.environ.get("GITHUB_SHA"),
+        "independent_test":False,"automatic_promotion":False,"action_authorized":False}
+    embedding_file.write_text(json.dumps(embedding_report,ensure_ascii=False,allow_nan=False),encoding="utf-8")
+    report["classification_artifact"] = {"filename":embedding_file.name,"sha256":sha256(embedding_file),
+                                          "sample_count":len(rows_class),"extraction_seconds":classification_s}
+
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
     print(json.dumps({k:v for k,v in report.items() if k != "cases"},ensure_ascii=False,allow_nan=False))
 

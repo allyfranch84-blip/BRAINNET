@@ -1,10 +1,11 @@
-name: R01 S02 hosted CPU pilot
+name: R01 S02 stress and shared embeddings
 on:
   push:
     branches: [review/moac-semantic-expansion-s01]
     paths:
       - '.github/workflows/r01-s02-cpu-pilot.yml'
       - 'BRAIN/lab_s02_hosted_pilot.py'
+      - 'docs/fixtures/R01_S01_PARAPHRASE_STRESS.json'
 permissions:
   contents: read
 jobs:
@@ -36,7 +37,9 @@ jobs:
         run: python -B BRAIN/lab_s02_hosted_pilot.py r01-s02-result.json
       - uses: actions/upload-artifact@v4
         with:
-          name: r01-s02-result
-          path: r01-s02-result.json
+          name: r01-s02-stress-and-embeddings
+          path: |
+            r01-s02-result.json
+            R01_E5_HOSTED_EMBEDDINGS.json
           retention-days: 7
           if-no-files-found: error
