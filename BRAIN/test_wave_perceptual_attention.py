@@ -139,7 +139,7 @@ def test_persisted_hmem_perceptual_waves_moac_contract(tmp_path):
     path=tmp_path/'attention.sqlite'
     index=ConceptualIndex(path)
     source=dict(title='Programa',url='https://pt.wikipedia.org/?oldid=12345',
-        extract='Programa é uma estrutura. Programa possui interface gráfica e editor de texto.')
+        extract='Programa é uma estrutura. Programa possui interface gráfica. Programa possui editor de texto.')
     candidates,_=source_candidates([source],PUBLIC_SCOPE)
     assert len(candidates)==3
     assert index.ingest_public(PUBLIC_SCOPE,source,candidates,
