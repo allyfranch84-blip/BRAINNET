@@ -47,12 +47,12 @@ Base de inspeção operacional 079a678dfff905b7c7651611802b05ec5c9cbdae; cumulat
 | 03 | NOT_RUN | resultado elegível, despacho único, destino | Chat 1 |
 | 04 | NOT_RUN | anúncio bloqueado, sem ação substituta | Chat 1 |
 | 05 | NOT_RUN | interface de teste autorizada identificada | Chat 1; Chat 4 GUI |
-| 06 | NOT_RUN | campo funcional único, revalidado | Chat 1; Chat 3 percepção conforme propriedade atual |
+| 06 | NOT_RUN | campo funcional único, revalidado | Chat 2 percepção/UIA; Chat 1 consumidor |
 | 07 | NOT_RUN | rascunho observado e confirmação de envio em fixture | Chat 1 |
-| 08 | NOT_RUN | observação independente do efeito e objetivo | Chat 1; Chat 4 representação GUI |
+| 08 | NOT_RUN | observação independente do efeito e objetivo | Chat 2 evidência perceptual; Chat 1 consumidor; Chat 4 GUI |
 | 09 | NOT_RUN | revogação real; ausência de novos gestos | Chat 1; Chat 4 GUI |
 | 10 | NOT_RUN | mudança real de documento/aba impede dependentes | Chat 1 |
 | 11 | NOT_RUN | falha controlada e recuperação limitada | Chat 1; Chat 2 retenção e feedback |
 | 12 | NOT_RUN | nova sessão, recuperação, revalidação, efeitos e chamadas | Chat 2; Chat 1 consumidor; Chat 4 validação |
 
-Atribuições são propostas de encaminhamento, não alteração das responsabilidades centrais. Chat 3: log não encontrado nas duas branches consultadas; confirmar dono atual antes de editar qualquer módulo. Prioridade: utilizar roteiro nativo já documentado, com autorização contextual e sessão controlada; não criar outro protocolo. Atualizar os recibos nesta matriz quando disponíveis. Não exigir serviços externos que proíbam a operação.
+Atribuições são propostas de encaminhamento, não alteração das responsabilidades centrais. O log Chat 3 não existia na inspeção inicial; foi criado na base b8dea73. Mapa vigente: [FOUR_CHAT_INTEGRATION_MAP.md](FOUR_CHAT_INTEGRATION_MAP.md); Chat 3 é proprietário de inferência/MOAC/HN, Chat 2 de memória e percepção. Confirmar dono atual antes de editar qualquer módulo. Prioridade: utilizar roteiro nativo já documentado, com autorização contextual e sessão controlada; não criar outro protocolo. Atualizar os recibos nesta matriz quando disponíveis. Não exigir serviços externos que proíbam a operação.
