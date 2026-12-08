@@ -700,3 +700,76 @@ def test_report_archive_failure_rolls_back_without_false_success(pdag,monkeypatc
     assert pdag.apply_user_report_penalty("rota teste")["status"]=="UNAVAILABLE"
     assert pdag.route_versions(key)==before
     assert pdag.find_objective_path("rota teste",teacher_only=True) is not None
+
+
+def _blackbox_report_fixture(pdag, action, observation, *, marker_failure=False):
+    # Execute the exact checked-in consumer without importing desktop or LLM.
+    import ast
+    import logging
+    from collections import deque
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from typing import Dict, Any
+    tree=ast.parse(Path(__file__).with_name("error_blackbox.py").read_text(encoding="utf-8-sig"))
+    fn=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef)
+            and n.name=="registrar_falha_e_punir")
+    env=dict(Dict=Dict,Any=Any,time=time,logger=logging.getLogger("blackbox-fixture"))
+    exec(compile(ast.Module(body=[fn],type_ignores=[]),"blackbox_consumer","exec"),env)
+    vsa=Mock()
+    if marker_failure:vsa.register_cleanup.side_effect=RuntimeError("fixture")
+    host=SimpleNamespace(pdag=pdag,vsa=vsa,buffer_circular=deque(maxlen=50))
+    report=env[fn.name](host,"rota teste",action,{"conclusao":True},observation,"fixture")
+    assert host.buffer_circular[-1] is report
+    return report,vsa
+
+
+@pytest.mark.parametrize("observation",[
+    {}, {"lambda_obs":False,"ncd_real":.1},
+    {"lambda_obs":0,"ncd_real":True},
+    {"lambda_obs":0,"ncd_real":float("nan")},
+    {"lambda_obs":0,"ncd_real":1.5},
+])
+def test_blackbox_unconfirmed_failure_does_not_penalize_or_assimilate(pdag,observation):
+    key="trajectory:rota teste"
+    _record_verified_fixture(pdag,key,"rota teste")
+    before=pdag.route_versions(key)
+    report,vsa=_blackbox_report_fixture(pdag,{"tipo":"TRAJECTORY_FAILED"},observation)
+    assert report["penalty_state"]=="INSUFFICIENT_EVIDENCE" and report["penalty_deferred"]
+    assert not report["somatic_marker_registered"]
+    assert pdag.route_versions(key)==before
+    assert pdag.find_objective_path("rota teste",teacher_only=True)
+    vsa.generate_vector.assert_not_called()
+
+
+@pytest.mark.parametrize("manual",[False,True])
+def test_blackbox_receives_durable_exact_penalty_before_marker(pdag,manual):
+    key="trajectory:rota teste"
+    _record_verified_fixture(pdag,key,"rota teste")
+    report,vsa=_blackbox_report_fixture(pdag,
+        {"tipo":"USER_REPORT" if manual else "TRAJECTORY_FAILED"},
+        {} if manual else {"lambda_obs":0,"ncd_real":.1})
+    assert report["penalty_state"]=="PENALTY_APPLIED"
+    assert report["penalty_source"]==("HUMAN_REPORT" if manual else "OBSERVED_STEP_FAILURE")
+    assert report["penalty_snapshot_id"] and report["somatic_marker_registered"]
+    assert pdag.find_objective_path("rota teste") is None
+    vsa.register_cleanup.assert_called_once()
+
+
+@pytest.mark.parametrize("receipt",[{"status":"UNAVAILABLE"},{"status":"NOT_FOUND"},None])
+def test_blackbox_missing_penalty_receipt_never_adds_marker(receipt):
+    from unittest.mock import Mock
+    provider=Mock()
+    provider.apply_user_report_penalty.return_value=receipt
+    report,vsa=_blackbox_report_fixture(provider,{"tipo":"USER_REPORT"},{})
+    assert report["penalty_state"]==(receipt or {}).get("status","UNAVAILABLE")
+    assert not report["somatic_marker_registered"]
+    vsa.generate_vector.assert_not_called()
+
+
+def test_blackbox_marker_failure_does_not_hide_committed_penalty(pdag):
+    _record_verified_fixture(pdag,"trajectory:rota teste","rota teste")
+    report,vsa=_blackbox_report_fixture(pdag,{"tipo":"USER_REPORT"},{},marker_failure=True)
+    assert report["penalty_state"]=="PENALTY_APPLIED"
+    assert not report["somatic_marker_registered"]
+    assert pdag.find_objective_path("rota teste") is None

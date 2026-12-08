@@ -118,22 +118,48 @@ class ErrorBlackBoxEngine:
         self.buffer_circular.append(snapshot)
         logger.warning(f"[CAIXA PRETA]: Snapshot de erro capturado -> {snapshot_id} ('{motivo_punicao}')")
 
-        # 2. Punição Hebbiana no SQLite WAL: desmieliniza e destrói o peso da rota falha
-        factual_failure = (estado_observado.get("lambda_obs") == 0
-                           and isinstance(estado_observado.get("ncd_real"), (int, float))
-                           and np.isfinite(estado_observado["ncd_real"]))
-        if acao_executada.get("tipo") != "USER_REPORT" and not factual_failure and self._target_window_is_open(snapshot):
+        # Missing verification is not proof of failure. Human reports are
+        # attestations, not independent physical observations.
+        observed_lambda = estado_observado.get("lambda_obs")
+        observed_ncd = estado_observado.get("ncd_real")
+        factual_failure = (type(observed_lambda) is int and observed_lambda == 0
+                           and type(observed_ncd) in (int, float)
+                           and 0 <= observed_ncd <= 1)
+        manual = acao_executada.get("tipo") == "USER_REPORT"
+        snapshot["penalty_source"] = ("HUMAN_REPORT" if manual else
+                                      "OBSERVED_STEP_FAILURE" if factual_failure else
+                                      "UNCONFIRMED")
+        snapshot["somatic_marker_registered"] = False
+        if not manual and not factual_failure:
             snapshot["penalty_deferred"] = True
-            logger.warning("[CAIXA PRETA]: Janela alvo aberta; evidencia insuficiente, sem penalidade no P-DAG")
+            snapshot["penalty_state"] = "INSUFFICIENT_EVIDENCE"
+            logger.warning("[CAIXA PRETA]: Evidencia insuficiente; sem penalidade no P-DAG")
             return snapshot
-        self.pdag.apply_user_report_penalty(intencao_original, motivo_punicao)
 
-        # 3. Injeção de Marcador Somático de Dor no Toro Hiperdimensional (10.000D)
-        v_intencao = self.vsa.generate_vector(intencao_original)
-        v_falha = self.vsa.generate_vector(motivo_punicao)
-        v_dor_anexada = self.vsa.bind_recursive(v_intencao, v_falha, self.vsa.somatic_dor)
-        self.vsa.register_cleanup(f"PUNISHMENT_{snapshot_id}", v_dor_anexada)
+        try:
+            receipt = self.pdag.apply_user_report_penalty(intencao_original, motivo_punicao)
+        except Exception:
+            logger.exception("[CAIXA PRETA]: Penalidade nao confirmada")
+            receipt = None
+        state = receipt.get("status") if isinstance(receipt, dict) else None
+        snapshot["penalty_state"] = state if state in (
+            "PENALTY_APPLIED", "NOT_FOUND", "UNAVAILABLE") else "UNAVAILABLE"
+        if snapshot["penalty_state"] != "PENALTY_APPLIED":
+            snapshot["penalty_deferred"] = True
+            return snapshot
+        if isinstance(receipt.get("snapshot_id"), str):
+            snapshot["penalty_snapshot_id"] = receipt["snapshot_id"]
 
+        # The marker follows a confirmed P-DAG write, not merely an exception.
+        # If its optional in-memory projection fails, retain the actual receipt.
+        try:
+            v_intencao = self.vsa.generate_vector(intencao_original)
+            v_falha = self.vsa.generate_vector(motivo_punicao)
+            v_dor_anexada = self.vsa.bind_recursive(v_intencao, v_falha, self.vsa.somatic_dor)
+            self.vsa.register_cleanup(f"PUNISHMENT_{snapshot_id}", v_dor_anexada)
+            snapshot["somatic_marker_registered"] = True
+        except Exception:
+            logger.exception("[CAIXA PRETA]: Marcador somatico nao confirmado")
         return snapshot
 
     _AUTO_CURA_PROMPT = '''Voce e o reparador Python/Win32 do BRAINNET.
