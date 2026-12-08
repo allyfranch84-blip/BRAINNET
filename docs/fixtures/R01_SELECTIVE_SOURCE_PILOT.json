@@ -1,0 +1,1739 @@
+{
+  "schema": "brainnet.r01.selective_source_pilot.v1",
+  "provenance": "16 perguntas e 16 blocos autorais em português baseados em quatro capítulos distintos da documentação oficial Python 3.12 consultados nesta rodada. Nenhum bloco dos pilotos hashlib/shutil/zlib/functools reutilizado.",
+  "limitations": "Partições disjuntas por capítulo, mas mesmo domínio, editor e autor. Teste publicado e visível, não cego; não demonstra generalização nem verdade factual automaticamente. Negativos significam ausência de resposta nos quatro blocos do caso, não impossibilidade no mundo.",
+  "cases": [
+    {
+      "id": "csv-1",
+      "split": "validation",
+      "source_group": "python312-csv",
+      "case": {
+        "question": "Quero obter os campos de cada registro tabular como uma lista de textos. Qual mecanismo serve?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "reader interpreta linhas como listas de campos textuais",
+            "plan": {
+              "title": "Leitura de linhas",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "O leitor CSV",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a leitura de cada linha como uma lista de strings",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/csv.html#csv.reader"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "QUOTE_NONNUMERIC converte campos sem aspas em float",
+            "plan": {
+              "title": "Conversão numérica",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "O modo QUOTE-NONNUMERIC",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a conversão dos campos sem aspas em números de ponto flutuante",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/csv.html#csv.reader"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "writer transforma None em campo vazio sem reversibilidade garantida",
+            "plan": {
+              "title": "Escrita de valores",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "O escritor CSV",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "representar None como uma string vazia em transformação não reversível",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/csv.html#csv.writer"
+            ]
+          },
+          {
+            "id": 4,
+            "description": "Dialetos agrupam parâmetros de formatação de CSV",
+            "plan": {
+              "title": "Dialetos",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "O dialeto CSV",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a configuração conjunta de regras de formatação",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/csv.html#csv.Dialect"
+            ]
+          }
+        ],
+        "required_ids": [
+          1
+        ]
+      }
+    },
+    {
+      "id": "csv-2",
+      "split": "validation",
+      "source_group": "python312-csv",
+      "case": {
+        "question": "Como interpretar os campos numéricos sem aspas e o que acontece ao gravar None?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "reader interpreta linhas como listas de campos textuais",
+            "plan": {
+              "title": "Leitura de linhas",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "O leitor CSV",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a leitura de cada linha como uma lista de strings",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/csv.html#csv.reader"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "QUOTE_NONNUMERIC converte campos sem aspas em float",
+            "plan": {
+              "title": "Conversão numérica",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "O modo QUOTE-NONNUMERIC",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a conversão dos campos sem aspas em números de ponto flutuante",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/csv.html#csv.reader"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "writer transforma None em campo vazio sem reversibilidade garantida",
+            "plan": {
+              "title": "Escrita de valores",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "O escritor CSV",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "representar None como uma string vazia em transformação não reversível",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/csv.html#csv.writer"
+            ]
+          },
+          {
+            "id": 4,
+            "description": "Dialetos agrupam parâmetros de formatação de CSV",
+            "plan": {
+              "title": "Dialetos",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "O dialeto CSV",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a configuração conjunta de regras de formatação",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/csv.html#csv.Dialect"
+            ]
+          }
+        ],
+        "required_ids": [
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "id": "csv-3",
+      "split": "validation",
+      "source_group": "python312-csv",
+      "case": {
+        "question": "Como verificar uma assinatura digital de um arquivo CSV usando uma chave pública?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "reader interpreta linhas como listas de campos textuais",
+            "plan": {
+              "title": "Leitura de linhas",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "O leitor CSV",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a leitura de cada linha como uma lista de strings",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/csv.html#csv.reader"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "QUOTE_NONNUMERIC converte campos sem aspas em float",
+            "plan": {
+              "title": "Conversão numérica",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "O modo QUOTE-NONNUMERIC",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a conversão dos campos sem aspas em números de ponto flutuante",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/csv.html#csv.reader"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "writer transforma None em campo vazio sem reversibilidade garantida",
+            "plan": {
+              "title": "Escrita de valores",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "O escritor CSV",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "representar None como uma string vazia em transformação não reversível",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/csv.html#csv.writer"
+            ]
+          },
+          {
+            "id": 4,
+            "description": "Dialetos agrupam parâmetros de formatação de CSV",
+            "plan": {
+              "title": "Dialetos",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "O dialeto CSV",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a configuração conjunta de regras de formatação",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/csv.html#csv.Dialect"
+            ]
+          }
+        ],
+        "required_ids": []
+      }
+    },
+    {
+      "id": "csv-4",
+      "split": "validation",
+      "source_group": "python312-csv",
+      "case": {
+        "question": "Qual é a maior quantidade de linhas que writer pode salvar em um único arquivo?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "reader interpreta linhas como listas de campos textuais",
+            "plan": {
+              "title": "Leitura de linhas",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "O leitor CSV",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a leitura de cada linha como uma lista de strings",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/csv.html#csv.reader"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "QUOTE_NONNUMERIC converte campos sem aspas em float",
+            "plan": {
+              "title": "Conversão numérica",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "O modo QUOTE-NONNUMERIC",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a conversão dos campos sem aspas em números de ponto flutuante",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/csv.html#csv.reader"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "writer transforma None em campo vazio sem reversibilidade garantida",
+            "plan": {
+              "title": "Escrita de valores",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "O escritor CSV",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "representar None como uma string vazia em transformação não reversível",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/csv.html#csv.writer"
+            ]
+          },
+          {
+            "id": 4,
+            "description": "Dialetos agrupam parâmetros de formatação de CSV",
+            "plan": {
+              "title": "Dialetos",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "O dialeto CSV",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a configuração conjunta de regras de formatação",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/csv.html#csv.Dialect"
+            ]
+          }
+        ],
+        "required_ids": []
+      }
+    },
+    {
+      "id": "statistics-1",
+      "split": "validation",
+      "source_group": "python312-statistics",
+      "case": {
+        "question": "Qual medida somaria as observações e repartiria o total igualmente entre elas?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "mean soma os valores e divide pela quantidade de observações",
+            "plan": {
+              "title": "Média aritmética",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A média aritmética",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "a soma dos valores dividida pela quantidade de observações",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/statistics.html#statistics.mean"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "median obtém a medida central baseada na posição dos valores",
+            "plan": {
+              "title": "Mediana",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A mediana",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma medida de posição central dos dados",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/statistics.html#statistics.median"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "stdev calcula o desvio padrão de uma amostra",
+            "plan": {
+              "title": "Dispersão amostral",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A função stdev",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "calcular o desvio padrão amostral",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/statistics.html#statistics.stdev"
+            ]
+          },
+          {
+            "id": 4,
+            "description": "pstdev calcula o desvio padrão da população",
+            "plan": {
+              "title": "Dispersão populacional",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A função pstdev",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "calcular o desvio padrão populacional",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/statistics.html#statistics.pstdev"
+            ]
+          }
+        ],
+        "required_ids": [
+          1
+        ]
+      }
+    },
+    {
+      "id": "statistics-2",
+      "split": "validation",
+      "source_group": "python312-statistics",
+      "case": {
+        "question": "Quais funções distinguem a dispersão de uma amostra da dispersão populacional?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "mean soma os valores e divide pela quantidade de observações",
+            "plan": {
+              "title": "Média aritmética",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A média aritmética",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "a soma dos valores dividida pela quantidade de observações",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/statistics.html#statistics.mean"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "median obtém a medida central baseada na posição dos valores",
+            "plan": {
+              "title": "Mediana",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A mediana",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma medida de posição central dos dados",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/statistics.html#statistics.median"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "stdev calcula o desvio padrão de uma amostra",
+            "plan": {
+              "title": "Dispersão amostral",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A função stdev",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "calcular o desvio padrão amostral",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/statistics.html#statistics.stdev"
+            ]
+          },
+          {
+            "id": 4,
+            "description": "pstdev calcula o desvio padrão da população",
+            "plan": {
+              "title": "Dispersão populacional",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A função pstdev",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "calcular o desvio padrão populacional",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/statistics.html#statistics.pstdev"
+            ]
+          }
+        ],
+        "required_ids": [
+          3,
+          4
+        ]
+      }
+    },
+    {
+      "id": "statistics-3",
+      "split": "validation",
+      "source_group": "python312-statistics",
+      "case": {
+        "question": "Como aplicar um teste de normalidade de Shapiro Wilk usando as operações descritas?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "mean soma os valores e divide pela quantidade de observações",
+            "plan": {
+              "title": "Média aritmética",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A média aritmética",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "a soma dos valores dividida pela quantidade de observações",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/statistics.html#statistics.mean"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "median obtém a medida central baseada na posição dos valores",
+            "plan": {
+              "title": "Mediana",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A mediana",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma medida de posição central dos dados",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/statistics.html#statistics.median"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "stdev calcula o desvio padrão de uma amostra",
+            "plan": {
+              "title": "Dispersão amostral",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A função stdev",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "calcular o desvio padrão amostral",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/statistics.html#statistics.stdev"
+            ]
+          },
+          {
+            "id": 4,
+            "description": "pstdev calcula o desvio padrão da população",
+            "plan": {
+              "title": "Dispersão populacional",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A função pstdev",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "calcular o desvio padrão populacional",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/statistics.html#statistics.pstdev"
+            ]
+          }
+        ],
+        "required_ids": []
+      }
+    },
+    {
+      "id": "statistics-4",
+      "split": "validation",
+      "source_group": "python312-statistics",
+      "case": {
+        "question": "Qual é o intervalo de confiança de 95 por cento da mediana destas medições?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "mean soma os valores e divide pela quantidade de observações",
+            "plan": {
+              "title": "Média aritmética",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A média aritmética",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "a soma dos valores dividida pela quantidade de observações",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/statistics.html#statistics.mean"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "median obtém a medida central baseada na posição dos valores",
+            "plan": {
+              "title": "Mediana",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A mediana",
+                      "number": "singular",
+                      "predicate": "is_a",
+                      "object": "uma medida de posição central dos dados",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/statistics.html#statistics.median"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "stdev calcula o desvio padrão de uma amostra",
+            "plan": {
+              "title": "Dispersão amostral",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A função stdev",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "calcular o desvio padrão amostral",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/statistics.html#statistics.stdev"
+            ]
+          },
+          {
+            "id": 4,
+            "description": "pstdev calcula o desvio padrão da população",
+            "plan": {
+              "title": "Dispersão populacional",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A função pstdev",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "calcular o desvio padrão populacional",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/statistics.html#statistics.pstdev"
+            ]
+          }
+        ],
+        "required_ids": []
+      }
+    },
+    {
+      "id": "pathlib-1",
+      "split": "test",
+      "source_group": "python312-pathlib",
+      "case": {
+        "question": "Preciso tratar endereços de arquivos de outro sistema sem acessá-los fisicamente. Qual abstração geral evita operações de entrada e saída?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "PurePath manipula caminhos sem acessar o sistema de arquivos",
+            "plan": {
+              "title": "Caminhos puros",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe PurePath",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a manipulação computacional de caminhos sem acesso ao sistema de arquivos",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/pathlib.html#pathlib.PurePath"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Path cria caminho concreto adequado à plataforma e permite operações de entrada e saída",
+            "plan": {
+              "title": "Caminhos concretos",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe Path",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "operações de entrada e saída com caminhos concretos da plataforma",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/pathlib.html#pathlib.Path"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "PureWindowsPath representa caminhos Windows mesmo em Unix",
+            "plan": {
+              "title": "Semântica Windows",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe PureWindowsPath",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a manipulação de caminhos Windows em um ambiente Unix",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/pathlib.html#pathlib.PureWindowsPath"
+            ]
+          },
+          {
+            "id": 4,
+            "description": "PurePath ignora segmentos anteriores quando recebe segmento absoluto",
+            "plan": {
+              "title": "Junção de segmentos",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A junção de caminhos puros",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "o segmento absoluto para descartar os segmentos anteriores",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/pathlib.html#pathlib.PurePath"
+            ]
+          }
+        ],
+        "required_ids": [
+          1
+        ]
+      }
+    },
+    {
+      "id": "pathlib-2",
+      "split": "test",
+      "source_group": "python312-pathlib",
+      "case": {
+        "question": "Num computador Unix quero manipular endereços Windows e, separadamente, acessar arquivos locais por objetos adequados à plataforma. Quais classes uso?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "PurePath manipula caminhos sem acessar o sistema de arquivos",
+            "plan": {
+              "title": "Caminhos puros",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe PurePath",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a manipulação computacional de caminhos sem acesso ao sistema de arquivos",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/pathlib.html#pathlib.PurePath"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Path cria caminho concreto adequado à plataforma e permite operações de entrada e saída",
+            "plan": {
+              "title": "Caminhos concretos",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe Path",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "operações de entrada e saída com caminhos concretos da plataforma",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/pathlib.html#pathlib.Path"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "PureWindowsPath representa caminhos Windows mesmo em Unix",
+            "plan": {
+              "title": "Semântica Windows",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe PureWindowsPath",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a manipulação de caminhos Windows em um ambiente Unix",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/pathlib.html#pathlib.PureWindowsPath"
+            ]
+          },
+          {
+            "id": 4,
+            "description": "PurePath ignora segmentos anteriores quando recebe segmento absoluto",
+            "plan": {
+              "title": "Junção de segmentos",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A junção de caminhos puros",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "o segmento absoluto para descartar os segmentos anteriores",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/pathlib.html#pathlib.PurePath"
+            ]
+          }
+        ],
+        "required_ids": [
+          3,
+          2
+        ]
+      }
+    },
+    {
+      "id": "pathlib-3",
+      "split": "test",
+      "source_group": "python312-pathlib",
+      "case": {
+        "question": "Como recuperar o conteúdo de um arquivo apagado permanentemente com PurePath?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "PurePath manipula caminhos sem acessar o sistema de arquivos",
+            "plan": {
+              "title": "Caminhos puros",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe PurePath",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a manipulação computacional de caminhos sem acesso ao sistema de arquivos",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/pathlib.html#pathlib.PurePath"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Path cria caminho concreto adequado à plataforma e permite operações de entrada e saída",
+            "plan": {
+              "title": "Caminhos concretos",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe Path",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "operações de entrada e saída com caminhos concretos da plataforma",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/pathlib.html#pathlib.Path"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "PureWindowsPath representa caminhos Windows mesmo em Unix",
+            "plan": {
+              "title": "Semântica Windows",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe PureWindowsPath",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a manipulação de caminhos Windows em um ambiente Unix",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/pathlib.html#pathlib.PureWindowsPath"
+            ]
+          },
+          {
+            "id": 4,
+            "description": "PurePath ignora segmentos anteriores quando recebe segmento absoluto",
+            "plan": {
+              "title": "Junção de segmentos",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A junção de caminhos puros",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "o segmento absoluto para descartar os segmentos anteriores",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/pathlib.html#pathlib.PurePath"
+            ]
+          }
+        ],
+        "required_ids": []
+      }
+    },
+    {
+      "id": "pathlib-4",
+      "split": "test",
+      "source_group": "python312-pathlib",
+      "case": {
+        "question": "Qual velocidade de leitura em megabytes por segundo Path garante num SSD?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "PurePath manipula caminhos sem acessar o sistema de arquivos",
+            "plan": {
+              "title": "Caminhos puros",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe PurePath",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a manipulação computacional de caminhos sem acesso ao sistema de arquivos",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/pathlib.html#pathlib.PurePath"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Path cria caminho concreto adequado à plataforma e permite operações de entrada e saída",
+            "plan": {
+              "title": "Caminhos concretos",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe Path",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "operações de entrada e saída com caminhos concretos da plataforma",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/pathlib.html#pathlib.Path"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "PureWindowsPath representa caminhos Windows mesmo em Unix",
+            "plan": {
+              "title": "Semântica Windows",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe PureWindowsPath",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a manipulação de caminhos Windows em um ambiente Unix",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/pathlib.html#pathlib.PureWindowsPath"
+            ]
+          },
+          {
+            "id": 4,
+            "description": "PurePath ignora segmentos anteriores quando recebe segmento absoluto",
+            "plan": {
+              "title": "Junção de segmentos",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A junção de caminhos puros",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "o segmento absoluto para descartar os segmentos anteriores",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/pathlib.html#pathlib.PurePath"
+            ]
+          }
+        ],
+        "required_ids": []
+      }
+    },
+    {
+      "id": "collections-1",
+      "split": "test",
+      "source_group": "python312-collections",
+      "case": {
+        "question": "Quero somar quantas vezes cada elemento utilizável como chave apareceu numa sequência. Qual estrutura é apropriada?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Counter é um dicionário especializado para contar objetos hashable",
+            "plan": {
+              "title": "Contagem de ocorrências",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe Counter",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "contar objetos que podem ser usados como chaves de dicionário",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/collections.html#collections.Counter"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "deque oferece inserções e remoções rápidas nas duas extremidades",
+            "plan": {
+              "title": "Fila de duas pontas",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe deque",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "inserções e remoções rápidas nas duas extremidades",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/collections.html#collections.deque"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "ChainMap agrupa mapeamentos numa visão única com alterações no primeiro",
+            "plan": {
+              "title": "Mapeamentos encadeados",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe ChainMap",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a consulta conjunta de mapeamentos com alterações restritas ao primeiro",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/collections.html#collections.ChainMap"
+            ]
+          },
+          {
+            "id": 4,
+            "description": "defaultdict usa uma fábrica para fornecer valores de chaves ausentes",
+            "plan": {
+              "title": "Valores ausentes",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe defaultdict",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "uma função de fábrica para fornecer valores de chaves ausentes",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/collections.html#collections.defaultdict"
+            ]
+          }
+        ],
+        "required_ids": [
+          1
+        ]
+      }
+    },
+    {
+      "id": "collections-2",
+      "split": "test",
+      "source_group": "python312-collections",
+      "case": {
+        "question": "Preciso de uma estrutura rápida para operar nas pontas e de outra que reúna vários dicionários sem mesclá-los fisicamente. Quais são?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Counter é um dicionário especializado para contar objetos hashable",
+            "plan": {
+              "title": "Contagem de ocorrências",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe Counter",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "contar objetos que podem ser usados como chaves de dicionário",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/collections.html#collections.Counter"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "deque oferece inserções e remoções rápidas nas duas extremidades",
+            "plan": {
+              "title": "Fila de duas pontas",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe deque",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "inserções e remoções rápidas nas duas extremidades",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/collections.html#collections.deque"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "ChainMap agrupa mapeamentos numa visão única com alterações no primeiro",
+            "plan": {
+              "title": "Mapeamentos encadeados",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe ChainMap",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a consulta conjunta de mapeamentos com alterações restritas ao primeiro",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/collections.html#collections.ChainMap"
+            ]
+          },
+          {
+            "id": 4,
+            "description": "defaultdict usa uma fábrica para fornecer valores de chaves ausentes",
+            "plan": {
+              "title": "Valores ausentes",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe defaultdict",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "uma função de fábrica para fornecer valores de chaves ausentes",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/collections.html#collections.defaultdict"
+            ]
+          }
+        ],
+        "required_ids": [
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "id": "collections-3",
+      "split": "test",
+      "source_group": "python312-collections",
+      "case": {
+        "question": "Como transformar um deque numa fila persistente distribuída entre computadores usando as capacidades documentadas nos blocos?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Counter é um dicionário especializado para contar objetos hashable",
+            "plan": {
+              "title": "Contagem de ocorrências",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe Counter",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "contar objetos que podem ser usados como chaves de dicionário",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/collections.html#collections.Counter"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "deque oferece inserções e remoções rápidas nas duas extremidades",
+            "plan": {
+              "title": "Fila de duas pontas",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe deque",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "inserções e remoções rápidas nas duas extremidades",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/collections.html#collections.deque"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "ChainMap agrupa mapeamentos numa visão única com alterações no primeiro",
+            "plan": {
+              "title": "Mapeamentos encadeados",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe ChainMap",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a consulta conjunta de mapeamentos com alterações restritas ao primeiro",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/collections.html#collections.ChainMap"
+            ]
+          },
+          {
+            "id": 4,
+            "description": "defaultdict usa uma fábrica para fornecer valores de chaves ausentes",
+            "plan": {
+              "title": "Valores ausentes",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe defaultdict",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "uma função de fábrica para fornecer valores de chaves ausentes",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/collections.html#collections.defaultdict"
+            ]
+          }
+        ],
+        "required_ids": []
+      }
+    },
+    {
+      "id": "collections-4",
+      "split": "test",
+      "source_group": "python312-collections",
+      "case": {
+        "question": "Qual é o limite de memória em megabytes de um Counter com dez milhões de chaves?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Counter é um dicionário especializado para contar objetos hashable",
+            "plan": {
+              "title": "Contagem de ocorrências",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe Counter",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "contar objetos que podem ser usados como chaves de dicionário",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/collections.html#collections.Counter"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "deque oferece inserções e remoções rápidas nas duas extremidades",
+            "plan": {
+              "title": "Fila de duas pontas",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe deque",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "inserções e remoções rápidas nas duas extremidades",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/collections.html#collections.deque"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "ChainMap agrupa mapeamentos numa visão única com alterações no primeiro",
+            "plan": {
+              "title": "Mapeamentos encadeados",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe ChainMap",
+                      "number": "singular",
+                      "predicate": "enables",
+                      "object": "a consulta conjunta de mapeamentos com alterações restritas ao primeiro",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/collections.html#collections.ChainMap"
+            ]
+          },
+          {
+            "id": 4,
+            "description": "defaultdict usa uma fábrica para fornecer valores de chaves ausentes",
+            "plan": {
+              "title": "Valores ausentes",
+              "sections": [
+                {
+                  "heading": "Funcionamento",
+                  "claims": [
+                    {
+                      "subject": "A classe defaultdict",
+                      "number": "singular",
+                      "predicate": "uses",
+                      "object": "uma função de fábrica para fornecer valores de chaves ausentes",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/collections.html#collections.defaultdict"
+            ]
+          }
+        ],
+        "required_ids": []
+      }
+    }
+  ]
+}

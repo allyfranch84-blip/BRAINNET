@@ -182,3 +182,25 @@ def test_selective_all_controls_are_experimental_and_preserve_fixed_k():
         assert a["classical_controls"][name]["selected_ids"] == b["classical_controls"][name]["selected_ids"]
     assert all(not x["calibration_verified"] and not x["action_authorized"]
                for x in b["selective"].values())
+
+
+@pytest.mark.parametrize("index", range(16))
+def test_r01_new_source_selective_fixture_preflight(index):
+    import json
+    from pathlib import Path
+    from semantic_vehicle_expansion import prepare_case
+    path = Path(__file__).resolve().parents[1] / "docs" / "fixtures" / "R01_SELECTIVE_SOURCE_PILOT.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))["cases"]
+    assert len(rows) == len({r["id"] for r in rows}) == 16
+    validation = {r["source_group"] for r in rows if r["split"] == "validation"}
+    test = {r["source_group"] for r in rows if r["split"] == "test"}
+    assert len(validation) == len(test) == 2 and not validation & test
+    row = rows[index]
+    _, blocks, required = prepare_case(row["case"], allow_empty_required=True)
+    assert len(blocks) == 4
+    r = compare(row["case"], top_k=2, classical_controls=True, allow_unanswerable=True)
+    assert r["oracle_has_relevant_blocks"] == bool(required)
+    assert r["selective"] is None and r["neural"] is None
+    assert r["lexical"]["structural_verified"]
+    assert (r["lexical"]["recall"] is None) == (not required)
+    assert not r["automatic_promotion"] and not r["action_authorized"]
