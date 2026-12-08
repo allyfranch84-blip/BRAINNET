@@ -79,3 +79,85 @@ def recall_perceived_kind(observation, *, element_id, observation_id, current_ap
             'CANDIDATES', 'TRUNCATED', 'NO_MATCH'):
         return {**result, 'status': 'MEMORY_UNAVAILABLE'}
     return {**result, 'status': memory['status'], 'memory': memory}
+
+
+def recall_revalidated_kind(observation, *, element_id, observation_id, scope,
+                            recall, read_context, check_active,
+                            context_authorized=False, limit=8, clock=time.monotonic):
+    """Host-only composition of the existing scene bridge and read-only recall.
+
+    The host owns scope authorization, task budget and native revalidation.
+    read_context must return the current authorized binding, not an echo of the
+    observation: {"scope": str, "observation_id": str, "app": dict}.
+    No capture, worker, memory initialization, model, write or public endpoint.
+    Revalidate before and after recall; no candidate survives invalidation.
+    This is cooperative cancellation, not a timeout for a blocking callback.
+    """
+    def rejected(status):
+        return {'schema': 'brainnet.perception.concept.v1',
+                'status': status, 'provenance': None, 'memory': None,
+                'identity_verified': False, 'facts_verified': False,
+                'action_authorized': False, 'requires_revalidation': True,
+                'context_rechecked': False}
+
+    if context_authorized is not True:
+        return rejected('AUTHORIZATION_REQUIRED')
+    if not callable(read_context) or not callable(check_active):
+        return rejected('CONTEXT_UNAVAILABLE')
+
+    def active():
+        try:
+            check_active()
+            return True
+        except Exception:
+            return False
+
+    def binding():
+        try:
+            c = read_context()
+            if (not isinstance(c, dict) or c.get('scope') != scope
+                    or c.get('observation_id') != observation_id
+                    or not isinstance(c.get('app'), dict)):
+                return None
+            app = c['app']
+            rect = app.get('window_rect')
+            if (not isinstance(rect, (list, tuple)) or len(rect) != 4
+                    or any(type(v) is not int for v in rect)
+                    or not (rect[0] < rect[2] and rect[1] < rect[3])):
+                return None
+            return {'hwnd': app.get('hwnd'), 'pid': app.get('pid'),
+                    'process_started': app.get('process_started'),
+                    'window_rect': tuple(rect)}
+        except Exception:
+            return None
+
+    if not active():
+        return rejected('TASK_INACTIVE')
+    before = binding()
+    if before is None:
+        return rejected('CONTEXT_CHANGED')
+    if not active():
+        return rejected('TASK_INACTIVE')
+    # Existing bridge validates observation, element, ontology and scope.
+    # It remains the sole source of the query and memory receipt.
+    result = recall_perceived_kind(observation, element_id=element_id,
+        observation_id=observation_id, current_app=before, scope=scope,
+        recall=recall, context_authorized=True, limit=limit, clock=clock)
+    if not active():
+        return rejected('TASK_INACTIVE')
+    if result['status'] not in ('CANDIDATES', 'TRUNCATED', 'NO_MATCH'):
+        return result
+    after = binding()
+    if not active():
+        return rejected('TASK_INACTIVE')
+    if after is None or before != after:
+        return rejected('CONTEXT_CHANGED')
+    try:
+        stamp = result['provenance']['observed_at']
+        age = clock() - stamp
+        if not math.isfinite(age) or not 0 <= age <= 5:
+            return rejected('CONTEXT_CHANGED')
+    except (TypeError, KeyError, ValueError, OverflowError):
+        return rejected('CONTEXT_CHANGED')
+    # Never remove the underlying need for revalidation before future use.
+    return {**result, 'context_rechecked': True}
