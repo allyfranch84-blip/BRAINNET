@@ -30,11 +30,20 @@
     "LAB-A": {
       "status": "ACTIVE",
       "scope": "synthetic concurrency validation only"
+    },
+    "LAB-C": {
+      "status": "ACTIVE",
+      "scope": "synthetic test only"
     }
   },
   "tasks": {
     "LAB-LAB-A": {
       "owner": "LAB-A",
+      "status": "ACTIVE",
+      "depends_on": []
+    },
+    "LAB-LAB-C": {
+      "owner": "LAB-C",
       "status": "ACTIVE",
       "depends_on": []
     }
@@ -45,6 +54,12 @@
         "docs/coordination/__sync_validation_only__"
       ],
       "owner": "LAB-A"
+    },
+    "LAB-LAB-C": {
+      "owner": "LAB-C",
+      "paths": [
+        "docs/coordination/__sync_validation_independent__"
+      ]
     }
   },
   "resources": {
@@ -81,6 +96,13 @@
       "from": "SYNC-INTEGRATOR",
       "to": "BNN-CHAT-2",
       "body": "Confirme sua identidade e registre ACK real. Consulte seu escopo, HEADs, logs e tarefas anteriores; proponha próximo incremento com caminhos e critérios. Não publique código fora de autorização existente.",
+      "ack": false
+    },
+    {
+      "id": "LAB-MSG-1",
+      "from": "LAB-A",
+      "to": "LAB-C",
+      "body": "synthetic handoff",
       "ack": false
     }
   ],
