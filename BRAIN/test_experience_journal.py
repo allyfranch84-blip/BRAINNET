@@ -40,9 +40,9 @@ def test_input_only_partial_and_unsupported_are_never_persisted(tmp_path):
 
 def test_complete_sequence_and_noncommutative_encoding(tmp_path):
     p=plan(OPEN,MOVE)
-    result={'status':'EFFECT_VERIFIED','completed_steps':2,'total_steps':2,
-        'sequence_results':[{'status':'EFFECT_VERIFIED','start_step':1,'steps':[OPEN]},
-                            {'status':'EFFECT_VERIFIED','start_step':2,'steps':[MOVE]}]}
+    from motor_sequence import execute_sequence
+    result=execute_sequence(p,lambda group,prior:{'status':'EFFECT_VERIFIED','dispatched':True},
+                            check_active=lambda:None)
     assert ExperienceJournal(tmp_path).append('sequence',p,result)
     engine=GHRRHyperdimensionalEngine(dim=DIM,matrix_size=2)
     shape=(engine.num_blocks,2,2)
