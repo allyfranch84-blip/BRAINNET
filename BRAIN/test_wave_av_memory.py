@@ -2,6 +2,7 @@
 import hashlib
 import sqlite3
 from types import SimpleNamespace
+import pytest
 from episode_chat_recall import ScopedEpisodeReader, reconstruct_chat
 from moac_conceptual_memory import ConceptualIndex
 from test_wave_av_acquisition import Fixture
@@ -100,3 +101,57 @@ def test_context_change_during_audio_cannot_persist(stored):
     assert r['status']=='CONTEXT_CHANGED' and not r['persisted']
     assert recall(stored)['status']=='NO_STORED_ACQUISITIONS'
     assert hashlib.sha256(stored.read_bytes()).digest()==before
+
+
+@pytest.mark.parametrize('change',['window','episode','budget'])
+def test_changed_context_before_commit_never_persists(stored,monkeypatch,change):
+    from adaptive_resource_controller import current_task_budget
+    from test_wave_multimodal_recall import _task_budget
+    f=Fixture();budget=_task_budget()
+    original=memory.acquire_pair
+    def after_capture(*args,**kwargs):
+        receipt=original(*args,**kwargs)
+        assert receipt['status']=='HOST_PAIR_OBSERVED'
+        if change=='window':f.app['hwnd']=99
+        elif change=='episode':
+            with sqlite3.connect(stored) as con:
+                con.execute("UPDATE hmem_nodes SET step_idx=9 WHERE node_id='ep'")
+        else:budget.cancellation_event.set()
+        return receipt
+    monkeypatch.setattr(memory,'acquire_pair',after_capture)
+    token=current_task_budget.set(budget)
+    try:
+        r=capture(stored,f)
+        assert r['status']==('BUDGET_EXHAUSTED' if change=='budget' else 'CONTEXT_CHANGED')
+        assert not r['persisted']
+        assert recall(stored)['status']=='NO_STORED_ACQUISITIONS'
+    finally:current_task_budget.reset(token)
+
+
+def test_cancelled_before_capture_never_reads_device(stored):
+    from adaptive_resource_controller import current_task_budget
+    from test_wave_multimodal_recall import _task_budget
+    f=Fixture();budget=_task_budget();budget.cancellation_event.set()
+    token=current_task_budget.set(budget)
+    try:
+        assert capture(stored,f)['status']=='BUDGET_EXHAUSTED'
+        f.capture.assert_not_called()
+        f.backend.PyAudio.assert_not_called()
+    finally:current_task_budget.reset(token)
+
+
+def test_reconstruction_av_uses_same_selected_anchor(stored,monkeypatch):
+    assert capture(stored)['persisted']
+    from test_wave_multimodal_recall import recall as selected
+    from wave_multimodal_recall import reconstruct_views
+    reader,episode=selected(stored)
+    original=reader.read_reconstruction_record
+    def moved(eid):
+        node=original(eid)
+        with sqlite3.connect(stored) as con:
+            con.execute("UPDATE hmem_nodes SET step_idx=99 WHERE node_id='ep'")
+        return node
+    monkeypatch.setattr(reader,'read_reconstruction_record',moved)
+    r=reconstruct_views(reader,episode,'chat',include_acquisitions=True)
+    assert r['acquisitions']['status']=='ANCHOR_CHANGED'
+    assert r['acquisitions']['records']==[]

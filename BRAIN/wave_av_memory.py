@@ -10,6 +10,7 @@ from pathlib import Path
 from time import monotonic, time
 from uuid import uuid4
 from wave_av_acquisition import acquire_pair
+from visual_temporal import window_context_matches
 
 MAX_SCOPE = 16
 MAX_TOTAL = 256
@@ -44,7 +45,7 @@ def _exists(con):
 
 
 def _anchor(con,scope,eid):
-    return con.execute('SELECT context_tuple FROM hmem_nodes WHERE node_id=? AND session_id=?',(eid,scope)).fetchone()
+    return con.execute('SELECT context_tuple,timestamp,step_idx FROM hmem_nodes WHERE node_id=? AND session_id=?',(eid,scope)).fetchone()
 
 
 def _number(v,lo,hi):
@@ -81,19 +82,46 @@ def _result(status,**extra):
 def capture_and_store(reader, scope, episode_id, *, authorized, scope_live, visual_args,
                       backend=None, clock=monotonic, wall_clock=time):
     """One explicitly consented acquisition; commit only bounded metadata."""
-    def allowed(): return _allowed(authorized) and _allowed(scope_live)
-    if not allowed(): return _result('AUTHORIZATION_REQUIRED')
+    from adaptive_resource_controller import current_task_budget, BudgetExhausted
+    budget=current_task_budget.get()
+    denial=None
+    def allowed():
+        nonlocal denial
+        if denial is not None:
+            return False
+        if current_task_budget.get() is not budget:
+            denial='CONTEXT_CHANGED'
+            return False
+        if budget is not None:
+            try:
+                budget.check_active()
+            except BudgetExhausted:
+                denial='BUDGET_EXHAUSTED'
+                return False
+        if not _allowed(authorized) or not _allowed(scope_live):
+            denial='AUTHORIZATION_REQUIRED'
+            return False
+        return True
+    if not allowed(): return _result(denial)
     if not _scope(scope) or getattr(reader,'scope',None)!=scope or not isinstance(episode_id,str) or not 1<=len(episode_id)<=128:
         return _result('UNAVAILABLE')
     try:
         path=reader.path
+        original=visual_args['app']
+        app={k:original.get(k) for k in ('hwnd','pid','process_started','window_rect')}
+        if isinstance(app['window_rect'],(tuple,list)):
+            app['window_rect']=tuple(app['window_rect'])
+        visual_args={**visual_args,'app':app}
+        def context_matches():
+            return window_context_matches(app['hwnd'],app['pid'],app['process_started'],
+                app['window_rect'],visual_args['context'],visual_args['process_started'])
         with closing(_connect(path,'ro')) as con:
             anchor=_anchor(con,scope,episode_id)
             if anchor is None: return _result('UNAVAILABLE')
             if _exists(con) and (con.execute('SELECT count(*) FROM hmem_wave_av_receipts WHERE scope=?',(scope,)).fetchone()[0]>=MAX_SCOPE or con.execute('SELECT count(*) FROM hmem_wave_av_receipts').fetchone()[0]>=MAX_TOTAL):
                 return _result('CAPACITY_LIMIT')
         receipt=acquire_pair(reader,scope,episode_id,authorized=allowed,visual_args=visual_args,backend=backend,clock=clock)
-        if not allowed(): return _result('AUTHORIZATION_REQUIRED')
+        if not allowed(): return _result(denial)
         if receipt['status'] not in ('HOST_PAIR_OBSERVED','PARTIAL') or not receipt['episode_linked']:
             return _result(receipt['status'])
         origin=receipt['events'][0]['started']
@@ -103,27 +131,34 @@ def capture_and_store(reader, scope, episode_id, *, authorized, scope_live, visu
         if len(raw.encode('utf-8'))>MAX_BYTES or not _number(stamp,1,253402300799): return _result('INVALID_RECORD')
         with closing(_connect(path,'rw')) as con:
             con.execute('BEGIN IMMEDIATE')
-            if not allowed() or _anchor(con,scope,episode_id)!=anchor:
+            if not allowed(): return _result(denial)
+            if _anchor(con,scope,episode_id)!=anchor or not context_matches():
                 return _result('CONTEXT_CHANGED')
             con.execute(SCHEMA)
             if (con.execute('SELECT count(*) FROM hmem_wave_av_receipts WHERE scope=?',(scope,)).fetchone()[0]>=MAX_SCOPE or con.execute('SELECT count(*) FROM hmem_wave_av_receipts').fetchone()[0]>=MAX_TOTAL):
                 return _result('CAPACITY_LIMIT')
             con.execute('INSERT INTO hmem_wave_av_receipts VALUES (?,?,?,?,?)',(uuid4().hex,scope,episode_id,stamp,raw))
-            if not allowed(): return _result('AUTHORIZATION_REQUIRED')
+            if not context_matches(): return _result('CONTEXT_CHANGED')
+            if not allowed(): return _result(denial)
             con.commit()
         return {**_result('STORED_METADATA',events=len(events)),'persisted':True}
     except Exception:
         return _result('UNAVAILABLE')
 
 
-def recall_acquisitions(reader,scope,episode_id):
+def recall_acquisitions(reader,scope,episode_id,*,expected_anchor=None):
     result=dict(status='UNAVAILABLE',records=[],sensor_sync_verified=False,
                 same_experience_verified=False,execution_authorized=False,
                 clock='RELATIVE_HOST_PER_CAPTURE_NOT_DEVICE_TIME')
     try:
         if not _scope(scope) or reader.scope!=scope: return result
         with closing(_connect(reader.path,'ro')) as con:
-            if not _anchor(con,scope,episode_id): return result
+            # Anchor and rows belong to the same read transaction.
+            con.execute('BEGIN')
+            anchor=_anchor(con,scope,episode_id)
+            if anchor is None: return result
+            if expected_anchor is not None and anchor!=expected_anchor:
+                return {**result,'status':'ANCHOR_CHANGED'}
             if not _exists(con): return {**result,'status':'NO_STORED_ACQUISITIONS'}
             rows=con.execute('''SELECT recorded_at,CASE WHEN length(CAST(receipt AS BLOB))<=? THEN receipt END
                 FROM hmem_wave_av_receipts WHERE scope=? AND episode_id=? ORDER BY recorded_at,capture_id LIMIT ?''',

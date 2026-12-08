@@ -37,7 +37,8 @@ def reconstruct_views(reader, episode, scope, *, render_outline=False, include_t
             out['timeline']=episode_timeline(reader,node,scope)
         if include_acquisitions:
             from wave_av_memory import recall_acquisitions
-            out['acquisitions']=recall_acquisitions(reader,scope,eid)
+            out['acquisitions']=recall_acquisitions(reader,scope,eid,
+                expected_anchor=(node.get('context'),timestamp,step))
         if node['payload_status']=='AVAILABLE':
             visual=_visual(node)
             # No raster in chat metadata or logs. The existing GUI has no
