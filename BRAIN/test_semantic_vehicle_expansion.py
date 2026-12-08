@@ -179,3 +179,57 @@ def test_baseline_output_over_cap_is_rejected():
     with pytest.raises(ValueError,match="BASELINE_BUDGET_EXCEEDED"):
         run_case(fixture(),generate=generate,count_tokens=lambda _:100,
                  planner_model="small",baseline_model="large")
+
+
+@pytest.mark.parametrize("text,finish,out,error", [
+    ('```json\n{"ids":[1]}\n```', "stop", 12, "INVALID_SELECTION_JSON"),
+    ('{"ids":[99]}', "stop", 8, "INVALID_SELECTION_IDS"),
+    ('{"ids":[1]}', "length", 96, "PLANNER_NOT_COMPLETE"),
+    ("", "stop", 0, "EMPTY_PLANNER_OUTPUT"),
+])
+def test_diagnostic_direct_control_preserves_failed_planner(text, finish, out, error):
+    calls = []
+    def generate(model, prompt, cap, structured):
+        calls.append((model, structured))
+        assert "required_ids" not in prompt
+        if structured:
+            return NS(text=text, input_tokens=100, output_tokens=out, finish_reason=finish)
+        return NS(text="Controle independente.", input_tokens=200, output_tokens=5, finish_reason="stop")
+    r = run_case(fixture(), generate=generate, count_tokens=lambda _: 100,
+                 planner_model="small", baseline_model="large", context_tokens=8192,
+                 diagnostic_baseline_on_selection_failure=True)
+    assert calls == [("small", True), ("large", False)]
+    assert r["status"] == "INCOMPLETE_COMPARISON"
+    assert r["baseline_complete"] and not r["comparison_complete"]
+    assert r["hybrid"] is None and r["expansion_ratio"] is None
+    assert not r["planner_selection_valid"] and r["planner_selection_error"] == error
+    assert r["planner_attempt"]["neural_total_tokens"] == 100 + out
+    assert r["baseline"]["neural_total_tokens"] == 205
+    assert not r["oracle_selection_complete"] and not r["target_4000_surface_tokens"]
+    assert not r["quality_verified"] and not r["speedup_verified"]
+
+
+def test_diagnostic_does_not_swallow_backend_or_budget_failure():
+    calls = []
+    def generate(model, prompt, cap, structured):
+        calls.append(structured)
+        raise ValueError("BACKEND_UNAVAILABLE")
+    with pytest.raises(ValueError, match="BACKEND_UNAVAILABLE"):
+        run_case(fixture(), generate=generate, count_tokens=lambda _: 1,
+                 planner_model="small", baseline_model="large",
+                 diagnostic_baseline_on_selection_failure=True)
+    assert calls == [True]
+
+
+def test_structurally_valid_selection_can_still_be_semantically_wrong():
+    def generate(model, prompt, cap, structured):
+        return (NS(text='{"ids":[1,2,3]}', input_tokens=100, output_tokens=10, finish_reason="stop")
+                if structured else
+                NS(text="Controle.", input_tokens=200, output_tokens=5, finish_reason="stop"))
+    r = run_case(fixture(), generate=generate, count_tokens=lambda _: 100,
+                 planner_model="small", baseline_model="large",
+                 diagnostic_baseline_on_selection_failure=True)
+    assert r["planner_selection_valid"] and r["comparison_complete"]
+    assert r["hybrid"]["selection_recall"] == 1
+    assert r["hybrid"]["selection_precision"] == pytest.approx(2/3)
+    assert not r["oracle_selection_complete"] and not r["quality_verified"]

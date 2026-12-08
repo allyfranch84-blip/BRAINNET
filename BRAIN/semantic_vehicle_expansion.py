@@ -96,10 +96,12 @@ def assemble(ids, blocks):
 
 
 def run_case(case, *, generate, count_tokens, planner_model, baseline_model,
-             context_tokens=None):
+             context_tokens=None, diagnostic_baseline_on_selection_failure=False):
     """generate(model,prompt,cap,json_output)->InferenceResult; no implicit retry.
     Same reference tokenizer counts both final texts; backend counts account
     separately for all neural inputs/outputs, including thinking when reported.
+    Explicit laboratory opt-in permits a standalone baseline after a returned
+    planner response fails selection validation; never retries or repairs it.
     """
     q, blocks, required = prepare_case(case)
     # The independent oracle is never shown to either model.
@@ -123,15 +125,29 @@ def run_case(case, *, generate, count_tokens, planner_model, baseline_model,
         }
     started = time.perf_counter()
     p = generate(planner_model, prompt, PLAN_LIMIT, True)
-    if p.finish_reason != "stop":
-        raise ValueError("PLANNER_NOT_COMPLETE")
     p_in, p_out = _count(p.input_tokens), _count(p.output_tokens)
     if p_out > PLAN_LIMIT:
         raise ValueError("PLANNER_BUDGET_EXCEEDED")
-    ids = select(p.text, blocks)
-    hybrid, refs = assemble(ids, blocks)
+    selection_error = None
+    ids = None
+    try:
+        if p.finish_reason != "stop":
+            raise ValueError("PLANNER_NOT_COMPLETE")
+        if p_out == 0:
+            raise ValueError("EMPTY_PLANNER_OUTPUT")
+        ids = select(p.text, blocks)
+    except ValueError as exc:
+        if not diagnostic_baseline_on_selection_failure:
+            raise
+        selection_error = ("INVALID_SELECTION_JSON" if isinstance(exc, json.JSONDecodeError)
+                           else str(exc))
+    hybrid = None
+    refs = None
+    hybrid_tokens = None
+    if ids is not None:
+        hybrid, refs = assemble(ids, blocks)
+        hybrid_tokens = _count(count_tokens(hybrid))
     hybrid_seconds = time.perf_counter() - started
-    hybrid_tokens = _count(count_tokens(hybrid))
     started = time.perf_counter()
     direct = generate(baseline_model, direct_prompt, OUTPUT_LIMIT, False)
     direct_seconds = time.perf_counter() - started
@@ -142,34 +158,39 @@ def run_case(case, *, generate, count_tokens, planner_model, baseline_model,
     baseline_complete = direct.finish_reason == "stop" and bool(direct.text.strip()) and d_out > 0
     reported_budget_ok = None if context_tokens is None else (
         p_in + p_out <= context_tokens and d_in + d_out <= context_tokens)
-    selected = set(ids)
-    recall = len(selected & required) / len(required)
-    precision = len(selected & required) / len(selected)
+    selected = set(ids) if ids is not None else set()
+    recall = len(selected & required) / len(required) if ids is not None else None
+    precision = len(selected & required) / len(selected) if ids is not None else None
+    comparison_complete = ids is not None and baseline_complete and reported_budget_ok is not False
     return {"status": ("EXPERIMENT_REQUIRES_INDEPENDENT_QUALITY_REVIEW"
-                       if baseline_complete and reported_budget_ok is not False
-                       else "INCOMPLETE_COMPARISON"),
+                       if comparison_complete else "INCOMPLETE_COMPARISON"),
+            "planner_selection_valid": ids is not None,
+            "planner_selection_error": selection_error,
+            "planner_attempt": {"neural_input_tokens": p_in, "neural_output_tokens": p_out,
+                                "neural_total_tokens": p_in + p_out,
+                                "finish_reason": p.finish_reason, "seconds": hybrid_seconds},
             "context_preflight": {"requested_context_tokens": context_tokens,
                                   "reference_input_estimates": estimates,
                                   "reserve_tokens": CONTEXT_RESERVE,
                                   "reported_totals_within_budget": reported_budget_ok,
                                   "backend_context_verified": False},
             "baseline_complete": baseline_complete,
-            "comparison_complete": baseline_complete and reported_budget_ok is not False,
+            "comparison_complete": comparison_complete,
             "planner_model": planner_model, "baseline_model": baseline_model,
             "hybrid": {"text": hybrid, "evidence_refs": refs, "selected_ids": ids,
                        "reference_output_tokens": hybrid_tokens, "neural_input_tokens": p_in,
                        "neural_output_tokens": p_out, "neural_total_tokens": p_in + p_out,
                        "seconds": hybrid_seconds,
                        "selection_precision": precision, "selection_recall": recall,
-                       "structural_verified": True},
+                       "structural_verified": True} if ids is not None else None,
             "baseline": {"text": direct.text, "reference_output_tokens": direct_tokens,
                          "neural_input_tokens": d_in, "neural_output_tokens": d_out,
                          "neural_total_tokens": d_in + d_out,
                          "seconds": direct_seconds, "finish_reason": direct.finish_reason},
-            "expansion_ratio": hybrid_tokens / p_out if p_out else None,
-            "target_4000_surface_tokens": hybrid_tokens >= 4000,
+            "expansion_ratio": hybrid_tokens / p_out if comparison_complete and p_out else None,
+            "target_4000_surface_tokens": hybrid_tokens is not None and hybrid_tokens >= 4000,
             "target_1000_planner_output": 0 < p_out <= 1000,
-            "oracle_selection_complete": precision == recall == 1,
+            "oracle_selection_complete": ids is not None and precision == recall == 1,
             "facts_verified": False, "quality_verified": False,
             "speedup_verified": False,
             "excluded_costs": ["prior corpus acquisition", "offline training", "reference tokenizer setup"]}

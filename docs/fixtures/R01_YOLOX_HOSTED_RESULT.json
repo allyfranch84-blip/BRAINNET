@@ -1,0 +1,209 @@
+{
+  "schema": "brainnet.r01.yolox_hosted_compatibility.v1",
+  "commit": "fbc519aa53115da7d560e0854b60b6671a721180",
+  "weight_sha256": "c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d",
+  "weight_hash_source": "Codex local report, not upstream signed digest",
+  "image_git_blob": "77b0381222eaed50867643f4166092c781e56d5b",
+  "image_size": [
+    768,
+    576
+  ],
+  "opencv": "4.12.0",
+  "numpy": "2.2.6",
+  "onnx": "1.19.0",
+  "download_seconds": 0.595072603999995,
+  "input_consumers": [
+    {
+      "op": "Slice",
+      "inputs": [
+        "images",
+        "644",
+        "645",
+        "643",
+        "643"
+      ],
+      "outputs": [
+        "647"
+      ]
+    },
+    {
+      "op": "Slice",
+      "inputs": [
+        "images",
+        "644",
+        "645",
+        "643",
+        "643"
+      ],
+      "outputs": [
+        "657"
+      ]
+    },
+    {
+      "op": "Slice",
+      "inputs": [
+        "images",
+        "659",
+        "645",
+        "643",
+        "643"
+      ],
+      "outputs": [
+        "667"
+      ]
+    },
+    {
+      "op": "Slice",
+      "inputs": [
+        "images",
+        "659",
+        "645",
+        "643",
+        "643"
+      ],
+      "outputs": [
+        "677"
+      ]
+    }
+  ],
+  "profiles": [
+    {
+      "profile": "bgr_raw_v1",
+      "extent": [
+        416,
+        312
+      ],
+      "reference_input_max_abs_error": 0,
+      "raw_shape": [
+        1,
+        3549,
+        85
+      ],
+      "reference_retained_boxes_matched": 3,
+      "candidate_count": 3,
+      "candidates": [
+        {
+          "box": [
+            0.1729,
+            0.3587,
+            0.4241,
+            0.9429
+          ],
+          "class_id": 16,
+          "label": "dog",
+          "score": 0.8551
+        },
+        {
+          "box": [
+            0.0674,
+            0.2382,
+            0.7452,
+            0.7355
+          ],
+          "class_id": 1,
+          "label": "bicycle",
+          "score": 0.8026
+        },
+        {
+          "box": [
+            0.6071,
+            0.1361,
+            0.9017,
+            0.2973
+          ],
+          "class_id": 2,
+          "label": "car",
+          "score": 0.7982
+        }
+      ],
+      "forward_seconds": 0.04205123900000274,
+      "adapter_seconds": 0.07070496299999718,
+      "adapter_receipt": {
+        "schema": "brainnet.object_candidates.v1",
+        "status": "CANDIDATES",
+        "model": "YOLOX-Nano-COCO-416-raw",
+        "candidates": [
+          {
+            "box": [
+              0.1729,
+              0.3587,
+              0.4241,
+              0.9429
+            ],
+            "class_id": 16,
+            "label": "dog",
+            "score": 0.8551
+          },
+          {
+            "box": [
+              0.0674,
+              0.2382,
+              0.7452,
+              0.7355
+            ],
+            "class_id": 1,
+            "label": "bicycle",
+            "score": 0.8026
+          },
+          {
+            "box": [
+              0.6071,
+              0.1361,
+              0.9017,
+              0.2973
+            ],
+            "class_id": 2,
+            "label": "car",
+            "score": 0.7982
+          }
+        ],
+        "model_calls": 1,
+        "semantic_verified": false,
+        "action_authorized": false,
+        "preprocessing_profile": "bgr_raw_v1",
+        "processing_ms": 70.68
+      },
+      "accuracy_measured": false
+    },
+    {
+      "profile": "rgb_imagenet_v1",
+      "extent": [
+        416,
+        312
+      ],
+      "reference_input_max_abs_error": 4.76837158203125e-7,
+      "raw_shape": [
+        1,
+        3549,
+        85
+      ],
+      "reference_retained_boxes_matched": 0,
+      "candidate_count": 0,
+      "candidates": [],
+      "forward_seconds": 0.03216140600000017,
+      "adapter_seconds": 0.03426987799998926,
+      "adapter_receipt": {
+        "schema": "brainnet.object_candidates.v1",
+        "status": "EMPTY_SAMPLE",
+        "model": "YOLOX-Nano-COCO-416-raw",
+        "candidates": [],
+        "model_calls": 1,
+        "semantic_verified": false,
+        "action_authorized": false,
+        "preprocessing_profile": "rgb_imagenet_v1",
+        "processing_ms": 34.24
+      },
+      "accuracy_measured": false
+    }
+  ],
+  "peak_rss_bytes": 206520320,
+  "annotated_accuracy_measured": false,
+  "profile_selected": null,
+  "production_promoted": false,
+  "action_authorized": false,
+  "provenance": {
+    "run_id": 47970782341,
+    "job_id": 147156027525,
+    "source": "JSON emitted by successful hosted job, inspected by Chat 1; not independent annotated accuracy evaluation."
+  }
+}
