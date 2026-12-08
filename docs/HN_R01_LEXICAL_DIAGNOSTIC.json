@@ -1,0 +1,290 @@
+{
+  "schema": "brainnet.hn.r01.lexical_diagnostic.v1",
+  "source_blob_sha": "09d394c07e93c74b71752508cd0cd1786ff7c559",
+  "method": "Contagem de palavras após NFD, retirada de marcas diacríticas, lowercase, regex [a-z0-9]+, stopwords fixas; cosseno de contagens, empate 1e-9 abstém. query_decay = cosseno query + 0.15/25 * soma(cosseno evento * 2^(-idade/2)); somente controle lexical inspirado no limite do HN04, não execução FHRR/WAVES.",
+  "stopwords": [
+    "a",
+    "o",
+    "as",
+    "os",
+    "de",
+    "da",
+    "do",
+    "das",
+    "dos",
+    "e",
+    "em",
+    "um",
+    "uma",
+    "para",
+    "por",
+    "foi",
+    "esta",
+    "sera",
+    "que",
+    "qual",
+    "agora",
+    "devo",
+    "deve",
+    "sendo",
+    "com",
+    "no",
+    "na",
+    "nos",
+    "nas",
+    "se",
+    "ja",
+    "mais",
+    "ainda"
+  ],
+  "results": {
+    "train": {
+      "unique": 6,
+      "presentations": 12,
+      "kinds": {
+        "retencao": {
+          "original": [
+            1,
+            1
+          ],
+          "paired": [
+            2,
+            2
+          ]
+        },
+        "mudanca": {
+          "original": [
+            0,
+            0,
+            0
+          ],
+          "paired": [
+            3,
+            3
+          ]
+        },
+        "continuidade": {
+          "original": [
+            1
+          ],
+          "paired": [
+            1,
+            1
+          ]
+        }
+      },
+      "original": {
+        "query": {
+          "correct": 0,
+          "abstained": 6
+        },
+        "first": {
+          "correct": 3,
+          "abstained": 0
+        },
+        "last": {
+          "correct": 2,
+          "abstained": 2
+        },
+        "all": {
+          "correct": 2,
+          "abstained": 0
+        },
+        "query_decay": {
+          "correct": 3,
+          "abstained": 0
+        }
+      },
+      "paired": {
+        "query": {
+          "correct": 0,
+          "abstained": 12
+        },
+        "first": {
+          "correct": 6,
+          "abstained": 0
+        },
+        "last": {
+          "correct": 4,
+          "abstained": 4
+        },
+        "all": {
+          "correct": 4,
+          "abstained": 0
+        },
+        "query_decay": {
+          "correct": 6,
+          "abstained": 0
+        }
+      },
+      "pair_invariance": {
+        "query": 6,
+        "first": 6,
+        "last": 6,
+        "all": 6,
+        "query_decay": 6
+      }
+    },
+    "validation": {
+      "unique": 6,
+      "presentations": 12,
+      "kinds": {
+        "retencao": {
+          "original": [
+            0,
+            0,
+            0
+          ],
+          "paired": [
+            3,
+            3
+          ]
+        },
+        "mudanca": {
+          "original": [
+            1,
+            1,
+            1
+          ],
+          "paired": [
+            3,
+            3
+          ]
+        }
+      },
+      "original": {
+        "query": {
+          "correct": 0,
+          "abstained": 6
+        },
+        "first": {
+          "correct": 3,
+          "abstained": 0
+        },
+        "last": {
+          "correct": 2,
+          "abstained": 1
+        },
+        "all": {
+          "correct": 2,
+          "abstained": 3
+        },
+        "query_decay": {
+          "correct": 2,
+          "abstained": 0
+        }
+      },
+      "paired": {
+        "query": {
+          "correct": 0,
+          "abstained": 12
+        },
+        "first": {
+          "correct": 6,
+          "abstained": 0
+        },
+        "last": {
+          "correct": 4,
+          "abstained": 2
+        },
+        "all": {
+          "correct": 4,
+          "abstained": 6
+        },
+        "query_decay": {
+          "correct": 4,
+          "abstained": 0
+        }
+      },
+      "pair_invariance": {
+        "query": 6,
+        "first": 6,
+        "last": 6,
+        "all": 6,
+        "query_decay": 6
+      }
+    },
+    "test": {
+      "unique": 6,
+      "presentations": 12,
+      "kinds": {
+        "retencao": {
+          "original": [
+            1,
+            1,
+            1
+          ],
+          "paired": [
+            3,
+            3
+          ]
+        },
+        "mudanca": {
+          "original": [
+            0,
+            0,
+            0
+          ],
+          "paired": [
+            3,
+            3
+          ]
+        }
+      },
+      "original": {
+        "query": {
+          "correct": 0,
+          "abstained": 6
+        },
+        "first": {
+          "correct": 3,
+          "abstained": 0
+        },
+        "last": {
+          "correct": 1,
+          "abstained": 2
+        },
+        "all": {
+          "correct": 3,
+          "abstained": 0
+        },
+        "query_decay": {
+          "correct": 2,
+          "abstained": 0
+        }
+      },
+      "paired": {
+        "query": {
+          "correct": 0,
+          "abstained": 12
+        },
+        "first": {
+          "correct": 6,
+          "abstained": 0
+        },
+        "last": {
+          "correct": 2,
+          "abstained": 4
+        },
+        "all": {
+          "correct": 6,
+          "abstained": 0
+        },
+        "query_decay": {
+          "correct": 4,
+          "abstained": 0
+        }
+      },
+      "pair_invariance": {
+        "query": 6,
+        "first": 6,
+        "last": 6,
+        "all": 6,
+        "query_decay": 6
+      }
+    }
+  },
+  "real_encoder_executed": false,
+  "production_code_executed": false,
+  "independent_test": false
+}
