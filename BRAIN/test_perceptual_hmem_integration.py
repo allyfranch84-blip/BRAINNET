@@ -222,7 +222,7 @@ def test_explicit_uia_consumer_reads_once_and_uses_moac(public_memory):
     m,index=public_memory
     before=dump(m)
     scanner=Mock(return_value=[dict(control_type="ButtonControl",rect=(10,10,40,40),
-        name="PRIVATE_UI_LABEL",value="PRIVATE_VALUE")])
+        name="PRIVATE_UI_LABEL",value="PRIVATE_VALUE",is_offscreen=False)])
     r=scan_explicit_concept(7,912345,"button",scanner=scanner,provider_available=True,
         index=index,check_active=lambda:None,scope_allowed=lambda:True,
         inspector=lambda h:dict(hwnd=h,pid=912345,started=1.,rect=(0,0,100,100)),
@@ -240,7 +240,7 @@ def test_explicit_uia_consumer_reads_once_and_uses_moac(public_memory):
 def test_explicit_uia_consumer_abstains(public_memory,mode,status):
     from uia_chat_readonly import scan_explicit_concept
     _,index=public_memory
-    row=dict(control_type="ButtonControl",rect=(10,10,40,40),name="PRIVATE_UI_LABEL")
+    row=dict(control_type="ButtonControl",rect=(10,10,40,40),name="PRIVATE_UI_LABEL",is_offscreen=False)
     rows=[row,row] if mode=="duplicate" else [dict(row,control_type="EditControl")] if mode=="missing" else [row]
     scanner=Mock(return_value=rows)
     times=iter([10.,16.])
@@ -299,7 +299,7 @@ def test_kernel_explicit_concept_calls_existing_modules(public_memory,monkeypatc
     def scan(*args,**kwargs):
         if mode=="scope_changed":b._active_workspace_chat="task-b"
         if mode=="inactive":state["active"]=False
-        return [dict(control_type="ButtonControl",rect=(10,10,40,40),name="PRIVATE_FIXTURE")]
+        return [dict(control_type="ButtonControl",rect=(10,10,40,40),name="PRIVATE_FIXTURE",is_offscreen=False)]
     scanner=Mock(side_effect=scan)
     memory=SimpleNamespace(db_path=str(tmp_path/"absent.db")) if mode=="missing_memory" else m
     b._kernel=SimpleNamespace(eye=SimpleNamespace(scan_uia_properties=scanner),_kiwix_hmem=memory)
@@ -340,3 +340,40 @@ def test_kernel_explicit_concept_calls_existing_modules(public_memory,monkeypatc
         assert dump(m)==before
     finally:
         current_task_budget.reset(token)
+
+
+@pytest.mark.parametrize("offscreen,rect",[
+    (True,(10,10,40,40)),(None,(10,10,40,40)),
+    (0,(10,10,40,40)),(False,(110,10,140,40)),
+    (False,(-40,10,0,40)),(False,(10,100,40,120)),
+])
+def test_unconfirmed_visibility_does_not_reach_memory(public_memory,offscreen,rect):
+    from uia_chat_readonly import scan_explicit_concept
+    m,index=public_memory
+    before=dump(m)
+    index=Mock(wraps=index)
+    index.read_only=True
+    scanner=Mock(return_value=[dict(control_type="ButtonControl",
+        rect=rect,is_offscreen=offscreen,name="PRIVATE_FIXTURE")])
+    r=scan_explicit_concept(7,912345,"button",scanner=scanner,
+        provider_available=True,index=index,check_active=lambda:None,
+        scope_allowed=lambda:True,inspector=lambda h:dict(hwnd=h,pid=912345,
+        started=1.,rect=(0,0,100,100)),clock=lambda:11.)
+    assert r["status"]=="ELEMENT_VISIBILITY_UNCONFIRMED"
+    index.recall_evidenced.assert_not_called()
+    index.recall_public_evidence.assert_not_called()
+    assert not r["action_authorized"] and r["semantic_learning_blocked"]
+    assert "PRIVATE_FIXTURE" not in repr(r) and dump(m)==before
+
+
+def test_partial_overlap_retains_concept_candidate(public_memory):
+    from uia_chat_readonly import scan_explicit_concept
+    _,index=public_memory
+    scanner=Mock(return_value=[dict(control_type="ButtonControl",
+        rect=(-10,10,10,40),is_offscreen=False)])
+    r=scan_explicit_concept(7,912345,"button",scanner=scanner,
+        provider_available=True,index=index,check_active=lambda:None,
+        scope_allowed=lambda:True,inspector=lambda h:dict(hwnd=h,pid=912345,
+        started=1.,rect=(0,0,100,100)),clock=lambda:11.)
+    assert r["status"]=="PERCEPTUAL_CONCEPT_READY"
+    assert not r["action_authorized"]

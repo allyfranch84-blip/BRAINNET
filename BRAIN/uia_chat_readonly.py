@@ -217,6 +217,17 @@ def scan_explicit_concept(hwnd,pid,kind,*,scanner,provider_available,index,
                   and kind_from_role(_control_type(r))==selected]
         if len(matching)!=1:return done('TARGET_AMBIGUOUS' if matching else 'ELEMENT_UNAVAILABLE')
         if not _valid_rect(matching[0].get('rect')):return done('OBSERVATION_INCOMPLETE')
+        # Geometry alone does not prove a control is on screen. Require the
+        # provider's explicit visibility evidence and overlap with the window.
+        # This is still a bounded UIA observation, not pixel-level visibility.
+        row=matching[0]
+        rect=row['rect']
+        window=before['window_rect']
+        if row.get('is_offscreen') is not False:
+            return done('ELEMENT_VISIBILITY_UNCONFIRMED')
+        if (max(rect[0],window[0])>=min(rect[2],window[2])
+                or max(rect[1],window[1])>=min(rect[3],window[3])):
+            return done('ELEMENT_VISIBILITY_UNCONFIRMED')
         # Only metadata enters the scene, not names, values, text or references.
         clean=[dict(control_type=_control_type(r),rect=tuple(r['rect']))
                for r in rows if isinstance(r,dict) and _valid_rect(r.get('rect'))]
