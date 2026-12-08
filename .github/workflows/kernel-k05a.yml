@@ -99,5 +99,5 @@ jobs:
           node-version: '22'
       - run: npm ci --ignore-scripts
       - name: GUI operational contracts (controlled, not native WebView)
-        run: node --test src/components/shell/visualSchema.test.mjs src/components/shell/cognitiveActivity.test.mjs src/components/shell/messageQueue.test.mjs src/components/shell/browserNavigation.test.mjs src/components/chatFocus.test.mjs
+        run: node --test src/components/shell/visualSchema.test.mjs src/components/shell/cognitiveActivity.test.mjs src/components/shell/moacStream.test.mjs src/components/shell/messageQueue.test.mjs src/components/shell/browserNavigation.test.mjs src/components/chatFocus.test.mjs
       - run: npm run build

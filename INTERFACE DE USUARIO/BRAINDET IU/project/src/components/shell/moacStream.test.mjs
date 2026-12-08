@@ -1,0 +1,67 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {acceptStream,visibleStreamText,PREVIEW_MARKER,finalSeed,nextVisibleText} from "./moacStream.mjs";
+import {describeActivity} from "./cognitiveActivity.mjs";
+
+const ev=(sequence,extra={})=>({message_id:"m",task_id:"a",sequence,channel:"CONTENT",text:"x",source:"HTTPInferenceBackend",state:"STREAMING",...extra});
+const apply=(prev,detail)=>acceptStream(prev,detail,10);
+const terminal=(sequence,state,extra={})=>ev(sequence,{channel:"OPERATIONAL",text:"",state,...extra});
+
+test("real channel shape: duplicates ignored and contiguous content accumulated",()=>{
+ const a=apply(null,ev(0,{channel:"THINKING",text:"r"}));
+ const b=apply(a,ev(1,{text:"olá"}));
+ assert.equal(b.thinking,"r");assert.equal(b.content,"olá");
+ assert.equal(apply(b,ev(1,{text:"duplicado"})),b);
+ const c=apply(b,terminal(2,"COMPLETED"));
+ assert.equal(c.state,"COMPLETED");assert.equal(c.content,"olá");
+ assert.equal(apply(c,ev(3,{text:"tardio"})),c);
+});
+
+test("late error after completion is authoritative for the stream, never reopens text",()=>{
+ const a=apply(apply(null,ev(0)),terminal(1,"COMPLETED"));
+ for(const state of ["ERROR","CANCEL_REQUESTED"]){
+  const b=apply(a,terminal(2,state));
+  assert.equal(b.state,state);assert.equal(b.content,"x");
+  assert.equal(apply(b,ev(3)),b);
+  assert.equal(apply(b,terminal(3,"COMPLETED")),b);
+ }
+});
+
+test("same message cannot mix source content; actual MOAC error exception is accepted",()=>{
+ const a=apply(null,ev(0,{source:"MOACVehicle",text:PREVIEW_MARKER+"rascunho"}));
+ assert.equal(apply(a,ev(1,{text:"outro produtor"})),a);
+ const b=apply(a,terminal(1,"ERROR"));
+ assert.equal(b.state,"ERROR");assert.equal(b.source,"MOACVehicle");
+ assert.equal(visibleStreamText(b.content),"rascunho");
+ assert.equal(apply(b,ev(2,{source:"MOACVehicle"})),b);
+});
+
+test("legitimate replacement starts another message at zero and old chunks cannot return",()=>{
+ const a=apply(null,ev(0,{source:"MOACVehicle",text:PREVIEW_MARKER+"rascunho"}));
+ const b=apply(a,terminal(1,"COMPLETED",{source:"MOACVehicle"}));
+ const c=apply(b,ev(0,{message_id:"new",replace:true,text:"final"}));
+ assert.equal(c.content,"final");assert.equal(c.source,"HTTPInferenceBackend");
+ assert.equal(c.startedAt,10);assert.equal(c.gap,false);
+ assert.equal(apply(c,ev(2,{source:"MOACVehicle"})),c);
+ assert.equal(finalSeed("final correto","final"),"final");
+ assert.equal(finalSeed("final correto","rascunho"),"final correto");
+});
+
+test("loss of sequence never fabricates missing text; terminal failure beats partial label",()=>{
+ const a=apply(null,ev(0,{text:"prefixo"}));
+ const b=apply(a,ev(2,{text:"não anexar"}));
+ assert.equal(b.gap,true);assert.equal(b.content,"prefixo");
+ const run=stream=>describeActivity({pending:true,taskId:"a",stream});
+ assert.equal(run(b).label,"Fluxo parcial");
+ const c=apply(b,terminal(3,"ERROR"));
+ assert.equal(c.gap,true);assert.equal(c.content,"prefixo");
+ assert.equal(run(c).label,"Falha no fluxo");
+ assert.equal(run(apply(b,terminal(3,"CANCEL_REQUESTED"))).label,"Interrupção solicitada");
+});
+
+test("presentation pacing does not split a surrogate pair or change final text",()=>{
+ const target="a".repeat(23)+"😀"+"b".repeat(40);
+ const next=nextVisibleText("",target);
+ assert.equal(next,"a".repeat(23)+"😀");
+ assert.equal(nextVisibleText("wrong",target,true),target);
+});

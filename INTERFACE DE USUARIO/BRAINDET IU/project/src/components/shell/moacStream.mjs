@@ -14,6 +14,15 @@ export function acceptStream(existing, detail, startedAt) {
        gap:false,startedAt:existing?.startedAt??startedAt}
     : existing;
   if (detail.sequence<=current.sequence) return existing;
+  // The producer can report a late error after COMPLETED (e.g. empty final
+  // result); the MOAC preview exception is emitted by the HTTP backend.
+  const failure=detail.channel==="OPERATIONAL" && detail.text==="" &&
+    ["ERROR","CANCEL_REQUESTED"].includes(detail.state);
+  const previewFailure=current.source==="MOACVehicle" &&
+    detail.source==="HTTPInferenceBackend" && failure;
+  if (current.source!==detail.source && !previewFailure) return existing;
+  if (["ERROR","CANCEL_REQUESTED"].includes(current.state)) return existing;
+  if (current.state==="COMPLETED" && !failure) return existing;
   const gap=current.gap||detail.sequence!==current.sequence+1;
   const updated={...current,sequence:detail.sequence,gap,state:detail.state};
   if (!gap && detail.channel==="CONTENT") updated.content+=detail.text;

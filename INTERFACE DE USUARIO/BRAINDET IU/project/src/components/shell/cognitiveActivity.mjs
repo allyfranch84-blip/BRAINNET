@@ -26,9 +26,9 @@ export function describeActivity({pending,stopping,taskId,events,stream,task}={}
  if(last?.kind==="inference_completed"&&last.state==="INFERENCE_FINISHED")return state("returning","Inferência concluída","Aguardando resultado da tarefa.");
  // stream is the existing reducer's accepted stream keyed by taskId at the caller.
  // No cross-channel time ordering, no conclusions about internal thought or recall.
- if(stream?.gap)return state("waiting","Fluxo parcial","Há uma lacuna na sequência de mensagens recebidas.");
  if(stream?.state==="ERROR")return state("blocked","Falha no fluxo","O canal de expressão reportou erro; tarefa não confirmada.");
  if(stream?.state==="CANCEL_REQUESTED")return state("waiting","Interrupção solicitada","O canal de expressão reportou cancelamento solicitado.");
+ if(stream?.gap)return state("waiting","Fluxo parcial","Há uma lacuna na sequência de mensagens recebidas.");
  if(stream?.state==="STREAMING"&&typeof stream.content==="string"&&stream.content.trim()){
   if(stream.source==="MOACVehicle")return state("procedural","Expressão procedural","Prévia do veículo recebida; relações ainda não verificadas.");
   if(stream.source==="HTTPInferenceBackend")return state("expression","Expressão neural","Trechos de resposta recebidos do modelo.");
