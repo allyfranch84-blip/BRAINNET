@@ -1,0 +1,161 @@
+{
+  "schema": "brainnet.r01.hosted_s02_pilot.v1",
+  "commit": "aadd490b4f08b1094aea6574b16cdd96daa82ff7",
+  "model": "intfloat/multilingual-e5-small",
+  "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+  "artifact_hashes": {
+    "config.json": "69137736cab8b8903a07fe8afaafdda25aac55415a12a55d1bffa9f581abf959",
+    "model.safetensors": "1a55775f53449dac10a2bcbc312469fac40b96d53198c407081a831f81c98477",
+    "tokenizer.json": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+    "tokenizer_config.json": "a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b",
+    "special_tokens_map.json": "d05497f1da52c5e09554c0cd874037a083e1dc1b9cfd48034d1c717f1afc07a7",
+    "sentencepiece.bpe.model": "cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865"
+  },
+  "fixture_sha256": "c02b92d6dad103f4b2d68061fd7145c14abe755846fa7054c6efbd6d167f0c75",
+  "device": "cpu",
+  "threads": 2,
+  "torch": "2.8.0+cpu",
+  "transformers": "4.55.4",
+  "numpy": "2.2.6",
+  "embedding_dim": 384,
+  "download_and_hash_seconds": 2.671369154000004,
+  "setup_seconds": 1.418813888999999,
+  "extraction_seconds": 0.47609773700000346,
+  "process_peak_rss_bytes": 981340160,
+  "summary": {
+    "lexical": [
+      {
+        "k": 1,
+        "macro_precision": 0.8333333333333334,
+        "macro_recall": 0.6666666666666666,
+        "complete": 6
+      },
+      {
+        "k": 2,
+        "macro_precision": 0.625,
+        "macro_recall": 0.9583333333333334,
+        "complete": 11
+      },
+      {
+        "k": 3,
+        "macro_precision": 0.4444444444444444,
+        "macro_recall": 1,
+        "complete": 12
+      }
+    ],
+    "bm25": [
+      {
+        "k": 1,
+        "macro_precision": 0.8333333333333334,
+        "macro_recall": 0.6666666666666666,
+        "complete": 6
+      },
+      {
+        "k": 2,
+        "macro_precision": 0.6666666666666666,
+        "macro_recall": 1,
+        "complete": 12
+      },
+      {
+        "k": 3,
+        "macro_precision": 0.4444444444444444,
+        "macro_recall": 1,
+        "complete": 12
+      }
+    ],
+    "trigram_cosine": [
+      {
+        "k": 1,
+        "macro_precision": 1,
+        "macro_recall": 0.8333333333333334,
+        "complete": 8
+      },
+      {
+        "k": 2,
+        "macro_precision": 0.6666666666666666,
+        "macro_recall": 1,
+        "complete": 12
+      },
+      {
+        "k": 3,
+        "macro_precision": 0.4444444444444444,
+        "macro_recall": 1,
+        "complete": 12
+      }
+    ],
+    "e5": [
+      {
+        "k": 1,
+        "macro_precision": 1,
+        "macro_recall": 0.8333333333333334,
+        "complete": 8
+      },
+      {
+        "k": 2,
+        "macro_precision": 0.5833333333333334,
+        "macro_recall": 0.9166666666666666,
+        "complete": 10
+      },
+      {
+        "k": 3,
+        "macro_precision": 0.38888888888888884,
+        "macro_recall": 0.9166666666666666,
+        "complete": 10
+      }
+    ]
+  },
+  "independent_test": false,
+  "facts_verified": false,
+  "quality_verified": false,
+  "automatic_promotion": false,
+  "action_authorized": false,
+  "provenance": {
+    "run_id": 47968944920,
+    "job_id": 147149792780,
+    "artifact_id": 16127680514,
+    "artifact_zip_sha256": "8528ff3c89deac02bd64dfe4b89f0bbf12aeab683fc572ffafa1eaeaeb117660",
+    "summary_source": "JSON emitted by the completed hosted job; downloaded ZIP independently checked against the digest in its upload log."
+  },
+  "posthoc_rank_fusion": {
+    "method": "Equal-weight reciprocal rank fusion, 1/(60+rank), stable ascending block ID ties, evaluated offline using downloaded ranks; no extra neural inference. Not pre-registered or independent.",
+    "arms": [
+      {
+        "methods": [
+          "bm25",
+          "trigram_cosine"
+        ],
+        "top1_complete": 8,
+        "top2_complete": 12,
+        "top3_complete": 12
+      },
+      {
+        "methods": [
+          "bm25",
+          "trigram_cosine",
+          "e5"
+        ],
+        "top1_complete": 8,
+        "top2_complete": 12,
+        "top3_complete": 12
+      },
+      {
+        "methods": [
+          "trigram_cosine",
+          "e5"
+        ],
+        "top1_complete": 8,
+        "top2_complete": 11,
+        "top3_complete": 12
+      }
+    ],
+    "e5_top2_missing": [
+      "combined-01",
+      "combined-02"
+    ],
+    "e5_top3_missing": [
+      "combined-01",
+      "combined-02"
+    ]
+  },
+  "decision": "Keep E5 experimental; no incremental benefit of neural ranking or fusion established over strong classical controls in this pilot."
+}
