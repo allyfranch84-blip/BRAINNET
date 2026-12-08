@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "mode": "ACTIVE",
+  "paused": false,
+  "operational_branch": "review/moac-integracao-cotidiana",
+  "coordination_branch": "review/sync-control",
+  "observed_operational_sha": "6ee91172406afc493346755c83ec91177e5f179f",
+  "agents": {
+    "PN-CHAT-1": {
+      "status": "UNCONFIRMED",
+      "scope": "deliberação PN"
+    },
+    "PN-CHAT-2": {
+      "status": "UNCONFIRMED",
+      "scope": "verificação PN"
+    },
+    "BNN-CHAT-1": {
+      "status": "UNCONFIRMED",
+      "scope": "regiões neurais"
+    },
+    "BNN-CHAT-2": {
+      "status": "UNCONFIRMED",
+      "scope": "tálamo e comunicação"
+    },
+    "SYNC-INTEGRATOR": {
+      "status": "ACTIVE",
+      "scope": "integração global",
+      "ack": "Operador designou explicitamente nesta conversa"
+    }
+  },
+  "tasks": {},
+  "reservations": {},
+  "resources": {
+    "codex": null,
+    "rx580": null,
+    "colab": null,
+    "local_test": null
+  },
+  "deliveries": {},
+  "messages": [
+    {
+      "id": "SYNC-ONBOARD-PN-CHAT-1",
+      "from": "SYNC-INTEGRATOR",
+      "to": "PN-CHAT-1",
+      "body": "Confirme sua identidade e registre ACK real. Consulte seu escopo, HEADs, logs e tarefas anteriores; proponha próximo incremento com caminhos e critérios. Não publique código fora de autorização existente.",
+      "ack": false
+    },
+    {
+      "id": "SYNC-ONBOARD-PN-CHAT-2",
+      "from": "SYNC-INTEGRATOR",
+      "to": "PN-CHAT-2",
+      "body": "Confirme sua identidade e registre ACK real. Consulte seu escopo, HEADs, logs e tarefas anteriores; proponha próximo incremento com caminhos e critérios. Não publique código fora de autorização existente.",
+      "ack": false
+    },
+    {
+      "id": "SYNC-ONBOARD-BNN-CHAT-1",
+      "from": "SYNC-INTEGRATOR",
+      "to": "BNN-CHAT-1",
+      "body": "Confirme sua identidade e registre ACK real. Consulte seu escopo, HEADs, logs e tarefas anteriores; proponha próximo incremento com caminhos e critérios. Não publique código fora de autorização existente.",
+      "ack": false
+    },
+    {
+      "id": "SYNC-ONBOARD-BNN-CHAT-2",
+      "from": "SYNC-INTEGRATOR",
+      "to": "BNN-CHAT-2",
+      "body": "Confirme sua identidade e registre ACK real. Consulte seu escopo, HEADs, logs e tarefas anteriores; proponha próximo incremento com caminhos e critérios. Não publique código fora de autorização existente.",
+      "ack": false
+    }
+  ],
+  "test_receipts": {},
+  "authorizations": [
+    {
+      "scope": "publicar e validar infraestrutura SYNC exclusivamente em review/sync-control",
+      "operational_promotion": false,
+      "source": "autorização explícita do operador em 2026-12-08"
+    }
+  ],
+  "validation": {
+    "status": "PENDING_REMOTE_TEST",
+    "real_chat_ack_count": 0
+  }
+}
