@@ -439,3 +439,63 @@ def test_c3_ollama_generation_preserves_tag_and_legacy_compatibility():
         backend=HTTPInferenceBackend("http://127.0.0.1:11435",model,"ollama",opener=opener)
         result=backend.generate(InferenceRequest(prompt="x"))
         assert result.text=="fixture" and result.model==model
+
+
+def test_c3_reported_output_overrun_never_confirms_generation():
+    for kind in ("ollama","llamacpp"):
+        for chat in (False,True):
+            if kind=="ollama":
+                data={"done":True,"eval_count":5,"prompt_eval_count":50}
+                data.update({"message":{"content":"fixture"}} if chat else {"response":"fixture"})
+            else:
+                data={"usage":{"completion_tokens":5,"prompt_tokens":50}}
+                data.update({"choices":[{"message":{"content":"fixture"}}]} if chat else {"content":"fixture"})
+            backend=HTTPInferenceBackend("http://127.0.0.1:8080","m",kind,
+                opener=Mock(return_value=Response(json.dumps(data).encode())))
+            req=InferenceRequest(prompt="x",messages=[{"role":"user","content":"x"}],
+                                 max_tokens=4,request_id="overrun")
+            with unittest.TestCase().assertRaises(InvalidResponse) as err:
+                (backend.chat if chat else backend.generate)(req)
+            assert err.exception.request_id=="overrun" and not backend.cancel("overrun")
+
+
+def test_c3_stream_overrun_does_not_emit_completed_receipt():
+    for chat in (False,True):
+        payload={"done":True,"eval_count":5}
+        payload.update({"message":{"content":"fixture"}} if chat else {"response":"fixture"})
+        backend=HTTPInferenceBackend("http://127.0.0.1:11435","m","ollama",
+            opener=Mock(return_value=Response(lines=[json.dumps(payload).encode()+b'\n'])))
+        req=InferenceRequest(prompt="x",messages=[{"role":"user","content":"x"}],
+                             max_tokens=4,request_id="overrun-stream")
+        events=[]
+        with unittest.TestCase().assertRaises(InvalidResponse):
+            for item in backend.stream_events(req,chat=chat):events.append(item)
+        assert all(item["channel"]!="OPERATIONAL" for item in events)
+        assert not backend.cancel("overrun-stream")
+
+
+def test_c3_output_budget_does_not_count_prompt_tokens_or_unknown_usage():
+    for count in (4,None,True):
+        backend=HTTPInferenceBackend("http://127.0.0.1:11435","m","ollama",
+            opener=Mock(return_value=Response(json.dumps({"response":"fixture","done":True,
+                "eval_count":count,"prompt_eval_count":100}).encode())))
+        result=backend.generate(InferenceRequest(prompt="x",max_tokens=4,request_id="boundary"))
+        assert result.output_tokens==(4 if type(count) is int else None)
+        assert result.input_tokens==100
+        assert not backend.cancel("boundary")
+
+
+def test_c3_complete_closes_retained_generator_explicitly():
+    from inference_backend import InferenceResult
+    for chat in (False,True):
+        backend=HTTPInferenceBackend("http://127.0.0.1:11435","m","ollama")
+        closed=[]
+        def generate():
+            try:
+                yield InferenceResult("fixture","m","fixture","ollama")
+            finally:
+                closed.append(True)
+        retained=generate()
+        with patch.object(backend,"_run",return_value=retained):
+            result=(backend.chat if chat else backend.generate)(InferenceRequest(prompt="x"))
+        assert result.text=="fixture" and closed==[True]

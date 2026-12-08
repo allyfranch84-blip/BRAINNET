@@ -376,6 +376,8 @@ class HTTPInferenceBackend(InferenceBackend):
                                     value=terminal[key]
                                     if type(value) is not int or value < 0:
                                         terminal[key]=None
+                                if terminal['output_tokens'] is not None and terminal['output_tokens']>request.max_tokens:
+                                    raise InvalidResponse("Saida reportada excede limite solicitado",rid)
                                 break
                         if not done:
                             raise InvalidResponse("Streaming terminou sem marcador de conclusao", rid)
@@ -418,6 +420,8 @@ class HTTPInferenceBackend(InferenceBackend):
                         usage = data.get('usage') if isinstance(data.get('usage'), dict) else {}
                         output_tokens = count(data.get('eval_count') if self.kind == 'ollama' else usage.get('completion_tokens'))
                         input_tokens = count(data.get('prompt_eval_count') if self.kind == 'ollama' else usage.get('prompt_tokens'))
+                        if output_tokens is not None and output_tokens>request.max_tokens:
+                            raise InvalidResponse("Saida reportada excede limite solicitado",rid)
                         reason = data.get('done_reason') if self.kind == 'ollama' else (choice.get('finish_reason') if chat else data.get('stop_type'))
                         native=(message.get('thinking') if chat else data.get('thinking')) if self.kind=='ollama' else (message.get('reasoning_content') if chat else None)
                         native_chars=len(native) if isinstance(native,str) else 0
@@ -502,8 +506,17 @@ class HTTPInferenceBackend(InferenceBackend):
             with self._lock:
                 self._requests.pop(rid,None)
 
-    def generate(self, request): return next(self._run(request, False, False))
-    def chat(self, request): return next(self._run(request, True, False))
+    def _complete(self, request, *, chat):
+        # Close explicitly even on implementations without immediate
+        # generator finalization; do not leave the request registered.
+        events=self._run(request,chat,False)
+        try:
+            return next(events)
+        finally:
+            events.close()
+
+    def generate(self, request): return self._complete(request,chat=False)
+    def chat(self, request): return self._complete(request,chat=True)
     def stream(self, request, *, chat=False): return self._run(request, chat, True)
     def stream_events(self, request, *, chat=False): return self._run(request, chat, True, True)
 
