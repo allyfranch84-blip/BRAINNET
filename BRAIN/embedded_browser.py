@@ -235,10 +235,11 @@ class EmbeddedBrowser:
         return snap
 
     def _start_fusion(self,key,row,payload):
-        from browser_perceptual_fusion import LAYOUT_SCRIPT,parse_layout,fuse_snapshot,layout_fingerprint,reusable_fusion
-        from System.Windows.Forms import Timer
+        from browser_perceptual_fusion import LAYOUT_SCRIPT,parse_layout,fuse_snapshot,layout_fingerprint,reusable_fusion,fusion_task_stop
         import threading
         if payload.get('authorized') is not True:raise PermissionError('Autorize a análise da página pública visível.')
+        if fusion_task_stop(payload) is not None:raise ValueError('Tarefa de percepção indisponível.')
+        from System.Windows.Forms import Timer
         if self._fusion_job is not None or self._capture_job is not None:raise ValueError('Percepção já em andamento.')
         if self.ocr_provider is None:raise ValueError('OCR local indisponível.')
         control=row['control'];core=control.CoreWebView2
@@ -265,6 +266,14 @@ class EmbeddedBrowser:
         def collect(*_):
             nonlocal phase,task,layout,capture_id
             try:
+                stop=fusion_task_stop(payload)
+                if stop is not None and not job['cancel'].is_set():
+                    # Keep the native stream alive until its pending operation
+                    # returns, but discard this task's image and fusion result.
+                    if self._fusion_job is job and self.tabs.get(key) is row:
+                        self._discard_capture(row)
+                        row['fusion']={'status':stop}
+                    job['cancel'].set()
                 if job['cancel'].is_set() or not same_capture_context(row=row,url=url,generation=generation,size=size,active=self.active,key=key):
                     if phase=='ocr' and not job['done'].is_set():
                         job['cancel'].set();return
@@ -294,7 +303,12 @@ class EmbeddedBrowser:
                     if snap is None:finish('TARGET_CHANGED');return
                     def worker():
                         try:
-                            job['result']=reusable_fusion(previous,snap,layout) or fuse_snapshot(snap,layout,self.ocr_provider,cancelled=job['cancel'].is_set)
+                            def cancelled():
+                                return job['cancel'].is_set() or fusion_task_stop(payload) is not None
+                            if cancelled():
+                                job['result']={'status':'CANCELLED'}
+                            else:
+                                job['result']=reusable_fusion(previous,snap,layout) or fuse_snapshot(snap,layout,self.ocr_provider,cancelled=cancelled)
                         except Exception:job['result']={'status':'UNAVAILABLE'}
                         finally:job['done'].set()
                     phase='ocr';row['fusion']={'status':'PENDING','stage':'OCR'}

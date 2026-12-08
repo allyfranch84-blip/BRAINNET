@@ -286,7 +286,8 @@ def read_active_browser(host,context,budget=None):
     if any(live.get(k)!=context.get(k) for k in ('tab_id','url','generation','status','scope')) or not live.get('ok'):
         return {'ok':False,'status':'TARGET_CHANGED'}
     deadline=min(time.monotonic()+35,budget.deadline_monotonic) if budget is not None else time.monotonic()+35
-    fusion=host.call('fuse_viewport',key,{'authorized':True,**expected})
+    task_limits={} if budget is None else {'task_cancel':budget.cancellation_event,'task_deadline':deadline}
+    fusion=host.call('fuse_viewport',key,{'authorized':True,**expected,**task_limits})
     check()
     if time.monotonic()>=deadline:return {'ok':False,'status':'TIMEOUT'}
     if not fusion.get('ok'):return {'ok':False,'status':'PERCEPTION_UNAVAILABLE'}

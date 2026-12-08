@@ -245,3 +245,17 @@ def fuse_snapshot(snapshot,layout,ocr,*,cancelled=lambda:False,clock=time.monoto
         'elapsed_ms':round((clock()-start)*1000),'sampled_only':True,'layout_truncated':layout['truncated'],
         'controls':snapshot_controls(layout,size),'scroll_regions_count':len(layout.get('scroll_regions',[])),
         'uia_status':'NOT_INTEGRATED','inference_calls':0,'action_authorized':False,'reused_exact':False}
+
+
+def fusion_task_stop(payload, *, now=None):
+    """Optional internal task limits; never grant acquisition authority."""
+    from threading import Event
+    if 'task_cancel' not in payload and 'task_deadline' not in payload:
+        return None
+    cancel,deadline=payload.get('task_cancel'),payload.get('task_deadline')
+    if (not isinstance(cancel,Event) or type(deadline) not in (int,float)
+            or not math.isfinite(deadline)):
+        return 'INVALID_TASK_LIMITS'
+    if cancel.is_set():return 'CANCELLED'
+    if (time.monotonic() if now is None else now)>=deadline:return 'TIMEOUT'
+    return None
