@@ -519,9 +519,13 @@ def test_c1_inference_preparation_does_not_leave_running_reservation(monkeypatch
             model='fixture',specialist_role='GENERAL',residency_before=None,HTTPInferenceBackend=backend,
             OLLAMA_GENERATE_URL='http://127.0.0.1:11435/api/generate',time=time,return_result=True,
             BudgetExhausted=BudgetExhausted,InferenceTimeout=InferenceTimeout)
+    # The exception handler contains a return for partial responses.
+    # Preserve its function scope, including the prompt argument.
+    wrapper=ast.parse('def consume(prompt):\n    pass')
+    wrapper.body[0].body=method.body[start:stop+1]
+    exec(compile(ast.fix_missing_locations(wrapper),'prepare_reservation','exec'),ns)
     with pytest.raises(RuntimeError,match='fixture failure'):
-        exec(compile(ast.Module(body=method.body[start:stop+1],type_ignores=[]),
-                     'prepare_reservation','exec'),ns)
+        ns['consume'](ns['prompt'])
     operations=list(budget._operations.values())
     if boundary=='event':
         assert len(operations)==1 and operations[0]['status']=='REMOTE_UNCONFIRMED'
