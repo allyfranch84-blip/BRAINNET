@@ -9,6 +9,24 @@ A divisão de trabalho foi ampliada pelo operador de dois para quatro chats. O [
 
 Logs vigentes: [Chat 1](docs/CHAT_1_LOG.md) · [Chat 2](docs/CHAT_2_LOG.md) · [Chat 3](docs/CHAT_3_LOG.md) · [Chat 4](docs/CHAT_4_LOG.md). HEADs históricos abaixo são referências, não o estado atual. Confirmar HEAD e CI na abertura e no fechamento de cada entrega.
 
+## ORDEM PRIORITÁRIA DO SUPERVISOR — relatório de fechamento dos quatro chats (08/12/2026)
+
+**O operador cobra conclusão após três dias. Antes de abrir novas pesquisas ou melhorias P1, cada Chat 1–4 deve entregar ao operador, na próxima interação, um relatório conclusivo e registrar resumo no seu CHAT_N_LOG.md.** Continuar apenas correções P0 já em andamento e integração validada.
+
+Separar (A) código único publicado; (B) instalação local no mesmo SHA/perfil; (C) aceitação funcional dos 12 cenários K01–K05; (D) pesquisa posterior S03–S07/HN/WAVES/AE. Não transformar D em requisito artificial de C. Operacional observado d6e1d81aacf9c1174b4996a2cde65323f93216dd; cumulativa 52f0728a940ec2d5b50c1bf9e9d9c81870b94fe2. Confirmar HEADs atuais. Última evidência auditada d6e1d81 / CI 48113327773 verde, Windows 1561 testes +45 subtestes, 1 desmarcado; 12 cenários no PC NOT_RUN.
+
+### Relatório obrigatório de cada chat
+1. Identidade, SHA, CI e entregas efetivamente integradas. Distinguir evidência real de simulação.
+2. Lista FINITA do que falta: uma linha por bloqueio, P0 indispensável/P1 adiável, cenário, arquivo/consumidor, defeito concreto, menor correção, dependência e responsável, teste objetivo de aceitação. Separar implementação, CI e validação local indisponível.
+3. Explicar por que levou três dias: causas concretas, retrabalho, escopo ampliado, falhas e esperas; assumir responsabilidade pelo próprio escopo, sem atribuir culpa sem evidência.
+4. Estimar esforço ativo restante por item e espera externa separadamente, com incerteza; contar P0 próprios, dependentes e externos. Não inventar prazos ou porcentagens.
+5. Responder: "Minha frente pode ser encerrada na versão única atual? SIM/NÃO; motivo objetivo". Se não, indicar condição mínima e o que pode ser adiado. Se não restar P0 produtivo, declarar pronto para congelamento.
+6. Entregar na conversa ao operador e registrar resumo sob "RELATÓRIO DE FECHAMENTO — pedido do operador 08/12/2026" no próprio log.
+
+C1: ciclo objetivo/plano/execução/efeito/verificação e reobservação funcional/orçamento indispensáveis. C2: memória, percepção e reutilização em contexto novo, evidência histórica vs efeito atual. C3: inferência/roteamento/MOAC indispensáveis; custos e pesquisa 4x/HN/WAVES separados. C4: 12 cenários individualmente, estado, modalidade, recurso faltante e caminho mínimo de aceitação. Supervisor: consolidar respostas, eliminar duplicação, congelar escopo, lista única de P0 e promoção verde com SHA esperado; assumir responsabilidade por escopo móvel e ausência de fechamento.
+
+Sem nova arquitetura, pesquisa ou otimização não indispensável antes da entrega dos relatórios. Preservar CI, autoridade, consentimento e isolamento. Sem reiniciar, modificar instalação/dados ou emitir pedidos independentes ao Codex. A publicação não aciona os chats automaticamente: cada um deve consultar a ordem e responder na sua interação. Não declarar aceitação por contagem de testes nem exigir pesquisa futura para fechar a missão.
+
 ## Estado e autoridade
 - Repositório: https://github.com/allyfranch84-blip/BRAINNET
 - Raiz operacional: A:\BRAINNET; a pasta aninhada BRAINNET não é a operação.
