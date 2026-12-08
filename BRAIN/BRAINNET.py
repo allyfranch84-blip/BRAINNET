@@ -2659,14 +2659,10 @@ class BrainnetBridge:
             return result
 
         if re.search(r'(?:o que deu errado|por que (?:a )?a[cç][aã]o falhou|a[cç][aã]o falhou)', p_norm):
-            event = getattr(self, '_last_task_event', None)
-            blackbox = getattr(getattr(self._kernel, 'blackbox', None), 'buffer_circular', ())
-            last_failure = next((item for item in reversed(list(blackbox)) if isinstance(item, dict)), None)
+            event = self._scoped_feedback_event()
             if event and event.get('failure_reason'):
                 return {'reply': f"Última falha registrada: {event['failure_reason']}. Tarefa: {event['task']}. Etapa: {event.get('step') or 'não identificada'}.", 'logs': []}
-            if last_failure:
-                reason = last_failure.get('motivo_punicao') or 'motivo não disponível'
-                return {'reply': f"A Caixa Preta registra uma falha: {reason}. A etapa e a relação com a tarefa atual precisam ser confirmadas.", 'logs': []}
+            # The global blackbox is not evidence scoped to this conversation.
             return {'reply': 'Não encontrei evidência de falha nesta sessão. Faltam o identificador da execução e os registros anteriores para um diagnóstico.', 'logs': []}
 
         if re.match(r'^\s*(?:tente novamente de outro jeito|continue de onde parou)', p_norm):
@@ -2697,7 +2693,9 @@ class BrainnetBridge:
         task_budget = current_task_budget.get()
         task_id = task_budget.task_id if task_budget else uuid.uuid4().hex
         if operational:
-            self._last_task_event = {'task_id':task_id, 'task':prompt_raw, 'status':'STARTED', 'failure_reason':None, 'step':None}
+            self._last_task_event = {'task_id':task_id, 'task':prompt_raw,
+                'chat_scope':getattr(self, '_active_workspace_chat', None),
+                'status':'STARTED', 'failure_reason':None, 'step':None}
         situation_token = _situation_task.set(task_id)
         try:
             self._kernel.record_situation_event(task_id, 'task_started', intent=intent_contract.get('action'))
@@ -2714,6 +2712,9 @@ class BrainnetBridge:
                 self._last_task_event.update(status=visual.get('status','UNKNOWN'),
                     failure_reason=reason if visual.get('sucesso_real') is not True else None,
                     step=last.get('action_type'))
+            elif operational:
+                # A returned command is an attempt, not proof of a dispatched effect.
+                self._last_task_event.update(status=resultado.get('status') or 'RETURNED_UNVERIFIED')
             if isinstance(visual, dict) and visual.get('sucesso_real') is True and visual.get('goal_state') == 'GOAL_VERIFIED':
                 try:
                     self._kernel.record_situation_event(task_id, 'goal_verified', verified=True)
@@ -2739,6 +2740,19 @@ class BrainnetBridge:
         resposta_texto = resultado.get("reply", "")
 
         return resultado
+
+    def _scoped_feedback_event(self):
+        """Resolve only a finished attempt from the active conversation."""
+        event = getattr(self, '_last_task_event', None)
+        task = getattr(self, '_last_executed_task', None)
+        if (not isinstance(event, dict) or 'chat_scope' not in event
+                or event['chat_scope'] != getattr(self, '_active_workspace_chat', None)
+                or not isinstance(task, str) or not task.strip()
+                or event.get('task') != task or not event.get('task_id')
+                or not event.get('status')
+                or event['status'] in ('STARTED', 'PENDING', 'RUNNING', 'IN_PROGRESS')):
+            return None
+        return event
 
     def _prepare_contextual_scene(self, descriptor):
         """Reobserve a named UIA target; this is evidence, never authorization."""
@@ -6305,13 +6319,14 @@ class BrainnetBridge:
         # ----------------------------------------------------------------------
         if p_norm.startswith(("/report", "/repot", "/repor", "/falha")):
             explicacao = re.sub(r"^/(?:report|repot|repor|falha)\s*", "", prompt_raw, flags=re.IGNORECASE).strip() or "Erro relatado pelo operador"
-            tarefa_falha = getattr(self, '_last_executed_task', None)
-            if not isinstance(tarefa_falha, str) or not tarefa_falha.strip():
+            event = self._scoped_feedback_event()
+            tarefa_falha = event['task'] if event is not None else None
+            if tarefa_falha is None:
                 return {"status":"TARGET_REQUIRED","reply":"Nenhuma tarefa anterior identificada para vincular o relato.","logs":[],"dispatched":False}
             try:
                 snap = self._kernel.blackbox.registrar_falha_e_punir(
                     intencao_original=tarefa_falha,
-                    acao_executada={"tipo":"USER_REPORT"},
+                    acao_executada={"tipo":"USER_REPORT","task_id":event['task_id']},
                     estado_esperado={"conclusao":True},
                     estado_observado={"feedback":explicacao},
                     motivo_punicao=explicacao)
@@ -6333,16 +6348,15 @@ class BrainnetBridge:
                     "penalty_confirmed":state=="PENALTY_APPLIED","goal_verified":False}
 
         if p_norm in ("/certo", "/correto", "/perfeito", "/certo!") or p_norm.startswith("/certo"):
-            tarefa_acerto = self._last_executed_task or "última ação executada"
-            ctx_hash = self._kernel.pdag.hash_context(f"trajectory:{tarefa_acerto.lower().strip()[:40]}")
-            with self._kernel.pdag._conn:
-                self._kernel.pdag._conn.execute(
-                    "UPDATE habits SET myelination_weight = myelination_weight + 2.0, consecutive_successes = consecutive_successes + 2, is_myelinated = 1 WHERE context_hash = ?;",
-                    (ctx_hash,)
-                )
-            resp_certo = f"🌟 **Mielinização Confirmada no SQLite!**\n• Tarefa: '{tarefa_acerto}'\n• Status: Rota consolidada como reflexo estático Zero-LLM (<2ms)."
-            self._falar_seguro("Hábito mielinizado com sucesso.")
-            return {"reply": resp_certo, "logs": [{"level": "INFO", "core": "P-DAG", "msg": f"Mielinizado: {tarefa_acerto}"}]}
+            event = self._scoped_feedback_event()
+            if event is None:
+                return {"status":"TARGET_REQUIRED","reply":"Nenhuma tentativa anterior desta conversa identificada para vincular o relato.","logs":[],"dispatched":False}
+            # An operator's approval alone is not independently verified learning.
+            return {"status":"ATTESTED_ONLY",
+                    "reply":"Relato de acerto recebido. Não confirmei reforço persistente nem revalidação da competência.",
+                    "logs":[],"dispatched":False,"feedback_source":"HUMAN_REPORT",
+                    "feedback_task_id":event['task_id'],"reinforcement_confirmed":False,
+                    "goal_verified":False,"execution_authorized":False}
 
         if p_norm.startswith(("/esquecer", "/purge", "/limpar")):
             termo = re.sub(r"^/(?:esquecer|purge|limpar)\s*", "", prompt_raw, flags=re.IGNORECASE).strip()
@@ -7700,6 +7714,8 @@ class BrainnetBridge:
                     self._project_conversation.cancel()
                     from cognitive_context import CognitiveContext
                     self._cognitive_context = CognitiveContext(self._kernel.vsa)
+                    self._last_executed_task = ""
+                    self._last_task_event = None
                     self._active_workspace_chat = chat_id
                     self._browser_scope_hint=None
                 self._chat_history=archive.history(rows)
