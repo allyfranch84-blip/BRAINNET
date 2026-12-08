@@ -5678,10 +5678,10 @@ class BrainnetBridge:
                 with opener(endpoint+'/api/tags',
                         timeout=min(2,max(.001,budget.deadline_monotonic-time.monotonic()))) as response:
                     catalog=json.loads(response.read(1024*1024))
+                budget.check_active()
                 from model_role import catalog_roles
                 model_roles=catalog_roles(catalog.get('models',[]))
-                models=[name for name,role in model_roles.items() if role not in ('EMBEDDING_ONLY','NO_COMPLETION')]
-                model=choose_model(models,'BALANCED' if (visual_generation or structured_intent or vehicle_stage in ('plan','chat_quality','public_study','chat_discourse','cog01_extract','cog01_synthesis','ac01_extract','research_plan','research_explain','research_audit')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
+                model=choose_model(model_roles,'BALANCED' if (visual_generation or structured_intent or vehicle_stage in ('plan','chat_quality','public_study','chat_discourse','cog01_extract','cog01_synthesis','ac01_extract','research_plan','research_explain','research_audit')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
                 # Only read-only conversation supplies the original question. Never
                 # route a structured motor proposal or a cold comparison by this hint.
                 if not visual_generation and not structured_intent and vehicle_stage in (None,'chat_direct','chat_quality','editor_project','editor_file'):
@@ -5692,14 +5692,19 @@ class BrainnetBridge:
                             remaining=budget.deadline_monotonic-time.monotonic()
                             if remaining>0 and not budget.cancellation_event.is_set():
                                 with opener(endpoint+'/api/ps',timeout=min(.35,remaining)) as response:
-                                    residents=resident_inventory(json.loads(response.read(1024*1024)))
+                                    resident_payload=json.loads(response.read(1024*1024))
+                                budget.check_active()
+                                residents=resident_inventory(resident_payload)
                         except (OSError,ValueError,TypeError):
                             pass
-                        selected=choose_coder(models,budget.reasoning_mode,residents,limits['num_ctx'])
+                        budget.check_active()
+                        selected=choose_coder(model_roles,budget.reasoning_mode,residents,limits['num_ctx'])
                         if selected:
                             model=selected
                             specialist_role='CODING'
                             residency_before=residents.get(selected)
+            except BudgetExhausted:
+                raise
             except Exception:
                 logger.warning('[CONVERSATION] Catálogo indisponível; modelo configurado mantido.')
         from model_role import generation_blocked

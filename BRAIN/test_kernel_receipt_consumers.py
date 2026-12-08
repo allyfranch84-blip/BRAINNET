@@ -232,10 +232,12 @@ def _c1_local_catalog_consumer(kind, endpoint):
     method=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=='_budgeted_conversation')
     block=next(n for n in method.body if isinstance(n,ast.If)
                and "settings.get('automatic')" in ast.unparse(n.test))
+    from adaptive_resource_controller import BudgetExhausted
+    ns['BudgetExhausted']=BudgetExhausted
     ns.update(self=NS(_kernel=NS(minimal_mode=True)),settings={'automatic':True},
               vehicle_model=None,visual_generation=False,structured_intent=False,vehicle_stage=None,
               budget=NS(deadline_monotonic=time.monotonic()+10,reasoning_mode='BALANCED',
-                        cancellation_event=NS(is_set=lambda:False)),
+                        cancellation_event=NS(is_set=lambda:False),check_active=Mock()),
               model='qwen2.5:1.5b',model_roles={},specialist_role='GENERAL',
               specialist_question='escreva código Python',residency_before=None,limits={'num_ctx':4096})
     def run():
@@ -296,3 +298,55 @@ def test_c1_manual_and_status_catalog_use_local_transport(monkeypatch,kind):
     opener.assert_called_once_with(endpoint+'/api/tags',timeout=3)
     ns['urllib'].request.urlopen.assert_not_called()
     ns['_save_app_config'].assert_not_called()
+
+
+@pytest.mark.parametrize('boundary',['tags','ps'])
+def test_c1_auto_catalog_rejects_results_after_cancellation(monkeypatch,boundary):
+    import io,json,time,threading,inference_backend
+    from adaptive_resource_controller import SharedTaskBudget,ExecutionLimits,BudgetExhausted
+    endpoint='http://127.0.0.1:11435'
+    cancel=threading.Event()
+    budget=SharedTaskBudget('catalog-fixture','BALANCED',time.monotonic()+60,cancel,ExecutionLimits(1,0,0,0))
+    catalog={'models':[{'name':'qwen2.5:1.5b'},{'name':'qwen2.5-coder:7b'}]}
+    residency={'models':[{'name':'qwen2.5-coder:7b','size':100,'size_vram':100,'context_length':8192}]}
+    def open_fixture(url,timeout):
+        assert url in (endpoint+'/api/tags',endpoint+'/api/ps')
+        packet=catalog if url.endswith('/tags') else residency
+        if url.endswith('/'+boundary):
+            class Response(io.BytesIO):
+                def read(self,*args):
+                    data=super().read(*args)
+                    cancel.set()
+                    return data
+            return Response(json.dumps(packet).encode())
+        return io.BytesIO(json.dumps(packet).encode())
+    opener=Mock(side_effect=open_fixture)
+    monkeypatch.setattr(inference_backend,'local_http_opener',lambda:opener)
+    run,ns=_c1_local_catalog_consumer('auto',endpoint)
+    ns['budget']=budget
+    with pytest.raises(BudgetExhausted):run()
+    assert opener.call_count==(1 if boundary=='tags' else 2)
+    assert ns['specialist_role']=='GENERAL' and ns['residency_before'] is None
+    if boundary=='tags':assert ns['model_roles']=={}
+    ns['logger'].warning.assert_not_called()
+
+
+def test_c1_auto_consumers_preserve_observed_roles_through_selection(monkeypatch):
+    import io,json,inference_backend,conversation_policy,neural_specialist
+    endpoint='http://127.0.0.1:11435'
+    catalog={'models':[{'name':'qwen2.5:1.5b'},{'name':'qwen2.5-coder:3b'},
+                       {'name':'qwen2.5-coder:7b','capabilities':['embedding']}]}
+    residency={'models':[{'name':'qwen2.5-coder:7b','size':100,'size_vram':100,'context_length':8192}]}
+    opener=Mock(side_effect=[io.BytesIO(json.dumps(catalog).encode()),io.BytesIO(json.dumps(residency).encode())])
+    monkeypatch.setattr(inference_backend,'local_http_opener',lambda:opener)
+    choose=Mock(wraps=conversation_policy.choose_model)
+    coder=Mock(wraps=neural_specialist.choose_coder)
+    monkeypatch.setattr(conversation_policy,'choose_model',choose)
+    monkeypatch.setattr(neural_specialist,'choose_coder',coder)
+    run,ns=_c1_local_catalog_consumer('auto',endpoint)
+    out=run()
+    assert out['model']=='qwen2.5-coder:3b'
+    assert out['model_roles']['qwen2.5-coder:7b']=='EMBEDDING_ONLY'
+    assert choose.call_args.args[0] is out['model_roles']
+    assert coder.call_args.args[0] is out['model_roles']
+    assert out['residency_before'] is None and opener.call_count==2
