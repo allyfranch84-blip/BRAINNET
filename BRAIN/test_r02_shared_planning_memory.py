@@ -118,7 +118,7 @@ def _public_fixture(tmp_path, *, qualified=False, negative=False):
                    polarity='negative' if negative else 'positive')
         if qualified:roles['qualifier']='sob condição'
         idx.ingest(PUBLIC_SCOPE,kind='public',reference='https://pt.wikipedia.org/?oldid=12346',
-                   label='Dobradiça',text=text,proposals=[dict(kind='relation',roles=roles,
+                   label='Dobradiça',text=text,origin_scope='chat-a',proposals=[dict(kind='relation',roles=roles,
                        gloss='',start=0,end=len(text))])
     return p
 
