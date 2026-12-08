@@ -698,3 +698,46 @@ def test_c3_embedding_transport_respects_cancel_role_and_backend():
     ll=HTTPInferenceBackend("http://127.0.0.1:8080","all-minilm:latest","llamacpp",opener=opener)
     with pytest.raises(UnsupportedOperation): ll.embed(EmbeddingRequest(("a",)))
     opener.assert_not_called()
+
+
+@pytest.mark.parametrize("missing_count",[False,True])
+def test_c3_local_pilot_reuses_frozen_calibration_and_accounts_all_batches(missing_count):
+    import io,json
+    from unittest.mock import Mock
+    from inference_backend import HTTPInferenceBackend
+    from semantic_vehicle_retrieval import OllamaBatchEncoder,run_ollama_pilot
+    rows=_selective_calibration_fixture()
+    counts=[]
+    def reply(req,timeout):
+        payload=json.loads(req.data)
+        n=len(payload["input"])
+        counts.append(n)
+        data={"model":"all-minilm:latest","embeddings":[[1.,0.]]+[[1.,float(i+1)] for i in range(n-1)]}
+        if not missing_count or len(counts)!=3:
+            data["prompt_eval_count"]=10
+        return io.BytesIO(json.dumps(data).encode())
+    opener=Mock(side_effect=reply)
+    backend=HTTPInferenceBackend("http://127.0.0.1:11435","all-minilm:latest","ollama",opener=opener)
+    encoder=OllamaBatchEncoder(backend,"all-minilm:latest",convention="minilm")
+    report=run_ollama_pilot(rows,encoder=encoder)
+    assert report["encoder_batches"]==opener.call_count==len(rows)==16
+    assert report["input_tokens"]==(None if missing_count else 160)
+    assert report["token_counted_batches"]==(15 if missing_count else 16)
+    assert report["generation_calls"]==0 and report["embedding_dimension"]==2
+    assert report["calibration"]["methods"]["neural"]["test"]["cases"]==8
+    expected=calibrate_classical_pilot_for_test(rows)
+    for method in expected["methods"]:
+        assert report["calibration"]["methods"][method]==expected["methods"][method]
+    assert not report["automatic_promotion"] and not report["model_digest_verified"]
+
+
+def test_c3_local_pilot_does_not_calibrate_if_encoder_fails():
+    from unittest.mock import Mock
+    from inference_backend import HTTPInferenceBackend
+    from semantic_vehicle_retrieval import OllamaBatchEncoder,run_ollama_pilot
+    opener=Mock(side_effect=OSError("offline"))
+    backend=HTTPInferenceBackend("http://127.0.0.1:11435","all-minilm:latest","ollama",opener=opener)
+    encoder=OllamaBatchEncoder(backend,"all-minilm:latest",convention="minilm")
+    with pytest.raises(ValueError,match="CALIBRATION_ENCODER_UNAVAILABLE"):
+        run_ollama_pilot(_selective_calibration_fixture(),encoder=encoder)
+    opener.assert_called_once()

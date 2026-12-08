@@ -508,32 +508,78 @@ class OllamaBatchEncoder:
         return result.vectors
 
 
+def run_ollama_pilot(rows, *, encoder, top_k=2):
+    """Reuse S02's frozen split evaluator; measure every requested encoder batch."""
+    if not isinstance(encoder,OllamaBatchEncoder):
+        raise ValueError("OLLAMA_BATCH_ENCODER_REQUIRED")
+    receipts=[]
+    def encode(question,descriptions):
+        started=time.perf_counter()
+        vectors=encoder(question,descriptions)
+        receipt=encoder.last_receipt
+        if not isinstance(receipt,dict):
+            raise ValueError("EMBEDDING_RECEIPT_MISSING")
+        receipts.append({**receipt,"seconds":time.perf_counter()-started})
+        return vectors
+    started=time.perf_counter()
+    calibration=calibrate_retrieval_pilot(rows,top_k=top_k,encode=encode,
+                                          encoder_id=encoder.model)
+    if len(receipts)!=len(rows):
+        raise ValueError("UNEXPECTED_ENCODER_CALL_COUNT")
+    # Do not aggregate partial token counts into a misleading total.
+    known=[r["input_tokens"] for r in receipts if type(r["input_tokens"]) is int]
+    dims={r["dimension"] for r in receipts}
+    models={r["model"] for r in receipts}
+    if len(dims)!=1 or len(models)!=1:
+        raise ValueError("INCONSISTENT_ENCODER_RECEIPTS")
+    return {"schema":"brainnet.s02.local_ollama_pilot.v1",
+            "calibration":calibration,"convention":encoder.convention,
+            "encoder_batches":len(receipts),"embedding_dimension":next(iter(dims)),
+            "reported_model":next(iter(models)),
+            "input_tokens":sum(known) if len(known)==len(receipts) else None,
+            "token_counted_batches":len(known),"generation_calls":0,
+            "encoder_seconds":sum(r["seconds"] for r in receipts),
+            "evaluation_seconds":time.perf_counter()-started,
+            "batch_receipts":receipts,
+            "model_digest_verified":False,"placement_verified":False,
+            "independent_test_verified":False,"automatic_promotion":False,
+            "facts_verified":False,"action_authorized":False}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--case", required=True)
+    inputs=ap.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--case")
+    inputs.add_argument("--pilot",help="existing frozen S02 fixture, explicit Ollama comparison")
     ap.add_argument("--top-k", required=True, type=int)
     encoders=ap.add_mutually_exclusive_group()
     encoders.add_argument("--encoder-dir")
     encoders.add_argument("--ollama-encoder",help="already installed local encoder, no download")
     ap.add_argument("--endpoint",default="http://127.0.0.1:11435")
     ap.add_argument("--classical-controls", action="store_true")
-    ap.add_argument("--convention", choices=("minilm", "e5"), default="e5")
+    ap.add_argument("--convention", choices=("minilm", "e5"))
     ap.add_argument("--run-local", action="store_true")
     args = ap.parse_args()
     if not args.run_local:
         ap.error("explicit --run-local required")
-    path = Path(args.case)
+    if args.ollama_encoder and args.convention is None:
+        ap.error("--ollama-encoder requires explicit --convention")
+    if args.pilot and not args.ollama_encoder:
+        ap.error("--pilot requires --ollama-encoder")
+    convention=args.convention or "e5"
+    path = Path(args.case or args.pilot)
     if path.stat().st_size > 512_000:
         ap.error("case exceeds size limit")
     case = json.loads(path.read_text(encoding="utf-8"))
-    prepare_case(case)
+    if not args.pilot:
+        prepare_case(case)
     encoder = None
     setup_s = None
     setup_failure = None
     if args.encoder_dir:
         started = time.perf_counter()
         try:
-            encoder = LocalMeanEncoder(args.encoder_dir, convention=args.convention)
+            encoder = LocalMeanEncoder(args.encoder_dir, convention=convention)
         except Exception as exc:
             setup_failure = type(exc).__name__
         setup_s = time.perf_counter()-started
@@ -542,12 +588,28 @@ def main():
         started=time.perf_counter()
         try:
             backend=HTTPInferenceBackend(args.endpoint,args.ollama_encoder,"ollama")
-            encoder=OllamaBatchEncoder(backend,args.ollama_encoder,convention=args.convention)
+            encoder=OllamaBatchEncoder(backend,args.ollama_encoder,convention=convention)
         except Exception as exc:
             setup_failure=type(exc).__name__
         setup_s=time.perf_counter()-started
+    if args.pilot:
+        import hashlib
+        if setup_failure:
+            print(json.dumps({"status":"ENCODER_UNAVAILABLE","encoder_failure":setup_failure,
+                              "automatic_promotion":False}))
+            raise SystemExit(2)
+        try:
+            report=run_ollama_pilot(case["cases"],encoder=encoder,top_k=args.top_k)
+        except (ValueError,KeyError,TypeError) as exc:
+            print(json.dumps({"status":"PILOT_INCOMPLETE","error":str(exc),
+                              "automatic_promotion":False}))
+            raise SystemExit(2)
+        report["fixture_sha256"]=hashlib.sha256(path.read_bytes()).hexdigest()
+        report["encoder_setup_seconds"]=setup_s
+        print(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False))
+        return
     result = compare(case, top_k=args.top_k, encode=encoder,
-                     encoder_id=args.ollama_encoder or (args.convention if args.encoder_dir else None),
+                     encoder_id=args.ollama_encoder or (convention if args.encoder_dir else None),
                      classical_controls=args.classical_controls)
     result["encoder_setup_seconds"] = setup_s
     if isinstance(encoder,OllamaBatchEncoder):
