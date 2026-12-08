@@ -152,7 +152,7 @@ class ExplicitUIAFreshnessTests(unittest.TestCase):
         from uia_chat_readonly import window_binding
         window={'hwnd':42,'pid':_external_fixture_pid(),'started':123.,'rect':(0,0,100,100)}
         self.assertEqual(window_binding(window),window)
-        for change in ({'hwnd':42.0},{'pid':_external_fixture_pid().0},{'started':True},
+        for change in ({'hwnd':42.0},{'pid':float(_external_fixture_pid())},{'started':True},
                        {'started':float('inf')},{'started':0},{'hwnd':-1}):
             with self.subTest(change=change):
                 self.assertIsNone(window_binding({**window,**change}))
