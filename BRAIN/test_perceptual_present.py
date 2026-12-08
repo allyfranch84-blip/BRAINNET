@@ -103,31 +103,37 @@ from unittest.mock import Mock
 from uia_chat_readonly import scan_explicit_window
 
 
+def _external_fixture_pid():
+    # Never collide with the runner's own PID; no native process is inspected.
+    import os
+    return 1 if os.getpid()!=1 else 2
+
+
 class ExplicitUIAFreshnessTests(unittest.TestCase):
     def test_late_scan_does_not_return_raw_or_summary_evidence(self):
         now=[10.]
-        window={'hwnd':42,'pid':2341,'started':123.0,'rect':(0,0,100,100)}
+        window={'hwnd':42,'pid':_external_fixture_pid(),'started':123.0,'rect':(0,0,100,100)}
         def scan(*a,**kw):
             now[0]=15.01
             return [{'control_type':'EditControl','rect':(1,1,9,9)}]
-        r=scan_explicit_window(42,2341,scanner=scan,provider_available=True,
+        r=scan_explicit_window(42,_external_fixture_pid(),scanner=scan,provider_available=True,
                                inspector=lambda _:window,clock=lambda:now[0],keep_rows=True)
-        self.assertEqual(r['status'],'OBSERVATION_EXPIRED')
+        self.assertEqual(r['status'],'OBSERVATION_EXPIRED',r)
         self.assertIsNone(r['control_count'])
         self.assertNotIn('rows',r)
         self.assertFalse(r['execution_authorized'])
 
     def test_late_revalidation_does_not_return_evidence(self):
         now=[10.]
-        window={'hwnd':42,'pid':2341,'started':123.0,'rect':(0,0,100,100)}
+        window={'hwnd':42,'pid':_external_fixture_pid(),'started':123.0,'rect':(0,0,100,100)}
         count=[0]
         def inspect(_):
             count[0]+=1
             if count[0]==2:now[0]=16.
             return window
-        r=scan_explicit_window(42,2341,scanner=lambda *a,**k:[{'control_type':'EditControl'}],
+        r=scan_explicit_window(42,_external_fixture_pid(),scanner=lambda *a,**k:[{'control_type':'EditControl'}],
             provider_available=True,inspector=inspect,clock=lambda:now[0],keep_rows=True)
-        self.assertEqual(r['status'],'OBSERVATION_EXPIRED')
+        self.assertEqual(r['status'],'OBSERVATION_EXPIRED',r)
         self.assertNotIn('rows',r)
         self.assertEqual(r['examples'],[])
 
@@ -136,17 +142,17 @@ class ExplicitUIAFreshnessTests(unittest.TestCase):
         scan=Mock()
         def inspect(_):
             now[0]=16.
-            return {'hwnd':42,'pid':2341,'started':123.0,'rect':(0,0,100,100)}
-        r=scan_explicit_window(42,2341,scanner=scan,provider_available=True,
+            return {'hwnd':42,'pid':_external_fixture_pid(),'started':123.0,'rect':(0,0,100,100)}
+        r=scan_explicit_window(42,_external_fixture_pid(),scanner=scan,provider_available=True,
             inspector=inspect,clock=lambda:now[0])
-        self.assertEqual(r['status'],'OBSERVATION_EXPIRED')
+        self.assertEqual(r['status'],'OBSERVATION_EXPIRED',r)
         scan.assert_not_called()
 
     def test_binding_rejects_numeric_aliases_and_invalid_lifetimes(self):
         from uia_chat_readonly import window_binding
-        window={'hwnd':42,'pid':2341,'started':123.,'rect':(0,0,100,100)}
+        window={'hwnd':42,'pid':_external_fixture_pid(),'started':123.,'rect':(0,0,100,100)}
         self.assertEqual(window_binding(window),window)
-        for change in ({'hwnd':42.0},{'pid':2341.0},{'started':True},
+        for change in ({'hwnd':42.0},{'pid':_external_fixture_pid().0},{'started':True},
                        {'started':float('inf')},{'started':0},{'hwnd':-1}):
             with self.subTest(change=change):
                 self.assertIsNone(window_binding({**window,**change}))
@@ -156,7 +162,7 @@ class ExplicitUIAFreshnessTests(unittest.TestCase):
 def test_explicit_world_discards_expired_interpretation_before_learning(tmp_path,monkeypatch):
     import ui_world_model as world
     now=[10.]
-    window={'hwnd':42,'pid':2341,'started':123.,'rect':(0,0,100,100)}
+    window={'hwnd':42,'pid':_external_fixture_pid(),'started':123.,'rect':(0,0,100,100)}
     original=world.interpret_ui_world
     def slow(**kwargs):
         result=original(**kwargs)
@@ -165,11 +171,11 @@ def test_explicit_world_discards_expired_interpretation_before_learning(tmp_path
     learner=Mock(side_effect=AssertionError('stale learning'))
     monkeypatch.setattr(world,'interpret_ui_world',slow)
     monkeypatch.setattr(world,'learn_from_world',learner)
-    r=world.observe_explicit_window_world(42,2341,
+    r=world.observe_explicit_window_world(42,_external_fixture_pid(),
         scanner=lambda *a,**k:[{'control_type':'ButtonControl','rect':(1,1,9,9)}],
         provider_available=True,inspector=lambda _:window,clock=lambda:now[0],
         learn_dir=tmp_path)
-    assert r['status']=='OBSERVATION_EXPIRED'
+    assert r['status']=='OBSERVATION_EXPIRED', r
     assert 'graph' not in r and 'rows' not in r and not r['execution_authorized']
     learner.assert_not_called()
     assert list(tmp_path.iterdir())==[]
@@ -177,25 +183,25 @@ def test_explicit_world_discards_expired_interpretation_before_learning(tmp_path
 
 def test_explicit_world_rejects_changed_binding_before_interpretation(monkeypatch):
     import ui_world_model as world
-    window={'hwnd':42,'pid':2341,'started':123.,'rect':(0,0,100,100)}
+    window={'hwnd':42,'pid':_external_fixture_pid(),'started':123.,'rect':(0,0,100,100)}
     bindings=iter([window,window,{**window,'started':124.}])
     interpret=Mock(side_effect=AssertionError('stale interpretation'))
     monkeypatch.setattr(world,'interpret_ui_world',interpret)
-    r=world.observe_explicit_window_world(42,2341,
+    r=world.observe_explicit_window_world(42,_external_fixture_pid(),
         scanner=lambda *a,**k:[{'control_type':'ButtonControl','rect':(1,1,9,9)}],
         provider_available=True,inspector=lambda _:next(bindings),clock=lambda:10.)
-    assert r['status']=='CONTEXT_CHANGED' and 'graph' not in r
+    assert r['status']=='CONTEXT_CHANGED' and 'graph' not in r, r
     interpret.assert_not_called()
 
 
 def test_explicit_world_fresh_read_only_consumer_keeps_graph(monkeypatch):
     import ui_world_model as world
-    window={'hwnd':42,'pid':2341,'started':123.,'rect':(0,0,100,100)}
+    window={'hwnd':42,'pid':_external_fixture_pid(),'started':123.,'rect':(0,0,100,100)}
     learner=Mock(side_effect=AssertionError('implicit learning'))
     monkeypatch.setattr(world,'learn_from_world',learner)
-    r=world.observe_explicit_window_world(42,2341,
+    r=world.observe_explicit_window_world(42,_external_fixture_pid(),
         scanner=lambda *a,**k:[{'control_type':'ButtonControl','rect':(1,1,9,9)}],
         provider_available=True,inspector=lambda _:window,clock=lambda:10.)
-    assert 'graph' in r and 'rows' not in r and not r['execution_authorized']
+    assert 'graph' in r and 'rows' not in r and not r['execution_authorized'], r
     assert r['learned'] is None
     learner.assert_not_called()
