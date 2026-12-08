@@ -68,6 +68,23 @@ class InferenceResult:
     native_thinking_chars: int = 0
 
 
+@dataclass(frozen=True)
+class EmbeddingRequest:
+    inputs: tuple[str, ...]
+    model: Optional[str] = None
+    timeout: float = 60.0
+    request_id: Optional[str] = None
+    cancellation_event: Optional[threading.Event] = None
+
+
+@dataclass(frozen=True)
+class EmbeddingResult:
+    request_id: str
+    model: str
+    vectors: tuple[tuple[float, ...], ...]
+    input_tokens: Optional[int] = None
+
+
 def validate_model_artifacts(model_path: str, projector_path: Optional[str] = None,
                              chat_template_path: Optional[str] = None, *,
                              require_vision: bool = False, require_template: bool = False,
@@ -385,6 +402,82 @@ class HTTPInferenceBackend(InferenceBackend):
         finally:
             with self._lock:
                 self._requests.pop(rid, None)
+
+    def embed(self, request):
+        """Explicit bounded batch on the existing Ollama transport, no generation fallback."""
+        if self.kind != "ollama":
+            return super().embed(request)
+        if not isinstance(request, EmbeddingRequest):
+            raise ConfigurationError("EmbeddingRequest obrigatorio")
+        rid = request.request_id or uuid.uuid4().hex
+        if (type(request.timeout) not in (float, int) or not math.isfinite(request.timeout)
+                or not 0 < request.timeout <= 120
+                or not isinstance(request.inputs, tuple) or not 1 <= len(request.inputs) <= 17
+                or any(not isinstance(t,str) or not t.strip() or len(t)>4096 for t in request.inputs)):
+            raise ConfigurationError("Lote de embeddings invalido",rid)
+        model=request.model or self.model
+        from model_role import role
+        if role(model)!="EMBEDDING_ONLY":
+            raise ConfigurationError("Encoder reconhecido obrigatorio",rid)
+        event=request.cancellation_event if request.cancellation_event is not None else threading.Event()
+        with self._lock:
+            if rid in self._requests:
+                raise ConfigurationError("request_id ja esta em uso",rid)
+            self._requests[rid]=event
+        deadline=time.monotonic()+request.timeout
+        try:
+            self._check(rid,event,deadline)
+            body={"model":model,"input":list(request.inputs),"truncate":False}
+            req=Request(self.endpoint+"/api/embed",data=json.dumps(body).encode("utf-8"),
+                        headers={"Content-Type":"application/json"})
+            try:
+                with self._opener(req,timeout=request.timeout) as response:
+                    raw=response.read(2_000_001)
+                self._check(rid,event,deadline)
+                if len(raw)>2_000_000:
+                    raise InvalidResponse("Resposta de embeddings excede limite",rid)
+                try:
+                    data=json.loads(raw.decode("utf-8"))
+                except (ValueError,UnicodeError) as exc:
+                    raise InvalidResponse("JSON de embeddings invalido",rid) from exc
+                if not isinstance(data,dict) or "error" in data:
+                    raise InvalidResponse("Resposta de embeddings invalida",rid)
+                reported=data.get("model")
+                allowed_names={model}
+                if ":" not in model.rsplit("/",1)[-1]:
+                    allowed_names.add(model+":latest")
+                if not isinstance(reported,str) or reported not in allowed_names:
+                    raise InvalidResponse("Modelo de embeddings divergente",rid)
+                rows=data.get("embeddings")
+                if not isinstance(rows,list) or len(rows)!=len(request.inputs):
+                    raise InvalidResponse("Quantidade de vetores divergente",rid)
+                vectors=[]
+                dimension=None
+                for row in rows:
+                    if not isinstance(row,list) or not 1<=len(row)<=2048:
+                        raise InvalidResponse("Dimensao de embedding invalida",rid)
+                    if dimension is None: dimension=len(row)
+                    if len(row)!=dimension:
+                        raise InvalidResponse("Dimensoes de embedding divergentes",rid)
+                    try:
+                        if any(type(v) not in (int,float) or not math.isfinite(v) for v in row):
+                            raise ValueError("invalid coordinate")
+                        norm=math.hypot(*row)
+                        if not math.isfinite(norm) or norm<=1e-12:
+                            raise ValueError("invalid norm")
+                        vectors.append(tuple(float(v) for v in row))
+                    except (ValueError,OverflowError) as exc:
+                        raise InvalidResponse("Vetor de embedding invalido",rid) from exc
+                count=data.get("prompt_eval_count")
+                self._check(rid,event,deadline)
+                return EmbeddingResult(rid,reported,tuple(vectors),
+                    count if type(count) is int and count>=0 else None)
+            except (HTTPError,URLError,OSError) as exc:
+                self._check(rid,event,deadline)
+                self._http_error(exc,rid)
+        finally:
+            with self._lock:
+                self._requests.pop(rid,None)
 
     def generate(self, request): return next(self._run(request, False, False))
     def chat(self, request): return next(self._run(request, True, False))

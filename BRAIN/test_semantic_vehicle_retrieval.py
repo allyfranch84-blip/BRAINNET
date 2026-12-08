@@ -631,3 +631,70 @@ def test_source_proposition_report_keeps_explicit_scope_and_all_cases():
             for a in arms.values():
                 assert a["cases"]==16 and a["positive_cases"]==12 and a["negative_cases"]==4
                 assert a["required"]==20
+
+
+@pytest.mark.parametrize("convention",["minilm","e5"])
+def test_c3_s02_uses_shared_embedding_backend_without_generation(convention):
+    import io,json
+    from unittest.mock import Mock
+    from inference_backend import HTTPInferenceBackend
+    from semantic_vehicle_retrieval import OllamaBatchEncoder
+    model="all-minilm:latest" if convention=="minilm" else "multilingual-e5-small:latest"
+    reply={"model":model,"embeddings":[[1,0],[.8,.2],[-1,0],[1,0]],"prompt_eval_count":37}
+    opener=Mock(return_value=io.BytesIO(json.dumps(reply).encode()))
+    backend=HTTPInferenceBackend("http://127.0.0.1:11435",model,"ollama",opener=opener)
+    encoder=OllamaBatchEncoder(backend,model,convention=convention)
+    result=compare(fixture(),top_k=2,encode=encoder,encoder_id=model)
+    assert result["neural"]["selected_ids"]==[3,1]
+    req=opener.call_args.args[0]
+    payload=json.loads(req.data)
+    assert req.full_url.endswith("/api/embed") and payload["truncate"] is False
+    assert len(payload["input"])==4 and "prompt" not in payload
+    if convention=="e5":
+        assert payload["input"][0].startswith("query: ")
+        assert all(x.startswith("passage: ") for x in payload["input"][1:])
+    assert encoder.last_receipt["input_tokens"]==37
+    assert encoder.last_receipt["generation_calls"]==0
+    assert not result["automatic_promotion"]
+    opener.assert_called_once()
+
+
+@pytest.mark.parametrize("change",[
+    {"embeddings":[[1,0]]},
+    {"embeddings":[[1,0],[0,0]]},
+    {"embeddings":[[1,0],[1,2,3]]},
+    {"embeddings":[[1,0],[True,2]]},
+    {"embeddings":[[1,0],[float("nan"),2]]},
+    {"model":"different"},
+])
+def test_c3_embedding_transport_refuses_invalid_receipts(change):
+    import io,json
+    from unittest.mock import Mock
+    from inference_backend import HTTPInferenceBackend,EmbeddingRequest,InvalidResponse
+    data={"model":"all-minilm:latest","embeddings":[[1,0],[0,1]],**change}
+    opener=Mock(return_value=io.BytesIO(json.dumps(data).encode()))
+    backend=HTTPInferenceBackend("http://127.0.0.1:11435","all-minilm:latest","ollama",opener=opener)
+    with pytest.raises(InvalidResponse) as err:
+        backend.embed(EmbeddingRequest(("a","b"),request_id="fixture"))
+    assert err.value.request_id=="fixture" and not backend.cancel("fixture")
+    opener.assert_called_once()
+
+
+def test_c3_embedding_transport_respects_cancel_role_and_backend():
+    import threading
+    from unittest.mock import Mock
+    from inference_backend import (HTTPInferenceBackend,EmbeddingRequest,ConfigurationError,
+                                   InferenceCancelled,UnsupportedOperation)
+    opener=Mock(side_effect=AssertionError("no HTTP"))
+    b=HTTPInferenceBackend("http://127.0.0.1:11435","all-minilm:latest","ollama",opener=opener)
+    event=threading.Event()
+    event.set()
+    with pytest.raises(InferenceCancelled):
+        b.embed(EmbeddingRequest(("a",),cancellation_event=event,request_id="cancel"))
+    assert not b.cancel("cancel")
+    for req in (EmbeddingRequest(("a",),model="qwen2.5:7b"),EmbeddingRequest(()),
+                EmbeddingRequest(("a",)*18),EmbeddingRequest((" ",))):
+        with pytest.raises(ConfigurationError): b.embed(req)
+    ll=HTTPInferenceBackend("http://127.0.0.1:8080","all-minilm:latest","llamacpp",opener=opener)
+    with pytest.raises(UnsupportedOperation): ll.embed(EmbeddingRequest(("a",)))
+    opener.assert_not_called()

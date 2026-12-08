@@ -487,11 +487,35 @@ class LocalMeanEncoder:
         return vectors.cpu().numpy()
 
 
+class OllamaBatchEncoder:
+    """Opt-in S02 consumer of the existing backend; no persistent index."""
+    def __init__(self, backend, model, *, convention):
+        from model_role import role
+        if convention not in ("minilm","e5") or role(model)!="EMBEDDING_ONLY":
+            raise ValueError("INVALID_ENCODER_CONFIGURATION")
+        self.backend,self.model,self.convention=backend,model,convention
+        self.last_receipt=None
+
+    def __call__(self, question, descriptions):
+        from inference_backend import EmbeddingRequest
+        self.last_receipt=None
+        values=([question]+list(descriptions) if self.convention=="minilm" else
+                ["query: "+question]+["passage: "+d for d in descriptions])
+        result=self.backend.embed(EmbeddingRequest(tuple(values),model=self.model))
+        self.last_receipt={"model":result.model,"input_tokens":result.input_tokens,
+                           "dimension":len(result.vectors[0]),"vectors":len(result.vectors),
+                           "generation_calls":0,"model_digest_verified":False}
+        return result.vectors
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--case", required=True)
     ap.add_argument("--top-k", required=True, type=int)
-    ap.add_argument("--encoder-dir")
+    encoders=ap.add_mutually_exclusive_group()
+    encoders.add_argument("--encoder-dir")
+    encoders.add_argument("--ollama-encoder",help="already installed local encoder, no download")
+    ap.add_argument("--endpoint",default="http://127.0.0.1:11435")
     ap.add_argument("--classical-controls", action="store_true")
     ap.add_argument("--convention", choices=("minilm", "e5"), default="e5")
     ap.add_argument("--run-local", action="store_true")
@@ -513,10 +537,21 @@ def main():
         except Exception as exc:
             setup_failure = type(exc).__name__
         setup_s = time.perf_counter()-started
+    elif args.ollama_encoder:
+        from inference_backend import HTTPInferenceBackend
+        started=time.perf_counter()
+        try:
+            backend=HTTPInferenceBackend(args.endpoint,args.ollama_encoder,"ollama")
+            encoder=OllamaBatchEncoder(backend,args.ollama_encoder,convention=args.convention)
+        except Exception as exc:
+            setup_failure=type(exc).__name__
+        setup_s=time.perf_counter()-started
     result = compare(case, top_k=args.top_k, encode=encoder,
-                     encoder_id=args.convention if args.encoder_dir else None,
+                     encoder_id=args.ollama_encoder or (args.convention if args.encoder_dir else None),
                      classical_controls=args.classical_controls)
     result["encoder_setup_seconds"] = setup_s
+    if isinstance(encoder,OllamaBatchEncoder):
+        result["encoder_receipt"]=encoder.last_receipt
     if setup_failure:
         result.update(status="ENCODER_UNAVAILABLE", encoder_failure=setup_failure)
     print(json.dumps(result, ensure_ascii=False, indent=2))
