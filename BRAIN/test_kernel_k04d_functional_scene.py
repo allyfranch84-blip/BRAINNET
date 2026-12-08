@@ -191,3 +191,65 @@ def test_visual_hypothesis_cannot_override_native_function_conflict(monkeypatch)
     out=method(b,w,{'m0':{'rect':w['rect']}},plan,{},NS(check_active=lambda:None,deadline_monotonic=time.monotonic()+60))
     assert out['status']=='TARGET_REQUIRED' and out['situated_stage']=='FUNCTIONAL_CONFLICT'
     b._move_desktop_cursor.assert_not_called();check.assert_not_called()
+
+
+@pytest.mark.parametrize('change',['none','expired_scan','expired_projection','geometry','cancel_projection'])
+def test_functional_reobservation_keeps_history_distinct_from_live_evidence(tmp_path,monkeypatch,change):
+    import sqlite3
+    from contextlib import closing
+    from threading import Event
+    from adaptive_resource_controller import SharedTaskBudget,ExecutionLimits,BudgetExhausted
+    from pdag_engine import MyelinatedPDAGEngine
+    from test_pdag_engine import _record_verified_fixture
+    from memory_recall import read_record
+    import situated_scene_context as scene
+    import situated_desktop_intent as native
+    path=tmp_path/'core1_pdag.db'
+    key='trajectory:rota teste'
+    first=MyelinatedPDAGEngine(str(path),max_nodes=16,dim=16)
+    try:
+        _record_verified_fixture(first,key,'rota teste')
+        historical=read_record(tmp_path,'pdag_nodes',key)
+        assert historical['route_provenance']['status']=='OBSERVED'
+    finally:first.close()
+    second=MyelinatedPDAGEngine(str(path),max_nodes=16,dim=16)
+    try:
+        w,rows,controls=fixture()
+        ctx={'hwnd':w['hwnd'],'pid':w['pid']}
+        proposal=second.propose_verified_procedure(key,ctx,expected_intent='rota teste')
+        assert proposal and proposal['context_revalidation_required'] and not proposal['execution_authorized']
+        assert proposal['route_spec_sha256']==historical['route_provenance']['route_spec_sha256']
+        assert proposal['route_version']==historical['route_provenance']['route_version']
+        with closing(sqlite3.connect(path)) as conn:before=tuple(conn.iterdump())
+        now=[10.]
+        valid=[True]
+        stop=Event()
+        budget=SharedTaskBudget('fixture','BALANCED',time.monotonic()+60,stop,ExecutionLimits(1,0,0,0))
+        def scan(*args,**kwargs):
+            if change=='expired_scan':now[0]=16.
+            return rows
+        scanner=Mock(side_effect=scan)
+        host=NS(_kernel=NS(eye=NS(scan_uia_properties=scanner),vision=None))
+        monkeypatch.setattr(native,'same_geometry',lambda _:valid[0])
+        project=scene.native_functional_context
+        def projection(*args,**kwargs):
+            result=project(*args,**kwargs)
+            if change=='expired_projection':now[0]=16.
+            if change=='geometry':valid[0]=False
+            if change=='cancel_projection':stop.set()
+            return result
+        monkeypatch.setattr(scene,'native_functional_context',projection)
+        if change=='cancel_projection':
+            with pytest.raises(BudgetExhausted):
+                scene.reobserve_native_function(host,w,controls['c0'],'message_composer',budget,clock=lambda:now[0])
+        else:
+            live=scene.reobserve_native_function(host,w,controls['c0'],'message_composer',budget,clock=lambda:now[0])
+            if change=='none':
+                assert live['concept']=='message_composer' and not live['semantic_verified'] and not live['action_authorized']
+            else:
+                assert live is None
+        scanner.assert_called_once_with(w['hwnd'],max_controls=1200,max_depth=24)
+        assert read_record(tmp_path,'pdag_nodes',key)['route_provenance']==historical['route_provenance']
+        assert budget.snapshot()['inference_calls_used']==0
+        with closing(sqlite3.connect(path)) as conn:assert tuple(conn.iterdump())==before
+    finally:second.close()
