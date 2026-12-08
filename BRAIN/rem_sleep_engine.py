@@ -180,74 +180,77 @@ class REMSleepEngine:
         return 0
 
     def crystallize_habits_to_skills(self) -> List[str]:
+        """Export exact historical procedures as bounded proposals only.
+        Never evict or overwrite an existing skill.
         """
-        Busca todas as rotas mielinizadas (is_myelinated = 1) no SQLite
-        e as compila em scripts Python deterministas dentro da pasta HABILIDADES.
-        """
+        import tempfile
+        pdag = self._get_pdag()
         self.skills_dir.mkdir(parents=True, exist_ok=True)
-        skills_existentes = sorted(self.skills_dir.glob("*.py"), key=os.path.getmtime)
-        if len(skills_existentes) > 100:
-            for old_skill in skills_existentes[:20]:
-                old_skill.unlink()
-        crystallized_skills: List[str] = []
-
-        with self._get_pdag().node_snapshot(myelinated_only=True) as nodes:
-            rows = [(node["context_key"], node["intent"], node["pipeline_spec"], node["consecutive_successes"]) for node in nodes]
-
-            for row in rows:
-                ctx_hash, intent, spec_json, successes = row
-                # Sanitiza o nome do arquivo a partir da intencao
-                safe_name = "".join(
-                    c if c.isalnum() else "_" for c in intent.strip().lower()
-                )[:32].strip("_")
-                if not safe_name:
-                    safe_name = f"skill_{ctx_hash[:8]}"
-
-                file_path = self.skills_dir / f"auto_{safe_name}.py"
-
-                # Parseia JSON para Python válido (JSON true/null/false não existem em Python)
-                try:
-                    spec_dict = json.loads(spec_json) if isinstance(spec_json, str) else (spec_json or {})
-                except (json.JSONDecodeError, TypeError) as ex:
-                    logger.warning(
-                        "[REM/SKILL]: spec_json inválido para intent '%s': %s. Skill não gerada.",
-                        intent, ex,
-                    )
+        remaining = max(0, 100 - sum(1 for _ in self.skills_dir.rglob("*.py")))
+        if not remaining:
+            return []
+        created = []
+        with pdag.node_snapshot(myelinated_only=True) as nodes:
+            for node in nodes:
+                if not remaining:
+                    break
+                intent = node.get("intent")
+                if not isinstance(intent, str) or not 0 < len(intent.strip()) < 40:
                     continue
-                # repr() em dict/str garante Python válido independente de aspas, \n ou unicode
-                payload_repr = repr(spec_dict)
-                intent_repr = repr(str(intent))
-                description_repr = repr(f"Rotina automatica cristalizada para: {intent}")
-                name_repr = repr(safe_name)
-                script_content = f'''# ==============================================================================
-# HABILIDADE CRISTALIZADA AUTOMATICAMENTE PELO SONO REM DO BRAINNET
-# INTENCAO: {intent}
-# SUCESSOS CONSOLIDADOS: {successes}
-# HASH SINAPTICO: {ctx_hash}
-# ==============================================================================
-import json as _json
-from skill_loader import skill
-
-PIPELINE_PAYLOAD = _json.loads({repr(spec_json)})
-
-@skill(name={name_repr}, description={description_repr})
-def execute_skill(*args, **kwargs):
-    """Retorna uma proposta; não executa os passos."""
-    return {{
-        "status": "PROPOSAL_ONLY",
-        "executed": False,
-        "verified": False,
-        "mode": "CRYSTALLIZED_ZERO_LLM",
-        "intent": {intent_repr},
-        "payload": PIPELINE_PAYLOAD
-    }}
-'''
-                with open(file_path, "w", encoding="utf-8") as f:
-                    f.write(script_content)
-
-                crystallized_skills.append(safe_name)
-
-        return crystallized_skills
+                objective = intent.lower().strip()
+                if node.get("context_key") != "trajectory:" + objective:
+                    continue
+                route = pdag.find_objective_path(intent, teacher_only=True)
+                if not isinstance(route, dict):
+                    continue
+                steps = route.get("passos")
+                if not isinstance(steps, list) or not 1 <= len(steps) <= 100:
+                    continue
+                try:
+                    payload = json.dumps({"passos": steps}, ensure_ascii=True,
+                                         allow_nan=False, sort_keys=True)
+                except (TypeError, ValueError):
+                    continue
+                if len(payload.encode("utf-8")) > 65536:
+                    continue
+                safe_name = "".join(c if c.isalnum() else "_" for c in objective)[:32].strip("_")
+                if not safe_name:
+                    continue
+                target = self.skills_dir / ("auto_" + safe_name + ".py")
+                if target.exists() or target.is_symlink():
+                    continue
+                # Constant source structure; dynamic values are data literals.
+                source = (
+                    "# BRAINNET REM: historical proposal, never execution.\n"
+                    "import json as _json\n"
+                    "from skill_loader import skill\n\n"
+                    f"@skill(name={safe_name!r}, description={'Proposta historica: ' + objective!r})\n"
+                    "def execute_skill(*args, **kwargs):\n"
+                    "    return {\n"
+                    "        'status': 'PROPOSAL_ONLY', 'executed': False,\n"
+                    "        'verified': False, 'execution_authorized': False,\n"
+                    "        'context_revalidation_required': True,\n"
+                    "        'mode': 'CRYSTALLIZED_ZERO_LLM',\n"
+                    f"        'intent': {intent!r},\n"
+                    f"        'payload': _json.loads({payload!r}),\n"
+                    "    }\n"
+                )
+                # Non-Python temporary file; publish atomically without replacement.
+                temporary = None
+                try:
+                    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
+                            dir=self.skills_dir, suffix=".tmp", delete=False) as file:
+                        temporary = Path(file.name)
+                        file.write(source)
+                    os.link(temporary, target)
+                except OSError:
+                    continue
+                finally:
+                    if temporary is not None:
+                        temporary.unlink(missing_ok=True)
+                created.append(safe_name)
+                remaining -= 1
+        return created
 
     # --------------------------------------------------------------------------
     # [BN_REM_ORCHESTRATOR] - CICLO COMPLETO DE SONO REM
