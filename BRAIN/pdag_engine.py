@@ -941,41 +941,65 @@ class MyelinatedPDAGEngine:
         return True
 
     def find_abstract_opening(self, app: str, vsa_engine: Any) -> Optional[Dict[str, Any]]:
-        """Compara o papel ACTION, sem confundir alvo novo com acao nova."""
+        """Transfer a role-bound candidate, not identity or execution authority."""
+        from pathlib import Path
         from role_binding import encode_open_concept, substitute_slots
         if not isinstance(app, str) or not app.strip():
             raise ValueError("Transferencia exige aplicativo explicito")
         intention = vsa_engine.encode_compositional(action="OPEN", target=app)
         query = encode_open_concept(vsa_engine)
         with self._lock:
-            candidates = range(self.active_count)
-            with closing(sqlite3.connect(self.db_path)) as conn, conn:
-                matches = []
-                for idx in candidates:
-                    if not self.is_active[idx]:
-                        continue
-                    score = float(vsa_engine.similarity(query, self.phase_matrix[idx]))
-                    if not np.isfinite(score) or score <= 0.70:
-                        continue
-                    row = conn.execute("SELECT pipeline_spec FROM pdag_nodes WHERE context_key = ? AND is_active = 1", (self.node_ids[idx],)).fetchone()
-                    if row is None:
-                        continue
-                    spec = json.loads(row[0])
-                    verified = self.teacher_verified[idx] and self.is_myelinated[idx]
-                    instructed = spec.get("human_taught") is True and self.beta[idx] <= self.alpha[idx]
-                    if not (verified or instructed):
-                        continue
-                    if (spec.get("meta_primitive") != "OPEN_APP" or spec.get("concept_encoding") != "FHRR_ACTION_V1"
-                            or spec.get("meta_pipeline") != [{"acao": "OPEN_APP", "app": "{SLOT_APP}"}]):
-                        continue
-                    matches.append((score, int(idx), spec))
-                if not matches:
-                    return None
-                score, idx, spec = max(matches, key=lambda item: item[0])
-                return {"pipeline": substitute_slots(spec["meta_pipeline"], {"SLOT_APP": app}),
-                        "source": self.node_ids[idx], "similarity": score, "similarity_space": "ROLE_ACTION",
-                        "pending_validation": not bool(self.teacher_verified[idx]),
-                        "raw_intent_similarity": float(vsa_engine.similarity(intention, self.phase_matrix[idx]))}
+            try:
+                with closing(sqlite3.connect(Path(self.db_path).as_uri()+'?mode=ro',
+                                             uri=True,timeout=.25)) as conn:
+                    matches = []
+                    for idx in range(self.active_count):
+                        if not self.is_active[idx]:
+                            continue
+                        score = float(vsa_engine.similarity(query, self.phase_matrix[idx]))
+                        if not np.isfinite(score) or score <= 0.70:
+                            continue
+                        key = self.node_ids[idx]
+                        row = conn.execute(
+                            "SELECT pipeline_spec,is_myelinated,teacher_verified,version,alpha,beta "
+                            "FROM pdag_nodes WHERE context_key=? AND is_active=1", (key,)).fetchone()
+                        if (row is None or not isinstance(row[0],str)
+                                or any(type(v) is not int or v not in (0,1) for v in row[1:3])
+                                or bool(row[1]) != bool(self.is_myelinated[idx])
+                                or bool(row[2]) != bool(self.teacher_verified[idx])
+                                or type(row[3]) is not int or row[3]<1
+                                or any(type(v) not in (int,float) or not np.isfinite(v) or v<=0
+                                       for v in row[4:6])):
+                            continue
+                        try:
+                            spec = json.loads(row[0])
+                        except (ValueError,TypeError):
+                            continue
+                        if not isinstance(spec,dict):
+                            continue
+                        verified = row[1]==1 and row[2]==1
+                        instructed = (row[2]==0 and spec.get("human_taught") is True
+                                      and row[5]<=row[4] and self.beta[idx]<=self.alpha[idx])
+                        if not (verified or instructed):
+                            continue
+                        if (spec.get("meta_primitive") != "OPEN_APP" or spec.get("concept_encoding") != "FHRR_ACTION_V1"
+                                or spec.get("meta_pipeline") != [{"acao": "OPEN_APP", "app": "{SLOT_APP}"}]):
+                            continue
+                        matches.append((score,idx,spec,verified,row[3],
+                                        hashlib.sha256(row[0].encode("utf-8")).hexdigest()))
+                    if not matches:
+                        return None
+                    score,idx,spec,verified,version,digest=max(matches,key=lambda item:item[0])
+                    raw=float(vsa_engine.similarity(intention,self.phase_matrix[idx]))
+                    if not np.isfinite(raw):
+                        return None
+                    return {"pipeline":substitute_slots(spec["meta_pipeline"],{"SLOT_APP":app}),
+                            "source":self.node_ids[idx],"similarity":score,"similarity_space":"ROLE_ACTION",
+                            "pending_validation":not verified,"raw_intent_similarity":raw,
+                            "route_version":version,"route_spec_sha256":digest,
+                            "execution_authorized":False,"context_revalidation_required":True}
+            except (sqlite3.Error,ValueError,TypeError,AttributeError,OverflowError):
+                return None
 
     def apply_user_report_penalty(self, intent: str, reason: str = "") -> Dict[str, Any]:
         """Invalidate an exact active competence without deleting its history."""

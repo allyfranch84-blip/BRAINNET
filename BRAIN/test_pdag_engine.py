@@ -1107,3 +1107,46 @@ def test_exact_objective_rejects_noncanonical_persisted_flags_or_spec(pdag,colum
         con.execute(f"UPDATE pdag_nodes SET {column}=? WHERE context_key=?",(value,key))
     assert pdag.find_objective_path("rota teste",teacher_only=True) is None
     assert pdag.propose_verified_procedure(key,{"hwnd":7,"pid":8},expected_intent="rota teste") is None
+
+
+def _abstract_transfer_fixture(pdag):
+    from hyperdimensional import FHRRHyperdimensionalEngine
+    from role_binding import abstract_app_demonstration
+    vsa=FHRRHyperdimensionalEngine(dim=pdag.dim)
+    feedback={"lambda_obs":1,"ncd_real":.2,"observed_hwnd":7}
+    steps=[{"acao":"HOTKEY","keys":["win"],"feedback":feedback},
+           {"acao":"TYPE","text":"notepad","feedback":feedback},
+           {"acao":"HOTKEY","keys":["enter"],"feedback":feedback}]
+    key="trajectory:abrir_app_generico"
+    pdag.record_demonstration(key,"abrir_app_generico",abstract_app_demonstration(steps,"notepad"),vsa)
+    return key,vsa
+
+
+@pytest.mark.parametrize("column,value",[
+    ("teacher_verified",0),("teacher_verified",2),("is_myelinated",0),
+    ("is_active",0),("pipeline_spec","bad json"),("pipeline_spec","[]"),
+])
+def test_abstract_transfer_refuses_durable_inconsistency(pdag,column,value):
+    import sqlite3
+    key,vsa=_abstract_transfer_fixture(pdag)
+    assert pdag.find_abstract_opening("gridcraft",vsa) is not None
+    with closing(sqlite3.connect(pdag.db_path)) as con,con:
+        con.execute(f"UPDATE pdag_nodes SET {column}=? WHERE context_key=?",(value,key))
+    assert pdag.teacher_verified[pdag.id_to_index[key]]
+    assert pdag.find_abstract_opening("gridcraft",vsa) is None
+
+
+def test_abstract_transfer_carries_source_provenance_without_authority(pdag):
+    import sqlite3
+    key,vsa=_abstract_transfer_fixture(pdag)
+    historical=pdag.find_objective_path("abrir_app_generico",teacher_only=True)["__meta__"]
+    with closing(sqlite3.connect(pdag.db_path)) as con:
+        before=tuple(con.iterdump())
+    result=pdag.find_abstract_opening("gridcraft",vsa)
+    assert result["pipeline"]==[{"acao":"OPEN_APP","app":"gridcraft"}]
+    assert result["source"]==key and not result["pending_validation"]
+    assert result["route_version"]==historical["route_version"]
+    assert result["route_spec_sha256"]==historical["route_spec_sha256"]
+    assert not result["execution_authorized"] and result["context_revalidation_required"]
+    with closing(sqlite3.connect(pdag.db_path)) as con:
+        assert tuple(con.iterdump())==before
