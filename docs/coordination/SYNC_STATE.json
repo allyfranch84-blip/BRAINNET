@@ -26,44 +26,12 @@
       "status": "ACTIVE",
       "scope": "integração global",
       "ack": "Operador designou explicitamente nesta conversa"
-    },
-    "LAB-A": {
-      "status": "ACTIVE",
-      "scope": "synthetic concurrency validation only"
-    },
-    "LAB-C": {
-      "status": "ACTIVE",
-      "scope": "synthetic test only"
     }
   },
-  "tasks": {
-    "LAB-LAB-A": {
-      "owner": "LAB-A",
-      "status": "ACTIVE",
-      "depends_on": []
-    },
-    "LAB-LAB-C": {
-      "owner": "LAB-C",
-      "status": "ACTIVE",
-      "depends_on": []
-    }
-  },
-  "reservations": {
-    "LAB-LAB-A": {
-      "paths": [
-        "docs/coordination/__sync_validation_only__"
-      ],
-      "owner": "LAB-A"
-    },
-    "LAB-LAB-C": {
-      "owner": "LAB-C",
-      "paths": [
-        "docs/coordination/__sync_validation_independent__"
-      ]
-    }
-  },
+  "tasks": {},
+  "reservations": {},
   "resources": {
-    "codex": "LAB-LAB-A",
+    "codex": null,
     "rx580": null,
     "colab": null,
     "local_test": null
@@ -97,13 +65,6 @@
       "to": "BNN-CHAT-2",
       "body": "Confirme sua identidade e registre ACK real. Consulte seu escopo, HEADs, logs e tarefas anteriores; proponha próximo incremento com caminhos e critérios. Não publique código fora de autorização existente.",
       "ack": false
-    },
-    {
-      "id": "LAB-MSG-1",
-      "from": "LAB-A",
-      "to": "LAB-C",
-      "body": "synthetic handoff",
-      "ack": false
     }
   ],
   "test_receipts": {},
@@ -115,7 +76,17 @@
     }
   ],
   "validation": {
-    "status": "REMOTE_RACE_IN_PROGRESS",
-    "real_chat_ack_count": 0
+    "status": "REMOTE_CONCURRENCY_VALIDATED_CHAT_ACK_PENDING",
+    "real_chat_ack_count": 0,
+    "remote_test": {
+      "base": "5e4839434e5142d6311f6bca62f5f4c0d6581af7",
+      "accepted": "115d7ce6548733703b642bfc3df01f7217781a19",
+      "not_applied": "2f6a2097ae619f403fe9259ec99307260444c99d",
+      "independent": "e8e77f536e3739bf46cec2c328ac7b83461ece6f",
+      "rejection": "generic GraphQL error; confirmed remote HEAD did not advance to competing commit",
+      "synthetic_message_read": true,
+      "real_handoff": false,
+      "cleanup": true
+    }
   }
 }
