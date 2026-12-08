@@ -1,3 +1,4 @@
+import math
 import numpy as np
 from PIL import Image
 import pytest
@@ -169,3 +170,47 @@ def test_explicit_profile_reaches_forward_and_receipt(monkeypatch):
     assert r['status']=='EMPTY_SAMPLE' and r['model_calls']==1
     assert r['preprocessing_profile']=='rgb_imagenet_v1'
     assert not r['semantic_verified'] and not r['action_authorized']
+
+
+def _raw():
+    return np.zeros((1,3549,85),dtype=np.float32)
+
+
+def _put(a, row, *, x=0, y=0, w=2, h=2, cls=2, score=.9):
+    a[0,row,:4] = [x,y,math.log(w),math.log(h)]
+    a[0,row,4] = score
+    a[0,row,5+cls] = .95
+
+
+@pytest.mark.parametrize('row,extent,expected', [
+    (52*10+10,(416,208),[.1731,.3462,.2115,.4231]),
+    (2704+26*5+5,(208,416),[.3077,.1538,.4615,.2308]),
+    (3380+13*2+2,(416,416),[.0769,.0769,.2308,.2308]),
+])
+def test_decode_three_scales_and_extents(row,extent,expected):
+    a=_raw(); _put(a,row)
+    out=d.decode(a,extent)
+    assert len(out)==1 and out[0]['class_id']==2
+    assert out[0]['box']==expected
+
+
+def test_rounded_zero_area_is_not_a_candidate():
+    a=_raw(); _put(a,530,w=math.exp(-12),h=math.exp(-12))
+    assert d.decode(a,(416,416))==[]
+
+
+def test_degenerate_high_scores_do_not_consume_twelve_candidate_slots():
+    a=_raw()
+    for i in range(12):
+        _put(a,530+i,w=math.exp(-12),h=math.exp(-12),score=.99)
+    for i in range(13):
+        _put(a,1040+i*3,w=1,h=1,score=.8)
+    out=d.decode(a,(416,416))
+    assert len(out)==12
+    assert all(r['box'][0]<r['box'][2] and r['box'][1]<r['box'][3] for r in out)
+    assert all(r['score']==.76 for r in out)
+
+
+def test_clipped_box_positive_area():
+    a=_raw(); _put(a,0,x=.25,y=.25,w=4,h=4)
+    assert d.decode(a,(416,208))[0]['box']==[0.,0.,.0433,.0865]

@@ -93,3 +93,73 @@ def test_budget_limits():
         a.update(str(i),[1,0,0])
     with pytest.raises(ValueError,match="PROTOTYPE_CAPACITY"):
         a.update("overflow",[1,0,0])
+
+def final_fixture():
+    return dict(old_test=[row("z1","A",[1,.12,0]),row("z2","B",[.12,1,0])],
+                new_test=[row("z3","C",[.03,.12,1])])
+
+
+def test_final_test_reports_frozen_increment_not_selection():
+    p,e=setup()
+    f=fixture()
+    final=final_fixture()
+    first=evaluate_increment(p,e,**f,**final)
+    # Change only reserved labels, not training/validation.
+    final["old_test"][0]["label"]="B"
+    final["old_test"][1]["label"]="A"
+    second=evaluate_increment(p,e,**f,**final)
+    assert first["independent_test_supplied"]
+    assert first["selection_partition"]=="validation"
+    for method in ("real","fhrr"):
+        a,b=first["methods"][method],second["methods"][method]
+        assert a["candidate_accepted_in_lab"]==b["candidate_accepted_in_lab"]==True
+        assert a["final_test"]["selected"]==b["final_test"]["selected"]=="candidate"
+        assert a["final_test"]["old"]["selected_correct"]==2
+        assert b["final_test"]["old"]["selected_correct"]==0
+        assert a["final_test"]["new"]["selected_correct"]==1
+
+
+def test_rejected_update_reports_original_even_if_final_candidate_learns():
+    p,e=setup()
+    f=fixture()
+    f["new_train"]=[row("t3","C",[1,.5,0])]
+    f["old_eval"][0]=row("e1","A",[1,.51,0])
+    f["new_eval"]=[row("e3","C",[1,.52,0])]
+    final=final_fixture()
+    final["new_test"]=[row("z3","C",[1,.49,.01])]
+    result=evaluate_increment(p,e,**f,**final)
+    for m in result["methods"].values():
+        assert not m["candidate_accepted_in_lab"]
+        assert m["final_test"]["selected"]=="original"
+        assert m["final_test"]["new"]["candidate_correct"]==1
+        assert m["final_test"]["new"]["selected_correct"]==0
+
+
+def test_final_test_both_partitions_required():
+    p,e=setup()
+    with pytest.raises(ValueError,match="BOTH_FINAL_TEST_SPLITS_REQUIRED"):
+        evaluate_increment(p,e,**fixture(),old_test=final_fixture()["old_test"])
+
+
+def test_final_test_cannot_reuse_validation_or_train_vectors():
+    p,e=setup()
+    f=fixture()
+    final=final_fixture()
+    final["old_test"][0]["embedding"]=f["old_eval"][0]["embedding"]
+    with pytest.raises(ValueError,match="EXACT_VALIDATION_TEST_OVERLAP"):
+        evaluate_increment(p,e,**f,**final)
+    final=final_fixture()
+    final["old_test"][0]["embedding"]=f["old_train"][0]["embedding"]
+    with pytest.raises(ValueError,match="EXACT_TRAIN_EVAL_OVERLAP"):
+        evaluate_increment(p,e,**f,**final)
+
+
+def test_final_test_labels_and_validation_only_compatibility():
+    p,e=setup()
+    baseline=evaluate_increment(p,e,**fixture())
+    assert not baseline["independent_test_supplied"]
+    assert all("final_test" not in m for m in baseline["methods"].values())
+    final=final_fixture()
+    final["old_test"][0]["label"]="C"
+    with pytest.raises(ValueError,match="INVALID_CLASS_INCREMENT"):
+        evaluate_increment(p,e,**fixture(),**final)
