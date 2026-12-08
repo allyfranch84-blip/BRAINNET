@@ -2,12 +2,17 @@
 No capture, persistent descriptors, person re-identification or authority.
 """
 import math
-from PIL import Image
+from PIL import Image, ImageChops
 from visual_temporal import associate_object_samples
 
 # COCO contiguous indices: bottle, cup, bowl, chair, couch, laptop,
 # mouse, keyboard, book. Restricted initial laboratory vocabulary.
 CLASSES = frozenset((39, 41, 45, 56, 57, 63, 64, 66, 73))
+
+
+_R_LUT = tuple((v//64)*16 for v in range(256))
+_G_LUT = tuple((v//64)*4 for v in range(256))
+_B_LUT = tuple(v//64 for v in range(256))
 
 
 def _descriptor(frame, box, *, spatial=False):
@@ -17,11 +22,16 @@ def _descriptor(frame, box, *, spatial=False):
     if min(roi[2]-roi[0], roi[3]-roi[1]) < 8:
         return None
     reduced = frame.crop(roi).convert('RGB').resize((32, 32), Image.Resampling.BOX)
-    counts = [0]*(256 if spatial else 64)
-    pixels = reduced.tobytes()
-    for k,(r,g,b) in enumerate(zip(pixels[::3],pixels[1::3],pixels[2::3])):
-        cell = ((k//32)//16)*2 + (k%32)//16 if spatial else 0
-        counts[cell*64+(r//64)*16+(g//64)*4+b//64] += 1
+    # Quantize each channel in Pillow's native loops. The summed L-mode
+    # code is in [0,63], so ImageChops.add cannot saturate.
+    r, g, b = reduced.split()
+    code = ImageChops.add(ImageChops.add(r.point(_R_LUT), g.point(_G_LUT)), b.point(_B_LUT))
+    if not spatial:
+        return code.histogram()[:64]
+    counts = []
+    for y in (0, 16):
+        for x in (0, 16):
+            counts.extend(code.crop((x, y, x+16, y+16)).histogram()[:64])
     return counts
 
 
