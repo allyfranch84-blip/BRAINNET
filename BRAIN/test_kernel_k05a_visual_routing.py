@@ -177,3 +177,49 @@ def test_c3_unknown_alias_and_text_model_keep_existing_generation_contract():
         backend=HTTPInferenceBackend('http://127.0.0.1:11435',model,'ollama',opener=opener)
         assert backend.generate(InferenceRequest(prompt='fixture')).text=='fixture'
         opener.assert_called_once()
+
+
+@pytest.mark.parametrize('models,configured,expected', [
+    ([], 'qwen2.5:7b', None),
+    (['all-minilm:latest'], 'qwen2.5:7b', None),
+    (['alias:latest'], 'uninstalled', None),
+    (['alias:latest'], 'alias:latest', 'alias:latest'),
+    (['alias:latest'], 'alias', 'alias:latest'),
+    (['qwen2.5:0.5b'], 'qwen2.5:7b', 'qwen2.5:0.5b'),
+    (['qwen2.5:1.5b'], 'intfloat/multilingual-e5-small', 'qwen2.5:1.5b'),
+])
+def test_c3_automatic_selection_returns_only_available_model(models,configured,expected):
+    assert choose_model(models,'FAST',configured)==expected
+
+
+@pytest.mark.parametrize('name',['all-minilm:latest','intfloat/multilingual-e5-small'])
+def test_c3_supervisor_refuses_encoder_before_start_or_warmup(name):
+    from inference_supervisor import InferenceSupervisor
+    from unittest.mock import Mock
+    supervisor=InferenceSupervisor()
+    supervisor.model=name
+    supervisor.kind='ollama'
+    supervisor._spawn=Mock(side_effect=AssertionError('no spawn'))
+    supervisor._stop_owned=Mock(side_effect=AssertionError('no stop'))
+    supervisor._json=Mock(side_effect=AssertionError('no network'))
+    assert supervisor.start() is False
+    assert supervisor.state=='UNAVAILABLE'
+    for method in (supervisor._attach_ollama,supervisor._warmup):
+        with pytest.raises(RuntimeError,match='embedding-only'):
+            method()
+    supervisor._spawn.assert_not_called()
+    supervisor._stop_owned.assert_not_called()
+    supervisor._json.assert_not_called()
+
+
+def test_c3_supervisor_probe_encoder_reports_blocked_without_generation():
+    from inference_supervisor import InferenceSupervisor
+    from unittest.mock import Mock
+    supervisor=InferenceSupervisor()
+    supervisor.model='all-minilm:latest'
+    supervisor.kind='ollama'
+    supervisor._json=Mock(side_effect=[{'version':'fixture'},{'models':[{'name':supervisor.model}]},{'models':[]}])
+    out=supervisor.preflight(probe=True)
+    assert out['selected_installed'] is True
+    assert out['inference']=='BLOCKED_MODEL_ROLE'
+    assert [c.args[0] for c in supervisor._json.call_args_list]==['/api/version','/api/tags','/api/ps']

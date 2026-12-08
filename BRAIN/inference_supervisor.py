@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.request import urlopen, Request
 from urllib.parse import urlsplit
 import psutil
+from model_role import generation_blocked
 
 LOG=logging.getLogger(__name__)
 
@@ -53,6 +54,8 @@ class InferenceSupervisor:
         return version, names
 
     def _attach_ollama(self):
+        if generation_blocked(self.model):
+            raise RuntimeError('Configured model is embedding-only, not a text generator')
         _, names = self._ollama_catalog()
         if self.model not in names and self.model + ':latest' not in names:
             raise RuntimeError('Configured local model not installed')
@@ -95,6 +98,10 @@ class InferenceSupervisor:
             report['resident'] = [{k: row.get(k) for k in ('name','size','size_vram','expires_at')} for row in rows]
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             report['errors']['resident'] = str(exc)
+        if probe and report['selected_installed'] and generation_blocked(self.model):
+            report['inference'] = 'BLOCKED_MODEL_ROLE'
+            report['errors']['generation'] = 'Configured model is embedding-only, not a text generator'
+            return report
         if probe and report['selected_installed']:
             started = time.monotonic()
             try:
@@ -144,6 +151,8 @@ class InferenceSupervisor:
         return self.manager is not None and self.manager.status()['state'] not in ('crashed','degraded','stopped','blocked','external')
 
     def _warmup(self):
+        if generation_blocked(self.model):
+            raise RuntimeError('Configured model is embedding-only, not a text generator')
         deadline=time.monotonic()+45
         while not self.stop_event.is_set() and time.monotonic()<deadline:
             if not self._alive():
@@ -201,6 +210,10 @@ class InferenceSupervisor:
     def start(self,*,reset=False):
         with self.lock:
             if self.stop_event.is_set():
+                return False
+            if generation_blocked(self.model):
+                self.state='UNAVAILABLE'
+                self.error='Configured model is embedding-only, not a text generator'
                 return False
             self.state='STARTING'
             try:

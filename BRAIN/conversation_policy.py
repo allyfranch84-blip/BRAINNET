@@ -22,7 +22,14 @@ def choose_model(models, effort, configured):
     # 0.5B is an economical last resort, not a claim of equivalent quality.
     selected=next((name for name in (*order,'qwen2.5:0.5b') if name in available),None)
     if selected:return selected
-    return None if generation_blocked(configured) else configured
+    # The caller supplies the observed catalog, not a guess about installation.
+    if not isinstance(configured,str) or not configured:
+        return None
+    if configured in available:
+        return configured
+    if ':' not in configured.rsplit('/',1)[-1] and configured+':latest' in available:
+        return configured+':latest'
+    return None
 
 
 def conversation_seconds(effort):
