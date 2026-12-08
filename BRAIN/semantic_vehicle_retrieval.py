@@ -69,6 +69,107 @@ def cosine_scores(vectors, count):
     return np.clip(unit[1:] @ unit[0], -1., 1.).tolist()
 
 
+def _select_ranked(ranked, top_k, floor):
+    eligible = [row for row in ranked if row["score"] >= floor]
+    selected = [row["id"] for row in eligible[:top_k]]
+    if (len(eligible) > top_k and
+            abs(eligible[top_k-1]["score"] - eligible[top_k]["score"]) <= 1e-12):
+        return [], "ABSTAIN_BOUNDARY_TIE"
+    return selected, "CANDIDATES" if selected else "ABSTAIN_BELOW_FLOOR"
+
+
+def calibrate_classical_pilot(rows, *, top_k=2):
+    """Bounded classical-only lab; fit score floors on validation, never test.
+
+    Source group separation is a caller-supplied property, not proof of
+    independence. A floor is not confidence or semantic verification.
+    """
+    if not isinstance(rows, list) or not 2 <= len(rows) <= 64:
+        raise ValueError("INVALID_CALIBRATION_ROWS")
+    seen, groups = set(), {}
+    splits = {"validation": [], "test": []}
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != {"id", "split", "source_group", "case"}:
+            raise ValueError("INVALID_CALIBRATION_ROW")
+        i, split, group = row["id"], row["split"], row["source_group"]
+        if (not isinstance(i, str) or not i.strip() or len(i) > 128 or i in seen
+                or not isinstance(split, str) or split not in splits
+                or not isinstance(group, str) or not group.strip() or len(group) > 128
+                or (group in groups and groups[group] != split)):
+            raise ValueError("CALIBRATION_SPLIT_OVERLAP_OR_INVALID_ID")
+        seen.add(i)
+        groups[group] = split
+        _, blocks, required = prepare_case(row["case"], allow_empty_required=True)
+        if type(top_k) is not int or not 1 <= top_k <= len(blocks):
+            raise ValueError("INVALID_TOP_K")
+        splits[split].append((row, required))
+    for values in splits.values():
+        if not any(req for _, req in values) or not any(not req for _, req in values):
+            raise ValueError("POSITIVE_AND_NEGATIVE_CASES_REQUIRED")
+
+    def score(values):
+        scored = []
+        for row, required in values:
+            receipt = compare(row["case"], top_k=top_k, classical_controls=True,
+                              allow_unanswerable=True)
+            ranks = {"lexical": receipt["lexical"]["ranked"]}
+            ranks.update({name: receipt["classical_controls"][name]["ranked"]
+                          for name in ("bm25", "trigram_cosine")})
+            scored.append((row["id"], required, ranks))
+        return scored
+
+    def measure(scored, method, floor):
+        details = []
+        for i, required, ranks in scored:
+            if floor is None:
+                selected = [r["id"] for r in ranks[method][:top_k]]
+                status = "FIXED_K"
+            else:
+                selected, status = _select_ranked(ranks[method], top_k, floor)
+            chosen = set(selected)
+            details.append({"id": i, "positive": bool(required), "selected_ids": selected,
+                            "status": status, "exact": chosen == required,
+                            "tp": len(chosen & required), "fp": len(chosen - required),
+                            "fn": len(required - chosen)})
+        positives = [d for d in details if d["positive"]]
+        negatives = [d for d in details if not d["positive"]]
+        accepted = sum(bool(d["selected_ids"]) for d in details)
+        tp, fp, fn = (sum(d[k] for d in details) for k in ("tp", "fp", "fn"))
+        return {"cases": len(details), "exact": sum(d["exact"] for d in details),
+                "positive_count": len(positives), "positive_exact": sum(d["exact"] for d in positives),
+                "positive_abstentions": sum(not d["selected_ids"] for d in positives),
+                "negative_count": len(negatives),
+                "negative_false_accepts": sum(bool(d["selected_ids"]) for d in negatives),
+                "accepted": accepted, "coverage": accepted / len(details),
+                "tp": tp, "fp": fp, "fn": fn, "details": details}
+
+    validation = score(splits["validation"])
+    frozen = {}
+    for method in ("lexical", "bm25", "trigram_cosine"):
+        values = sorted({r["score"] for _, _, ranks in validation for r in ranks[method]})
+        # Include the explicit reject-all alternative. No test-derived cutoffs.
+        candidates = values + [math.nextafter(values[-1], math.inf)]
+        trials = [(floor, measure(validation, method, floor)) for floor in candidates]
+        # Predeclared objective: exact set match incl. empty negatives; break ties
+        # by fewer negative false accepts, then more exact positives, then floor.
+        floor, metrics = max(trials, key=lambda p: (p[1]["exact"],
+                             -p[1]["negative_false_accepts"], p[1]["positive_exact"], p[0]))
+        frozen[method] = {"floor": floor, "validation": metrics,
+                          "validation_candidate_count": len(candidates),
+                          "fixed_k_validation": measure(validation, method, None)}
+    # Score held-out cases only AFTER all floors have been chosen.
+    test = score(splits["test"])
+    for method, record in frozen.items():
+        record["test"] = measure(test, method, record["floor"])
+        record["fixed_k_test"] = measure(test, method, None)
+    return {"schema": "brainnet.selective_classical_calibration.v1",
+            "top_k": top_k, "fit_split": "validation", "evaluation_split": "test",
+            "selection_objective": "exact_count_then_fewer_negative_false_accepts_then_positive_exact_then_higher_floor",
+            "source_group_disjoint": True, "methods": frozen,
+            "independent_test_verified": False, "calibration_generalizes": False,
+            "facts_verified": False, "automatic_promotion": False, "action_authorized": False}
+
+
 def compare(case, *, top_k, encode=None, encoder_id=None, classical_controls=False,
             allow_unanswerable=False, selective_floors=None):
     """encode(question, descriptions)->query vector followed by document vectors.
@@ -144,12 +245,7 @@ def compare(case, *, top_k, encode=None, encoder_id=None, classical_controls=Fal
                                    "false_accept": None, "exact_selection": None,
                                    "text": None, "structural_verified": False}
                 continue
-            eligible = [row for row in arm["ranked"] if row["score"] >= floor]
-            selected = [row["id"] for row in eligible[:top_k]]
-            state = "CANDIDATES" if selected else "ABSTAIN_BELOW_FLOOR"
-            if (len(eligible) > top_k and
-                    abs(eligible[top_k-1]["score"] - eligible[top_k]["score"]) <= 1e-12):
-                selected, state = [], "ABSTAIN_BOUNDARY_TIE"
+            selected, state = _select_ranked(arm["ranked"], top_k, floor)
             hits = len(set(selected) & required)
             rendered, refs = assemble(selected, blocks) if selected else (None, [])
             selective[name] = {

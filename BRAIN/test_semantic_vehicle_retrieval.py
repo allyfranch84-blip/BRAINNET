@@ -204,3 +204,56 @@ def test_r01_new_source_selective_fixture_preflight(index):
     assert r["lexical"]["structural_verified"]
     assert (r["lexical"]["recall"] is None) == (not required)
     assert not r["automatic_promotion"] and not r["action_authorized"]
+
+
+def _selective_calibration_fixture():
+    import json
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "docs" / "fixtures"
+    return json.loads((root / "R01_SELECTIVE_SOURCE_PILOT.json").read_text(encoding="utf-8"))["cases"]
+
+
+def test_selective_calibration_reports_held_out_negative_and_positive_metrics():
+    from semantic_vehicle_retrieval import calibrate_classical_pilot
+    r = calibrate_classical_pilot(_selective_calibration_fixture())
+    assert r["fit_split"] == "validation" and r["evaluation_split"] == "test"
+    assert not r["automatic_promotion"] and not r["calibration_generalizes"]
+    for m in r["methods"].values():
+        assert m["validation_candidate_count"] > 1
+        for split in ("validation", "test"):
+            a = m[split]
+            assert a["cases"] == 8 and a["positive_count"] == a["negative_count"] == 4
+            assert 0 <= a["negative_false_accepts"] <= 4
+            assert 0 <= a["positive_abstentions"] <= 4
+            assert a["exact"] == a["positive_exact"] + 4 - a["negative_false_accepts"]
+            assert a["coverage"] == a["accepted"] / 8
+            assert m["fixed_k_" + split]["negative_false_accepts"] == 4
+
+
+def test_held_out_labels_cannot_change_calibrated_floors():
+    from semantic_vehicle_retrieval import calibrate_classical_pilot
+    rows = _selective_calibration_fixture()
+    a = calibrate_classical_pilot(rows)
+    for row in rows:
+        if row["split"] == "test":
+            row["case"]["required_ids"] = [] if row["case"]["required_ids"] else [4]
+    b = calibrate_classical_pilot(rows)
+    for name in a["methods"]:
+        assert a["methods"][name]["floor"] == b["methods"][name]["floor"]
+        assert a["methods"][name]["validation"] == b["methods"][name]["validation"]
+
+
+def test_calibration_rejects_source_group_leakage():
+    from semantic_vehicle_retrieval import calibrate_classical_pilot
+    rows = _selective_calibration_fixture()
+    rows[-1]["source_group"] = rows[0]["source_group"]
+    with pytest.raises(ValueError, match="CALIBRATION_SPLIT_OVERLAP"):
+        calibrate_classical_pilot(rows)
+
+
+def test_calibration_requires_negatives_in_each_partition():
+    from semantic_vehicle_retrieval import calibrate_classical_pilot
+    rows = [r for r in _selective_calibration_fixture()
+            if r["split"] != "test" or r["case"]["required_ids"]]
+    with pytest.raises(ValueError, match="POSITIVE_AND_NEGATIVE_CASES_REQUIRED"):
+        calibrate_classical_pilot(rows)
