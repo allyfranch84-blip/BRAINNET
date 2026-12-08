@@ -560,3 +560,80 @@ def test_ui_reports_only_confirmed_linked_skill_receipt(value,state,expected):
     exec(compile(ast.Module(body=branch.body[start:start+2],type_ignores=[]),"skill_ui","exec"),env)
     assert env["semantic_skill_committed"] is expected
     assert ("Evidência da habilidade" in env["learning_text"]) is expected
+
+
+def _permanent_row(engine, key):
+    import sqlite3
+    assert engine.flush_pending_writes(5.)
+    with closing(sqlite3.connect(engine.db_path)) as conn:
+        return conn.execute("SELECT is_permanent,is_myelinated,teacher_verified FROM pdag_nodes WHERE context_key=?",
+                            (key,)).fetchone()
+
+
+@pytest.mark.parametrize("mode",["taught","confirmed"])
+def test_retention_tag_survives_updates_and_reload(pdag,mode):
+    import numpy as np
+    key="trajectory:rota teste"
+    pipeline={"passos":[{"acao":"CLICK"}]}
+    if mode=="taught":
+        assert pdag.record_human_demonstration(key,"rota teste",pipeline)
+    else:
+        assert pdag.record_user_confirmed_route(key,"rota teste",pipeline,
+                   np.ones(pdag.dim,dtype=np.complex64),None)
+    idx=pdag.id_to_index[key]
+    assert bool(pdag.is_permanent[idx])
+    assert _permanent_row(pdag,key)[0]==1
+    pdag.record_execution(key,"rota teste",pipeline,0.)
+    assert _permanent_row(pdag,key)==(1,0,0)
+    # Retention is not factual verification; failed competence must not replay.
+    assert pdag.find_objective_path("rota teste",teacher_only=True) is None
+    pdag.last_active[idx]=time.time()-100*86400
+    pdag.weights[idx]=.01
+    assert pdag.apply_ebbinghaus_decay(90)==0
+    assert _permanent_row(pdag,key)==(1,0,0)
+    pdag.close()
+    reloaded=MyelinatedPDAGEngine(pdag.db_path,max_nodes=100,dim=pdag.dim)
+    try:
+        idx=reloaded.id_to_index[key]
+        assert bool(reloaded.is_permanent[idx])
+        assert not reloaded.teacher_verified[idx] and not reloaded.is_myelinated[idx]
+        reloaded.last_active[idx]=time.time()-100*86400
+        reloaded.weights[idx]=.01
+        assert reloaded.apply_ebbinghaus_decay(90)==0
+        assert _permanent_row(reloaded,key)==(1,0,0)
+    finally:
+        reloaded.close()
+
+
+def test_retention_tag_does_not_leak_to_new_slot(tmp_path):
+    engine=MyelinatedPDAGEngine(str(tmp_path/"slots.db"),max_nodes=1,dim=16)
+    try:
+        old="trajectory:ensinada"
+        engine.record_human_demonstration(old,"ensinada",{"passos":[{"acao":"CLICK"}]})
+        assert bool(engine.is_permanent[0])
+        engine.record_execution("new","new",{"passos":[]},.85)
+        assert not engine.is_permanent[0]
+        assert _permanent_row(engine,old)[0]==1
+        assert _permanent_row(engine,"new")[0]==0
+    finally:
+        engine.close()
+
+
+def test_revert_restores_retention_tag_from_archived_route(pdag):
+    key="trajectory:rota teste"
+    pipeline={"passos":[{"acao":"CLICK"}]}
+    pdag.record_execution(key,"rota teste",pipeline,.85)
+    assert _permanent_row(pdag,key)[0]==0
+    pdag.record_human_demonstration(key,"rota teste",pipeline)
+    assert _permanent_row(pdag,key)[0]==1
+    pdag.revert_route(key)
+    assert not pdag.is_permanent[pdag.id_to_index[key]]
+    assert _permanent_row(pdag,key)[0]==0
+
+
+def test_explicit_penalty_does_not_remove_retention_tag(pdag):
+    key="trajectory:rota teste"
+    pdag.record_human_demonstration(key,"rota teste",{"passos":[{"acao":"CLICK"}]})
+    pdag.apply_user_report_penalty("rota teste","fixture")
+    assert _permanent_row(pdag,key)==(1,0,0)
+    assert bool(pdag.is_permanent[pdag.id_to_index[key]])

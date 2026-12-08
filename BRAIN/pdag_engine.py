@@ -277,7 +277,7 @@ class MyelinatedPDAGEngine:
                 conn.execute("UPDATE concepts SET status_habilidade = 1 WHERE id IN (SELECT concept_id FROM concept_skill_routes WHERE route_key = ?)", (key,))
             idx = self._get_or_create_node(key, snapshot["intent"])
             self.phase_matrix[idx] = np.frombuffer(snapshot["phase_blob"], dtype=np.complex64)
-            for field in ("alpha", "beta", "consecutive_successes", "is_myelinated", "teacher_verified", "is_active", "last_active"):
+            for field in ("alpha", "beta", "consecutive_successes", "is_myelinated", "teacher_verified", "is_permanent", "is_active", "last_active"):
                 getattr(self, field)[idx] = snapshot[field]
             self.weights[idx] = snapshot["weight"]
             return version + 1
@@ -429,6 +429,7 @@ class MyelinatedPDAGEngine:
         self.consecutive_successes[idx] = 0
         self.is_myelinated[idx] = False
         self.teacher_verified[idx] = False
+        self.is_permanent[idx] = False
         self.is_active[idx] = True
         self.last_active[idx] = time.time()
         
@@ -548,6 +549,7 @@ class MyelinatedPDAGEngine:
             spec_json = json.dumps(pipeline or {"passos": []})
             self._db_queue.put({
                 "teacher_verified": bool(self.teacher_verified[idx]),
+                "is_permanent": bool(self.is_permanent[idx]),
                 "op": "upsert",
                 "revision": route_revision,
                 "key": context_key,
@@ -814,6 +816,7 @@ class MyelinatedPDAGEngine:
         with self._lock:
             idx = self._get_or_create_node(context_key, intent, vsa_engine)
             self.teacher_verified[idx] = self.is_myelinated[idx] = False
+            self.is_permanent[idx] = True
             self.is_active[idx] = True
             if spec.get("meta_primitive") == "OPEN_APP" and vsa_engine is not None:
                 from role_binding import encode_open_concept
@@ -864,7 +867,8 @@ class MyelinatedPDAGEngine:
                 "spec": json.dumps(pipeline), "phase": self.phase_matrix[idx].tobytes(),
                 "weight": 1.0, "alpha": float(self.alpha[idx]), "beta": float(self.beta[idx]),
                 "successes": int(self.consecutive_successes[idx]), "myelin": 1,
-                "teacher_verified": True, "time": float(self.last_active[idx])})
+                "teacher_verified": True, "is_permanent": bool(self.is_permanent[idx]),
+                "time": float(self.last_active[idx])})
         if not self.flush_pending_writes(5.0):
             raise RuntimeError("SQLite nao confirmou a persistencia da demonstracao")
         return True
@@ -922,6 +926,7 @@ class MyelinatedPDAGEngine:
                     "op": "upsert",
                     "key": self.node_ids[idx],
                     "intent": intent,
+                    "is_permanent": bool(self.is_permanent[idx]),
                     "spec": json.dumps({"status": "punished"}),
                     "phase": self.phase_matrix[idx].tobytes(),
                     "weight": float(new_weight),
