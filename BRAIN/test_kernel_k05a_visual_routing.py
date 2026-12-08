@@ -430,3 +430,53 @@ def test_c3_invalid_resident_context_never_promotes_specialist(context):
     small,large='qwen2.5-coder:3b','qwen2.5-coder:7b'
     assert choose_coder([small,large],'BALANCED',
         {large:{'placement':'GPU','context_tokens':context}},4096)==small
+
+
+def test_c3_benchmark_cost_receipts_and_controlled_transport():
+    import json
+    from adaptive_model_policy import benchmark,PROBES
+    model='qwen2.5:1.5b'
+    responses=iter([expected for _,_,expected in PROBES])
+    def api(path,payload=None,timeout=5):
+        if path=='/api/version':return {'version':'fixture'}
+        if path=='/api/tags':return {'models':[{'name':model}]}
+        assert path=='/api/generate' and payload['model']==model
+        return {'model':model,'response':json.dumps(next(responses)),'done':True,'done_reason':'stop',
+                'prompt_eval_count':100,'eval_count':10,'eval_duration':1000000000}
+    rows=benchmark('FAST',api=api)
+    assert len(rows)==3 and all(r['status']=='PASS_CONTROLLED' for r in rows)
+    assert all(r['total_tokens']==110 and r['tokens_per_second']==10 for r in rows)
+    assert all(r['reported_model_name_matched'] and not r['model_digest_verified'] for r in rows)
+
+
+@pytest.mark.parametrize('change',[
+    {'model':'different'},{'model':None},{'done_reason':None},
+    {'done_reason':'length'},{'eval_count':0},{'eval_count':True},
+    {'eval_count':257},{'prompt_eval_count':2048},{'error':'fixture'},
+])
+def test_c3_benchmark_does_not_accept_invalid_model_or_cost_receipt(change):
+    import json
+    from adaptive_model_policy import benchmark,PROBES
+    model='qwen2.5:1.5b'
+    expected=iter([row[2] for row in PROBES])
+    def api(path,payload=None,timeout=5):
+        if path=='/api/version':return {'version':'fixture'}
+        if path=='/api/tags':return {'models':[{'name':model}]}
+        return {'model':model,'response':json.dumps(next(expected)),'done':True,'done_reason':'stop',
+                'prompt_eval_count':100,'eval_count':10,**change}
+    rows=benchmark('FAST',api=api)
+    assert rows and all(r['status']=='FAIL' for r in rows)
+
+
+def test_c3_benchmark_missing_input_count_is_unknown_not_zero():
+    import json
+    from adaptive_model_policy import benchmark,PROBES
+    model='qwen2.5:1.5b'
+    expected=iter([row[2] for row in PROBES])
+    def api(path,payload=None,timeout=5):
+        if path=='/api/version':return {'version':'fixture'}
+        if path=='/api/tags':return {'models':[{'name':model}]}
+        return {'model':model,'response':json.dumps(next(expected)),'done':True,'done_reason':'stop','eval_count':10}
+    rows=benchmark('FAST',api=api)
+    assert all(r['status']=='PASS_CONTROLLED' and r['total_tokens'] is None
+               and r['reported_context_within_budget'] is None for r in rows)

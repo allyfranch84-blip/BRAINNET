@@ -4,7 +4,8 @@ import json
 import time
 from urllib.error import HTTPError
 from urllib.request import Request
-from inference_backend import NoRedirect, local_http_opener
+from inference_backend import (NoRedirect, local_http_opener, validate_reported_ollama_model,
+                               InferenceError, InvalidResponse)
 from model_role import catalog_roles, generation_candidates
 
 ENDPOINT = 'http://127.0.0.1:11435'
@@ -77,19 +78,33 @@ def benchmark(mode, api=local_json):
             result = api('/api/generate', {'model': policy['model'], 'prompt': prompt, 'stream': False,
                          'format': 'json', 'keep_alive': '30s', 'options': {'num_ctx': policy['num_ctx'],
                          'num_predict': policy['num_predict'], 'temperature': 0}}, timeout=policy['timeout'])
+            if not isinstance(result,dict) or 'error' in result:
+                raise InvalidResponse('Invalid benchmark response')
+            validate_reported_ollama_model(result,policy['model'],required=True)
             text = result.get('response')
-            complete = result.get('done') is True and result.get('done_reason') not in ('length', 'max_tokens')
+            complete = result.get('done') is True and result.get('done_reason') == 'stop'
             try:
                 correct = isinstance(text, str) and json.loads(text) == expected
             except ValueError:
                 correct = False
-            count, duration = result.get('eval_count'), result.get('eval_duration')
-            rate = (round(count * 1e9 / duration, 2) if type(count) is int and count >= 0 and
-                    type(duration) is int and duration > 0 else None)
-            rows.append({'probe': probe_id, 'model': policy['model'], 'status': 'PASS_REAL' if complete and correct else 'FAIL',
-                         'done_reason': result.get('done_reason'), 'output_tokens': count, 'tokens_per_second': rate,
-                         'load_duration_ns': result.get('load_duration'), 'elapsed_ms': round((time.perf_counter()-start)*1000)})
-        except (OSError, ValueError, HTTPError) as exc:
+            def count(value):
+                return value if type(value) is int and 0 <= value <= 2**63-1 else None
+            output=count(result.get('eval_count'))
+            input_count=count(result.get('prompt_eval_count'))
+            duration=count(result.get('eval_duration'))
+            complete = complete and output is not None and 0 < output <= policy['num_predict']
+            context_ok=(input_count+output <= policy['num_ctx']
+                        if input_count is not None and output is not None else None)
+            complete = complete and context_ok is not False
+            rate=round(output*1e9/duration,2) if output is not None and duration else None
+            success='PASS_REAL' if api is local_json else 'PASS_CONTROLLED'
+            rows.append({'probe': probe_id, 'model': policy['model'], 'status': success if complete and correct else 'FAIL',
+                         'done_reason': result.get('done_reason'), 'input_tokens': input_count, 'output_tokens': output,
+                         'total_tokens': input_count+output if input_count is not None and output is not None else None,
+                         'reported_context_within_budget':context_ok,'tokens_per_second': rate,
+                         'reported_model_name_matched':True,'model_digest_verified':False,
+                         'load_duration_ns': count(result.get('load_duration')), 'elapsed_ms': round((time.perf_counter()-start)*1000)})
+        except (OSError, ValueError, HTTPError, InferenceError) as exc:
             rows.append({'probe': probe_id, 'model': policy['model'], 'status': 'FAIL', 'error_type': type(exc).__name__})
             break
     return rows
