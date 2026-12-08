@@ -245,12 +245,20 @@ def scan_explicit_concept(hwnd,pid,kind,*,scanner,provider_available,index,
     def active():
         if check_active() is False or scope_allowed() is not True:
             raise ValueError('CONTEXT_CHANGED')
+    class NativeContextLost(Exception):
+        """The requested native window is absent or has a different identity."""
+
     def identity():
         active()
-        value=window_binding(inspect(hwnd))
+        raw=inspect(hwnd)
         active()
-        if (value is None or value['hwnd']!=hwnd or value['pid']!=pid):
+        if raw is None:
+            raise NativeContextLost()
+        value=window_binding(raw)
+        if value is None:
             raise ValueError('CONTEXT_CHANGED')
+        if value['hwnd']!=hwnd or value['pid']!=pid:
+            raise NativeContextLost()
         return dict(hwnd=hwnd,pid=pid,process_started=value['started'],
                     window_rect=value['rect'])
     try:
@@ -320,5 +328,7 @@ def scan_explicit_concept(hwnd,pid,kind,*,scanner,provider_available,index,
         return done('PERCEPTUAL_CONCEPT_READY',reply,structural_verified=True,
                     concept_kind=selected.value,source_urls=result['sources'],
                     inference_calls=0,scene_observations=1)
+    except NativeContextLost:
+        return done('CONTEXT_CHANGED')
     except Exception:
         return done('CONTEXT_OR_MEMORY_UNAVAILABLE')
