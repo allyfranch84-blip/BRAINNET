@@ -1,0 +1,145 @@
+{
+  "schema": "brainnet.r01.hosted_s02_stress.v1",
+  "commit": "6d4169922722ecdce6a0d8ac2e6e8e853a9093f5",
+  "model": "intfloat/multilingual-e5-small",
+  "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+  "artifact_hashes": {
+    "config.json": "69137736cab8b8903a07fe8afaafdda25aac55415a12a55d1bffa9f581abf959",
+    "model.safetensors": "1a55775f53449dac10a2bcbc312469fac40b96d53198c407081a831f81c98477",
+    "tokenizer.json": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+    "tokenizer_config.json": "a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b",
+    "special_tokens_map.json": "d05497f1da52c5e09554c0cd874037a083e1dc1b9cfd48034d1c717f1afc07a7",
+    "sentencepiece.bpe.model": "cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865"
+  },
+  "fixture_sha256": "980e5d3bc72eb7ea7850b6f46279f19d281ed6555d36ba98d12cd750ceb1627a",
+  "device": "cpu",
+  "threads": 2,
+  "torch": "2.8.0+cpu",
+  "transformers": "4.55.4",
+  "numpy": "2.2.6",
+  "embedding_dim": 384,
+  "download_and_hash_seconds": 5.635594742999999,
+  "setup_seconds": 1.6449189260000026,
+  "extraction_seconds": 0.7150444619999945,
+  "process_peak_rss_bytes": 1031471104,
+  "summary": {
+    "lexical": [
+      {
+        "k": 1,
+        "macro_precision": 0.25,
+        "macro_recall": 0.20833333333333334,
+        "complete": 2
+      },
+      {
+        "k": 2,
+        "macro_precision": 0.2916666666666667,
+        "macro_recall": 0.4583333333333333,
+        "complete": 5
+      },
+      {
+        "k": 3,
+        "macro_precision": 0.3611111111111111,
+        "macro_recall": 0.8333333333333334,
+        "complete": 9
+      }
+    ],
+    "bm25": [
+      {
+        "k": 1,
+        "macro_precision": 0.5,
+        "macro_recall": 0.375,
+        "complete": 3
+      },
+      {
+        "k": 2,
+        "macro_precision": 0.4166666666666667,
+        "macro_recall": 0.5833333333333334,
+        "complete": 6
+      },
+      {
+        "k": 3,
+        "macro_precision": 0.3611111111111111,
+        "macro_recall": 0.7916666666666666,
+        "complete": 9
+      }
+    ],
+    "trigram_cosine": [
+      {
+        "k": 1,
+        "macro_precision": 0.75,
+        "macro_recall": 0.5833333333333334,
+        "complete": 5
+      },
+      {
+        "k": 2,
+        "macro_precision": 0.4166666666666667,
+        "macro_recall": 0.6666666666666666,
+        "complete": 6
+      },
+      {
+        "k": 3,
+        "macro_precision": 0.3611111111111111,
+        "macro_recall": 0.8333333333333334,
+        "complete": 9
+      }
+    ],
+    "e5": [
+      {
+        "k": 1,
+        "macro_precision": 0.5833333333333334,
+        "macro_recall": 0.4583333333333333,
+        "complete": 4
+      },
+      {
+        "k": 2,
+        "macro_precision": 0.5,
+        "macro_recall": 0.7916666666666666,
+        "complete": 8
+      },
+      {
+        "k": 3,
+        "macro_precision": 0.3611111111111111,
+        "macro_recall": 0.8333333333333334,
+        "complete": 9
+      }
+    ]
+  },
+  "independent_test": false,
+  "facts_verified": false,
+  "quality_verified": false,
+  "automatic_promotion": false,
+  "action_authorized": false,
+  "classification_artifact": {
+    "filename": "R01_E5_HOSTED_EMBEDDINGS.json",
+    "sha256": "e82a9999d1852d72cc23d20bf825fe535bc05e7816af01fd2b2a73cfa2a0ffac",
+    "sample_count": 30,
+    "extraction_seconds": 0.20817464200000302
+  },
+  "provenance": {
+    "run_id": 47969746842,
+    "job_id": 147152525049,
+    "artifact_id": 16128315232,
+    "artifact_zip_sha256": "0e6b6b5d68e4d6f4e59d9228ec66dbe158f25ec7aab4987af7a766c3a21ceb59",
+    "classification_sha256": "e82a9999d1852d72cc23d20bf825fe535bc05e7816af01fd2b2a73cfa2a0ffac",
+    "classification_verified": {
+      "zip_and_file_hashes_match": true,
+      "shape": [
+        30,
+        384
+      ],
+      "unique_ids": 30,
+      "finite": true,
+      "l2_norm_min": 0.9999999342578203,
+      "l2_norm_max": 1.0000000613625728,
+      "splits": {
+        "metric_train": 12,
+        "prototype_train": 6,
+        "validation_eval": 6,
+        "test_eval": 6
+      },
+      "exact_metadata_against_fixture_not_yet_checked": true
+    },
+    "artifact_expires_at": "2026-12-15T02:19:23Z"
+  },
+  "decision": "E5 improves Top-2 coverage in paired paraphrase stress but loses Top-1 to trigrams and ties Top-3. No generalization or routing promotion. Separate hosted classification artifact available for Chat 2."
+}
