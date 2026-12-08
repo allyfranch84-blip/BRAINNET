@@ -9,7 +9,13 @@ export function validateMessageQueue(values){
   return {ok:true,messages:values.map(x=>x.trim())};
 }
 export function queueMayContinue(result,stopOnFailure=true){
-  if(!result||typeof result.status!=="string"||result.error||result.pending_operation_id||result.task_budget?.inflight?.length)return false;
+  if(!result||typeof result.status!=="string"||result.error||result.pending_operation_id)return false;
+  // SharedTaskBudget.snapshot emits an integer count, not a list.
+  // Preserve support for a legacy list; unknown explicit values are unsafe.
+  const inflight=result.task_budget?.inflight;
+  if(inflight!==undefined && !(inflight===0 || (Array.isArray(inflight)&&inflight.length===0)))return false;
+  // A confirmed local effect does not override explicit failure of the goal.
+  if(result.dispatched===true&&(result.goal_verified===false||result.sucesso_real===false))return false;
   if(completed.has(result.status))return true;
   return !stopOnFailure&&resumableFailure.has(result.status)&&result.dispatched!==true;
 }
