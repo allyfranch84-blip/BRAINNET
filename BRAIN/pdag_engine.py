@@ -25,6 +25,19 @@ from temporal_evidence import observe_memory
 
 logger = logging.getLogger("BRAINNET_PDAG")
 
+def trajectory_storage_key(objective: str) -> str:
+    """Separate new long objectives from the ambiguous legacy prefix space.
+
+    Short keys remain compatible. Long keys preserve exact stripped text,
+    including case, in the digest. This does not enable long-route replay.
+    """
+    text = objective.strip()
+    normalized = text.lower()
+    if len(normalized) < 40:
+        return 'trajectory:' + normalized
+    return 'trajectory-full:v1:' + hashlib.sha256(text.encode('utf-8')).hexdigest()
+
+
 class MyelinatedPDAGEngine:
     """
     Motor de Grafo Sinaptico Hibrido.

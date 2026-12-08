@@ -257,3 +257,62 @@ def test_trajectory_existing_fast_path_uses_exact_reader(pdag,mode):
     forbidden.assert_not_called()
     if mode in ("structured","legacy_provider"):read.assert_not_called()
     else:read.assert_called_once_with(objective)
+
+
+def test_new_long_objective_storage_does_not_overwrite_legacy_route(pdag):
+    from pdag_engine import trajectory_storage_key
+    import sqlite3
+    prefix="x"*40
+    legacy="trajectory:"+prefix
+    _record_verified_fixture(pdag,legacy,prefix+" historical")
+    a,b=prefix+" A",prefix+" a"
+    ka,kb=trajectory_storage_key(a),trajectory_storage_key(b)
+    assert len({legacy,ka,kb})==3
+    assert ka.startswith("trajectory-full:v1:")
+    for key,objective in ((ka,a),(kb,b)):
+        pdag.record_execution(key,objective,{"passos":[{"acao":"WAIT"}]},.85)
+    assert pdag.flush_pending_writes(5.)
+    with closing(sqlite3.connect(pdag.db_path)) as conn:
+        rows=dict(conn.execute("SELECT context_key,intent FROM pdag_nodes"))
+    assert rows=={legacy:prefix+" historical",ka:a,kb:b}
+    # New records remain historical only until a long-objective replay gate.
+    assert pdag.find_objective_path(a) is None
+    assert pdag.find_objective_path(b) is None
+    assert trajectory_storage_key(" ABRIR TESTE ")=="trajectory:abrir teste"
+
+
+@pytest.mark.parametrize("size",[39,40,41,100])
+def test_trajectory_storage_key_boundary(size):
+    from pdag_engine import trajectory_storage_key
+    objective="X"*size
+    key=trajectory_storage_key(objective)
+    assert (key.startswith("trajectory-full:v1:"))==(size>=40)
+    assert key==trajectory_storage_key(" "+objective+" ")
+
+
+def test_real_trajectory_uses_shared_storage_key_and_no_truncated_ghrr():
+    import ast
+    from pathlib import Path
+    from pdag_engine import trajectory_storage_key
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    tree=ast.parse(Path(__file__).with_name("causal_trajectory.py").read_text(encoding="utf-8-sig"))
+    execute=next(n for n in ast.walk(tree) if isinstance(n,ast.AsyncFunctionDef)
+                 and n.name=="executar_trajetoria_completa")
+    assign=next(n for n in execute.body if isinstance(n,ast.Assign)
+                and any(isinstance(t,ast.Name) and t.id=="chave_pdag" for t in n.targets))
+    env={"objetivo":"x"*40+" outro","trajectory_storage_key":trajectory_storage_key}
+    exec(compile(ast.Module(body=[assign],type_ignores=[]),"storage_key","exec"),env)
+    assert env["chave_pdag"]==trajectory_storage_key(env["objetivo"])
+    decompose=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef)
+                   and n.name=="decompor_trajetoria_cognitiva")
+    read=next(n for n in decompose.body if isinstance(n,ast.If)
+              and "syntactic_pdag" in ast.unparse(n.test))
+    write=next(n for n in execute.body if isinstance(n,ast.If)
+               and "syntactic_pdag" in ast.unparse(n.test))
+    provider=SimpleNamespace(syntactic_pdag=Mock())
+    for guard in (read,write):
+        expr=ast.Expression(guard.test)
+        assert eval(compile(expr,"ghrr_guard","eval"),{"self":provider,"objetivo":"rota teste"}) is True
+        assert eval(compile(expr,"ghrr_guard","eval"),{"self":provider,"objetivo":"x"*40+" outro"}) is False
+        assert "[:40]" not in ast.unparse(guard)

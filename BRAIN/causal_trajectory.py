@@ -45,7 +45,7 @@ from perception_eye import PerceptionEye
 from effector import Effector
 from actuator_bridge import ActuatorBridge, CommandPriority
 from hyperdimensional import FHRRHyperdimensionalEngine
-from pdag_engine import MyelinatedPDAGEngine
+from pdag_engine import MyelinatedPDAGEngine, trajectory_storage_key
 from shadow_simulator import ShadowSimulator
 from cybernetic_verifier import CyberneticVerifier
 from wave_expression_action import verification_call
@@ -553,8 +553,9 @@ class CausalTrajectoryEngine:
             task_budget.reserve('planning')
         generate_text = lambda instruction: self._generate_creative_text(instruction, task_budget)
         # A recovered legacy route is a proposal only; it never becomes motor steps.
-        if getattr(self, "syntactic_pdag", None) is not None:
-            route_key = f"trajectory:ghrr:{objetivo.lower().strip()[:40]}"
+        if (getattr(self, "syntactic_pdag", None) is not None
+                and isinstance(objetivo, str) and 0 < len(objetivo.lower().strip()) < 40):
+            route_key = f"trajectory:ghrr:{objetivo.lower().strip()}"
             proposal = self.syntactic_pdag.propose_route(route_key)
             if proposal:
                 return {
@@ -952,7 +953,7 @@ class CausalTrajectoryEngine:
 
         t0 = time.perf_counter_ns()
         semantic_route_id = str(uuid.uuid4())
-        chave_pdag = f"trajectory:{objetivo.lower().strip()[:40]}"
+        chave_pdag = trajectory_storage_key(objetivo)
 
         # 1. Reuse the same exact-objective reader as the proposal consumer.
         # Structured goals still require fresh bindings. No approximate or
@@ -1127,9 +1128,10 @@ class CausalTrajectoryEngine:
             vsa_engine=self.vsa,
         )
         # Salva a rota no P-DAG Sintático (GHRR)
-        if getattr(self, "syntactic_pdag", None) is not None:
+        if (getattr(self, "syntactic_pdag", None) is not None
+                and 0 < len(objetivo.lower().strip()) < 40):
             try:
-                self.syntactic_pdag.store_route(f"trajectory:ghrr:{objetivo.lower().strip()[:40]}", objetivo, passos)
+                self.syntactic_pdag.store_route(f"trajectory:ghrr:{objetivo.lower().strip()}", objetivo, passos)
             except Exception as e:
                 logger.warning(f"[GHRR]: Falha ao salvar rota sintática: {e}")
         
