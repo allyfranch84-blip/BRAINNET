@@ -257,3 +257,39 @@ def test_calibration_requires_negatives_in_each_partition():
             if r["split"] != "test" or r["case"]["required_ids"]]
     with pytest.raises(ValueError, match="POSITIVE_AND_NEGATIVE_CASES_REQUIRED"):
         calibrate_classical_pilot(rows)
+
+
+def test_encoder_calibration_preserves_classical_and_scores_once_in_split_order():
+    from semantic_vehicle_retrieval import calibrate_retrieval_pilot
+    rows = _selective_calibration_fixture()
+    calls = []
+    def encode(question, descriptions):
+        calls.append(question)
+        return [[1.,0.]] + [[1.,float(i+1)] for i in range(len(descriptions))]
+    expected = calibrate_classical_pilot_for_test(rows)
+    result = calibrate_retrieval_pilot(rows, encode=encode, encoder_id="synthetic")
+    assert calls == [r["case"]["question"] for split in ("validation","test")
+                     for r in rows if r["split"] == split]
+    assert result["encoder_id"] == "synthetic"
+    assert result["methods"]["neural"]["test"]["cases"] == 8
+    for method in expected["methods"]:
+        assert result["methods"][method] == expected["methods"][method]
+    assert not result["calibration_generalizes"] and not result["automatic_promotion"]
+
+
+def calibrate_classical_pilot_for_test(rows):
+    from semantic_vehicle_retrieval import calibrate_classical_pilot
+    return calibrate_classical_pilot(rows)
+
+
+def test_encoder_calibration_does_not_convert_failure_to_abstention():
+    from semantic_vehicle_retrieval import calibrate_retrieval_pilot
+    with pytest.raises(ValueError, match="CALIBRATION_ENCODER_UNAVAILABLE"):
+        calibrate_retrieval_pilot(_selective_calibration_fixture(),
+                                  encode=lambda *_: [[0.,0.]], encoder_id="broken")
+
+
+def test_encoder_calibration_requires_explicit_identity():
+    from semantic_vehicle_retrieval import calibrate_retrieval_pilot
+    with pytest.raises(ValueError, match="INVALID_CALIBRATION_ENCODER"):
+        calibrate_retrieval_pilot(_selective_calibration_fixture(), encode=lambda *_: [])

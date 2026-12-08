@@ -83,3 +83,63 @@ def evaluate_frame(receipt, annotations, *, exhaustive, iou_threshold=.5):
             'false_positive_indices': false_positive, 'false_negative_indices': sorted(unmatched),
             'annotation_exhaustiveness_attested': True, 'annotation_truth_verified': False,
             'semantic_verified': False, 'action_authorized': False}
+
+
+def evaluate_association(receipt, previous_ids, current_ids):
+    """Score a completed pairwise association against annotated candidate IDs.
+
+    IDs are instance labels local to one annotated sequence, never personal
+    identities. None denotes an annotated false detection. Only instances
+    represented by a candidate in both frames enter the link-recall denominator.
+    Detector misses and full sequence tracking require separate evaluation.
+    """
+    def ids(values):
+        if not isinstance(values, (list, tuple)) or len(values) > 12:
+            raise ValueError('INVALID_INSTANCE_IDS')
+        if any(v is not None and (not isinstance(v, str) or not v.strip()
+                                  or len(v) > 128) for v in values):
+            raise ValueError('INVALID_INSTANCE_IDS')
+        known = [v for v in values if v is not None]
+        if len(set(known)) != len(known):
+            raise ValueError('DUPLICATE_INSTANCE_ID')
+        return values
+
+    a, b = ids(previous_ids), ids(current_ids)
+    if (not isinstance(receipt, dict)
+            or receipt.get('schema') != 'brainnet.visual.association.v1'
+            or receipt.get('status') != 'COMPARED'
+            or any(receipt.get(k) is not False for k in
+                   ('identity_verified', 'semantic_verified', 'action_authorized'))):
+        raise ValueError('COMPLETED_ASSOCIATION_REQUIRED')
+    links = receipt.get('associations')
+    if not isinstance(links, list) or len(links) > 12:
+        raise ValueError('INVALID_LINKS')
+    used_a, used_b, predicted = set(), set(), set()
+    for link in links:
+        if not isinstance(link, dict):
+            raise ValueError('INVALID_LINK')
+        i, j = link.get('previous_index'), link.get('current_index')
+        if (type(i) is not int or type(j) is not int or not 0 <= i < len(a)
+                or not 0 <= j < len(b) or i in used_a or j in used_b):
+            raise ValueError('INVALID_OR_DUPLICATE_LINK')
+        used_a.add(i)
+        used_b.add(j)
+        predicted.add((i, j))
+    for key, expected in (('previous_unassociated', set(range(len(a))) - used_a),
+                          ('current_unassociated', set(range(len(b))) - used_b)):
+        values = receipt.get(key)
+        if (not isinstance(values, list) or any(type(v) is not int for v in values)
+                or sorted(values) != sorted(expected)):
+            raise ValueError('INCONSISTENT_ASSOCIATION_RECEIPT')
+    truth = {(i, j) for i, x in enumerate(a) for j, y in enumerate(b)
+             if x is not None and x == y}
+    tp, fp, fn = len(truth & predicted), len(predicted - truth), len(truth - predicted)
+    return {'schema': 'brainnet.visual.link_evaluation.v1', 'tp': tp, 'fp': fp, 'fn': fn,
+            'precision': tp / (tp + fp) if tp + fp else None,
+            'recall': tp / (tp + fn) if tp + fn else None,
+            'wrong_instance_links': sum(a[i] is not None and b[j] is not None
+                                        and a[i] != b[j] for i, j in predicted),
+            'false_detection_links': sum(a[i] is None or b[j] is None for i, j in predicted),
+            'missed_link_indices': [list(p) for p in sorted(truth - predicted)],
+            'annotation_truth_verified': False, 'sequence_tracking_measured': False,
+            'identity_verified': False, 'action_authorized': False}
