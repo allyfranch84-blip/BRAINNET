@@ -1,0 +1,223 @@
+{
+  "schema": "brainnet.r01.semantic_pilot.v1",
+  "language": "pt-BR",
+  "provenance": "Frases originais elaboradas nesta rodada pelo Chat 1; corpus controlado e público por publicação, não extraído de fontes independentes. Rótulos propostos, ainda não revisados por avaliador independente.",
+  "purpose": "Smoke test com embeddings de pesos reais e contrato de transferência HN; não é benchmark representativo nem prova de generalização.",
+  "evaluation_limit": "Todos os textos são do mesmo autor e estão visíveis no Git; grupos são partições nominais, não independência de fonte. Teste final verdadeiramente reservado requer corpus externo e avaliação independente, congelados antes de ajustes.",
+  "embedding_convention": {
+    "classification": "E5: passage: em todas as frases; MiniLM: texto bruto. Pooling e normalização documentados. Não misturar espaços de modelos distintos.",
+    "retrieval": "E5 query:/passage: conforme S02; resultados de recuperação separados de classificação."
+  },
+  "samples": [
+    {
+      "id": "backup-1-1",
+      "label": "backup",
+      "split": "metric_train",
+      "source_group": "authored-pilot-metric_train",
+      "text": "Criar uma cópia de segurança dos arquivos antes da manutenção."
+    },
+    {
+      "id": "backup-1-2",
+      "label": "backup",
+      "split": "metric_train",
+      "source_group": "authored-pilot-metric_train",
+      "text": "Guardar uma versão restaurável dos dados em outro dispositivo."
+    },
+    {
+      "id": "backup-2-1",
+      "label": "backup",
+      "split": "prototype_train",
+      "source_group": "authored-pilot-prototype_train",
+      "text": "Manter uma cópia independente para recuperação após perda."
+    },
+    {
+      "id": "backup-3-1",
+      "label": "backup",
+      "split": "validation_eval",
+      "source_group": "authored-pilot-validation_eval",
+      "text": "Preservar os documentos para poder recuperá-los se o original falhar."
+    },
+    {
+      "id": "backup-4-1",
+      "label": "backup",
+      "split": "test_eval",
+      "source_group": "authored-pilot-test_eval",
+      "text": "Preparar uma segunda versão recuperável para o caso de o disco deixar de funcionar."
+    },
+    {
+      "id": "cache-1-1",
+      "label": "cache",
+      "split": "metric_train",
+      "source_group": "authored-pilot-metric_train",
+      "text": "Guardar temporariamente resultados de consultas frequentes para acelerar acessos."
+    },
+    {
+      "id": "cache-1-2",
+      "label": "cache",
+      "split": "metric_train",
+      "source_group": "authored-pilot-metric_train",
+      "text": "Reutilizar dados já calculados em vez de repetir o processamento."
+    },
+    {
+      "id": "cache-2-1",
+      "label": "cache",
+      "split": "prototype_train",
+      "source_group": "authored-pilot-prototype_train",
+      "text": "Conservar uma resposta recente para reduzir o tempo de uma próxima leitura."
+    },
+    {
+      "id": "cache-3-1",
+      "label": "cache",
+      "split": "validation_eval",
+      "source_group": "authored-pilot-validation_eval",
+      "text": "Evitar consultar novamente uma fonte quando o resultado recente ainda é válido."
+    },
+    {
+      "id": "cache-4-1",
+      "label": "cache",
+      "split": "test_eval",
+      "source_group": "authored-pilot-test_eval",
+      "text": "Atender solicitações repetidas usando conteúdo temporário próximo do consumidor."
+    },
+    {
+      "id": "checksum-1-1",
+      "label": "checksum",
+      "split": "metric_train",
+      "source_group": "authored-pilot-metric_train",
+      "text": "Calcular um resumo digital e comparar com o valor esperado para detectar alterações."
+    },
+    {
+      "id": "checksum-1-2",
+      "label": "checksum",
+      "split": "metric_train",
+      "source_group": "authored-pilot-metric_train",
+      "text": "Verificar a integridade de um arquivo conferindo seu hash."
+    },
+    {
+      "id": "checksum-2-1",
+      "label": "checksum",
+      "split": "prototype_train",
+      "source_group": "authored-pilot-prototype_train",
+      "text": "Confrontar uma assinatura de conteúdo não secreta com a referência publicada."
+    },
+    {
+      "id": "checksum-3-1",
+      "label": "checksum",
+      "split": "validation_eval",
+      "source_group": "authored-pilot-validation_eval",
+      "text": "Detectar corrupção durante a transferência mediante comparação de resumos."
+    },
+    {
+      "id": "checksum-4-1",
+      "label": "checksum",
+      "split": "test_eval",
+      "source_group": "authored-pilot-test_eval",
+      "text": "Confirmar que o conteúdo recebido corresponde ao digest previamente divulgado."
+    },
+    {
+      "id": "compression-1-1",
+      "label": "compression",
+      "split": "metric_train",
+      "source_group": "authored-pilot-metric_train",
+      "text": "Reduzir o tamanho de um arquivo por codificação mais eficiente."
+    },
+    {
+      "id": "compression-1-2",
+      "label": "compression",
+      "split": "metric_train",
+      "source_group": "authored-pilot-metric_train",
+      "text": "Representar os mesmos dados com menos bytes usando um formato reversível."
+    },
+    {
+      "id": "compression-2-1",
+      "label": "compression",
+      "split": "prototype_train",
+      "source_group": "authored-pilot-prototype_train",
+      "text": "Compactar conteúdo para economizar espaço de armazenamento."
+    },
+    {
+      "id": "compression-3-1",
+      "label": "compression",
+      "split": "validation_eval",
+      "source_group": "authored-pilot-validation_eval",
+      "text": "Diminuir a quantidade de dados transmitidos explorando redundância."
+    },
+    {
+      "id": "compression-4-1",
+      "label": "compression",
+      "split": "test_eval",
+      "source_group": "authored-pilot-test_eval",
+      "text": "Armazenar uma representação menor e reconstruir o conteúdo original quando necessário."
+    },
+    {
+      "id": "encryption-1-1",
+      "label": "encryption",
+      "split": "metric_train",
+      "source_group": "authored-pilot-metric_train",
+      "text": "Transformar dados legíveis em conteúdo protegido por uma chave."
+    },
+    {
+      "id": "encryption-1-2",
+      "label": "encryption",
+      "split": "metric_train",
+      "source_group": "authored-pilot-metric_train",
+      "text": "Impedir leitura não autorizada mediante um algoritmo criptográfico."
+    },
+    {
+      "id": "encryption-2-1",
+      "label": "encryption",
+      "split": "prototype_train",
+      "source_group": "authored-pilot-prototype_train",
+      "text": "Proteger a confidencialidade de uma mensagem usando uma chave secreta."
+    },
+    {
+      "id": "encryption-3-1",
+      "label": "encryption",
+      "split": "validation_eval",
+      "source_group": "authored-pilot-validation_eval",
+      "text": "Tornar os documentos ininteligíveis para quem não possui a chave de decifração."
+    },
+    {
+      "id": "encryption-4-1",
+      "label": "encryption",
+      "split": "test_eval",
+      "source_group": "authored-pilot-test_eval",
+      "text": "Restringir o acesso ao significado do conteúdo por uma transformação criptográfica reversível com a chave adequada."
+    },
+    {
+      "id": "sync-1-1",
+      "label": "sync",
+      "split": "metric_train",
+      "source_group": "authored-pilot-metric_train",
+      "text": "Manter versões correspondentes dos arquivos atualizadas entre dois locais."
+    },
+    {
+      "id": "sync-1-2",
+      "label": "sync",
+      "split": "metric_train",
+      "source_group": "authored-pilot-metric_train",
+      "text": "Propagar mudanças entre dispositivos para conservar estados consistentes."
+    },
+    {
+      "id": "sync-2-1",
+      "label": "sync",
+      "split": "prototype_train",
+      "source_group": "authored-pilot-prototype_train",
+      "text": "Atualizar os dois conjuntos de documentos segundo uma política de sincronização."
+    },
+    {
+      "id": "sync-3-1",
+      "label": "sync",
+      "split": "validation_eval",
+      "source_group": "authored-pilot-validation_eval",
+      "text": "Replicar alterações recentes para que as cópias de trabalho permaneçam coerentes."
+    },
+    {
+      "id": "sync-4-1",
+      "label": "sync",
+      "split": "test_eval",
+      "source_group": "authored-pilot-test_eval",
+      "text": "Conciliar mudanças realizadas em locais distintos sem confundir isso com uma cópia histórica recuperável."
+    }
+  ]
+}
