@@ -45,6 +45,11 @@ jobs:
         run: |
           python -m pytest -q -p no:cacheprovider BRAIN/test_concept_association.py BRAIN/test_mcoa_strategy.py BRAIN/test_mcoa_gap_research.py BRAIN/test_mcoa_waves_integration.py BRAIN/test_memory_restructure.py BRAIN/test_concept_activity.py BRAIN/test_pdag_engine.py
           exit $LASTEXITCODE
+      - name: Existing perceptual WAVES MOAC contract regression
+        shell: pwsh
+        run: |
+          python -m pytest -q -p no:cacheprovider BRAIN/test_wave_functional_recall.py BRAIN/test_wave_functional_planner.py BRAIN/test_wave_perceptual_attention.py BRAIN/test_wave_auxiliary_budget.py
+          exit $LASTEXITCODE
       - name: R01 classical selective calibration report
         shell: pwsh
         run: |
