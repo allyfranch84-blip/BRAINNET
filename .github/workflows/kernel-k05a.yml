@@ -119,6 +119,12 @@ jobs:
         run: |
           python -m pytest -q -p no:cacheprovider BRAIN/test_moac_chat_vehicle.py::test_function_construction_reaches_daily_chat_without_neural_call BRAIN/test_moac_chat_vehicle.py::test_minimal_bridge_persists_and_recalls_public_evidence_without_vsa
           exit $LASTEXITCODE
+      - name: Actual Kernel browser request boundary (headless controlled host)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m pytest -q -p no:cacheprovider BRAIN/test_p59_embedded_browser.py::test_browser_chat_requests_tab_not_process BRAIN/test_p59_embedded_browser.py::test_start_page_descriptor_does_not_request_network BRAIN/test_p59_embedded_browser.py::test_invalid_navigation_scheme_is_not_external_fallback BRAIN/test_p59_embedded_browser.py::test_natural_destination_without_graphical_host_is_not_dispatched
+          exit $LASTEXITCODE
       - name: Native UIA to H-MEM smoke (disposable fixture only)
         if: runner.os == 'Windows'
         shell: pwsh
