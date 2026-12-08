@@ -10,7 +10,9 @@ import time
 from pathlib import Path
 
 from memory_recall import _words, _grams
-from semantic_vehicle_expansion import prepare_case, assemble
+from semantic_vehicle_expansion import (prepare_case, assemble, assemble_propositions,
+                                        evaluate_proposition_coverage)
+from moac_vehicle import VERBS
 
 
 def lexical_scores(question, descriptions):
@@ -295,6 +297,77 @@ def compare(case, *, top_k, encode=None, encoder_id=None, classical_controls=Fal
             "oracle_has_relevant_blocks": bool(required), "selective": selective,
             "facts_verified": False, "quality_verified": False,
             "automatic_promotion": False, "action_authorized": False}
+
+
+def compare_proposition_units(case, *, top_k, objectives, optional_claims=None):
+    """Compare classical block retrieval and claim retrieval at equal claim count.
+
+    Exploratory laboratory only. Each method's top-k block arm supplies the
+    claim budget, not the oracle. Both rank the entire available catalog.
+    Source order is preserved by the existing MOAC subset realizer.
+    No training, threshold fitting, new memory or automatic promotion.
+    """
+    question, blocks, _ = prepare_case(case, allow_empty_required=True)
+    if type(top_k) is not int or not 1 <= top_k <= len(blocks):
+        raise ValueError("INVALID_TOP_K")
+    refs, surfaces = [], []
+    for i, (_, plan, _) in blocks.items():
+        j = 0
+        for _, claims in plan.sections:
+            for claim in claims:
+                refs.append([i, j])
+                surfaces.append(claim.subject + " " +
+                                VERBS[claim.predicate][claim.number == "plural"] +
+                                " " + claim.object)
+                j += 1
+    if len(refs) > 128:
+        raise ValueError("PROPOSITION_CATALOG_CAPACITY")
+    started = time.perf_counter()
+    block_result = compare(case, top_k=top_k, classical_controls=True,
+                           allow_unanswerable=True)
+    block_seconds = time.perf_counter() - started
+    started = time.perf_counter()
+    claim_scores = {"lexical": lexical_scores(question, surfaces),
+                    **classical_control_scores(question, surfaces)}
+    scoring_seconds = time.perf_counter() - started
+    selections = {}
+    # All rankings and budgets are determined before reading annotations.
+    for name, scores in claim_scores.items():
+        arm = (block_result["lexical"] if name == "lexical"
+               else block_result["classical_controls"][name])
+        ids = arm["selected_ids"]
+        budget = sum(ref[0] in ids for ref in refs)
+        ranked = sorted(zip(refs, scores), key=lambda row: (-row[1], tuple(row[0])))
+        selections[name] = (ids, budget, [ref for ref, _ in ranked[:budget]])
+    methods = {}
+    for name, (ids, budget, selected) in selections.items():
+        block_audit = evaluate_proposition_coverage(case, ids, objectives=objectives,
+                                                   optional_claims=optional_claims)
+        try:
+            rendered = assemble_propositions(selected, blocks)
+        except ValueError as exc:
+            if str(exc) != "PROPOSITION_CONTEXT_REQUIRED":
+                raise
+            # Do not repair a failed selection or silently refill its budget.
+            claim_arm = {"status":"PROPOSITION_CONTEXT_REQUIRED",
+                         "proposed_claims":selected, "realization":None, "audit":None}
+        else:
+            audit = evaluate_proposition_coverage(case, selected_claims=selected,
+                objectives=objectives, optional_claims=optional_claims)
+            claim_arm = {"status":"REALIZED", "proposed_claims":selected,
+                         "realization":rendered, "audit":audit}
+        methods[name] = {"matched_claim_budget":budget,
+                         "block":{"selected_ids":ids,"audit":block_audit},
+                         "claim":claim_arm}
+    return {"schema":"brainnet.proposition_unit_comparison.v1",
+            "top_k_blocks":top_k,"candidate_blocks":len(blocks),
+            "candidate_claims":len(refs),"methods":methods,
+            "block_control_seconds":block_seconds,
+            "claim_scoring_seconds":scoring_seconds,
+            "timing_comparable_end_to_end":False,
+            "oracle_used_for_ranking":False,"independent_test_verified":False,
+            "facts_verified":False,"quality_verified":False,
+            "automatic_promotion":False,"action_authorized":False}
 
 
 class LocalMeanEncoder:

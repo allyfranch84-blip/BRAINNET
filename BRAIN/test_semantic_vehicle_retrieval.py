@@ -328,3 +328,59 @@ def test_reject_all_control_does_not_change_classical_floor():
         assert result["methods"][method]["floor"] == pytest.approx(floor)
         assert result["methods"][method]["test"]["exact"] == exact
         assert result["methods"][method]["test_exact_delta_vs_reject_all"] == exact - 4
+
+
+def test_claim_unit_comparison_matches_block_budget_and_hides_oracle():
+    from semantic_vehicle_retrieval import compare_proposition_units
+    from test_semantic_vehicle_expansion import _claim_subset_fixture
+    case = _claim_subset_fixture()
+    a = compare_proposition_units(case, top_k=1,
+        objectives=[{"id":"a","claims":[[1,0],[3,0]]}])
+    case["required_ids"] = [2]
+    b = compare_proposition_units(case, top_k=1,
+        objectives=[{"id":"different","claims":[[2,0]]}])
+    for name, arm in a["methods"].items():
+        other = b["methods"][name]
+        assert arm["matched_claim_budget"] == arm["block"]["audit"]["emitted_claims"]
+        assert len(arm["claim"]["proposed_claims"]) == arm["matched_claim_budget"]
+        assert arm["claim"]["proposed_claims"] == other["claim"]["proposed_claims"]
+        assert arm["block"]["selected_ids"] == other["block"]["selected_ids"]
+        if arm["claim"]["status"] == "REALIZED":
+            assert arm["claim"]["audit"]["emitted_claims"] == arm["matched_claim_budget"]
+    assert not a["oracle_used_for_ranking"] and not a["quality_verified"]
+
+
+def test_claim_unit_comparison_preserves_context_failure(monkeypatch):
+    import semantic_vehicle_retrieval as module
+    from test_semantic_vehicle_expansion import _claim_subset_fixture
+    case = _claim_subset_fixture()
+    # Block 2 or 3 supplies a single-claim budget. Rank the connected
+    # claim 1:2 first without its predecessor in the claim arm.
+    def scores(question, descriptions):
+        return [0.,1.,0.] if len(descriptions)==3 else [0.,0.,1.,0.,0.]
+    monkeypatch.setattr(module, "lexical_scores", scores)
+    r = module.compare_proposition_units(case, top_k=1,
+        objectives=[{"id":"a","claims":[[1,0],[3,0]]}])
+    arm = r["methods"]["lexical"]["claim"]
+    assert arm["status"] == "PROPOSITION_CONTEXT_REQUIRED"
+    assert arm["proposed_claims"] == [[1,2]]
+    assert arm["realization"] is None and arm["audit"] is None
+
+
+@pytest.mark.parametrize("index", range(12))
+def test_claim_unit_comparison_on_frozen_source_pilot(index):
+    import json
+    from pathlib import Path
+    from semantic_vehicle_retrieval import compare_proposition_units
+    root = Path(__file__).resolve().parents[1] / "docs" / "fixtures"
+    row = json.loads((root/"R01_S01_SOURCE_PILOT.json").read_text(encoding="utf-8"))["cases"][index]
+    labels = json.loads((root/"R01_PROPOSITION_ORACLE.json").read_text(encoding="utf-8"))["cases"]
+    oracle = {r["id"]:r for r in labels}[row["id"]]
+    r = compare_proposition_units(row["case"], top_k=2,
+        objectives=oracle["objectives"], optional_claims=oracle["optional_claims"])
+    for arm in r["methods"].values():
+        assert arm["claim"]["status"] == "REALIZED"
+        assert arm["block"]["audit"]["emitted_claims"] == arm["claim"]["audit"]["emitted_claims"]
+        assert arm["claim"]["realization"]["structural_verified"]
+        assert not arm["claim"]["audit"]["facts_verified"]
+    assert not r["timing_comparable_end_to_end"] and not r["automatic_promotion"]
