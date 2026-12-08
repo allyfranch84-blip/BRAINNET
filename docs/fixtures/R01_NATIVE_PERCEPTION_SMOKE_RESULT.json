@@ -1,0 +1,33 @@
+{
+  "provenance": {
+    "commit": "2d7292d93db48b1f1477d9e97599c7e9359357a2",
+    "run": 47989884830,
+    "job": 147219300796,
+    "script_blob": "4b22e1377f75ce54d03d5898f3479a318d682348",
+    "source": "Parsed native Windows smoke JSON from existing job log; not a new execution."
+  },
+  "report": {
+    "schema": "brainnet.native.perception_hmem_smoke.v1",
+    "native_fixture": true,
+    "real_uia": true,
+    "synthetic_knowledge": true,
+    "host_callbacks_simulated": true,
+    "status": "PERCEPTUAL_CONCEPT_READY",
+    "scans": [
+      {
+        "row_count": 1,
+        "button_count": 1,
+        "sensitive_absent": true
+      }
+    ],
+    "elapsed_ms": 197.91809999998122,
+    "database_unchanged": true,
+    "structural_verified": true,
+    "action_authorized": false,
+    "facts_verified": false,
+    "inference_calls": 0,
+    "private_label_absent": true,
+    "expected_source": true,
+    "expected_phrase": true
+  }
+}
