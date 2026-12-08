@@ -356,3 +356,31 @@ def test_r01_proposition_oracle_contract(index):
     assert r["acceptable_complete_selection"] and r["all_objectives_complete"]
     assert r["required_recall"] == r["annotated_relevance_precision"] == 1
     assert not r["facts_verified"] and not r["quality_verified"]
+
+
+@pytest.mark.parametrize("variant", range(2))
+@pytest.mark.parametrize("index", range(12))
+def test_r01_replay_frozen_proposition_receipts(variant, index):
+    import json
+    from pathlib import Path
+    from semantic_vehicle_expansion import evaluate_proposition_coverage
+    root = Path(__file__).resolve().parents[1] / "docs" / "fixtures"
+    report = json.loads((root / "R01_PROPOSITION_REPLAY.json").read_text(encoding="utf-8"))["variants"][variant]
+    source = json.loads((root / report["fixture"]).read_text(encoding="utf-8"))
+    labels = json.loads((root / "R01_PROPOSITION_ORACLE.json").read_text(encoding="utf-8"))
+    row = report["cases"][index]
+    case = {r["id"]: r["case"] for r in source["cases"]}[row["id"]]
+    oracle = {r["id"]: r for r in labels["cases"]}[row["original_id"]]
+    for arms in row["methods"].values():
+        for expected in arms:
+            actual = evaluate_proposition_coverage(case, expected["selected_ids"],
+                objectives=oracle["objectives"], optional_claims=oracle["optional_claims"])
+            assert actual["required_claims"] == expected["required"]
+            assert actual["covered_required"] == expected["covered"]
+            assert actual["emitted_claims"] == expected["emitted"]
+            assert len(actual["outside_oracle_claims"]) == expected["outside"]
+            assert len(actual["objectives"]) == expected["objectives"]
+            assert actual["objectives_complete"] == expected["objectives_complete"]
+            assert actual["all_objectives_complete"] == expected["complete"]
+            assert actual["acceptable_complete_selection"] == expected["acceptable_complete"]
+            assert not actual["facts_verified"] and not actual["automatic_promotion"]
