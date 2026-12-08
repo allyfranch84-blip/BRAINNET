@@ -1,0 +1,271 @@
+{
+  "schema": "brainnet.r01.s01_hosted_short.v2",
+  "commit": "fdcf0db17b147959c6bb80ebcb10c593e7297b1d",
+  "model": "Qwen/Qwen2.5-0.5B-Instruct",
+  "revision": "eaa56b503cc0a8a4d15de1dd8bd2a7e95a716be2",
+  "artifact_hashes": {
+    "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+    "generation_config.json": "e558847a8b4402616f1273797b015104dc266fe4b520056fca88823ba8f8ebe6",
+    "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+    "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+    "tokenizer_config.json": "006da433cdc0e70f05759008ef5d8d82721e3cbd95bd4831d394f96c54230680",
+    "vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+    "merges.txt": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3"
+  },
+  "fixture_sha256": "c02b92d6dad103f4b2d68061fd7145c14abe755846fa7054c6efbd6d167f0c75",
+  "device": "cpu",
+  "threads": 2,
+  "dtype": "float32",
+  "torch": "2.8.0+cpu",
+  "transformers": "4.55.4",
+  "download_and_hash_seconds": 23.841434094999997,
+  "tokenizer_setup_seconds": 0.2798967559999994,
+  "model_setup_seconds": 0.5446459770000018,
+  "peak_process_rss_bytes": 3438080000,
+  "oracle_preflight": [
+    {
+      "id": "hash-01",
+      "oracle_output_tokens": 65,
+      "required_block_count": 1,
+      "claim_refs": 3
+    },
+    {
+      "id": "hash-02",
+      "oracle_output_tokens": 58,
+      "required_block_count": 1,
+      "claim_refs": 2
+    },
+    {
+      "id": "copy-01",
+      "oracle_output_tokens": 76,
+      "required_block_count": 1,
+      "claim_refs": 3
+    },
+    {
+      "id": "copy-02",
+      "oracle_output_tokens": 58,
+      "required_block_count": 1,
+      "claim_refs": 2
+    },
+    {
+      "id": "zlib-01",
+      "oracle_output_tokens": 85,
+      "required_block_count": 1,
+      "claim_refs": 3
+    },
+    {
+      "id": "zlib-02",
+      "oracle_output_tokens": 77,
+      "required_block_count": 1,
+      "claim_refs": 3
+    },
+    {
+      "id": "cache-01",
+      "oracle_output_tokens": 67,
+      "required_block_count": 1,
+      "claim_refs": 3
+    },
+    {
+      "id": "cache-02",
+      "oracle_output_tokens": 52,
+      "required_block_count": 1,
+      "claim_refs": 2
+    },
+    {
+      "id": "combined-01",
+      "oracle_output_tokens": 134,
+      "required_block_count": 2,
+      "claim_refs": 5
+    },
+    {
+      "id": "combined-02",
+      "oracle_output_tokens": 142,
+      "required_block_count": 2,
+      "claim_refs": 6
+    },
+    {
+      "id": "combined-03",
+      "oracle_output_tokens": 119,
+      "required_block_count": 2,
+      "claim_refs": 5
+    },
+    {
+      "id": "combined-04",
+      "oracle_output_tokens": 143,
+      "required_block_count": 2,
+      "claim_refs": 5
+    }
+  ],
+  "cases": [
+    {
+      "id": "hash-01",
+      "status": "INCOMPLETE_COMPARISON",
+      "result": {
+        "status": "INCOMPLETE_COMPARISON",
+        "planner_selection_valid": false,
+        "planner_selection_error": "INVALID_SELECTION_JSON",
+        "planner_attempt": {
+          "neural_input_tokens": 220,
+          "neural_output_tokens": 18,
+          "neural_total_tokens": 238,
+          "finish_reason": "stop",
+          "seconds": 2.3908109850000017
+        },
+        "context_preflight": {
+          "requested_context_tokens": 8192,
+          "reference_input_estimates": {
+            "planner": 201,
+            "baseline": 1262
+          },
+          "reserve_tokens": 256,
+          "reported_totals_within_budget": true,
+          "backend_context_verified": false
+        },
+        "baseline_complete": false,
+        "comparison_complete": false,
+        "planner_model": "Qwen/Qwen2.5-0.5B-Instruct",
+        "baseline_model": "Qwen/Qwen2.5-0.5B-Instruct",
+        "hybrid": null,
+        "baseline": {
+          "text": "Como calcular um resumo de dados em várias etapas e obter uma representação hexadecimal:\n\n1. Adição de verificação (Adler-32): Este algoritmo é criptograficamente difícil de desvendar, mas pode ser usado para gerar um resumo de dados.\n\n2. Cálculo de resumos de bytes por etapas: Isso permite que você analise cada parte do dado individualmente antes de fazer o resumo.\n\n3. Consulta do resultado: Após obter todos os resumos, você pode consultar o resultado para obter uma representação hexadecimal.\n\n4. Contagem de acertos e falhas: É importante verificar se todas as partes do dado foram incluídas no resumo ou se houve algum erro.\n\n5. Limpeza de cache: Para garantir que o código esteja funcionando corretamente, é necessário limpar o cache após cada chamada.\n\n",
+          "reference_output_tokens": 192,
+          "neural_input_tokens": 1281,
+          "neural_output_tokens": 192,
+          "neural_total_tokens": 1473,
+          "seconds": 31.528604299999998,
+          "finish_reason": "length"
+        },
+        "expansion_ratio": null,
+        "target_4000_surface_tokens": false,
+        "target_1000_planner_output": true,
+        "oracle_selection_complete": false,
+        "facts_verified": false,
+        "quality_verified": false,
+        "speedup_verified": false,
+        "excluded_costs": [
+          "prior corpus acquisition",
+          "offline training",
+          "reference tokenizer setup"
+        ]
+      },
+      "calls": [
+        {
+          "arm": "planner",
+          "input_tokens": 220,
+          "output_tokens_including_eos": 18,
+          "cap": 96,
+          "finish_reason": "stop",
+          "seconds": 2.3777034449999945,
+          "text": "```json\n{\"ids\":[6,2,5,1,8]}\n```"
+        },
+        {
+          "arm": "direct",
+          "input_tokens": 1281,
+          "output_tokens_including_eos": 192,
+          "cap": 192,
+          "finish_reason": "length",
+          "seconds": 31.525238076000008,
+          "text": "Como calcular um resumo de dados em várias etapas e obter uma representação hexadecimal:\n\n1. Adição de verificação (Adler-32): Este algoritmo é criptograficamente difícil de desvendar, mas pode ser usado para gerar um resumo de dados.\n\n2. Cálculo de resumos de bytes por etapas: Isso permite que você analise cada parte do dado individualmente antes de fazer o resumo.\n\n3. Consulta do resultado: Após obter todos os resumos, você pode consultar o resultado para obter uma representação hexadecimal.\n\n4. Contagem de acertos e falhas: É importante verificar se todas as partes do dado foram incluídas no resumo ou se houve algum erro.\n\n5. Limpeza de cache: Para garantir que o código esteja funcionando corretamente, é necessário limpar o cache após cada chamada.\n\n"
+        }
+      ]
+    },
+    {
+      "id": "combined-01",
+      "status": "INCOMPLETE_COMPARISON",
+      "result": {
+        "status": "INCOMPLETE_COMPARISON",
+        "planner_selection_valid": false,
+        "planner_selection_error": "INVALID_SELECTION_JSON",
+        "planner_attempt": {
+          "neural_input_tokens": 235,
+          "neural_output_tokens": 23,
+          "neural_total_tokens": 258,
+          "finish_reason": "stop",
+          "seconds": 2.9502088939999993
+        },
+        "context_preflight": {
+          "requested_context_tokens": 8192,
+          "reference_input_estimates": {
+            "planner": 216,
+            "baseline": 1335
+          },
+          "reserve_tokens": 256,
+          "reported_totals_within_budget": true,
+          "backend_context_verified": false
+        },
+        "baseline_complete": false,
+        "comparison_complete": false,
+        "planner_model": "Qwen/Qwen2.5-0.5B-Instruct",
+        "baseline_model": "Qwen/Qwen2.5-0.5B-Instruct",
+        "hybrid": null,
+        "baseline": {
+          "text": "Comparando a cópia simples e a cópia recursiva de arquivos:\n\n1. A cópia simples (copyfile) é mais eficiente que a cópia recursiva (copytree), pois usa menos recursos.\n\n2. A cópia recursiva (copytree) utiliza recursos adicionais para copiar arquivos individuais, tornando-a mais complexa e carregada.\n\n3. Embora a cópia recursiva seja mais eficiente, ela requer mais tempo para ser executada.\n\n4. A cópia simples é mais rápida e está disponível em todas as plataformas Python.\n\n5. A cópia recursiva pode ser útil quando você precisa copiar arquivos específicos, mas não quer usar recursos adicionais.\n\n6. A cópia recursiva pode ser mais difícil de implementar e entender, especialmente se você não sabe como funciona a estrutura de arquivos.\n\n7.",
+          "reference_output_tokens": 192,
+          "neural_input_tokens": 1354,
+          "neural_output_tokens": 192,
+          "neural_total_tokens": 1546,
+          "seconds": 33.240637361,
+          "finish_reason": "length"
+        },
+        "expansion_ratio": null,
+        "target_4000_surface_tokens": false,
+        "target_1000_planner_output": true,
+        "oracle_selection_complete": false,
+        "facts_verified": false,
+        "quality_verified": false,
+        "speedup_verified": false,
+        "excluded_costs": [
+          "prior corpus acquisition",
+          "offline training",
+          "reference tokenizer setup"
+        ]
+      },
+      "calls": [
+        {
+          "arm": "planner",
+          "input_tokens": 235,
+          "output_tokens_including_eos": 23,
+          "cap": 96,
+          "finish_reason": "stop",
+          "seconds": 2.9492829889999967,
+          "text": "```json\n{\"ids\": [3, 1, 6, 7, 4]}\n```"
+        },
+        {
+          "arm": "direct",
+          "input_tokens": 1354,
+          "output_tokens_including_eos": 192,
+          "cap": 192,
+          "finish_reason": "length",
+          "seconds": 33.23720356200002,
+          "text": "Comparando a cópia simples e a cópia recursiva de arquivos:\n\n1. A cópia simples (copyfile) é mais eficiente que a cópia recursiva (copytree), pois usa menos recursos.\n\n2. A cópia recursiva (copytree) utiliza recursos adicionais para copiar arquivos individuais, tornando-a mais complexa e carregada.\n\n3. Embora a cópia recursiva seja mais eficiente, ela requer mais tempo para ser executada.\n\n4. A cópia simples é mais rápida e está disponível em todas as plataformas Python.\n\n5. A cópia recursiva pode ser útil quando você precisa copiar arquivos específicos, mas não quer usar recursos adicionais.\n\n6. A cópia recursiva pode ser mais difícil de implementar e entender, especialmente se você não sabe como funciona a estrutura de arquivos.\n\n7."
+        }
+      ]
+    }
+  ],
+  "same_model_comparison": true,
+  "baseline_on_selection_failure": true,
+  "json_grammar_enforced": false,
+  "independent_test": false,
+  "facts_verified": false,
+  "quality_verified": false,
+  "speedup_verified": false,
+  "automatic_promotion": false,
+  "action_authorized": false,
+  "provenance": {
+    "run_id": 47971239006,
+    "job_id": 147157584823,
+    "source": "JSON emitted by completed hosted job; no independent ZIP inspection."
+  },
+  "posthoc_review": {
+    "paired_comparisons_completed": 0,
+    "planner_format_rejected": 2,
+    "planner_all_candidates_selected": 2,
+    "direct_output_truncated": 2,
+    "examples": [
+      "hash-01: afirma que Adler-32 é criptograficamente difícil de desvendar; contradiz a limitação criptográfica registrada no bloco de origem.",
+      "combined-01: afirmações comparativas sobre eficiência e tempo não sustentadas pelos blocos; contradição interna."
+    ],
+    "reviewer": "Chat 1, non-blind review of public pilot; not independent quality evaluation.",
+    "decision": "No retry on the same pilot, no speedup or quality claim; new source-backed cases and stronger semantic selection required."
+  }
+}

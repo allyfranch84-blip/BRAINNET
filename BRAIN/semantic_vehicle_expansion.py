@@ -69,13 +69,16 @@ def prepare_case(case):
     return q, prepared, frozenset(required)
 
 
-def select(raw, blocks):
-    if not isinstance(raw, str) or len(raw) > 4000:
-        raise ValueError("INVALID_SELECTION")
-    data = json.loads(raw)
-    if not isinstance(data, dict) or set(data) != {"ids"}:
-        raise ValueError("INVALID_SELECTION")
-    ids = data["ids"]
+def _unique_selection_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("DUPLICATE_SELECTION_KEY")
+        result[key] = value
+    return result
+
+
+def _validated_ids(ids, blocks):
     if (not isinstance(ids, list) or not ids or len(ids) > len(blocks) or
         any(type(i) is not int or i not in blocks for i in ids) or
         len(set(ids)) != len(ids)):
@@ -83,7 +86,19 @@ def select(raw, blocks):
     return ids
 
 
+def select(raw, blocks):
+    if not isinstance(raw, str) or not 1 <= len(raw) <= 4000:
+        raise ValueError("INVALID_SELECTION")
+    data = json.loads(raw, object_pairs_hook=_unique_selection_object)
+    if not isinstance(data, dict) or set(data) != {"ids"}:
+        raise ValueError("INVALID_SELECTION")
+    return _validated_ids(data["ids"], blocks)
+
+
 def assemble(ids, blocks):
+    # Apply the same guard to callers which bypass neural JSON selection,
+    # including retrieval experiments. Do not render a partial invalid plan.
+    ids = _validated_ids(ids, blocks)
     pieces, refs = [], []
     for i in ids:
         _, plan, evidence = blocks[i]

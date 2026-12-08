@@ -233,3 +233,41 @@ def test_structurally_valid_selection_can_still_be_semantically_wrong():
     assert r["hybrid"]["selection_recall"] == 1
     assert r["hybrid"]["selection_precision"] == pytest.approx(2/3)
     assert not r["oracle_selection_complete"] and not r["quality_verified"]
+
+
+@pytest.mark.parametrize("raw", [
+    '{"ids":[1],"ids":[3]}',
+    '{"ids":[1],"ids":[1]}',
+    '{"ids":[1],"\\u0069ds":[3]}',
+])
+def test_duplicate_selection_keys_are_not_silently_overwritten(raw):
+    _, blocks, _ = prepare_case(fixture())
+    with pytest.raises(ValueError, match="DUPLICATE_SELECTION_KEY"):
+        select(raw, blocks)
+
+
+@pytest.mark.parametrize("ids", [[], [1,1], [1,99], [True], [1.0], "1", None])
+def test_direct_assembly_rejects_invalid_selection_before_realization(ids, monkeypatch):
+    import semantic_vehicle_expansion as module
+    _, blocks, _ = prepare_case(fixture())
+    def fail(*args, **kwargs):
+        pytest.fail("realizer invoked with invalid selection")
+    monkeypatch.setattr(module, "realize", fail)
+    with pytest.raises(ValueError, match="INVALID_SELECTION_IDS"):
+        assemble(ids, blocks)
+
+
+def test_diagnostic_duplicate_key_does_not_create_hybrid():
+    calls = []
+    def generate(model, prompt, cap, structured):
+        calls.append(structured)
+        return (NS(text='{"ids":[1],"ids":[3]}', input_tokens=100, output_tokens=12, finish_reason="stop")
+                if structured else
+                NS(text="Controle.", input_tokens=200, output_tokens=5, finish_reason="stop"))
+    r = run_case(fixture(), generate=generate, count_tokens=lambda _: 100,
+                 planner_model="small", baseline_model="large",
+                 diagnostic_baseline_on_selection_failure=True)
+    assert calls == [True, False]
+    assert r["planner_selection_error"] == "DUPLICATE_SELECTION_KEY"
+    assert r["hybrid"] is None and not r["comparison_complete"]
+    assert r["baseline_complete"] and r["expansion_ratio"] is None
