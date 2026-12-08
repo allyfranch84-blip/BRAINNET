@@ -158,3 +158,46 @@ class BrowserTaskAuthorityIntegrationTests(TestCase):
                 self.assertFalse(result['goal_verified'])
                 self.assertEqual(bridge._situated_web_request.call_count,1)
                 self.assertIsNone(bridge._browser_task_plan)
+
+
+    def test_late_observation_never_returns_content(self):
+        bridge,plan,ctx,budget=self.fixture(('read_reply',))
+        clock=[100.]
+        plan['expires']=200.
+        budget.deadline_monotonic=160.
+        def observe(*args,**kwargs):
+            clock[0]=105.1
+            return {'status':'OBSERVED','reply':'late fixture text',
+                    'dialogue_receipt':{'observed':True}}
+        bridge._situated_web_request.side_effect=observe
+        with patch('browser_task_plan.time.monotonic',side_effect=lambda:clock[0]):
+            result=resume(bridge,ctx,budget)
+        self.assertEqual(result['status'],'PARTIAL')
+        self.assertNotIn('late fixture text',str(result))
+        self.assertEqual(result['task_plan']['completed'],0)
+        self.assertEqual(result['task_plan']['receipts'],[])
+        self.assertEqual(bridge._situated_web_request.call_count,1)
+        self.assertIsNone(bridge._browser_task_plan)
+
+    @patch('situated_web_intent.situation')
+    def test_dependent_step_does_not_cross_document_boundary(self,situation):
+        for change in ('missing','tab','url','generation','loading'):
+            with self.subTest(change=change):
+                bridge,plan,ctx,budget=self.fixture(('send','read_reply'))
+                bridge._situated_web_request.return_value={'status':'EFFECT_VERIFIED',
+                    'submission_receipt':{'dispatch_confirmed':True,'editor_cleared':True}}
+                current=dict(ctx)
+                if change=='missing':current=None
+                elif change=='tab':current['tab_id']='other'
+                elif change=='url':current['url']='https://example.org/other'
+                elif change=='generation':current['generation']+=1
+                else:current['status']='LOADING'
+                situation.return_value=current
+                with authorization_scope(threading.Event()):
+                    result=resume(bridge,ctx,budget)
+                self.assertEqual(result['status'],'TARGET_CHANGED')
+                self.assertEqual(result['task_plan']['completed'],1)
+                self.assertFalse(result['goal_verified'])
+                self.assertFalse(result['submission_receipt']['delivery_verified'])
+                self.assertEqual(bridge._situated_web_request.call_count,1)
+                self.assertIsNone(bridge._browser_task_plan)

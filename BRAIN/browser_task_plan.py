@@ -868,8 +868,12 @@ def _resume_locked(bridge,context,budget,p,*,task_grant=None):
                 r=bridge._situated_web_request('',typed={'op':'read_reply','recipient':p.get('recipient',''),'expected_context':dict(context)})
                 if not task_current():return finish('TARGET_CHANGED','Contexto da observação mudou; resposta não entregue.')
                 budget.check_active()
+                if time.monotonic()>=end:
+                    return finish('PARTIAL','Prazo de observação encerrado; nenhuma resposta confirmada.')
                 if r and r.get('status')=='OBSERVED':break
-                budget.cancellation_event.wait(.3)
+                budget.cancellation_event.wait(min(.3,max(0.,end-time.monotonic())))
+            if time.monotonic()>=end:
+                return finish('PARTIAL','Prazo de observação encerrado; nenhuma resposta confirmada.')
         else:
             typed={**step,'recipient':p.get('recipient',''),'expected_context':dict(context)}
             if op=='follow_result' and p['index']>0 and p['steps'][p['index']-1]['op']=='search':
@@ -924,7 +928,9 @@ def _resume_locked(bridge,context,budget,p,*,task_grant=None):
             budget.check_active()
             try:require_action_allowed('BROWSER_NAVIGATE')
             except PermissionError:return finish('PARTIAL','Autorização revogada após o envio; nenhuma etapa adicional solicitada.')
-            if current and current.get('tab_id')==context['tab_id'] and (urlsplit(current['url']).scheme,urlsplit(current['url']).netloc)==(urlsplit(context['url']).scheme,urlsplit(context['url']).netloc):
-                context=current;p['context']=dict(current)
             if p['index']==len(p['steps']):return finish('GOAL_UNVERIFIED','Efeito no compositor verificado. A entrega da mensagem não foi confirmada.',submission_receipt=submission)
+            # A different conversation may occupy the same origin and tab.
+            # Do not transfer a pending dependent operation to a new document.
+            if current!=context:
+                return finish('TARGET_CHANGED','Documento original não confirmado após o envio; restante não executado.',submission_receipt=submission)
     return finish('PLAN_COMPLETED','Etapas solicitadas executadas; consulte os recibos. Entrega não é presumida.')
