@@ -10,7 +10,7 @@ from monitor_navigation import monitor_label
 from situated_web_intent import literal_target
 from control_affordance import TARGET_ROLES, roles_for, matches_role, text_entry_supported
 
-ACTIONS=frozenset(('focus_field','move_to_control','web','conversation','legacy','no_action','ambiguous','unsupported','locate_window','inspect_monitor','interact_control'))
+ACTIONS=frozenset(('focus_field','move_to_control','locate_control','web','conversation','legacy','no_action','ambiguous','unsupported','locate_window','inspect_monitor','interact_control'))
 
 def rect(value):
     if isinstance(value,(list,tuple)) and len(value)==4 and all(type(x) is int for x in value) and value[0]<value[2] and value[1]<value[3]:
