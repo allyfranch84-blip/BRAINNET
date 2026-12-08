@@ -5,6 +5,7 @@ import time
 from urllib.error import HTTPError
 from urllib.request import Request
 from inference_backend import NoRedirect, local_http_opener
+from model_role import catalog_roles, generation_candidates
 
 ENDPOINT = 'http://127.0.0.1:11435'
 PREFERENCES = {
@@ -44,14 +45,18 @@ def catalog(api=local_json):
         raise ValueError('Invalid Ollama catalog')
     if any(not isinstance(r, dict) or not isinstance(r.get('name'), str) or not r['name'] for r in rows):
         raise ValueError('Invalid model name')
-    return version, {r['name'] for r in rows}
+    roles=catalog_roles(rows)
+    if len(roles)!=len(rows):
+        raise ValueError('Ambiguous model catalog')
+    return version, roles
 
 
 def select_model(mode, installed, override=None):
     if mode not in PREFERENCES:
         raise ValueError('Expected FAST, BALANCED or DEEP')
     candidates = (override,) if override is not None else PREFERENCES[mode]
-    selected = next((name for name in candidates if name in installed), None)
+    eligible=generation_candidates(installed)
+    selected = next((name for name in candidates if name in eligible), None)
     ctx, tokens, timeout = LIMITS[mode]
     return {'mode': mode, 'model': selected, 'status': 'INSTALLED' if selected else 'UNAVAILABLE',
             'preferred': candidates[0], 'fallback': selected is not None and selected != candidates[0],

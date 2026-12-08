@@ -59,3 +59,22 @@ def unique_named_rows(rows, *, fallback_model=False):
 
 def catalog_roles(rows):
     return {name:role(name,row) for name,row in unique_named_rows(rows).items()}
+
+
+
+def generation_candidates(observed):
+    """Existing selectors share one eligibility filter, not one effort policy.
+
+    A role mapping retains catalog evidence; a name collection retains the
+    old name-only compatibility path. UNKNOWN is not proof of capability.
+    """
+    if isinstance(observed,dict):
+        rows=observed.items()
+    elif isinstance(observed,(list,tuple,set,frozenset)):
+        rows=((name,"UNKNOWN") for name in observed)
+    else:
+        return set()
+    return {name for name,capability in rows
+            if isinstance(name,str) and name and name==name.strip()
+            and capability in ("TEXT_GENERATION","VISION_TEXT","UNKNOWN")
+            and not generation_blocked(name)}

@@ -358,3 +358,39 @@ def test_c3_malformed_duplicate_residency_is_not_positive_evidence():
     assert resident_inventory({'models':[row,{'name':'alias'}]})=={}
     assert resident_inventory({'models':[row]})['alias']['placement']=='GPU'
     assert catalog_roles([{'name':' '},{'name':'valid'}])=={'valid':'UNKNOWN'}
+
+
+def test_c3_same_catalog_evidence_reaches_daily_and_benchmark_selectors():
+    from adaptive_model_policy import select_model
+    from neural_specialist import choose_coder
+    rows=[{'name':'qwen2.5:1.5b','capabilities':['embedding']},
+          {'name':'qwen2.5:0.5b','capabilities':['completion']},
+          {'name':'qwen2.5-coder:7b','capabilities':['tools']},
+          {'name':'qwen2.5-coder:3b','capabilities':['completion']},
+          {'name':'all-minilm:latest','capabilities':['completion']}]
+    roles=catalog_roles(rows)
+    assert choose_model(roles,'FAST','qwen2.5:1.5b')=='qwen2.5:0.5b'
+    assert select_model('FAST',roles)['model']=='qwen2.5:0.5b'
+    assert select_model('FAST',roles,override='all-minilm:latest')['model'] is None
+    assert choose_coder(roles,'DEEP',{},4096)=='qwen2.5-coder:3b'
+    assert choose_model(list(roles),'FAST','qwen2.5:1.5b')=='qwen2.5:1.5b'
+
+
+def test_c3_benchmark_does_not_generate_when_catalog_excludes_text_model():
+    from adaptive_model_policy import benchmark
+    from unittest.mock import Mock
+    api=Mock(side_effect=[{'version':'fixture'},
+        {'models':[{'name':'qwen2.5:1.5b','details':{'family':'bert'}}]}])
+    result=benchmark('FAST',api=api)
+    assert len(result)==1 and result[0]['status']=='BLOCKED'
+    assert [c.args[0] for c in api.call_args_list]==['/api/version','/api/tags']
+
+
+def test_c3_benchmark_catalog_rejects_duplicate_identities():
+    from adaptive_model_policy import catalog
+    from unittest.mock import Mock
+    api=Mock(side_effect=[{'version':'fixture'},{'models':[
+        {'name':'alias','capabilities':['completion']},
+        {'name':'alias','capabilities':['embedding']}]}])
+    with pytest.raises(ValueError,match='Ambiguous'):
+        catalog(api)

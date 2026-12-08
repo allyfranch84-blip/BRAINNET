@@ -1,6 +1,6 @@
 """Read-only specialist routing. Hints never authorize tools or file writes."""
 import unicodedata
-from model_role import unique_named_rows
+from model_role import unique_named_rows, generation_candidates
 
 CODERS = ('qwen2.5-coder:3b', 'qwen2.5-coder:7b')
 
@@ -40,7 +40,7 @@ def resident_inventory(payload):
 
 def choose_coder(models, effort, residents, context_tokens):
     """Prefer small coder; balanced can reuse an adequate loaded coder."""
-    available = set(models)
+    available = generation_candidates(models)
     order = CODERS[::-1] if effort == 'DEEP' else CODERS
     if effort == 'BALANCED':
         for name in order:
