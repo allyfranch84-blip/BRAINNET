@@ -148,6 +148,7 @@ class CompactPreview:
         self.raw=""
         self.text=""
         self.sections=0 # completed relation count, exposed separately
+        self._realized_prefix_rows=0
         self.disabled=False
         self.decoder=json.JSONDecoder(object_pairs_hook=_unique_object)
 
@@ -173,6 +174,11 @@ class CompactPreview:
             except (ValueError,TypeError):break
         if not rows:return ""
         check()
+        # The append-only JSON prefix cannot change a complete delimited row.
+        # Do not fit and realize the same admitted prefix again when a later
+        # row is incomplete. Preserve the deadline check and final parser.
+        if len(rows)<=self._realized_prefix_rows:
+            return ""
         try:
             plan,_=fit_plan(rows_plan(rows,partial=True),self.limit,check)
             text,_=realize(plan,check,body_only=True)
@@ -184,6 +190,7 @@ class CompactPreview:
         delta=text[len(self.text):]
         self.text=text
         self.sections=count
+        self._realized_prefix_rows=len(rows)
         return delta
 
 

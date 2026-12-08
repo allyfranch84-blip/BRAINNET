@@ -438,3 +438,47 @@ def test_c3_same_clause_object_gate_preserves_acquired_relations(title,span,expe
     assert {r['object'] for r in refs}==expected
     assert len(refs)==len(spans) and verify_realization(plan,text,spans)
     assert all(r['span']==span for r in refs)
+
+
+def test_c3_compact_stream_skips_repeated_prefix_realization(monkeypatch):
+    import json
+    import moac_benchmark as bench
+    rows=[
+        {"s":"O motor","n":"s","p":"is","o":"uma máquina"},
+        {"s":"O motor","n":"s","p":"part","o":"um rotor"},
+        {"s":"O rotor","n":"s","p":"fn","o":"transmitir movimento"},
+    ]
+    original=bench.fit_plan
+    calls=[]
+    def tracked(plan,*args,**kwargs):
+        calls.append(sum(len(cs) for _,cs in plan.sections))
+        return original(plan,*args,**kwargs)
+    monkeypatch.setattr(bench,"fit_plan",tracked)
+    preview=bench.CompactPreview(800)
+    emitted=preview.feed('{"r":['+json.dumps(rows[0])+',')
+    assert emitted and calls==[1]
+    # A complete JSON object without the next delimiter is not a new row.
+    assert preview.feed(json.dumps(rows[1]))==""
+    assert calls==[1]
+    emitted+=preview.feed(','+json.dumps(rows[2])+']')
+    assert preview.feed('}')==""
+    assert calls==[1,3]
+    final=bench.parse_compact(json.dumps({"r":rows}))
+    expected,spans=realize(final,body_only=True)
+    assert emitted==expected and preview.sections==3
+    assert verify_realization(final,expected,spans,body_only=True)
+
+
+def test_c3_compact_stream_repeated_prefix_still_checks_budget():
+    import json
+    from moac_benchmark import CompactPreview
+    class Expired(RuntimeError):
+        pass
+    row={"s":"O motor","n":"s","p":"is","o":"uma máquina"}
+    preview=CompactPreview(800)
+    assert preview.feed('{"r":['+json.dumps(row)+',')
+    def check():
+        raise Expired()
+    with pytest.raises(Expired):
+        preview.feed(json.dumps(row),check)
+    assert preview.sections==1
