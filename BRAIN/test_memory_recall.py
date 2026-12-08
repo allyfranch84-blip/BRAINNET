@@ -258,3 +258,37 @@ def test_experience_journal_uses_complete_production_sequence_receipt(tmp_path):
     card=describe_experience(tmp_path,ident)
     assert card['stages']==['Disponibilizar janela','Localizar controle e posicionar cursor']
     assert not card['execution_authorized']
+
+
+def test_experience_abstraction_respects_task_cancellation(tmp_path,monkeypatch):
+    import time
+    from threading import Event
+    from unittest.mock import Mock
+    from adaptive_resource_controller import SharedTaskBudget,ExecutionLimits
+    import memory_recall as memory
+    import motor_intent
+    from experience_journal import describe_experience
+    path,ident=_stored_experience(tmp_path)
+    before=path.read_bytes()
+    event=Event()
+    budget=SharedTaskBudget('fixture','BALANCED',time.monotonic()+60,event,ExecutionLimits(1,0,0,0))
+    assert describe_experience(tmp_path,ident,budget=budget)['status']=='OBSERVED'
+    original=memory._open
+    opened=Mock(wraps=original)
+    monkeypatch.setattr(memory,'_open',opened)
+    event.set()
+    r=describe_experience(tmp_path,ident,budget=budget)
+    assert r['status']=='CANCELLED_OR_EXPIRED' and 'stages' not in r
+    assert not r['execution_authorized']
+    opened.assert_not_called()
+    event.clear()
+    validate=motor_intent.validate_plan
+    def cancelled(plan):
+        value=validate(plan)
+        event.set()
+        return value
+    monkeypatch.setattr(motor_intent,'validate_plan',cancelled)
+    r=describe_experience(tmp_path,ident,budget=budget)
+    assert r['status']=='CANCELLED_OR_EXPIRED' and 'stages' not in r
+    assert not r['execution_authorized'] and path.read_bytes()==before
+    opened.assert_called_once()

@@ -115,11 +115,11 @@ class ExperienceJournal:
         return record_id
 
 
-def describe_experience(directory, record_id):
+def describe_experience(directory, record_id, *, budget=None):
     """Translate a historical receipt into a non-executable concept card."""
     from memory_recall import read_record
 
-    record = read_record(directory, 'verified_experiences', record_id)
+    record = read_record(directory, 'verified_experiences', record_id, budget=budget)
     if record['status'] != 'OBSERVED':
         return {'status': record['status'], 'execution_authorized': False}
     from motor_intent import validate_plan
@@ -134,6 +134,14 @@ def describe_experience(directory, record_id):
         stages = [names[step['action']] for step in plan['steps']]
     except (ValueError, KeyError, TypeError, AttributeError):
         return {'status': 'INCONCLUSIVE', 'execution_authorized': False}
+    # A cancellation while validating the historical payload must not
+    # release an otherwise valid concept card to the active task.
+    if budget is not None:
+        try:
+            if budget.check_active() is False:
+                return {'status':'CANCELLED_OR_EXPIRED','execution_authorized':False}
+        except Exception:
+            return {'status':'CANCELLED_OR_EXPIRED','execution_authorized':False}
     return {'status': 'OBSERVED', 'record_id': record_id, 'app': receipt.get('app'),
             'stages': stages, 'execution_authorized': False, 'goal_verified': False,
             'requirements': ['Revalidar aplicativo, janela e alvo no contexto atual.',
