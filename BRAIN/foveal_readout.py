@@ -112,13 +112,15 @@ def sample_visible_text(vision, rect, *, revalidate, cancelled=lambda:False, clo
             return result('TARGET_CHANGED',discard=True,reason='CAPTURE_CONTEXT_CHANGED')
     except Exception:
         return result('UNAVAILABLE',reason='CAPTURE_FAILED')
+    if cancelled():return result('CANCELLED',discard=True)
+    if clock()>=deadline:return result('BUDGET_EXHAUSTED',discard=True)
     if on_frame is not None:
         # Only the already validated, explicitly requested frame; never a new capture.
         feature_ready=on_frame(frame)
+        if cancelled():return result('CANCELLED',discard=True)
+        if not revalidate():return result('TARGET_CHANGED',discard=True,reason='CONTEXT_CHANGED_AFTER_FEATURES')
+        if clock()>=deadline:return result('BUDGET_EXHAUSTED',discard=True)
         if frame_only is True and feature_ready is True:
-            if cancelled():return result('CANCELLED',discard=True)
-            if not revalidate():return result('TARGET_CHANGED',discard=True,reason='CONTEXT_CHANGED_AFTER_FEATURES')
-            if clock()>=deadline:return result('BUDGET_EXHAUSTED',discard=True)
             return result('FRAME_OBSERVED',reason='FEATURE_MAP_WITHOUT_OCR')
     # Crop from the same transient pixels. No new screenshots during OCR.
     def changed():
@@ -127,15 +129,16 @@ def sample_visible_text(vision, rect, *, revalidate, cancelled=lambda:False, clo
         return result('TARGET_CHANGED',discard=True,reason='CONTEXT_CHANGED_DURING_OCR')
     for roi in tiles[:max_regions]:
         if cancelled():return result('CANCELLED',discard=True)
-        if clock()>=deadline:return result('PARTIAL' if processed else 'BUDGET_EXHAUSTED')
+        if clock()>=deadline:return result('BUDGET_EXHAUSTED',discard=True)
         if not revalidate():return changed()
         try:
             image=frame.crop((roi[0]-left,roi[1]-top,roi[2]-left,roi[3]-top))
             calls+=1;ocr_pixels+=image.width*image.height
             detected=vision.extrair_texto_e_coordenadas(image)
-            if not isinstance(detected,list):return result('PARTIAL' if rows else 'UNAVAILABLE')
             if cancelled():return result('CANCELLED',discard=True)
             if not revalidate():return changed()
+            if clock()>=deadline:return result('BUDGET_EXHAUSTED',discard=True)
+            if not isinstance(detected,list):return result('PARTIAL' if rows else 'UNAVAILABLE')
             processed.append(roi)
             for row in detected:
                 try:
@@ -150,7 +153,13 @@ def sample_visible_text(vision, rect, *, revalidate, cancelled=lambda:False, clo
                     rows.append({'text':text[:240],'x':box[0],'y':box[1],'rect':box,'confidence':conf,
                                  'edge_clipped':bool(edge)})
                 except (KeyError,TypeError,AttributeError,ValueError):continue
-        except Exception:return result('PARTIAL' if rows else 'UNAVAILABLE')
+        except Exception:
+            if cancelled():return result('CANCELLED',discard=True)
+            if clock()>=deadline:return result('BUDGET_EXHAUSTED',discard=True)
+            if not revalidate():return changed()
+            return result('PARTIAL' if rows else 'UNAVAILABLE')
+    if cancelled():return result('CANCELLED',discard=True)
+    if clock()>=deadline:return result('BUDGET_EXHAUSTED',discard=True)
     return result('OBSERVED_SAMPLE' if rows else 'EMPTY_SAMPLE')
 
 
