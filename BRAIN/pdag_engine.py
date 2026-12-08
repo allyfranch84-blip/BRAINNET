@@ -225,13 +225,31 @@ class MyelinatedPDAGEngine:
                      (key, snapshot["version"], json.dumps(encoded), snapshot["created_at"], time.time()))
 
     def _route_key(self, conn, intent):
-        value = str(intent).strip().casefold()
-        key = value if value.startswith(("trajectory:", "qualia:")) else f"trajectory:{value}"
-        if conn.execute("SELECT 1 FROM pdag_nodes WHERE context_key = ?", (key,)).fetchone():
-            return key
-        rows = conn.execute("SELECT context_key FROM pdag_nodes WHERE lower(context_key) = ? OR lower(intent) = ?", (key, value)).fetchall()
-        if len(rows) != 1:
-            raise ValueError("Rota não encontrada ou intenção ambígua. Informe a chave exata.")
+        """Resolve administrative history operations without truncated aliases."""
+        error = "Rota não encontrada ou intenção ambígua. Informe a chave exata."
+        if not isinstance(intent, str) or not intent.strip():
+            raise ValueError(error)
+        value = intent.strip()
+        if value.startswith(("trajectory:", "trajectory-full:v1:", "qualia:")):
+            if conn.execute("SELECT 1 FROM pdag_nodes WHERE context_key = ?", (value,)).fetchone():
+                return value
+            raise ValueError(error)
+        key = trajectory_storage_key(value)
+        row = conn.execute("SELECT intent FROM pdag_nodes WHERE context_key = ?", (key,)).fetchone()
+        if row is not None:
+            if isinstance(row[0], str) and trajectory_storage_key(row[0]) == key:
+                return key
+            raise ValueError(error)
+        # A long objective has a case-sensitive digest. Never fall back to
+        # historical prefix keys or lowercased text when that digest is absent.
+        if key.startswith("trajectory-full:v1:"):
+            raise ValueError(error)
+        rows = conn.execute("SELECT context_key,intent FROM pdag_nodes WHERE lower(intent) = ? LIMIT 2",
+                            (value.lower(),)).fetchall()
+        if len(rows) != 1 or not isinstance(rows[0][1], str) or trajectory_storage_key(rows[0][1]) != key:
+            raise ValueError(error)
+        if rows[0][0].startswith(("trajectory:", "trajectory-full:v1:")):
+            raise ValueError(error)
         return rows[0][0]
 
     def route_versions(self, intent):
@@ -249,8 +267,11 @@ class MyelinatedPDAGEngine:
             if not self.flush_pending_writes(5.0):
                 raise TimeoutError("Escritas de rotas pendentes")
             with closing(sqlite3.connect(self.db_path, timeout=5)) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
                 key = self._route_key(conn, intent)
                 conn.execute("UPDATE pdag_nodes SET is_active = 0 WHERE context_key = ?", (key,))
+                conn.execute("UPDATE concepts SET status_habilidade = 1 WHERE status_habilidade = 2 AND id IN "
+                             "(SELECT concept_id FROM concept_skill_routes WHERE route_key = ?)", (key,))
             idx = self.id_to_index.get(key)
             if idx is not None:
                 self.is_active[idx] = False

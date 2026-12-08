@@ -901,3 +901,64 @@ def test_unconfirmed_click_returns_recovery_required_without_second_dispatch():
     assert r["detalhes"]["penalty_state"]=="INSUFFICIENT_EVIDENCE"
     host._report_route_failure.assert_awaited_once()
     host._executar_primitiva.assert_not_called()
+
+
+def test_history_operations_resolve_long_case_variants_without_legacy_alias(pdag):
+    import sqlite3
+    from pdag_engine import trajectory_storage_key
+    prefix="x"*40
+    legacy="trajectory:"+prefix
+    a,b=prefix+" A",prefix+" a"
+    ka,kb=trajectory_storage_key(a),trajectory_storage_key(b)
+    for key,objective in ((legacy,prefix+" historico"),(ka,a),(kb,b)):
+        _record_verified_fixture(pdag,key,objective)
+    assert pdag.route_versions(a)==pdag.route_versions(ka)
+    assert pdag.route_versions(b)==pdag.route_versions(kb)
+    with pytest.raises(ValueError):
+        pdag.route_versions(prefix+" historico")
+    with pytest.raises(ValueError):
+        pdag.deactivate_route(prefix+" ausente")
+    assert pdag.deactivate_route(a)==ka
+    with closing(sqlite3.connect(pdag.db_path)) as conn:
+        rows=dict(conn.execute("SELECT context_key,is_active FROM pdag_nodes"))
+    assert rows=={legacy:1,ka:0,kb:1}
+    assert pdag.route_versions(ka)[-1]["is_active"] is False
+    assert pdag.route_versions(kb)[-1]["is_active"] is True
+    assert pdag.find_objective_path(a) is None
+    assert pdag.find_objective_path(b) is None
+
+
+def test_history_rejects_mismatched_short_objective_without_explicit_key(pdag):
+    key="trajectory:rota teste"
+    _record_verified_fixture(pdag,key,"outro objetivo")
+    with pytest.raises(ValueError):
+        pdag.deactivate_route("rota teste")
+    assert pdag.route_versions(key)[-1]["is_active"] is True
+
+
+def test_explicit_long_key_can_access_and_restore_archived_version(pdag):
+    from pdag_engine import trajectory_storage_key
+    objective="x"*40+" Historico"
+    key=trajectory_storage_key(objective)
+    _record_verified_fixture(pdag,key,objective)
+    assert pdag.apply_user_report_penalty(objective)["status"]=="PENALTY_APPLIED"
+    before=pdag.route_versions(key)
+    assert pdag.revert_route(key)==before[-1]["version"]+1
+    assert len(pdag.route_versions(objective))==len(before)+1
+    assert pdag.find_objective_path(objective) is None
+
+
+def test_deactivation_downgrades_linked_concept_without_deleting_history(pdag):
+    import sqlite3
+    key="trajectory:rota teste"
+    _record_verified_fixture(pdag,key,"rota teste")
+    with closing(sqlite3.connect(pdag.db_path)) as conn, conn:
+        conn.execute("INSERT INTO concepts (id,definicao,status_habilidade) VALUES ('inactive','fixture',2)")
+        conn.execute("INSERT INTO concept_skill_routes VALUES ('inactive',?)",(key,))
+        original=conn.execute("SELECT pipeline_spec FROM pdag_nodes WHERE context_key=?",(key,)).fetchone()
+    assert pdag.deactivate_route(key)==key
+    with closing(sqlite3.connect(pdag.db_path)) as conn:
+        assert conn.execute("SELECT status_habilidade FROM concepts WHERE id='inactive'").fetchone()==(1,)
+        assert conn.execute("SELECT route_key FROM concept_skill_routes WHERE concept_id='inactive'").fetchone()==(key,)
+        assert conn.execute("SELECT pipeline_spec FROM pdag_nodes WHERE context_key=?",(key,)).fetchone()==original
+    assert pdag.find_objective_path("rota teste",teacher_only=True) is None
