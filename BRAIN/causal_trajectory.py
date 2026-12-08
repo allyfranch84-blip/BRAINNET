@@ -935,6 +935,43 @@ class CausalTrajectoryEngine:
             )
         return feedback
 
+    async def _final_goal_observation(self, goals, steps, *, is_background=False):
+        """Separate step receipts from a bounded final observation.
+
+        Only an explicit single OPEN_APP with launch/focus-only steps has an
+        existing independent foreground identity check. This does not prove
+        that every part of a natural-language request was understood.
+        """
+        empty = {"goal_state": "GOAL_NOT_VERIFIED", "final_app_observed": False}
+        if len(goals) != 1 or goals[0].get("kind") != "OPEN_APP":
+            return empty
+        target = goals[0].get("roles", {}).get("APP_ALVO")
+        if not isinstance(target, str) or not target or not steps:
+            return empty
+        from system_intent import app_process_names
+        if any(p.get("p", p.get("acao")) not in
+                ("OPEN_APP", "ENSURE_APP", "START_MENU_SEARCH", "FOCUS_WINDOW")
+                or app_process_names(p.get("app", "")) != app_process_names(target)
+                for p in steps):
+            return empty
+        from adaptive_resource_controller import current_task_budget
+        budget = current_task_budget.get()
+        if budget is None:
+            return empty
+        budget.check_active()
+        require_action_allowed("EXECUTE", is_background)
+        try:
+            hwnd = await asyncio.to_thread(self.resolver.foreground_app_hwnd, target)
+        except Exception:
+            hwnd = None
+        budget.check_active()
+        require_action_allowed("EXECUTE", is_background)
+        if current_task_budget.get() is not budget:
+            return empty
+        if type(hwnd) is int and hwnd > 0:
+            return {"goal_state": "APP_TARGET_OBSERVED", "final_app_observed": True}
+        return empty
+
     @authorized_trajectory
     async def executar_trajetoria_completa(
         self,
@@ -1018,6 +1055,7 @@ class CausalTrajectoryEngine:
                         p["feedback"] = {key: resultado[key] for key in ("lambda_obs", "ncd_real", "expected_delta", "reward")}
                         if resultado["lambda_obs"] != 1:
                             raise RuntimeError(resultado["failure_reason"])
+                    goal_observation = await self._final_goal_observation(goals, passos_mielinizados, is_background=is_background)
                     elapsed_ms = (time.perf_counter_ns() - t0) / 1_000_000.0
                     self.pdag.record_execution(
                         route_key, objetivo, {"passos": passos_mielinizados, "tempo_total_ms": elapsed_ms},
@@ -1027,7 +1065,8 @@ class CausalTrajectoryEngine:
                                             trajectory_id=semantic_route_id, objective=objetivo)
                     return {
                         "status": "CONCLUIDO",
-                        "monologo": ["Reflexo neuromotor executado e confirmado pelo verificador factual."],
+                        "monologo": ["Reflexo neuromotor: passos observados pelo verificador factual."],
+                        **goal_observation, "steps_observed": True,
                         "rota_mielinizada": habito.get("__meta__", {}).get("is_myelinated", True), "sucesso_real": True,
                         "passos_concluidos": f"{len(passos_mielinizados)}/{len(passos_mielinizados)}",
                         "tempo_total_ms": round(elapsed_ms, 2),
@@ -1096,7 +1135,7 @@ class CausalTrajectoryEngine:
                 except Exception as ex:
                     logger.warning("[VISUAL]: Recuperacao limitada falhou: %s", ex, exc_info=True)
 
-            if resultado["lambda_obs"] == 0:
+            if resultado["lambda_obs"] != 1:
                 self.pdag.record_execution(
                     context_key=chave_pdag,
                     intent=objetivo,
@@ -1120,6 +1159,7 @@ class CausalTrajectoryEngine:
 
             await asyncio.sleep(0.3)
 
+        goal_observation = await self._final_goal_observation(goals, passos, is_background=is_background)
         # 4. Mielinização com Recompensa Afetiva
         self.pdag.record_execution(
             context_key=chave_pdag,
@@ -1145,6 +1185,7 @@ class CausalTrajectoryEngine:
 
         return {
             "status": "CONCLUIDO",
+            **goal_observation, "steps_observed": True,
             "monologo": monologo,
             "rota_mielinizada": False, "sucesso_real": True,
             "passos_concluidos": f"{len(passos)}/{len(passos)}",

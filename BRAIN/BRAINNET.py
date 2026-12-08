@@ -6129,8 +6129,11 @@ class BrainnetBridge:
                         else:
                             res_abrir = asyncio.run(self._kernel.trajectory_engine.executar_trajetoria_completa(cmd1))
                             
-                        if res_abrir.get("status") not in ("CONCLUIDO", "SUCESSO_MIELINIZADO"):
-                            return {"reply": f"❌ Falha no passo 1 ({cmd1}): {res_abrir.get('status')}", "logs": []}
+                        if (not isinstance(res_abrir, dict)
+                                or res_abrir.get("status") not in ("CONCLUIDO", "SUCESSO_MIELINIZADO")
+                                or res_abrir.get("final_app_observed") is not True
+                                or res_abrir.get("goal_state") != "APP_TARGET_OBSERVED"):
+                            return {"reply": "⚠️ Aplicativo do primeiro passo não confirmado; continuação visual não iniciada.", "logs": []}
                     except TimeoutError:
                         token = current_authorization()
                         if token is not None:
@@ -6717,20 +6720,29 @@ class BrainnetBridge:
                 res_traj = asyncio.run(self._kernel.trajectory_engine.executar_trajetoria_completa(prompt_raw))
 
             if isinstance(res_traj, dict) and res_traj.get("status") in ("CONCLUIDO", "SUCESSO_MIELINIZADO"):
-                if literal_app and re.match(r'^\s*(?:abra|abrir|inicie|execute)\b', prompt_raw, re.I):
+                app_observed = (res_traj.get("goal_state") == "APP_TARGET_OBSERVED"
+                                and res_traj.get("final_app_observed") is True
+                                and res_traj.get("steps_observed") is True)
+                if app_observed and literal_app and re.match(r'^\s*(?:abra|abrir|inicie|execute)\b', prompt_raw, re.I):
                     try:
                         self._contextual_grounder.remember(literal_app, prompt_raw, res_traj['status'])
                     except Exception:
                         logger.debug('[CONTEXT] nao foi possivel verificar o aplicativo aberto')
                 status_str = res_traj.get("status", "")
-                modo_txt = "Reflexo Mielinizado Zero-LLM" if "MIELINIZADO" in status_str else "Trajetória Causal Verificada"
+                modo_txt = "Reflexo Mielinizado Zero-LLM" if "MIELINIZADO" in status_str else "Trajetória Causal"
                 monologo_itens = res_traj.get("monologo", [])
                 monologo_fmt = "\n".join(f"> {m}" for m in monologo_itens) if monologo_itens else "> Rota direta inferida."
                 tempo_exec = res_traj.get("tempo_total_ms", 0)
 
-                msg_final = f"🧠 **Decomposição Socrática:**\n{monologo_fmt}\n\n✅ **Execução:** {modo_txt} em {tempo_exec}ms."
-                self._falar_seguro("Tarefa concluída com sucesso.")
-                return {"reply": msg_final, "logs": [{"level": "INFO", "core": "CausalTrajectory", "msg": f"Concluído: {prompt_raw[:35]}"}]}
+                observation = ("Aplicativo alvo observado em primeiro plano." if app_observed else
+                               "Conclusão do objetivo global não verificada.")
+                steps_text = ("Passos observados" if res_traj.get("steps_observed") is True else
+                              "Trajetória retornou sem confirmação explícita dos passos")
+                msg_final = f"🧠 **Decomposição Socrática:**\n{monologo_fmt}\n\n**{steps_text}:** {modo_txt} em {tempo_exec}ms.\n{observation}"
+                self._falar_seguro(observation)
+                return {"reply": msg_final, "logs": [{"level": "INFO", "core": "CausalTrajectory", "msg": observation}],
+                        "goal_state": "APP_TARGET_OBSERVED" if app_observed else "GOAL_NOT_VERIFIED",
+                        "steps_observed": res_traj.get("steps_observed") is True}
             else:
                 detalhes_safe = res_traj.get("detalhes", []) if isinstance(res_traj, dict) else []
                 passos_safe = res_traj.get("passos_concluidos", "0/0") if isinstance(res_traj, dict) else "0/0"
