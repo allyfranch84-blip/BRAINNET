@@ -1,0 +1,5019 @@
+{
+  "schema": "brainnet.r01.proposition_replay.v1",
+  "source_oracle_blob": "d87bd7de357437cc7644be2aed3194b3652feeff",
+  "provenance": "Original hosted ZIP and result JSON hashes recomputed from mounted artifacts. Rankings transcribed from per-case receipts, with consistent top-k prefixes checked in Python. Fixture SHA256 values from original job reports; current Git fixture blobs checked, not independently recomputed byte hashes in this step. JavaScript computes diagnostic counts; Python evaluator regression added for each selection. The same authored oracle is transferred to reworded cases with unchanged blocks/required_ids; not blind or independent. No fresh inference, no quality or truth verification.",
+  "variants": [
+    {
+      "variant": "original",
+      "fixture": "R01_S01_SOURCE_PILOT.json",
+      "blob": "d70cd8b79370db258fdb8055d0e534b8474b3269",
+      "fixture_sha256": "c02b92d6dad103f4b2d68061fd7145c14abe755846fa7054c6efbd6d167f0c75",
+      "artifact_id": 16127680514,
+      "zip_sha256": "8528ff3c89deac02bd64dfe4b89f0bbf12aeab683fc572ffafa1eaeaeb117660",
+      "json_sha256": "5e1f2960bab08de7041ee146170984f26892d06dc3e82e38daa9fc7d3100b396",
+      "cases": [
+        {
+          "id": "hash-01",
+          "original_id": "hash-01",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  2
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 2,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  2,
+                  1
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  2,
+                  1,
+                  5
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  2
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 2,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  2,
+                  1
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  2,
+                  1,
+                  8
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 7,
+                "outside": 4,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  1
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  1,
+                  2
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  1,
+                  2,
+                  6
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  1
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  1,
+                  2
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  1,
+                  2,
+                  5
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "hash-02",
+          "original_id": "hash-02",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  2
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  2,
+                  1
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  2,
+                  1,
+                  3
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 6,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  2
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  2,
+                  3
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  2,
+                  3,
+                  7
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 6,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  2
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  2,
+                  1
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  2,
+                  1,
+                  4
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 7,
+                "outside": 5,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  2
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  2,
+                  1
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  2,
+                  1,
+                  7
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 6,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "copy-01",
+          "original_id": "copy-01",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  3
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  3,
+                  2
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  3,
+                  2,
+                  5
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  3
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  3,
+                  2
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  3,
+                  2,
+                  5
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  3
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  3,
+                  2
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  3,
+                  2,
+                  5
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  3
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  3,
+                  2
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  3,
+                  2,
+                  5
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "copy-02",
+          "original_id": "copy-02",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  4
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  4,
+                  1
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  4,
+                  1,
+                  3
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  4
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  4,
+                  8
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 4,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  4,
+                  8,
+                  3
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 7,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  4
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  4,
+                  3
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  4,
+                  3,
+                  8
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 7,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  4
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  4,
+                  1
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  4,
+                  1,
+                  5
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "zlib-01",
+          "original_id": "zlib-01",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  1
+                ],
+                "required": 3,
+                "covered": 0,
+                "emitted": 3,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  1,
+                  5
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 6,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  1,
+                  5,
+                  3
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 9,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  1
+                ],
+                "required": 3,
+                "covered": 0,
+                "emitted": 3,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  1,
+                  5
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 6,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  1,
+                  5,
+                  3
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 9,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  5
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  5,
+                  3
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 6,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  5,
+                  3,
+                  7
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 9,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  5
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  5,
+                  1
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 6,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  5,
+                  1,
+                  6
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 9,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "zlib-02",
+          "original_id": "zlib-02",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  6
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  6,
+                  1
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 6,
+                "outside": 3,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  6,
+                  1,
+                  2
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  6
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  6,
+                  8
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  6,
+                  8,
+                  1
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  6
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  6,
+                  8
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  6,
+                  8,
+                  2
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 7,
+                "outside": 4,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  6
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  6,
+                  2
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  6,
+                  2,
+                  5
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "cache-01",
+          "original_id": "cache-01",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  7
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  7,
+                  8
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  7,
+                  8,
+                  2
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 7,
+                "outside": 4,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  7
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  7,
+                  8
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  7,
+                  8,
+                  6
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  7
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  7,
+                  8
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  7,
+                  8,
+                  6
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  7
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  7,
+                  8
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  7,
+                  8,
+                  4
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 7,
+                "outside": 4,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "cache-02",
+          "original_id": "cache-02",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  8
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  8,
+                  7
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  8,
+                  7,
+                  1
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  8
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  8,
+                  7
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  8,
+                  7,
+                  1
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  8
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  8,
+                  1
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  8,
+                  1,
+                  7
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  8
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  8,
+                  7
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  8,
+                  7,
+                  1
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "combined-01",
+          "original_id": "combined-01",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  3
+                ],
+                "required": 5,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  3,
+                  1
+                ],
+                "required": 5,
+                "covered": 3,
+                "emitted": 6,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  3,
+                  1,
+                  4
+                ],
+                "required": 5,
+                "covered": 5,
+                "emitted": 8,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  3
+                ],
+                "required": 5,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  3,
+                  4
+                ],
+                "required": 5,
+                "covered": 5,
+                "emitted": 5,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  3,
+                  4,
+                  7
+                ],
+                "required": 5,
+                "covered": 5,
+                "emitted": 8,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  3
+                ],
+                "required": 5,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  3,
+                  4
+                ],
+                "required": 5,
+                "covered": 5,
+                "emitted": 5,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  3,
+                  4,
+                  1
+                ],
+                "required": 5,
+                "covered": 5,
+                "emitted": 8,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  3
+                ],
+                "required": 5,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  3,
+                  7
+                ],
+                "required": 5,
+                "covered": 3,
+                "emitted": 6,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  3,
+                  7,
+                  6
+                ],
+                "required": 5,
+                "covered": 3,
+                "emitted": 9,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "combined-02",
+          "original_id": "combined-02",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  6
+                ],
+                "required": 6,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  6,
+                  1
+                ],
+                "required": 6,
+                "covered": 6,
+                "emitted": 6,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  6,
+                  1,
+                  2
+                ],
+                "required": 6,
+                "covered": 6,
+                "emitted": 8,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  6
+                ],
+                "required": 6,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  6,
+                  1
+                ],
+                "required": 6,
+                "covered": 6,
+                "emitted": 6,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  6,
+                  1,
+                  2
+                ],
+                "required": 6,
+                "covered": 6,
+                "emitted": 8,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  6
+                ],
+                "required": 6,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  6,
+                  1
+                ],
+                "required": 6,
+                "covered": 6,
+                "emitted": 6,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  6,
+                  1,
+                  8
+                ],
+                "required": 6,
+                "covered": 6,
+                "emitted": 8,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  6
+                ],
+                "required": 6,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  6,
+                  2
+                ],
+                "required": 6,
+                "covered": 3,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  6,
+                  2,
+                  5
+                ],
+                "required": 6,
+                "covered": 3,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "combined-03",
+          "original_id": "combined-03",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  7
+                ],
+                "required": 3,
+                "covered": 1,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 3,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  7,
+                  8
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 5,
+                "outside": 0,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  7,
+                  8,
+                  2
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 7,
+                "outside": 2,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  8
+                ],
+                "required": 3,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 3,
+                "objectives_complete": 2,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  8,
+                  7
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 5,
+                "outside": 0,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  8,
+                  7,
+                  5
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 8,
+                "outside": 3,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  7
+                ],
+                "required": 3,
+                "covered": 1,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 3,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  7,
+                  8
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 5,
+                "outside": 0,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  7,
+                  8,
+                  4
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 7,
+                "outside": 2,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  7
+                ],
+                "required": 3,
+                "covered": 1,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 3,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  7,
+                  8
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 5,
+                "outside": 0,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  7,
+                  8,
+                  2
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 7,
+                "outside": 2,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "combined-04",
+          "original_id": "combined-04",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  4
+                ],
+                "required": 4,
+                "covered": 1,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  4,
+                  5
+                ],
+                "required": 4,
+                "covered": 4,
+                "emitted": 5,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  4,
+                  5,
+                  1
+                ],
+                "required": 4,
+                "covered": 4,
+                "emitted": 8,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  4
+                ],
+                "required": 4,
+                "covered": 1,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  4,
+                  5
+                ],
+                "required": 4,
+                "covered": 4,
+                "emitted": 5,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  4,
+                  5,
+                  8
+                ],
+                "required": 4,
+                "covered": 4,
+                "emitted": 7,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  4
+                ],
+                "required": 4,
+                "covered": 1,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  4,
+                  5
+                ],
+                "required": 4,
+                "covered": 4,
+                "emitted": 5,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  4,
+                  5,
+                  8
+                ],
+                "required": 4,
+                "covered": 4,
+                "emitted": 7,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  4
+                ],
+                "required": 4,
+                "covered": 1,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  4,
+                  5
+                ],
+                "required": 4,
+                "covered": 4,
+                "emitted": 5,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  4,
+                  5,
+                  6
+                ],
+                "required": 4,
+                "covered": 4,
+                "emitted": 8,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        }
+      ],
+      "summary": {
+        "lexical": [
+          {
+            "k": 1,
+            "required": 37,
+            "covered": 22,
+            "emitted": 31,
+            "outside": 5,
+            "objectives": 25,
+            "objectives_complete": 16,
+            "complete": 6,
+            "acceptable_complete": 6,
+            "required_recall": 0.5945945945945946,
+            "annotated_relevance_precision": 0.8387096774193549
+          },
+          {
+            "k": 2,
+            "required": 37,
+            "covered": 35,
+            "emitted": 64,
+            "outside": 24,
+            "objectives": 25,
+            "objectives_complete": 24,
+            "complete": 11,
+            "acceptable_complete": 3,
+            "required_recall": 0.9459459459459459,
+            "annotated_relevance_precision": 0.625
+          },
+          {
+            "k": 3,
+            "required": 37,
+            "covered": 37,
+            "emitted": 95,
+            "outside": 53,
+            "objectives": 25,
+            "objectives_complete": 25,
+            "complete": 12,
+            "acceptable_complete": 0,
+            "required_recall": 1,
+            "annotated_relevance_precision": 0.4421052631578947
+          }
+        ],
+        "bm25": [
+          {
+            "k": 1,
+            "required": 37,
+            "covered": 23,
+            "emitted": 30,
+            "outside": 5,
+            "objectives": 25,
+            "objectives_complete": 17,
+            "complete": 6,
+            "acceptable_complete": 6,
+            "required_recall": 0.6216216216216216,
+            "annotated_relevance_precision": 0.8333333333333334
+          },
+          {
+            "k": 2,
+            "required": 37,
+            "covered": 37,
+            "emitted": 61,
+            "outside": 19,
+            "objectives": 25,
+            "objectives_complete": 25,
+            "complete": 12,
+            "acceptable_complete": 4,
+            "required_recall": 1,
+            "annotated_relevance_precision": 0.6885245901639344
+          },
+          {
+            "k": 3,
+            "required": 37,
+            "covered": 37,
+            "emitted": 94,
+            "outside": 52,
+            "objectives": 25,
+            "objectives_complete": 25,
+            "complete": 12,
+            "acceptable_complete": 0,
+            "required_recall": 1,
+            "annotated_relevance_precision": 0.44680851063829785
+          }
+        ],
+        "trigram_cosine": [
+          {
+            "k": 1,
+            "required": 37,
+            "covered": 27,
+            "emitted": 32,
+            "outside": 0,
+            "objectives": 25,
+            "objectives_complete": 20,
+            "complete": 8,
+            "acceptable_complete": 8,
+            "required_recall": 0.7297297297297297,
+            "annotated_relevance_precision": 1
+          },
+          {
+            "k": 2,
+            "required": 37,
+            "covered": 37,
+            "emitted": 62,
+            "outside": 20,
+            "objectives": 25,
+            "objectives_complete": 25,
+            "complete": 12,
+            "acceptable_complete": 4,
+            "required_recall": 1,
+            "annotated_relevance_precision": 0.6774193548387096
+          },
+          {
+            "k": 3,
+            "required": 37,
+            "covered": 37,
+            "emitted": 92,
+            "outside": 50,
+            "objectives": 25,
+            "objectives_complete": 25,
+            "complete": 12,
+            "acceptable_complete": 0,
+            "required_recall": 1,
+            "annotated_relevance_precision": 0.45652173913043476
+          }
+        ],
+        "e5": [
+          {
+            "k": 1,
+            "required": 37,
+            "covered": 27,
+            "emitted": 32,
+            "outside": 0,
+            "objectives": 25,
+            "objectives_complete": 20,
+            "complete": 8,
+            "acceptable_complete": 8,
+            "required_recall": 0.7297297297297297,
+            "annotated_relevance_precision": 1
+          },
+          {
+            "k": 2,
+            "required": 37,
+            "covered": 32,
+            "emitted": 62,
+            "outside": 25,
+            "objectives": 25,
+            "objectives_complete": 23,
+            "complete": 10,
+            "acceptable_complete": 2,
+            "required_recall": 0.8648648648648649,
+            "annotated_relevance_precision": 0.5967741935483871
+          },
+          {
+            "k": 3,
+            "required": 37,
+            "covered": 32,
+            "emitted": 96,
+            "outside": 59,
+            "objectives": 25,
+            "objectives_complete": 23,
+            "complete": 10,
+            "acceptable_complete": 0,
+            "required_recall": 0.8648648648648649,
+            "annotated_relevance_precision": 0.3854166666666667
+          }
+        ]
+      }
+    },
+    {
+      "variant": "stress",
+      "fixture": "R01_S01_PARAPHRASE_STRESS.json",
+      "blob": "67b321ce08d7b37ce9caa0e8cb1af4e105553a86",
+      "fixture_sha256": "980e5d3bc72eb7ea7850b6f46279f19d281ed6555d36ba98d12cd750ceb1627a",
+      "artifact_id": 16128315232,
+      "zip_sha256": "0e6b6b5d68e4d6f4e59d9228ec66dbe158f25ec7aab4987af7a766c3a21ceb59",
+      "json_sha256": "2319d378e01aeae8916f772e62cdcdfe74459528304c44b0852e08869716e92f",
+      "cases": [
+        {
+          "id": "stress-hash-01",
+          "original_id": "hash-01",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  2
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 2,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  2,
+                  1
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  2,
+                  1,
+                  5
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  6
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 3,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  6,
+                  2
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 5,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  6,
+                  2,
+                  8
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 7,
+                "outside": 7,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  5
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 3,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  5,
+                  8
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 5,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  5,
+                  8,
+                  2
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 7,
+                "outside": 7,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  2
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 2,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  2,
+                  1
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  2,
+                  1,
+                  5
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "stress-hash-02",
+          "original_id": "hash-02",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  2
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  2,
+                  7
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  2,
+                  7,
+                  1
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 6,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  2
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  2,
+                  7
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  2,
+                  7,
+                  3
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 6,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  2
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  2,
+                  3
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  2,
+                  3,
+                  4
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 7,
+                "outside": 5,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  2
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  2,
+                  3
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  2,
+                  3,
+                  1
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 6,
+                "objectives": 1,
+                "objectives_complete": 1,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "stress-copy-01",
+          "original_id": "copy-01",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  2
+                ],
+                "required": 3,
+                "covered": 0,
+                "emitted": 2,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  2,
+                  3
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  2,
+                  3,
+                  5
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  2
+                ],
+                "required": 3,
+                "covered": 0,
+                "emitted": 2,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  2,
+                  3
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  2,
+                  3,
+                  6
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  3
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  3,
+                  2
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  3,
+                  2,
+                  4
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 7,
+                "outside": 4,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  2
+                ],
+                "required": 3,
+                "covered": 0,
+                "emitted": 2,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  2,
+                  3
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  2,
+                  3,
+                  5
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "stress-copy-02",
+          "original_id": "copy-02",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  1
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 3,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  1,
+                  3
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 6,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  1,
+                  3,
+                  4
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  4
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  4,
+                  1
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  4,
+                  1,
+                  8
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 7,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  3
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 3,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  3,
+                  4
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  3,
+                  4,
+                  1
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  4
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  4,
+                  1
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  4,
+                  1,
+                  5
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "stress-zlib-01",
+          "original_id": "zlib-01",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  1
+                ],
+                "required": 3,
+                "covered": 0,
+                "emitted": 3,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  1,
+                  3
+                ],
+                "required": 3,
+                "covered": 0,
+                "emitted": 6,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  1,
+                  3,
+                  5
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 9,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  1
+                ],
+                "required": 3,
+                "covered": 0,
+                "emitted": 3,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  1,
+                  6
+                ],
+                "required": 3,
+                "covered": 0,
+                "emitted": 6,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  1,
+                  6,
+                  3
+                ],
+                "required": 3,
+                "covered": 0,
+                "emitted": 9,
+                "outside": 9,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  5
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  5,
+                  3
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 6,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  5,
+                  3,
+                  7
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 9,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  1
+                ],
+                "required": 3,
+                "covered": 0,
+                "emitted": 3,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  1,
+                  5
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 6,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  1,
+                  5,
+                  7
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 9,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "stress-zlib-02",
+          "original_id": "zlib-02",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  6
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  6,
+                  1
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 6,
+                "outside": 3,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  6,
+                  1,
+                  2
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  6
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  6,
+                  8
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  6,
+                  8,
+                  1
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  6
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  6,
+                  5
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 6,
+                "outside": 3,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  6,
+                  5,
+                  2
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  6
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  6,
+                  2
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  6,
+                  2,
+                  5
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "stress-cache-01",
+          "original_id": "cache-01",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  2
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 2,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  2,
+                  4
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 4,
+                "outside": 4,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  2,
+                  4,
+                  7
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 7,
+                "outside": 4,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  4
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 2,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  4,
+                  8
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 4,
+                "outside": 4,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  4,
+                  8,
+                  7
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 7,
+                "outside": 4,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  7
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  7,
+                  8
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  7,
+                  8,
+                  6
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  7
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  7,
+                  2
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  7,
+                  2,
+                  4
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 7,
+                "outside": 4,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "stress-cache-02",
+          "original_id": "cache-02",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  1
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 3,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  1,
+                  7
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 6,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  1,
+                  7,
+                  5
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 9,
+                "outside": 9,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  7
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 3,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  7,
+                  1
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 6,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  7,
+                  1,
+                  8
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  7
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 3,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  7,
+                  1
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 6,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  7,
+                  1,
+                  8
+                ],
+                "required": 2,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  1
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 3,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  1,
+                  7
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 6,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  1,
+                  7,
+                  5
+                ],
+                "required": 2,
+                "covered": 0,
+                "emitted": 9,
+                "outside": 9,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "stress-combined-01",
+          "original_id": "combined-01",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  7
+                ],
+                "required": 5,
+                "covered": 0,
+                "emitted": 3,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  7,
+                  1
+                ],
+                "required": 5,
+                "covered": 0,
+                "emitted": 6,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  7,
+                  1,
+                  3
+                ],
+                "required": 5,
+                "covered": 3,
+                "emitted": 9,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  7
+                ],
+                "required": 5,
+                "covered": 0,
+                "emitted": 3,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  7,
+                  4
+                ],
+                "required": 5,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  7,
+                  4,
+                  3
+                ],
+                "required": 5,
+                "covered": 5,
+                "emitted": 8,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  4
+                ],
+                "required": 5,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  4,
+                  7
+                ],
+                "required": 5,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  4,
+                  7,
+                  3
+                ],
+                "required": 5,
+                "covered": 5,
+                "emitted": 8,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  4
+                ],
+                "required": 5,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  4,
+                  1
+                ],
+                "required": 5,
+                "covered": 2,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  4,
+                  1,
+                  7
+                ],
+                "required": 5,
+                "covered": 2,
+                "emitted": 8,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "stress-combined-02",
+          "original_id": "combined-02",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  1
+                ],
+                "required": 6,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  1,
+                  6
+                ],
+                "required": 6,
+                "covered": 6,
+                "emitted": 6,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  1,
+                  6,
+                  2
+                ],
+                "required": 6,
+                "covered": 6,
+                "emitted": 8,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  6
+                ],
+                "required": 6,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  6,
+                  1
+                ],
+                "required": 6,
+                "covered": 6,
+                "emitted": 6,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  6,
+                  1,
+                  5
+                ],
+                "required": 6,
+                "covered": 6,
+                "emitted": 9,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  6
+                ],
+                "required": 6,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  6,
+                  5
+                ],
+                "required": 6,
+                "covered": 3,
+                "emitted": 6,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  6,
+                  5,
+                  8
+                ],
+                "required": 6,
+                "covered": 3,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  6
+                ],
+                "required": 6,
+                "covered": 3,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  6,
+                  1
+                ],
+                "required": 6,
+                "covered": 6,
+                "emitted": 6,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  6,
+                  1,
+                  2
+                ],
+                "required": 6,
+                "covered": 6,
+                "emitted": 8,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "stress-combined-03",
+          "original_id": "combined-03",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  2
+                ],
+                "required": 3,
+                "covered": 0,
+                "emitted": 2,
+                "outside": 2,
+                "objectives": 3,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  2,
+                  5
+                ],
+                "required": 3,
+                "covered": 0,
+                "emitted": 5,
+                "outside": 5,
+                "objectives": 3,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  2,
+                  5,
+                  7
+                ],
+                "required": 3,
+                "covered": 1,
+                "emitted": 8,
+                "outside": 5,
+                "objectives": 3,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  8
+                ],
+                "required": 3,
+                "covered": 2,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 3,
+                "objectives_complete": 2,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  8,
+                  7
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 5,
+                "outside": 0,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": true
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  8,
+                  7,
+                  5
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 8,
+                "outside": 3,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  7
+                ],
+                "required": 3,
+                "covered": 1,
+                "emitted": 3,
+                "outside": 0,
+                "objectives": 3,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  7,
+                  2
+                ],
+                "required": 3,
+                "covered": 1,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 3,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  7,
+                  2,
+                  8
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 7,
+                "outside": 2,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  2
+                ],
+                "required": 3,
+                "covered": 0,
+                "emitted": 2,
+                "outside": 2,
+                "objectives": 3,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  2,
+                  7
+                ],
+                "required": 3,
+                "covered": 1,
+                "emitted": 5,
+                "outside": 2,
+                "objectives": 3,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  2,
+                  7,
+                  8
+                ],
+                "required": 3,
+                "covered": 3,
+                "emitted": 7,
+                "outside": 2,
+                "objectives": 3,
+                "objectives_complete": 3,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "stress-combined-04",
+          "original_id": "combined-04",
+          "methods": {
+            "lexical": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  1
+                ],
+                "required": 4,
+                "covered": 0,
+                "emitted": 3,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 0,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  1,
+                  4
+                ],
+                "required": 4,
+                "covered": 1,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  1,
+                  4,
+                  5
+                ],
+                "required": 4,
+                "covered": 4,
+                "emitted": 8,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 2,
+                "complete": true,
+                "acceptable_complete": false
+              }
+            ],
+            "bm25": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  4
+                ],
+                "required": 4,
+                "covered": 1,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  4,
+                  8
+                ],
+                "required": 4,
+                "covered": 1,
+                "emitted": 4,
+                "outside": 2,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  4,
+                  8,
+                  1
+                ],
+                "required": 4,
+                "covered": 1,
+                "emitted": 7,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              }
+            ],
+            "trigram_cosine": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  4
+                ],
+                "required": 4,
+                "covered": 1,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  4,
+                  6
+                ],
+                "required": 4,
+                "covered": 1,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  4,
+                  6,
+                  1
+                ],
+                "required": 4,
+                "covered": 1,
+                "emitted": 8,
+                "outside": 6,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              }
+            ],
+            "e5": [
+              {
+                "k": 1,
+                "selected_ids": [
+                  4
+                ],
+                "required": 4,
+                "covered": 1,
+                "emitted": 2,
+                "outside": 0,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 2,
+                "selected_ids": [
+                  4,
+                  1
+                ],
+                "required": 4,
+                "covered": 1,
+                "emitted": 5,
+                "outside": 3,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              },
+              {
+                "k": 3,
+                "selected_ids": [
+                  4,
+                  1,
+                  8
+                ],
+                "required": 4,
+                "covered": 1,
+                "emitted": 7,
+                "outside": 5,
+                "objectives": 2,
+                "objectives_complete": 1,
+                "complete": false,
+                "acceptable_complete": false
+              }
+            ]
+          }
+        }
+      ],
+      "summary": {
+        "lexical": [
+          {
+            "k": 1,
+            "required": 37,
+            "covered": 8,
+            "emitted": 31,
+            "outside": 23,
+            "objectives": 25,
+            "objectives_complete": 5,
+            "complete": 2,
+            "acceptable_complete": 2,
+            "required_recall": 0.21621621621621623,
+            "annotated_relevance_precision": 0.25806451612903225
+          },
+          {
+            "k": 2,
+            "required": 37,
+            "covered": 17,
+            "emitted": 65,
+            "outside": 46,
+            "objectives": 25,
+            "objectives_complete": 11,
+            "complete": 5,
+            "acceptable_complete": 1,
+            "required_recall": 0.4594594594594595,
+            "annotated_relevance_precision": 0.2923076923076923
+          },
+          {
+            "k": 3,
+            "required": 37,
+            "covered": 31,
+            "emitted": 98,
+            "outside": 62,
+            "objectives": 25,
+            "objectives_complete": 20,
+            "complete": 9,
+            "acceptable_complete": 0,
+            "required_recall": 0.8378378378378378,
+            "annotated_relevance_precision": 0.3673469387755102
+          }
+        ],
+        "bm25": [
+          {
+            "k": 1,
+            "required": 37,
+            "covered": 13,
+            "emitted": 30,
+            "outside": 16,
+            "objectives": 25,
+            "objectives_complete": 10,
+            "complete": 3,
+            "acceptable_complete": 3,
+            "required_recall": 0.35135135135135137,
+            "annotated_relevance_precision": 0.4666666666666667
+          },
+          {
+            "k": 2,
+            "required": 37,
+            "covered": 22,
+            "emitted": 61,
+            "outside": 36,
+            "objectives": 25,
+            "objectives_complete": 15,
+            "complete": 6,
+            "acceptable_complete": 2,
+            "required_recall": 0.5945945945945946,
+            "annotated_relevance_precision": 0.4098360655737705
+          },
+          {
+            "k": 3,
+            "required": 37,
+            "covered": 29,
+            "emitted": 94,
+            "outside": 61,
+            "objectives": 25,
+            "objectives_complete": 20,
+            "complete": 9,
+            "acceptable_complete": 0,
+            "required_recall": 0.7837837837837838,
+            "annotated_relevance_precision": 0.35106382978723405
+          }
+        ],
+        "trigram_cosine": [
+          {
+            "k": 1,
+            "required": 37,
+            "covered": 20,
+            "emitted": 33,
+            "outside": 9,
+            "objectives": 25,
+            "objectives_complete": 14,
+            "complete": 5,
+            "acceptable_complete": 5,
+            "required_recall": 0.5405405405405406,
+            "annotated_relevance_precision": 0.7272727272727273
+          },
+          {
+            "k": 2,
+            "required": 37,
+            "covered": 22,
+            "emitted": 64,
+            "outside": 38,
+            "objectives": 25,
+            "objectives_complete": 16,
+            "complete": 6,
+            "acceptable_complete": 0,
+            "required_recall": 0.5945945945945946,
+            "annotated_relevance_precision": 0.40625
+          },
+          {
+            "k": 3,
+            "required": 37,
+            "covered": 29,
+            "emitted": 93,
+            "outside": 60,
+            "objectives": 25,
+            "objectives_complete": 21,
+            "complete": 9,
+            "acceptable_complete": 0,
+            "required_recall": 0.7837837837837838,
+            "annotated_relevance_precision": 0.3548387096774194
+          }
+        ],
+        "e5": [
+          {
+            "k": 1,
+            "required": 37,
+            "covered": 15,
+            "emitted": 29,
+            "outside": 12,
+            "objectives": 25,
+            "objectives_complete": 11,
+            "complete": 4,
+            "acceptable_complete": 4,
+            "required_recall": 0.40540540540540543,
+            "annotated_relevance_precision": 0.5862068965517241
+          },
+          {
+            "k": 2,
+            "required": 37,
+            "covered": 27,
+            "emitted": 63,
+            "outside": 31,
+            "objectives": 25,
+            "objectives_complete": 19,
+            "complete": 8,
+            "acceptable_complete": 1,
+            "required_recall": 0.7297297297297297,
+            "annotated_relevance_precision": 0.5079365079365079
+          },
+          {
+            "k": 3,
+            "required": 37,
+            "covered": 29,
+            "emitted": 95,
+            "outside": 61,
+            "objectives": 25,
+            "objectives_complete": 21,
+            "complete": 9,
+            "acceptable_complete": 0,
+            "required_recall": 0.7837837837837838,
+            "annotated_relevance_precision": 0.35789473684210527
+          }
+        ]
+      }
+    }
+  ],
+  "automatic_promotion": false,
+  "action_authorized": false
+}
