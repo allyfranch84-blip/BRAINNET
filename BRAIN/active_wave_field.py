@@ -68,9 +68,9 @@ class ActiveWaveField:
         finally:
             self._lock.release()
 
-    def _active(self):
+    def _active(self, now=None):
         with self._lock:
-            now = self.clock()
+            now = self.clock() if now is None else now
             expired = [k for k, (t, _, _) in self._slots.items() if now - t > self.ttl]
             for k in expired:
                 del self._slots[k]
@@ -86,6 +86,31 @@ class ActiveWaveField:
         for _, _, age, vector in slots:
             result += vector * self._weight(age)
         return result / len(OPERATIONS)
+
+    def temporal_contexts(self, frequency_hz, *, now=None):
+        """Explicit laboratory ablation over ONE existing retained snapshot.
+        Static, decay, and decay+phase use identical slots and normalization.
+        No mutation of stored vectors, new field, oscillator worker or authority.
+        Frequency is an experimental input, not a measured physical quantity.
+        """
+        slots, _, dimension = self._active(now)
+        if not slots:
+            return None
+        f = np.asarray(frequency_hz, dtype=np.float64)
+        if (f.shape not in ((), (dimension,)) or not np.isfinite(f).all()
+                or np.any(np.abs(f) > 4.0)):
+            raise ValueError("INVALID_EXPERIMENTAL_FREQUENCY")
+        from waves import evolve_phasors
+        static = np.zeros(dimension, dtype=np.complex128)
+        decay = np.zeros_like(static)
+        phase = np.zeros_like(static)
+        for _, _, age, vector in slots:
+            weight = self._weight(age)
+            static += vector
+            decay += weight * vector
+            phase += weight * evolve_phasors(vector, f, age)
+        return {k:v/len(OPERATIONS) for k,v in
+                (("static",static),("decay",decay),("phase",phase))}
 
     def rank(self, query):
         """Compare plain signed cosine and recency-weighted signed cosine."""
