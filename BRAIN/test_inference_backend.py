@@ -392,3 +392,50 @@ def test_llama_external_health_uses_same_local_transport():
         assert manager.start()=="external"
     assert opener.call_args.args[0].full_url=="http://127.0.0.1:8080/health"
     assert opener.call_args.kwargs["timeout"]==2
+
+
+def test_c3_reported_ollama_model_mismatch_rejected_before_content():
+    for chat in (False,True):
+        for reported in ("another:latest",None,True,""):
+            payload={"model":reported,"done":True}
+            payload.update({"message":{"content":"wrong"}} if chat else {"response":"wrong"})
+            raw=json.dumps(payload).encode()
+            opener=Mock(return_value=Response(raw))
+            backend=HTTPInferenceBackend("http://127.0.0.1:11435","qwen2.5:1.5b","ollama",opener=opener)
+            req=InferenceRequest(prompt="x",messages=[{"role":"user","content":"x"}],request_id="identity")
+            with unittest.TestCase().assertRaises(InvalidResponse) as err:
+                (backend.chat if chat else backend.generate)(req)
+            assert err.exception.request_id=="identity" and not backend.cancel("identity")
+            opener.return_value=Response(lines=[raw+b'\n'])
+            received=[]
+            with unittest.TestCase().assertRaises(InvalidResponse):
+                for event in backend.stream_events(req,chat=chat):
+                    received.append(event)
+            assert not received and not backend.cancel("identity")
+
+
+def test_c3_ollama_stream_model_change_prevents_completion():
+    opener=Mock(return_value=Response(lines=[
+        b'{"model":"qwen2.5:1.5b","response":"first","done":false}\n',
+        b'{"model":"different","response":"wrong","done":true}\n',
+    ]))
+    backend=HTTPInferenceBackend("http://127.0.0.1:11435","qwen2.5:1.5b","ollama",opener=opener)
+    req=InferenceRequest(prompt="x",request_id="changed")
+    received=[]
+    with unittest.TestCase().assertRaises(InvalidResponse):
+        for event in backend.stream_events(req): received.append(event)
+    assert received==[{"channel":"CONTENT","text":"first"}]
+    assert not backend.cancel("changed")
+
+
+def test_c3_ollama_generation_preserves_tag_and_legacy_compatibility():
+    for model,reply in (
+        ("qwen2.5",{"model":"qwen2.5:latest"}),
+        ("qwen2.5:1.5b",{"model":"qwen2.5:1.5b"}),
+        ("qwen2.5:1.5b",{}),
+    ):
+        payload={"response":"fixture","done":True,**reply}
+        opener=Mock(return_value=Response(json.dumps(payload).encode()))
+        backend=HTTPInferenceBackend("http://127.0.0.1:11435",model,"ollama",opener=opener)
+        result=backend.generate(InferenceRequest(prompt="x"))
+        assert result.text=="fixture" and result.model==model

@@ -276,6 +276,19 @@ class HTTPInferenceBackend(InferenceBackend):
             raise ConfigurationError("Chat exige lista nao vazia de mensagens", request.request_id or "")
         return path, body, model
 
+    @staticmethod
+    def _check_reported_ollama_model(data, model, rid, *, required=False):
+        # Names are protocol evidence, not a measured weight digest. Older
+        # generation responses may omit the name; never accept a conflicting one.
+        if "model" not in data and not required:
+            return
+        reported=data.get("model")
+        allowed={model}
+        if ":" not in model.rsplit("/",1)[-1]:
+            allowed.add(model+":latest")
+        if not isinstance(reported,str) or reported not in allowed:
+            raise InvalidResponse("Modelo de resposta divergente",rid)
+
     def _run(self, request, chat, streaming, structured=False):
         if (not isinstance(request, InferenceRequest) or isinstance(request.timeout, bool)
             or not isinstance(request.timeout, (int, float)) or not math.isfinite(request.timeout) or request.timeout <= 0
@@ -324,6 +337,7 @@ class HTTPInferenceBackend(InferenceBackend):
                                 raise InvalidResponse("Objeto de streaming invalido", rid)
                             thinking = ''
                             if self.kind == "ollama":
+                                self._check_reported_ollama_model(data,model,rid)
                                 message = data.get("message", {}) if chat else {}
                                 if not isinstance(message, dict):
                                     raise InvalidResponse("Mensagem de streaming invalida", rid)
@@ -379,6 +393,7 @@ class HTTPInferenceBackend(InferenceBackend):
                         message = {}
                         choice = {}
                         if self.kind == "ollama":
+                            self._check_reported_ollama_model(data,model,rid)
                             if data.get("done") is not True: raise InvalidResponse("Resposta incompleta", rid)
                             if chat:
                                 message = data.get("message")
@@ -452,12 +467,8 @@ class HTTPInferenceBackend(InferenceBackend):
                     raise InvalidResponse("JSON de embeddings invalido",rid) from exc
                 if not isinstance(data,dict) or "error" in data:
                     raise InvalidResponse("Resposta de embeddings invalida",rid)
-                reported=data.get("model")
-                allowed_names={model}
-                if ":" not in model.rsplit("/",1)[-1]:
-                    allowed_names.add(model+":latest")
-                if not isinstance(reported,str) or reported not in allowed_names:
-                    raise InvalidResponse("Modelo de embeddings divergente",rid)
+                self._check_reported_ollama_model(data,model,rid,required=True)
+                reported=data["model"]
                 rows=data.get("embeddings")
                 if not isinstance(rows,list) or len(rows)!=len(request.inputs):
                     raise InvalidResponse("Quantidade de vetores divergente",rid)
