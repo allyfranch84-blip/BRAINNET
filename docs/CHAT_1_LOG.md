@@ -376,3 +376,10 @@
 - HANDOFF C3: consumir neural_cost no chat_footer/benchmark somente se schema e complete válidos, não tratar subtotal como total; manter ausência explícita. C4 testar GUI e cobertura sem confundir tokenização de saída com 4x. C2 handoff de fusão funcional será tratado separadamente. Sem instalação, modelo real, serviço, banco operacional, Codex ou input físico. 12 cenários no PC NOT_RUN; rollback focal.
 
 - Reconciliação concorrente: base efetiva 217789f6fb7d123bde9fe64e8f1516c9b58702fc; diff sem sobreposição, publicação inicial 7045ef0 não aplicada. Preservado MOAC C3.
+
+
+## C1 — reobservação funcional no consumidor visual (08/12/2026)
+- Base 98e333b3912aed4056401081e7eb601cc479b92c; handoff C2/supervisor CONTINUIDADE atendido. _visual_desktop_target agora distingue UNAVAILABLE, COMPATIBLE_HYPOTHESIS, CONFLICT e EXACT_CONCEPT_HYPOTHESIS. Fusão funcional apenas com conceito específico reobservado correspondente; sem alegar verdade/autoridade. Localização ainda devolve hipótese sem entrada, inclusive ausência de reobservação; ações dependentes de função específica exigem correspondência atual e controle nativo observado antes de qualquer movimento/foco. Conflitos e cancelamento continuam bloqueados; conceito other mantém rota anterior, não acrescentar autorização nem ação. Nenhum sensor/scan extra, backend, persistência ou verificador novo. Não garante atomicidade nem generalização semântica.
+- Nove casos focais em test_kernel_receipt_consumers (fixtures existentes C4, mocks de visual/UIA, orçamento real, positivo controlado, ausência/genérico/conflito/mudança/cancelamento); sem clique/foco físico, dados ou instalação. CI pendente. C4: consumir evidência nativa separada, não declarar cenário integral PASS. 12 NOT_RUN no PC; rollback focal.
+
+- Reconciliação concorrente: base efetiva 40bdebf389c200d497f5feefdeacd691aa63c276; nenhuma sobreposição; 133abf2 inicial não aplicado.

@@ -608,3 +608,84 @@ def test_c1_kernel_finalizers_forward_both_reported_counts():
         exec(compile(ast.fix_missing_locations(ast.Module(body=[ast.Expr(value=n)],type_ignores=[])),
                      'cost_consumer','exec'),ns)
         assert b.snapshot()['neural_cost']['total_tokens']==22
+
+
+@pytest.mark.parametrize('evidence,action,expected,stage,receipt_status',[
+    ('missing','focus_field','TARGET_REQUIRED','FUNCTIONAL_REOBSERVATION','UNAVAILABLE'),
+    ('generic','focus_field','TARGET_REQUIRED','FUNCTIONAL_REOBSERVATION','COMPATIBLE_HYPOTHESIS'),
+    ('unbound','move_to_control','TARGET_REQUIRED','FUNCTIONAL_REOBSERVATION','UNAVAILABLE'),
+    ('conflict','focus_field','TARGET_REQUIRED','FUNCTIONAL_CONFLICT','CONFLICT'),
+    ('missing','locate_control','OBSERVED','VISUAL_LOCATION','UNAVAILABLE'),
+    ('generic','locate_control','OBSERVED','VISUAL_LOCATION','COMPATIBLE_HYPOTHESIS'),
+    ('exact','focus_field','EFFECT_VERIFIED','UIA_FOCUS','EXACT_CONCEPT_HYPOTHESIS'),
+    ('native_changed','focus_field','TARGET_REQUIRED','FUNCTIONAL_REOBSERVATION','EXACT_CONCEPT_HYPOTHESIS'),
+])
+def test_c1_visual_functional_reobservation_gate(monkeypatch,evidence,action,expected,stage,receipt_status):
+    import desktop_visual_grounding as visual
+    import situated_desktop_intent as native
+    import situated_scene_context as scene
+    from test_kernel_k04d_functional_scene import fixture,bridge_method
+    w,rows,c=fixture()
+    control=c['c0']
+    b=NS(_kernel=NS(vision=Mock()),_move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED'}))
+    observation={'status':'VISUAL_CANDIDATE','box':control['rect'],'point':control['point'],
+                 'role':'text_entry','concept':'message_composer'}
+    monkeypatch.setenv('BRAINNET_UI_CONCEPT_SCHEMAS','0')
+    monkeypatch.setattr(visual,'locate',Mock(return_value=observation))
+    monkeypatch.setattr(visual,'revalidate',lambda *a,**k:True)
+    monkeypatch.setattr(visual,'bind_native_field',lambda *a:None if evidence=='unbound' else control)
+    concept={'generic':'text_entry','conflict':'search_query','exact':'message_composer','native_changed':'message_composer'}.get(evidence)
+    fresh=Mock(return_value=None if concept is None else {'concept':concept,'evidence':[]})
+    monkeypatch.setattr(scene,'reobserve_native_function',fresh)
+    check=Mock(side_effect=[{'status':'TARGET_INVALID' if evidence=='native_changed' else 'TARGET_OBSERVED'},
+                            {'status':'EFFECT_VERIFIED','effect_verified':True,'focus_requested':True}])
+    monkeypatch.setattr(native,'native_control',check)
+    method=bridge_method(monkeypatch,'_visual_desktop_target')
+    plan={'action':action,'target':'barra de chat','target_role':'text_entry','target_concept':'message_composer','monitor':''}
+    budget=_c1_cost_budget()
+    out=method(b,w,{'m0':{'rect':w['rect']}},plan,{},budget)
+    assert out['status']==expected and out['situated_stage']==stage
+    receipt=out['situated_goal']
+    assert receipt['functional_reobservation']==receipt_status
+    if evidence in ('exact','native_changed'):
+        assert receipt['functional_fusion']['reobserved'] is True
+        assert receipt['functional_fusion']['semantic_verified'] is False
+        assert receipt['functional_fusion']['action_authorized'] is False
+    else:
+        assert 'functional_fusion' not in receipt
+    if evidence=='exact':
+        b._move_desktop_cursor.assert_called_once()
+        assert out['dispatched'] is True and check.call_count==2
+    else:
+        b._move_desktop_cursor.assert_not_called()
+        assert out['dispatched'] is False
+        assert all(not call.kwargs.get('focus') for call in check.call_args_list)
+
+
+def test_c1_visual_reobservation_cancellation_never_reaches_effect(monkeypatch):
+    import desktop_visual_grounding as visual
+    import situated_desktop_intent as native
+    import situated_scene_context as scene
+    from adaptive_resource_controller import BudgetExhausted
+    from test_kernel_k04d_functional_scene import fixture,bridge_method
+    w,rows,c=fixture()
+    control=c['c0']
+    budget=_c1_cost_budget()
+    b=NS(_kernel=NS(vision=Mock()),_move_desktop_cursor=Mock())
+    monkeypatch.setenv('BRAINNET_UI_CONCEPT_SCHEMAS','0')
+    monkeypatch.setattr(visual,'locate',Mock(return_value={'status':'VISUAL_CANDIDATE','box':control['rect'],
+                        'point':control['point'],'role':'text_entry','concept':'message_composer'}))
+    monkeypatch.setattr(visual,'revalidate',lambda *a,**k:True)
+    monkeypatch.setattr(visual,'bind_native_field',lambda *a:control)
+    def expire(*args):
+        budget.cancellation_event.set()
+        return {'concept':'message_composer','evidence':[]}
+    monkeypatch.setattr(scene,'reobserve_native_function',expire)
+    check=Mock()
+    monkeypatch.setattr(native,'native_control',check)
+    method=bridge_method(monkeypatch,'_visual_desktop_target')
+    plan={'action':'focus_field','target':'barra de chat','target_role':'text_entry','target_concept':'message_composer','monitor':''}
+    with pytest.raises(BudgetExhausted):
+        method(b,w,{'m0':{'rect':w['rect']}},plan,{},budget)
+    b._move_desktop_cursor.assert_not_called()
+    check.assert_not_called()

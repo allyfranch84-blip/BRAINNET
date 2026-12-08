@@ -3400,7 +3400,9 @@ class BrainnetBridge:
             return reply('TARGET_CHANGED','A região visual mudou antes do movimento. Não executei entrada.',situated_stage='VISUAL_REVALIDATION')
         native=bind_native_field(target,observation)
         requested=plan.get('target_concept') or 'other'
+        functional_exact=False
         if requested!='other':
+            receipt['functional_reobservation']='UNAVAILABLE'
             if observation.get('concept')!=requested:
                 return reply('TARGET_REQUIRED','A hipótese visual não confirmou a função solicitada. Não movi o cursor.',situated_stage='FUNCTIONAL_GROUNDING')
             if native is not None:
@@ -3408,9 +3410,17 @@ class BrainnetBridge:
                 known=(known_functions or {}).get(rid)
                 from situated_scene_context import functional_conflict,reobserve_native_function
                 fresh_function=reobserve_native_function(self,target,native,requested,budget)
+                budget.check_active()
                 if functional_conflict(known,requested) or functional_conflict(fresh_function,requested):
+                    receipt['functional_reobservation']='CONFLICT'
                     return reply('TARGET_REQUIRED','A visão e a estrutura nativa discordam sobre a função do objeto. Não executei entrada.',situated_stage='FUNCTIONAL_CONFLICT')
-                # Reuse the common scene graph to represent the two observations.
+                functional_exact=bool(fresh_function and fresh_function.get('concept')==requested)
+                if functional_exact:
+                    receipt['functional_reobservation']='EXACT_CONCEPT_HYPOTHESIS'
+                elif fresh_function is not None:
+                    receipt['functional_reobservation']='COMPATIBLE_HYPOTHESIS'
+            if functional_exact:
+                # Reuse the common scene graph only for a matching current functional hypothesis.
                 from ui_scene_graph import build_scene_graph
                 from uuid import uuid4
                 registration=uuid4().hex
@@ -3423,12 +3433,16 @@ class BrainnetBridge:
                 receipt['functional_fusion']={'observation_id':scene.observation_id,'sources':['VISION','UIA'],
                     'concept':requested,'region_compatible':True,
                     'same_node':any(len(node.evidence)>1 for node in scene.elements),
-                    'semantic_verified':False,'action_authorized':False}
+                    'reobserved':True,'semantic_verified':False,'action_authorized':False}
+        if requested!='other' and plan['action']!='locate_control' and not functional_exact:
+            return reply('TARGET_REQUIRED','A função específica não foi reobservada no controle atual. Não movi o cursor nem solicitei foco.',situated_stage='FUNCTIONAL_REOBSERVATION')
         if native is not None and native_control(target,native).get('status')=='TARGET_OBSERVED':
             receipt['control_verified']=True
             receipt['observed_control_type']=native['type']
             receipt['semantic_grounding']='VISUAL_HYPOTHESIS_UIA_AFFORDANCE'
         else:native=None
+        if requested!='other' and plan['action']!='locate_control' and native is None:
+            return reply('TARGET_REQUIRED','O controle nativo não foi confirmado no contexto atual. Não executei entrada.',situated_stage='FUNCTIONAL_REOBSERVATION')
         if plan['action']=='locate_control':
             return reply('OBSERVED','Localizei uma região candidata em '+target['app']+' na posição '+str(observation['point'])+'. Identidade funcional ainda é hipótese. Não movi o cursor nem cliquei.',situated_stage='VISUAL_LOCATION')
         if memory is not None:
