@@ -220,7 +220,9 @@ def test_public_recall_never_creates_or_initializes_memory(monkeypatch, tmp_path
 def test_function_construction_reaches_daily_chat_without_neural_call(monkeypatch):
     from unittest.mock import Mock
     b=setup_bridge(monkeypatch)
+    from concept_activity import ConceptActivity
     from moac_focus import CognitiveFocus
+    b._concept_activity=ConceptActivity()
     b._moac_focus=CognitiveFocus()
     focus=b._get_moac_focus()
     for subject,body,revision,scope in [
