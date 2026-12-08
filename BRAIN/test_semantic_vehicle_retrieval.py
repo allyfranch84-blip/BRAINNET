@@ -58,3 +58,47 @@ def test_cosine_is_scale_invariant():
 def test_invalid_k():
     with pytest.raises(ValueError, match="INVALID_TOP_K"):
         compare(fixture(), top_k=4)
+
+
+def test_classical_controls_are_opt_in_and_keep_existing_rank():
+    a = compare(fixture(), top_k=2)
+    b = compare(fixture(), top_k=2, classical_controls=True)
+    assert a["classical_controls"] is None
+    assert a["lexical"]["selected_ids"] == b["lexical"]["selected_ids"]
+    assert b["neural"] is None and b["status"] == "ENCODER_NOT_REQUESTED"
+    assert b["classical_controls"]["joint_scoring_seconds"] >= 0
+    for name in ("bm25", "trigram_cosine"):
+        assert b["classical_controls"][name]["structural_verified"]
+    assert not b["action_authorized"] and not b["facts_verified"]
+
+
+def test_classical_controls_handle_empty_and_short_terms():
+    from semantic_vehicle_retrieval import classical_control_scores
+    assert classical_control_scores("a", []) == {"bm25": [], "trigram_cosine": []}
+    r = classical_control_scores("a", ["a", "b", ""])
+    assert r["bm25"][0] > 0
+    assert r["bm25"][1:] == [0, 0]
+    assert r["trigram_cosine"] == [0, 0, 0]
+
+
+@pytest.mark.parametrize("index", range(12))
+def test_r01_classical_controls_match_frozen_diagnostic(index):
+    import json
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "docs" / "fixtures"
+    cases = json.loads((root / "R01_S01_SOURCE_PILOT.json").read_text(encoding="utf-8"))["cases"]
+    audit = json.loads((root / "R01_S01_RETRIEVAL_CONTROL_AUDIT.json").read_text(encoding="utf-8"))
+    row = cases[index]
+    expected = {r["id"]: r for r in audit["perCase"]}[row["id"]]["results"]
+    for k in (1, 2, 3):
+        result = compare(row["case"], top_k=k, classical_controls=True)
+        for name in ("bm25", "trigram_cosine"):
+            actual = result["classical_controls"][name]
+            scores = {x["id"]: x["score"] for x in expected[name]["ranked"]}
+            assert {x["id"]: x["score"] for x in actual["ranked"]} == pytest.approx(scores)
+            assert actual["selected_ids"] == [x["id"] for x in expected[name]["ranked"][:k]]
+            metric = expected[name]["metrics"][k-1]
+            assert actual["precision"] == pytest.approx(metric["precision"])
+            assert actual["recall"] == pytest.approx(metric["recall"])
+            assert actual["structural_verified"]
+        assert result["neural"] is None and not result["automatic_promotion"]

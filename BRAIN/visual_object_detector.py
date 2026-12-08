@@ -8,6 +8,7 @@ import threading
 import time
 
 SIZE = 416
+PREPROCESS_PROFILES = ('bgr_raw_v1', 'rgb_imagenet_v1')
 LABELS = tuple('person,bicycle,car,motorcycle,airplane,bus,train,truck,boat,traffic light,fire hydrant,stop sign,parking meter,bench,bird,cat,dog,horse,sheep,cow,elephant,bear,zebra,giraffe,backpack,umbrella,handbag,tie,suitcase,frisbee,skis,snowboard,sports ball,kite,baseball bat,baseball glove,skateboard,surfboard,tennis racket,bottle,wine glass,cup,fork,knife,spoon,bowl,banana,apple,sandwich,orange,broccoli,carrot,hot dog,pizza,donut,cake,chair,couch,potted plant,bed,dining table,toilet,tv,laptop,mouse,remote,keyboard,cell phone,microwave,oven,toaster,sink,refrigerator,book,clock,vase,scissors,teddy bear,hair drier,toothbrush'.split(','))
 _LOCK = threading.Lock()
 _CACHE = None
@@ -20,7 +21,10 @@ def _receipt(status, **kwargs):
             'action_authorized': False, **kwargs}
 
 
-def prepare(frame):
+def prepare(frame, *, profile='bgr_raw_v1'):
+    """Explicit input contract; caller must verify it against the model revision."""
+    if profile not in PREPROCESS_PROFILES:
+        raise ValueError('INVALID_PREPROCESS_PROFILE')
     import cv2
     import numpy as np
     from PIL import Image
@@ -32,6 +36,12 @@ def prepare(frame):
     bgr = cv2.cvtColor(np.asarray(frame.convert('RGB')), cv2.COLOR_RGB2BGR)
     canvas = np.full((SIZE, SIZE, 3), 114, dtype=np.uint8)
     canvas[:rh, :rw] = cv2.resize(bgr, (rw, rh), interpolation=cv2.INTER_LINEAR)
+    if profile == 'rgb_imagenet_v1':
+        # Reference preprocessing in YOLOX tag 0.1.1rc0.
+        rgb = canvas[:, :, ::-1].astype(np.float32) / 255.0
+        rgb -= np.array([.485, .456, .406], dtype=np.float32)
+        rgb /= np.array([.229, .224, .225], dtype=np.float32)
+        canvas = rgb
     return np.ascontiguousarray(canvas.transpose(2, 0, 1)[None], dtype=np.float32), (rw, rh)
 
 
@@ -102,13 +112,19 @@ def _load(path, digest):
     return net
 
 
-def detect_configured(frame, *, active=lambda: True):
-    """Trusted operator opts in by local path + expected SHA256. No prompt paths."""
+def detect_configured(frame, *, active=lambda: True, profile='bgr_raw_v1'):
+    """Trusted path/hash opt-in. Alternate profile requires an explicit caller.
+
+    Profile selection is not inferred from a filename, tensor shape or prompt.
+    The existing Kernel caller retains its original default.
+    """
     global _CACHE
     path = os.getenv('BRAINNET_VISUAL_YOLOX_ONNX', '')
     digest = os.getenv('BRAINNET_VISUAL_YOLOX_SHA256', '').lower()
     if not path:
         return _receipt('DISABLED')
+    if profile not in PREPROCESS_PROFILES:
+        return _receipt('UNAVAILABLE', reason='INVALID_PREPROCESS_PROFILE')
     if not active():
         return _receipt('CANCELLED')
     if not _LOCK.acquire(blocking=False):
@@ -119,7 +135,7 @@ def detect_configured(frame, *, active=lambda: True):
         if _CACHE is None or _CACHE[0] != key:
             _CACHE = None
             _CACHE = (key, _load(path, digest))
-        blob, extent = prepare(frame)
+        blob, extent = prepare(frame, profile=profile)
         if not active():
             return _receipt('CANCELLED')
         net = _CACHE[1]
@@ -129,7 +145,8 @@ def detect_configured(frame, *, active=lambda: True):
         if not active():
             return _receipt('CANCELLED', model_calls=calls)
         return _receipt('CANDIDATES' if candidates else 'EMPTY_SAMPLE', candidates=candidates,
-                        model_calls=calls, processing_ms=round((time.perf_counter()-started)*1000, 2))
+                        model_calls=calls, preprocessing_profile=profile,
+                        processing_ms=round((time.perf_counter()-started)*1000, 2))
     except Exception as exc:
         return _receipt('UNAVAILABLE', model_calls=calls, reason=type(exc).__name__)
     finally:

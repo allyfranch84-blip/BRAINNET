@@ -121,3 +121,51 @@ def test_kernel_monitor_consumer(monkeypatch, draw):
         assert out['visual_features']['object_detector'] == receipt
         assert out['visual_features']['model_calls'] == 1
         assert 'Candidatos COCO: car' in out['reply']
+
+
+@pytest.mark.parametrize('size', [(200,100),(100,200),(416,416)])
+def test_explicit_legacy_rgb_profile(size):
+    image = Image.new('RGB', size, (12,34,56))
+    raw, extent = d.prepare(image)
+    legacy, legacy_extent = d.prepare(image, profile='rgb_imagenet_v1')
+    assert extent == legacy_extent
+    assert legacy.shape == (1,3,416,416) and legacy.dtype == np.float32
+    assert legacy.flags.c_contiguous
+    # Independent reference arithmetic in float64, cast only at the end.
+    expected = ((np.array([12,34,56], dtype=np.float64)/255 - [.485,.456,.406])/[.229,.224,.225]).astype(np.float32)
+    padding = ((114/255 - np.array([.485,.456,.406]))/[.229,.224,.225]).astype(np.float32)
+    np.testing.assert_allclose(legacy[0,:,0,0], expected, atol=5e-7, rtol=0)
+    assert raw[0,:,0,0].tolist() == [56,34,12]
+    if size[0] != size[1]:
+        np.testing.assert_allclose(legacy[0,:,-1,-1], padding, atol=5e-7, rtol=0)
+        assert raw[0,:,-1,-1].tolist() == [114,114,114]
+
+
+def test_invalid_profile_does_not_load_or_forward(monkeypatch):
+    monkeypatch.setenv('BRAINNET_VISUAL_YOLOX_ONNX','fixture')
+    def fail(*args):
+        pytest.fail('invalid profile reached model loader')
+    monkeypatch.setattr(d,'_load',fail)
+    monkeypatch.setattr(d,'_CACHE',None)
+    with pytest.raises(ValueError,match='INVALID_PREPROCESS_PROFILE'):
+        d.prepare(Image.new('RGB',(2,2)),profile='unknown')
+    result = d.detect_configured(None,profile='unknown')
+    assert result['status']=='UNAVAILABLE' and result['reason']=='INVALID_PREPROCESS_PROFILE'
+    assert result['model_calls']==0 and not result['action_authorized']
+
+
+def test_explicit_profile_reaches_forward_and_receipt(monkeypatch):
+    class Net:
+        def setInput(self,blob):
+            expected = (np.array([12,34,56])/255 - [.485,.456,.406])/[.229,.224,.225]
+            np.testing.assert_allclose(blob[0,:,0,0],expected,atol=5e-7,rtol=0)
+        def forward(self):
+            return np.zeros((1,3549,85),dtype=np.float32)
+    monkeypatch.setattr(d,'_CACHE',None)
+    monkeypatch.setattr(d,'_load',lambda *a:Net())
+    monkeypatch.setenv('BRAINNET_VISUAL_YOLOX_ONNX','fixture')
+    monkeypatch.setenv('BRAINNET_VISUAL_YOLOX_SHA256','a'*64)
+    r=d.detect_configured(Image.new('RGB',(416,416),(12,34,56)),profile='rgb_imagenet_v1')
+    assert r['status']=='EMPTY_SAMPLE' and r['model_calls']==1
+    assert r['preprocessing_profile']=='rgb_imagenet_v1'
+    assert not r['semantic_verified'] and not r['action_authorized']
