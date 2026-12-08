@@ -1,0 +1,127 @@
+{
+  "schema": "brainnet.k05d7.photo_transform_diagnostic.v1",
+  "photo_sha256": "cc02f8ca188b167c775a7101b5d767d1e71792cf762c33d6fa15a4599b5a8de7",
+  "crop": [
+    165,
+    12,
+    417,
+    312
+  ],
+  "rows": [
+    {
+      "case": "unchanged",
+      "iou_unique": true,
+      "global_rgb": true,
+      "spatial_rgb": true
+    },
+    {
+      "case": "brightness_0.9",
+      "iou_unique": true,
+      "global_rgb": false,
+      "spatial_rgb": false
+    },
+    {
+      "case": "brightness_0.7",
+      "iou_unique": true,
+      "global_rgb": false,
+      "spatial_rgb": false
+    },
+    {
+      "case": "brightness_1.2",
+      "iou_unique": true,
+      "global_rgb": false,
+      "spatial_rgb": false
+    },
+    {
+      "case": "contrast_0.7",
+      "iou_unique": true,
+      "global_rgb": false,
+      "spatial_rgb": false
+    },
+    {
+      "case": "rotation_15deg",
+      "iou_unique": true,
+      "global_rgb": true,
+      "spatial_rgb": false
+    },
+    {
+      "case": "rotation_90deg",
+      "iou_unique": true,
+      "global_rgb": true,
+      "spatial_rgb": false
+    },
+    {
+      "case": "scale_0.75",
+      "iou_unique": true,
+      "global_rgb": true,
+      "spatial_rgb": true
+    },
+    {
+      "case": "scale_1.25",
+      "iou_unique": true,
+      "global_rgb": true,
+      "spatial_rgb": true
+    },
+    {
+      "case": "occlusion_10pct",
+      "iou_unique": true,
+      "global_rgb": true,
+      "spatial_rgb": true
+    },
+    {
+      "case": "occlusion_25pct",
+      "iou_unique": true,
+      "global_rgb": false,
+      "spatial_rgb": false
+    },
+    {
+      "case": "translation_60px",
+      "iou_unique": false,
+      "global_rgb": true,
+      "spatial_rgb": true
+    },
+    {
+      "case": "translation_130px",
+      "iou_unique": false,
+      "global_rgb": false,
+      "spatial_rgb": false
+    }
+  ],
+  "totals": {
+    "iou_unique": {
+      "links_recovered": 11,
+      "expected_links": 13,
+      "omitted_links": 2,
+      "samples": 273,
+      "median_ms": 0.009594,
+      "p95_ms": 0.014863
+    },
+    "global_rgb": {
+      "links_recovered": 7,
+      "expected_links": 13,
+      "omitted_links": 6,
+      "samples": 273,
+      "median_ms": 0.403693,
+      "p95_ms": 0.46841
+    },
+    "spatial_rgb": {
+      "links_recovered": 5,
+      "expected_links": 13,
+      "omitted_links": 8,
+      "samples": 273,
+      "median_ms": 0.508901,
+      "p95_ms": 0.624727
+    }
+  },
+  "python": "3.13.5",
+  "pillow": "12.3.0",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "repeats": 21,
+  "real_detector_calls": 0,
+  "real_video_decoded": false,
+  "negative_pairs": 0,
+  "natural_photo_count": 1,
+  "transforms_synthetic": true,
+  "production_promoted": false,
+  "action_authorized": false
+}
