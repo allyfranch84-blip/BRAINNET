@@ -1,0 +1,166 @@
+{
+  "schema": "brainnet.r01.s01_hosted_short.v1",
+  "commit": "b97a11e0413351c1aa40f0f6dece9b881e240a65",
+  "model": "Qwen/Qwen2.5-0.5B-Instruct",
+  "revision": "eaa56b503cc0a8a4d15de1dd8bd2a7e95a716be2",
+  "artifact_hashes": {
+    "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+    "generation_config.json": "e558847a8b4402616f1273797b015104dc266fe4b520056fca88823ba8f8ebe6",
+    "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+    "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+    "tokenizer_config.json": "006da433cdc0e70f05759008ef5d8d82721e3cbd95bd4831d394f96c54230680",
+    "vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+    "merges.txt": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3"
+  },
+  "fixture_sha256": "c02b92d6dad103f4b2d68061fd7145c14abe755846fa7054c6efbd6d167f0c75",
+  "device": "cpu",
+  "threads": 2,
+  "dtype": "float32",
+  "torch": "2.8.0+cpu",
+  "transformers": "4.55.4",
+  "download_and_hash_seconds": 5.735066529999997,
+  "tokenizer_setup_seconds": 0.20967170600000173,
+  "model_setup_seconds": 0.4307046509999992,
+  "peak_process_rss_bytes": 3437953024,
+  "oracle_preflight": [
+    {
+      "id": "hash-01",
+      "oracle_output_tokens": 65,
+      "required_block_count": 1,
+      "claim_refs": 3
+    },
+    {
+      "id": "hash-02",
+      "oracle_output_tokens": 58,
+      "required_block_count": 1,
+      "claim_refs": 2
+    },
+    {
+      "id": "copy-01",
+      "oracle_output_tokens": 76,
+      "required_block_count": 1,
+      "claim_refs": 3
+    },
+    {
+      "id": "copy-02",
+      "oracle_output_tokens": 58,
+      "required_block_count": 1,
+      "claim_refs": 2
+    },
+    {
+      "id": "zlib-01",
+      "oracle_output_tokens": 85,
+      "required_block_count": 1,
+      "claim_refs": 3
+    },
+    {
+      "id": "zlib-02",
+      "oracle_output_tokens": 77,
+      "required_block_count": 1,
+      "claim_refs": 3
+    },
+    {
+      "id": "cache-01",
+      "oracle_output_tokens": 67,
+      "required_block_count": 1,
+      "claim_refs": 3
+    },
+    {
+      "id": "cache-02",
+      "oracle_output_tokens": 52,
+      "required_block_count": 1,
+      "claim_refs": 2
+    },
+    {
+      "id": "combined-01",
+      "oracle_output_tokens": 134,
+      "required_block_count": 2,
+      "claim_refs": 5
+    },
+    {
+      "id": "combined-02",
+      "oracle_output_tokens": 142,
+      "required_block_count": 2,
+      "claim_refs": 6
+    },
+    {
+      "id": "combined-03",
+      "oracle_output_tokens": 119,
+      "required_block_count": 2,
+      "claim_refs": 5
+    },
+    {
+      "id": "combined-04",
+      "oracle_output_tokens": 143,
+      "required_block_count": 2,
+      "claim_refs": 5
+    }
+  ],
+  "cases": [
+    {
+      "id": "hash-01",
+      "status": "INCOMPLETE",
+      "error": "Expecting value: line 1 column 1 (char 0)",
+      "calls": [
+        {
+          "arm": "planner",
+          "input_tokens": 220,
+          "output_tokens_including_eos": 18,
+          "cap": 96,
+          "finish_reason": "stop",
+          "seconds": 3.2969606500000026,
+          "text": "```json\n{\"ids\":[6,2,5,1,8]}\n```"
+        }
+      ]
+    },
+    {
+      "id": "combined-01",
+      "status": "INCOMPLETE",
+      "error": "Expecting value: line 1 column 1 (char 0)",
+      "calls": [
+        {
+          "arm": "planner",
+          "input_tokens": 235,
+          "output_tokens_including_eos": 23,
+          "cap": 96,
+          "finish_reason": "stop",
+          "seconds": 4.066364776,
+          "text": "```json\n{\"ids\": [3, 1, 6, 7, 4]}\n```"
+        }
+      ]
+    }
+  ],
+  "same_model_comparison": true,
+  "json_grammar_enforced": false,
+  "independent_test": false,
+  "facts_verified": false,
+  "quality_verified": false,
+  "speedup_verified": false,
+  "automatic_promotion": false,
+  "action_authorized": false,
+  "provenance": {
+    "run_id": 47970464805,
+    "job_id": 147154942228,
+    "artifact_id": 16126958126,
+    "artifact_zip_sha256_reported": "0c64e8547aa91297d7cb7d71baff725e298e235cbc54a2f7c70070214b2eee2b",
+    "source": "JSON emitted by completed hosted job; artifact metadata consulted, ZIP not independently downloaded."
+  },
+  "posthoc_diagnostic": {
+    "format_rejected": 2,
+    "all_candidates_selected": 2,
+    "selection_precision_if_format_accepted": [
+      0.2,
+      0.4
+    ],
+    "selection_recall_if_format_accepted": [
+      1,
+      1
+    ],
+    "paired_comparisons_completed": 0,
+    "oracle_output_token_range": [
+      52,
+      143
+    ],
+    "decision": "Do not weaken selection parser or claim speedup; structured output and selective retrieval must be validated separately. No 4000-token case in this corpus."
+  }
+}
