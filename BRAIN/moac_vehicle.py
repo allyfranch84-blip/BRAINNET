@@ -673,3 +673,95 @@ def chat_footer(meta,budget,total_s):
     if mode!="auto":
         result+=" Ensaio sem histórico, recuperação, pesquisa ou admissão no MOAC nesta rota. Não implica cache do modelo frio."
     return result
+
+
+def compose_perceived_public(receipt, *, recall_public_evidence, check_context):
+    """Consume a revalidated UI-kind receipt using the existing public MOAC path.
+
+    Trusted host supplies the read-only index method and a check that raises on
+    context/task invalidation. Never reinterpret a private receipt as public
+    evidence. Require one source version and exact agreement with its stored
+    candidates. This is structural realization of proposals, not truth or
+    identity verification. Host must revalidate again before publishing.
+    """
+    from moac_conceptual_memory import PUBLIC_SCOPE
+    from moac_semantic import Candidate, SOURCE_ORIGIN, canonical
+    from ui_ontology import UIKind
+
+    def result(status, **details):
+        return {"schema":"brainnet.perception.moac.v1","status":status,
+                "text":None,"sources":[],"references":[],
+                "structural_verified":False,"facts_verified":False,
+                "identity_verified":False,"action_authorized":False,
+                "requires_revalidation":True,**details}
+    if not callable(check_context) or not callable(recall_public_evidence):
+        return result("CONTEXT_UNAVAILABLE")
+    try:
+        check_context()
+        if (not isinstance(receipt,dict) or receipt.get("schema")!="brainnet.perception.concept.v1"
+                or receipt.get("status")!="CANDIDATES" or receipt.get("context_rechecked") is not True
+                or receipt.get("action_authorized") is not False):
+            return result("PERCEPTION_INCOMPLETE")
+        p,m=receipt.get("provenance"),receipt.get("memory")
+        if not isinstance(p,dict) or not isinstance(m,dict):
+            return result("PERCEPTION_INCOMPLETE")
+        kind=p.get("kind")
+        if kind not in {k.value for k in UIKind if k is not UIKind.UNKNOWN}:
+            return result("KIND_UNAVAILABLE")
+        if m.get("scope")!=PUBLIC_SCOPE:
+            return result("PUBLIC_SCOPE_REQUIRED")
+        if (m.get("role")!="subject" or m.get("value")!=canonical(kind)
+                or m.get("status")!="CANDIDATES" or m.get("truncated") is not False):
+            return result("EVIDENCE_INCOMPLETE")
+        rows=m.get("candidates")
+        if not isinstance(rows,list) or not 1<=len(rows)<=8:
+            return result("EVIDENCE_INCOMPLETE")
+        keys=set(); versions=set()
+        for row in rows:
+            if (not isinstance(row,dict) or row.get("scope")!=PUBLIC_SCOPE
+                    or row.get("source_kind")!="public" or row.get("kind")!="relation"
+                    or row.get("facts_verified") is not False
+                    or row.get("execution_authorized") is not False):
+                return result("EVIDENCE_INCOMPLETE")
+            roles=row["roles"]
+            if (set(roles)-{"subject","predicate","object","subject_surface","object_surface","alias"}
+                    or roles["subject"]!=canonical(kind)):
+                return result("UNSUPPORTED_RELATION")
+            versions.add((row["source_id"],row["reference"]))
+            key=(roles["subject"],roles["predicate"],roles["object"],
+                 roles["subject_surface"],roles["object_surface"],row["reference"],
+                 row["label"],row["evidence"],roles.get("alias",""))
+            keys.add(key)
+        if len(versions)!=1 or len(keys)!=len(rows):
+            return result("AMBIGUOUS_EVIDENCE")
+        groups=recall_public_evidence(PUBLIC_SCOPE,kind,PUBLIC_SCOPE,max_sources=2)
+        check_context()
+        if not isinstance(groups,(list,tuple)) or len(groups)!=1:
+            return result("AMBIGUOUS_EVIDENCE")
+        group=groups[0]
+        if (group["source_id"],group["reference"]) not in versions:
+            return result("EVIDENCE_CHANGED")
+        candidates=group["candidates"]
+        if not isinstance(candidates,(tuple,list)) or len(candidates)!=len(rows):
+            return result("EVIDENCE_CHANGED")
+        seen=set()
+        for c in candidates:
+            if (not isinstance(c,Candidate) or c.source!=SOURCE_ORIGIN
+                    or c.relation.scope!=PUBLIC_SCOPE or c.relation.negative):
+                return result("UNSUPPORTED_RELATION")
+            r=c.relation
+            seen.add((r.subject,r.predicate,r.object,c.subject_surface,c.object_surface,
+                c.source_url,c.source_title,c.source_span,c.source_alias))
+        if seen!=keys:
+            return result("EVIDENCE_CHANGED")
+        plan,refs,urls=memory_plan(kind,candidates)
+        if len(refs)!=len(rows):
+            return result("UNSUPPORTED_RELATION")
+        text,spans=realize(plan,check_context)
+        if not verify_realization(plan,text,spans,check_context):
+            return result("REALIZATION_FAILED")
+        check_context()
+        return result("PROPOSAL_REALIZED",text=text,sources=urls,references=refs,
+                      structural_verified=True)
+    except (ValueError,TypeError,KeyError,AttributeError,RuntimeError,OSError):
+        return result("COMPOSITION_UNAVAILABLE")

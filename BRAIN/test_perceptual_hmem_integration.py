@@ -134,3 +134,84 @@ def test_expiration_during_read_discards_real_receipt(memory):
     times=iter((11.,16.))
     r=invoke(memory,clock=lambda:next(times))
     assert r["status"]=="CONTEXT_CHANGED" and r["memory"] is None
+
+
+@pytest.fixture
+def public_memory(memory):
+    from moac_conceptual_memory import PUBLIC_SCOPE, ConceptualIndex
+    from moac_semantic import source_candidates
+    source={"title":"Button","url":"https://pt.wikipedia.org/?oldid=12345",
+            "extract":"Button é um controle de interface."}
+    candidates,_=source_candidates([source],PUBLIC_SCOPE)
+    assert candidates, "fixture must use the existing public extraction grammar"
+    assert memory.conceptual_index.ingest_public(PUBLIC_SCOPE,source,candidates,
+        origin_scope="task-a")["added"]==1
+    return memory,ConceptualIndex(memory.db_path,read_only=True)
+
+
+def public_receipt(m):
+    from moac_conceptual_memory import PUBLIC_SCOPE
+    obs,binding,element=scene()
+    binding["scope"]=PUBLIC_SCOPE
+    return recall_revalidated_kind(obs,element_id=element,
+        observation_id=binding["observation_id"],scope=PUBLIC_SCOPE,
+        recall=m.recall_concept,read_context=lambda:deepcopy(binding),
+        check_active=lambda:None,context_authorized=True,clock=lambda:11.)
+
+
+def test_scene_hmem_public_moac_full_read_path(public_memory):
+    from moac_vehicle import compose_perceived_public
+    m,index=public_memory
+    before=dump(m)
+    r=compose_perceived_public(public_receipt(m),
+        recall_public_evidence=index.recall_public_evidence,check_context=lambda:None)
+    assert r["status"]=="PROPOSAL_REALIZED" and r["structural_verified"]
+    assert "controle de interface" in r["text"]
+    assert r["sources"]==["https://pt.wikipedia.org/?oldid=12345"]
+    assert r["references"][0]["span"]=="Button é um controle de interface."
+    assert not r["facts_verified"] and not r["identity_verified"] and not r["action_authorized"]
+    assert "PRIVATE_UI_LABEL" not in repr(r) and "segredo de outro escopo" not in repr(r)
+    assert dump(m)==before
+
+
+def test_private_recall_never_becomes_public_composition(memory):
+    from moac_vehicle import compose_perceived_public
+    callback=Mock(side_effect=AssertionError("must not read public memory"))
+    r=compose_perceived_public(invoke(memory),recall_public_evidence=callback,
+                              check_context=lambda:None)
+    assert r["status"]=="PUBLIC_SCOPE_REQUIRED" and r["text"] is None
+    callback.assert_not_called()
+
+
+@pytest.mark.parametrize("change,status",[
+    ("truncated","EVIDENCE_INCOMPLETE"),("role","EVIDENCE_INCOMPLETE"),
+    ("evidence","EVIDENCE_CHANGED"),("source_id","EVIDENCE_CHANGED")])
+def test_incomplete_or_changed_public_evidence_is_not_realized(public_memory,change,status):
+    from moac_vehicle import compose_perceived_public
+    m,index=public_memory
+    receipt=public_receipt(m)
+    if change=="truncated":
+        receipt["memory"]["truncated"]=True
+    elif change=="role":
+        receipt["memory"]["role"]="object"
+    else:
+        receipt["memory"]["candidates"][0][change]="altered"
+    r=compose_perceived_public(receipt,recall_public_evidence=index.recall_public_evidence,
+                              check_context=lambda:None)
+    assert r["status"]==status and r["text"] is None
+    assert not r["action_authorized"]
+
+
+def test_context_change_during_public_recall_discards_text(public_memory):
+    from moac_vehicle import compose_perceived_public
+    m,index=public_memory
+    changed=[]
+    def recall(*a,**kw):
+        out=index.recall_public_evidence(*a,**kw)
+        changed.append(True)
+        return out
+    def check():
+        if changed:
+            raise RuntimeError("context changed")
+    r=compose_perceived_public(public_receipt(m),recall_public_evidence=recall,check_context=check)
+    assert r["status"]=="COMPOSITION_UNAVAILABLE" and r["text"] is None

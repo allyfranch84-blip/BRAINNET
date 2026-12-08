@@ -38,7 +38,7 @@ jobs:
       - name: Integration preflight real H-MEM scene bridge
         shell: pwsh
         run: |
-          python -m pytest -q -p no:cacheprovider BRAIN/test_perceptual_concept_bridge.py BRAIN/test_perceptual_hmem_integration.py
+          python -m pytest -q -p no:cacheprovider BRAIN/test_perceptual_concept_bridge.py BRAIN/test_perceptual_hmem_integration.py BRAIN/test_perception_hmem_integration.py
           exit $LASTEXITCODE
       - name: R01 classical selective calibration report
         shell: pwsh
