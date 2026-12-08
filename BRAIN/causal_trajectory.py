@@ -38,7 +38,7 @@ from context_capture import ContextCapture
 from execution_authority import authorized_trajectory, require_action_allowed
 from owned_processes import track_process
 from system_intent import application_matches, find_app_process, has_system_terms, is_web_navigation, system_launch_target
-from htn_planner import compile_primitives, parse_objectives
+from htn_planner import compile_primitives, parse_objectives, literal_open_target
 from contextvars import ContextVar
 from assistant_prompts import GENERAL_TEXT_PROMPT
 from perception_eye import PerceptionEye
@@ -935,7 +935,7 @@ class CausalTrajectoryEngine:
             )
         return feedback
 
-    async def _final_goal_observation(self, goals, steps, *, is_background=False):
+    async def _final_goal_observation(self, goals, steps, *, objective, is_background=False):
         """Separate step receipts from a bounded final observation.
 
         Only an explicit single OPEN_APP with launch/focus-only steps has an
@@ -943,10 +943,8 @@ class CausalTrajectoryEngine:
         that every part of a natural-language request was understood.
         """
         empty = {"goal_state": "GOAL_NOT_VERIFIED", "final_app_observed": False}
-        if len(goals) != 1 or goals[0].get("kind") != "OPEN_APP":
-            return empty
-        target = goals[0].get("roles", {}).get("APP_ALVO")
-        if not isinstance(target, str) or not target or not steps:
+        target = literal_open_target(objective, goals)
+        if target is None or not steps:
             return empty
         from system_intent import app_process_names
         if any(p.get("p", p.get("acao")) not in
@@ -979,18 +977,8 @@ class CausalTrajectoryEngine:
                 or observation.get("final_app_observed") is not True
                 or not steps or not all(p.get("feedback", {}).get("lambda_obs") == 1 for p in steps)):
             return False
-        goals = parse_objectives(objective)
-        if len(goals) != 1 or goals[0].get("kind") != "OPEN_APP":
-            return False
-        target = goals[0].get("roles", {}).get("APP_ALVO")
-        if not isinstance(target, str) or not target:
-            return False
-        # Do not reinforce an objective with suffixes discarded by the parser.
-        forms = {f"{verb} {article}{target}" for verb in
-                 ("abra", "abre", "abrir", "inicie", "execute")
-                 for article in ("", "o ", "a ")}
-        return (" ".join(objective.casefold().split()) in forms
-                and route_key == trajectory_storage_key(objective))
+        target = literal_open_target(objective, parse_objectives(objective))
+        return target is not None and route_key == trajectory_storage_key(objective)
 
     @authorized_trajectory
     async def executar_trajetoria_completa(
@@ -1075,7 +1063,7 @@ class CausalTrajectoryEngine:
                         p["feedback"] = {key: resultado[key] for key in ("lambda_obs", "ncd_real", "expected_delta", "reward")}
                         if resultado["lambda_obs"] != 1:
                             raise RuntimeError(resultado["failure_reason"])
-                    goal_observation = await self._final_goal_observation(goals, passos_mielinizados, is_background=is_background)
+                    goal_observation = await self._final_goal_observation(goals, passos_mielinizados, objective=objetivo, is_background=is_background)
                     elapsed_ms = (time.perf_counter_ns() - t0) / 1_000_000.0
                     learn = self._route_reinforcement_eligible(
                         objetivo, route_key, passos_mielinizados, goal_observation)
@@ -1185,7 +1173,7 @@ class CausalTrajectoryEngine:
 
             await asyncio.sleep(0.3)
 
-        goal_observation = await self._final_goal_observation(goals, passos, is_background=is_background)
+        goal_observation = await self._final_goal_observation(goals, passos, objective=objetivo, is_background=is_background)
         # Step transitions remain independently recorded. Do not reward an
         # unverified objective or punish merely missing final evidence.
         learn = self._route_reinforcement_eligible(objetivo, chave_pdag, passos, goal_observation)

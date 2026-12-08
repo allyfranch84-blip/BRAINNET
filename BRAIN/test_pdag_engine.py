@@ -363,7 +363,7 @@ def test_both_trajectory_paths_pass_identity_to_existing_skill_validator():
             "trajectory_id":"semantic_route_id","objective":"objetivo"}
 
 
-@pytest.mark.parametrize("mode",["observed","absent","compound","wrong_app","extra_step","no_budget","expired","revoked","native_error","bool_hwnd"])
+@pytest.mark.parametrize("mode",["observed","absent","compound","suffix","wrong_app","extra_step","no_budget","expired","revoked","native_error","bool_hwnd"])
 def test_final_trajectory_observation_uses_existing_resolver_and_not_step_receipts(monkeypatch,mode):
     import ast
     import asyncio
@@ -372,10 +372,10 @@ def test_final_trajectory_observation_uses_existing_resolver_and_not_step_receip
     from unittest.mock import Mock
     from contextvars import ContextVar
     import adaptive_resource_controller
-    from htn_planner import parse_objectives
+    from htn_planner import parse_objectives, literal_open_target
     tree=ast.parse(Path(__file__).with_name("causal_trajectory.py").read_text(encoding="utf-8-sig"))
     fn=next(n for n in ast.walk(tree) if isinstance(n,ast.AsyncFunctionDef) and n.name=="_final_goal_observation")
-    env={"asyncio":asyncio,"require_action_allowed":Mock()}
+    env={"asyncio":asyncio,"require_action_allowed":Mock(),"literal_open_target":literal_open_target}
     exec(compile(ast.Module(body=[fn],type_ignores=[]),"final_observation","exec"),env)
     budget=SimpleNamespace(check_active=Mock())
     if mode=="expired":
@@ -387,10 +387,11 @@ def test_final_trajectory_observation_uses_existing_resolver_and_not_step_receip
     reader=Mock(return_value=None if mode=="absent" else True if mode=="bool_hwnd" else 42)
     if mode=="native_error":reader.side_effect=OSError("unavailable")
     host=SimpleNamespace(resolver=SimpleNamespace(foreground_app_hwnd=reader))
-    goals=parse_objectives("abra notepad e escreva oi" if mode=="compound" else "abra notepad")
+    objective={"compound":"abra notepad e escreva oi","suffix":"abra notepad e salve o arquivo"}.get(mode,"abra notepad")
+    goals=parse_objectives(objective)
     steps=[{"p":"OPEN_APP","app":"calc" if mode=="wrong_app" else "notepad","feedback":{"lambda_obs":1}}]
     if mode=="extra_step":steps.append({"p":"TYPE","text":"oi","feedback":{"lambda_obs":1}})
-    coro=env[fn.name](host,goals,steps)
+    coro=env[fn.name](host,goals,steps,objective=objective)
     if mode in ("expired","revoked"):
         with pytest.raises((RuntimeError,PermissionError)):asyncio.run(coro)
         reader.assert_not_called()
@@ -398,7 +399,7 @@ def test_final_trajectory_observation_uses_existing_resolver_and_not_step_receip
     r=asyncio.run(coro)
     assert r["final_app_observed"]==(mode=="observed")
     assert r["goal_state"]==("APP_TARGET_OBSERVED" if mode=="observed" else "GOAL_NOT_VERIFIED")
-    if mode in ("compound","wrong_app","extra_step","no_budget"):reader.assert_not_called()
+    if mode in ("compound","suffix","wrong_app","extra_step","no_budget"):reader.assert_not_called()
     else:
         reader.assert_called_once_with("notepad")
         assert budget.check_active.call_count==2
@@ -423,7 +424,8 @@ def test_trajectory_returns_distinct_final_observation_on_both_success_paths():
 
 @pytest.mark.parametrize("receipt,can_continue",[
     ({"status":"CONCLUIDO"},False),
-    ({"status":"CONCLUIDO","goal_state":"APP_TARGET_OBSERVED","final_app_observed":True},True),
+    ({"status":"CONCLUIDO","goal_state":"APP_TARGET_OBSERVED","final_app_observed":True,"steps_observed":True},True),
+    ({"status":"CONCLUIDO","goal_state":"APP_TARGET_OBSERVED","final_app_observed":True},False),
     ({"status":"FALHA_REALIDADE","goal_state":"APP_TARGET_OBSERVED","final_app_observed":True},False),
     ({"status":"CONCLUIDO","goal_state":"GOAL_NOT_VERIFIED","final_app_observed":False},False),
     (None,False)])
@@ -441,13 +443,14 @@ def test_compound_visual_continuation_requires_final_app_observation(receipt,can
 def test_route_reinforcement_requires_bounded_final_evidence(mode):
     import ast
     from pathlib import Path
-    from htn_planner import parse_objectives
+    from htn_planner import parse_objectives, literal_open_target
     from pdag_engine import trajectory_storage_key
     tree=ast.parse(Path(__file__).with_name("causal_trajectory.py").read_text(encoding="utf-8-sig"))
     fn=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef)
             and n.name=="_route_reinforcement_eligible")
     fn.decorator_list=[]
-    env={"parse_objectives":parse_objectives,"trajectory_storage_key":trajectory_storage_key}
+    env={"parse_objectives":parse_objectives,"trajectory_storage_key":trajectory_storage_key,
+         "literal_open_target":literal_open_target}
     exec(compile(ast.Module(body=[fn],type_ignores=[]),"route_learning","exec"),env)
     objective={"compound":"abra notepad e escreva oi",
                "suffix":"abra notepad e salve o arquivo"}.get(mode,"abra notepad")
@@ -493,3 +496,22 @@ def test_both_trajectory_paths_gate_positive_learning_and_keep_failure_recording
     assert (positive,negative,other)==(2,2,4)
     assert sum(isinstance(n,ast.Call) and ast.unparse(n.func)=="self._route_reinforcement_eligible"
                for n in ast.walk(fn))==2
+
+
+@pytest.mark.parametrize("receipt,observed,expected",[
+    ({"learning_state":"ROUTE_REINFORCEMENT_REQUESTED","steps_observed":True},True,"ROUTE_REINFORCEMENT_REQUESTED"),
+    ({"learning_state":"ROUTE_REINFORCEMENT_REQUESTED","steps_observed":True},False,"STEP_EVIDENCE_ONLY"),
+    ({"steps_observed":True},True,"STEP_EVIDENCE_ONLY"),
+    ({"learning_state":"OTHER"},False,"LEARNING_UNCONFIRMED")])
+def test_ui_reports_learning_request_without_claiming_persistence(receipt,observed,expected):
+    import ast
+    from pathlib import Path
+    tree=ast.parse(Path(__file__).with_name("BRAINNET.py").read_text(encoding="utf-8-sig"))
+    branch=next(n for n in ast.walk(tree) if isinstance(n,ast.If)
+        and "res_traj" in ast.unparse(n.test) and "SUCESSO_MIELINIZADO" in ast.unparse(n.test))
+    start=next(i for i,n in enumerate(branch.body) if isinstance(n,ast.Assign)
+        and any(isinstance(x,ast.Name) and x.id=="learning_state" for x in n.targets))
+    env={"res_traj":receipt,"app_observed":observed}
+    exec(compile(ast.Module(body=branch.body[start:start+3],type_ignores=[]),"learning_ui","exec"),env)
+    assert env["learning_state"]==expected
+    assert env["learning_text"]

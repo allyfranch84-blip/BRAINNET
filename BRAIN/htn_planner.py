@@ -73,6 +73,23 @@ def parse_objectives(text):
     return goals if goals and goals[0]["kind"] in ("OPEN_APP", "CLICK_TEXT") else []
 
 
+def literal_open_target(text, goals):
+    """Conservative verification gate, not an alternative planning parser.
+
+    Require the original text to match the already parsed single opening.
+    A suffix discarded by system_launch_target must not become a verified goal.
+    """
+    if not isinstance(text, str) or len(goals) != 1 or goals[0].get("kind") != "OPEN_APP":
+        return None
+    target = goals[0].get("roles", {}).get("APP_ALVO")
+    if not isinstance(target, str) or not target:
+        return None
+    forms = {f"{verb} {article}{target}" for verb in
+             ("abra", "abre", "abrir", "inicie", "execute")
+             for article in ("", "o ", "a ")}
+    return target if " ".join(text.casefold().split()) in forms else None
+
+
 def _validate_python_artifact(source, require_gui=False):
     """Validate a generated artifact structurally, without executing it."""
     if not isinstance(source, str) or not source.strip():

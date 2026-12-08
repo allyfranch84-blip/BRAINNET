@@ -6131,6 +6131,7 @@ class BrainnetBridge:
                             
                         if (not isinstance(res_abrir, dict)
                                 or res_abrir.get("status") not in ("CONCLUIDO", "SUCESSO_MIELINIZADO")
+                                or res_abrir.get("steps_observed") is not True
                                 or res_abrir.get("final_app_observed") is not True
                                 or res_abrir.get("goal_state") != "APP_TARGET_OBSERVED"):
                             return {"reply": "⚠️ Aplicativo do primeiro passo não confirmado; continuação visual não iniciada.", "logs": []}
@@ -6739,10 +6740,19 @@ class BrainnetBridge:
                 steps_text = ("Passos observados" if res_traj.get("steps_observed") is True else
                               "Trajetória retornou sem confirmação explícita dos passos")
                 msg_final = f"🧠 **Decomposição Socrática:**\n{monologo_fmt}\n\n**{steps_text}:** {modo_txt} em {tempo_exec}ms.\n{observation}"
+                learning_state = res_traj.get("learning_state")
+                if learning_state != "ROUTE_REINFORCEMENT_REQUESTED" or not app_observed:
+                    learning_state = ("STEP_EVIDENCE_ONLY" if res_traj.get("steps_observed") is True
+                                      else "LEARNING_UNCONFIRMED")
+                learning_text = {"ROUTE_REINFORCEMENT_REQUESTED": "Reforço solicitado; persistência não confirmada.",
+                                 "STEP_EVIDENCE_ONLY": "Somente evidência dos passos.",
+                                 "LEARNING_UNCONFIRMED": "Aprendizagem não confirmada."}[learning_state]
                 self._falar_seguro(observation)
-                return {"reply": msg_final, "logs": [{"level": "INFO", "core": "CausalTrajectory", "msg": observation}],
+                return {"reply": msg_final + "\n**Aprendizagem:** " + learning_text,
+                        "logs": [{"level": "INFO", "core": "CausalTrajectory", "msg": observation}],
                         "goal_state": "APP_TARGET_OBSERVED" if app_observed else "GOAL_NOT_VERIFIED",
-                        "steps_observed": res_traj.get("steps_observed") is True}
+                        "steps_observed": res_traj.get("steps_observed") is True,
+                        "learning_state": learning_state}
             else:
                 detalhes_safe = res_traj.get("detalhes", []) if isinstance(res_traj, dict) else []
                 passos_safe = res_traj.get("passos_concluidos", "0/0") if isinstance(res_traj, dict) else "0/0"
