@@ -23,6 +23,9 @@ ANN_URL = "https://huggingface.co/datasets/merve/coco/resolve/" + ANN_REV + "/an
 ANN_SHA = "e8c7f7908f1d7278341fae127d0da654f102f11bd7b21d8aeefa635b8c810b6f"
 PROFILE = "bgr_raw_v1"
 SEED = "brainnet-k05c5-r01-fixed-v1"
+# COCO official download page documents gs://images.cocodataset.org/val2017.
+IMAGE_BASE = "https://storage.googleapis.com/images.cocodataset.org/val2017/"
+EXPECTED_MANIFEST_SHA = "c0d82bad66ea77f06cdaf477879c14652d2974c9d94a32ccd44bdcde0020e762"
 
 
 def choose_manifest(data):
@@ -95,6 +98,8 @@ def main():
     # Commit the sample to the job log before loading the detector or any image.
     frozen=json.dumps(manifest,sort_keys=True,separators=(",",":"),allow_nan=False)
     manifest_sha=hashlib.sha256(frozen.encode()).hexdigest()
+    if manifest_sha != EXPECTED_MANIFEST_SHA:
+        raise ValueError("FROZEN_MANIFEST_CHANGED")
     print(json.dumps({"manifest_sha256":manifest_sha,"manifest":manifest},allow_nan=False),flush=True)
     weights=download(WEIGHT_URL,16*1024*1024)
     if len(weights)!=3659407 or hashlib.sha256(weights).hexdigest()!=WEIGHT_SHA:
@@ -110,7 +115,7 @@ def main():
             row={"id":spec["id"],"evaluation":None,"detector_receipt":None}
             rows.append(row)
             try:
-                url="https://images.cocodataset.org/val2017/"+spec["file_name"]
+                url=IMAGE_BASE+spec["file_name"]
                 start=time.perf_counter()
                 data=download(url,8*1024*1024)
                 row["image_download_seconds"]=time.perf_counter()-start
@@ -130,6 +135,7 @@ def main():
             "annotation_revision":ANN_REV,"annotation_sha256":ANN_SHA,
             "annotation_source":"COCO val2017 mirror; digest published by mirror, not signed upstream",
             "manifest_sha256":manifest_sha,"manifest":manifest,"selection_seed":SEED,
+            "image_source":IMAGE_BASE,
             "weight_sha256":WEIGHT_SHA,"profile":PROFILE,"iou_threshold":.5,
             "setup_seconds":setup_s,"opencv":cv2.__version__,
             "peak_rss_bytes":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024,
