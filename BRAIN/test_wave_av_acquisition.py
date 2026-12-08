@@ -10,6 +10,7 @@ class Fixture:
         self.reader.get_episodic_node.return_value={'node_id':'ep','session_id':'chat','context':'ordinary'}
         self.permission=True
         self.now=10.
+        self.birth=1.
         self.app={'hwnd':7,'pid':8,'process_started':1.,'window_rect':(0,0,64,64)}
         self.capture=MagicMock(side_effect=self.image)
         self.backend=MagicMock()
@@ -32,7 +33,7 @@ class Fixture:
     def run(self):
         return acquire_pair(self.reader,'chat','ep',authorized=lambda:self.permission,
             visual_args=dict(app=self.app,roi=(0,0,64,64),context=lambda:self.app,
-                             capture=self.capture,process_started=lambda pid:1.),
+                             capture=self.capture,process_started=lambda pid:self.birth),
             backend=self.backend,clock=lambda:self.now)
 
 
@@ -88,4 +89,53 @@ def test_changed_episode_discards_observation():
         {'node_id':'ep','session_id':'chat','context':'ordinary'},
         {'node_id':'ep','session_id':'other','context':'ordinary'}]
     r=f.run();assert r['status']=='EPISODE_CHANGED' and not r['events']
+    f.backend.PyAudio.assert_not_called()
+
+
+def test_window_change_during_audio_discards_pair():
+    f=Fixture()
+    def moved(frames):
+        f.app['hwnd']=99
+        return f.pcm(frames)
+    f.stream.read.side_effect=moved
+    r=f.run()
+    assert r['status']=='CONTEXT_CHANGED' and r['events']==[] and not r['episode_linked']
+    f.stream_manager.__exit__.assert_called_once()
+
+
+def test_geometry_change_while_polling_prevents_read():
+    f=Fixture()
+    def moved():
+        f.app['window_rect']=(1,0,65,64)
+        return 800
+    f.stream.get_read_available.side_effect=moved
+    r=f.run()
+    assert r['status']=='CONTEXT_CHANGED' and r['events']==[]
+    f.stream.read.assert_not_called()
+
+
+def test_process_reuse_during_audio_discards_pair():
+    f=Fixture()
+    def reused(frames):
+        f.birth=2.
+        return f.pcm(frames)
+    f.stream.read.side_effect=reused
+    r=f.run()
+    assert r['status']=='CONTEXT_CHANGED' and r['events']==[]
+
+
+def test_window_change_after_episode_check_prevents_audio_open():
+    f=Fixture()
+    node={'node_id':'ep','session_id':'chat','context':'ordinary'}
+    def changed():
+        f.app['pid']=99
+        return node
+    calls=[]
+    def lookup(eid):
+        calls.append(eid)
+        return changed() if len(calls)==2 else node
+    f.reader.get_episodic_node.side_effect=lookup
+    r=f.run()
+    assert r['status']=='CONTEXT_CHANGED' and r['events']==[]
+    f.capture.assert_called_once()
     f.backend.PyAudio.assert_not_called()

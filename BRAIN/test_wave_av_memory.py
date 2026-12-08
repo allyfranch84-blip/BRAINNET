@@ -85,3 +85,16 @@ def test_chat_read_opt_in_never_captures(stored,monkeypatch):
     assert r['reconstruction']['acquisitions']['status']=='STORED_ACQUISITIONS'
     assert not r['dispatched'] and 'Métricas de aquisição vinculadas' in r['reply']
     assert hashlib.sha256(stored.read_bytes()).digest()==before
+
+
+def test_context_change_during_audio_cannot_persist(stored):
+    f=Fixture()
+    before=hashlib.sha256(stored.read_bytes()).digest()
+    def changed(frames):
+        f.app['hwnd']=99
+        return f.pcm(frames)
+    f.stream.read.side_effect=changed
+    r=capture(stored,f)
+    assert r['status']=='CONTEXT_CHANGED' and not r['persisted']
+    assert recall(stored)['status']=='NO_STORED_ACQUISITIONS'
+    assert hashlib.sha256(stored.read_bytes()).digest()==before

@@ -6,7 +6,7 @@ No new authorization, worker, automatic recording, media retention or database w
 from math import isfinite
 from time import monotonic
 from audio_perception import observe_system_audio
-from visual_temporal import TemporalRegion
+from visual_temporal import TemporalRegion, window_context_matches
 
 
 def _number(value):
@@ -21,11 +21,15 @@ def acquire_pair(reader, scope, episode_id, *, authorized, visual_args,
               'persisted':False,'sensor_sync_verified':False,'causality_verified':False,
               'same_source_verified':False,'same_experience_verified':False,
               'acquisition_mode':'SEQUENTIAL','execution_authorized':False}
+    revoked = False
     def allowed():
-        try:
-            return callable(authorized) and authorized() is True
-        except Exception:
-            return False
+        nonlocal revoked
+        if not revoked:
+            try:
+                revoked = not (callable(authorized) and authorized() is True)
+            except Exception:
+                revoked = True
+        return not revoked
     def anchor():
         node=reader.get_episodic_node(episode_id)
         return (node.get('node_id'),node.get('session_id'),node.get('context')) if isinstance(node,dict) else None
@@ -39,6 +43,23 @@ def acquire_pair(reader, scope, episode_id, *, authorized, visual_args,
             return result
         if not isinstance(visual_args,dict) or set(visual_args)!={'app','roi','context','capture','process_started'}:
             return result
+        # Freeze the caller's target before visual or audio observations.
+        original = visual_args['app']
+        if not isinstance(original, dict):
+            return result
+        app = {k:original.get(k) for k in ('hwnd','pid','process_started','window_rect')}
+        if isinstance(app['window_rect'], (list,tuple)):
+            app['window_rect'] = tuple(app['window_rect'])
+        visual_args = {**visual_args, 'app':app}
+        context_lost = False
+        def audio_allowed():
+            nonlocal context_lost
+            if not allowed() or context_lost:
+                return False
+            context_lost = not window_context_matches(
+                app['hwnd'], app['pid'], app['process_started'], app['window_rect'],
+                visual_args['context'], visual_args['process_started'])
+            return not context_lost
         # Fresh baseline avoids carrying ROI samples across invocations or scopes.
         region=TemporalRegion(clock=clock)
         def guarded_capture(roi):
@@ -64,10 +85,12 @@ def acquire_pair(reader, scope, episode_id, *, authorized, visual_args,
         if events:
             if anchor()!=initial:
                 return {**result,'status':'EPISODE_CHANGED'}
-            audio=observe_system_audio(authorized=allowed,backend=backend,clock=clock)
+            if not audio_allowed():
+                return {**result,'status':'AUTHORIZATION_REQUIRED' if revoked else 'CONTEXT_CHANGED'}
+            audio=observe_system_audio(authorized=audio_allowed,backend=backend,clock=clock)
             now=clock()
-            if not allowed() or audio.get('status')=='AUTHORIZATION_REQUIRED':
-                return {**result,'status':'AUTHORIZATION_REQUIRED'}
+            if not audio_allowed() or audio.get('status')=='AUTHORIZATION_REQUIRED':
+                return {**result,'status':'AUTHORIZATION_REQUIRED' if revoked else 'CONTEXT_CHANGED'}
             if (audio.get('status')=='OBSERVED' and all(_number(v) for v in (audio.get('started'),audio.get('ended'),now))
                     and end<=audio['started']<=audio['ended']<=now):
                 metrics=audio['metrics']
@@ -81,6 +104,8 @@ def acquire_pair(reader, scope, episode_id, *, authorized, visual_args,
             return {**result,'status':'EPISODE_CHANGED'}
         if not allowed():
             return {**result,'status':'AUTHORIZATION_REQUIRED'}
+        if events and not audio_allowed():
+            return {**result,'status':'AUTHORIZATION_REQUIRED' if revoked else 'CONTEXT_CHANGED'}
         # Explicit caller link, not evidence that the old episode and new samples
         # describe the same experience. No episode identifier in the result.
         return {**result,'status':'HOST_PAIR_OBSERVED' if len(events)==2 else 'PARTIAL' if events else 'NO_OBSERVATION',

@@ -11,6 +11,17 @@ def _rect(value):
     return (a, b, c, d) if a < c and b < d else None
 
 
+def window_context_matches(hwnd, pid, birth, bounds, context, process_started):
+    """Revalidate the same window/process/geometry using the existing readers."""
+    try:
+        ctx = context() or {}
+        return (_rect(bounds) is not None and ctx.get('hwnd') == hwnd
+                and ctx.get('pid') == pid and _rect(ctx.get('window_rect')) == _rect(bounds)
+                and process_started(pid) == birth)
+    except Exception:
+        return False
+
+
 class TemporalRegion:
     """One RAM-only 32x32 grayscale baseline; caller serializes sampling."""
     def __init__(self, *, clock=time.monotonic):
@@ -52,13 +63,7 @@ class TemporalRegion:
             return receipt('UNAVAILABLE')
 
         def current():
-            try:
-                ctx = context() or {}
-                return (ctx.get('hwnd') == hwnd and ctx.get('pid') == pid
-                        and _rect(ctx.get('window_rect')) == bounds
-                        and process_started(pid) == birth)
-            except Exception:
-                return False
+            return window_context_matches(hwnd, pid, birth, bounds, context, process_started)
 
         now = self.clock()
         if self._last_attempt is not None and now-self._last_attempt < .2:
