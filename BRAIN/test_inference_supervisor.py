@@ -70,3 +70,25 @@ def test_timeout_does_not_trigger_restart():
     with patch.object(s,'_json',side_effect=OSError('offline')):
         s.report_failure(BackendUnavailable('offline'))
     assert s.recovery_requested.is_set() and s.state=='UNAVAILABLE'
+
+
+def test_supervisor_uses_shared_local_transport_for_catalog_and_generation():
+    import io,json
+    supervisor=InferenceSupervisor()
+    response=io.BytesIO(json.dumps({'version':'fixture'}).encode())
+    with patch('inference_supervisor.local_http_opener',return_value=Mock(return_value=response)) as factory:
+        assert supervisor._json('/api/version')=={'version':'fixture'}
+        request=factory.return_value.call_args.args[0]
+        assert request.full_url==supervisor.endpoint+'/api/version'
+        assert factory.return_value.call_args.kwargs['timeout']==3
+
+
+def test_supervisor_refuses_nonlocal_endpoint_before_opening_transport():
+    import pytest
+    from inference_backend import ConfigurationError
+    supervisor=InferenceSupervisor()
+    supervisor.endpoint='https://example.invalid'
+    with patch('inference_supervisor.local_http_opener') as factory:
+        with pytest.raises(ConfigurationError):
+            supervisor._json('/api/version')
+        factory.assert_not_called()

@@ -380,3 +380,15 @@ def test_c3_default_inference_transport_has_no_proxy_or_redirect():
         with unittest.TestCase().assertRaises(HTTPError) as error:
             NoRedirect().redirect_request(req,None,status,"redirect",{},"https://example.invalid")
         assert error.exception.code==status
+
+
+def test_llama_external_health_uses_same_local_transport():
+    from unittest.mock import MagicMock
+    response=MagicMock()
+    response.__enter__.return_value.status=200
+    opener=Mock(return_value=response)
+    manager=LlamaProcessManager(None,None,port_probe=lambda *a:False)
+    with patch("inference_backend.local_http_opener",return_value=opener):
+        assert manager.start()=="external"
+    assert opener.call_args.args[0].full_url=="http://127.0.0.1:8080/health"
+    assert opener.call_args.kwargs["timeout"]==2

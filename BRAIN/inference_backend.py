@@ -17,7 +17,7 @@ import time
 from typing import Iterator, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen, HTTPRedirectHandler, ProxyHandler, build_opener
+from urllib.request import Request, HTTPRedirectHandler, ProxyHandler, build_opener
 import uuid
 
 logger = logging.getLogger("BRAINNET_Inference")
@@ -594,7 +594,7 @@ class LlamaProcessManager:
                 available = self._probe()
             else:
                 try:
-                    with urlopen(Request(self.endpoint + "/health"), timeout=2) as response:
+                    with local_http_opener()(Request(self.endpoint + "/health"), timeout=2) as response:
                         available = response.status == 200
                 except (HTTPError, URLError, OSError):
                     available = False

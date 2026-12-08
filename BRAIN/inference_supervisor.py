@@ -8,7 +8,8 @@ import threading
 import time
 import logging
 from pathlib import Path
-from urllib.request import urlopen, Request
+from urllib.request import Request
+from inference_backend import local_http_opener, _local_endpoint
 from urllib.parse import urlsplit
 import psutil
 from model_role import generation_blocked, catalog_roles
@@ -34,9 +35,9 @@ class InferenceSupervisor:
         self.recovery_requested=threading.Event()
 
     def _json(self,path,data=None,timeout=3):
-        req=Request(self.endpoint+path,data=json.dumps(data).encode() if data is not None else None,
+        req=Request(_local_endpoint(self.endpoint)+path,data=json.dumps(data).encode() if data is not None else None,
                     headers={'Content-Type':'application/json'})
-        with urlopen(req,timeout=timeout) as response:
+        with local_http_opener()(req,timeout=timeout) as response:
             return json.load(response)
 
     def _port_free(self):
