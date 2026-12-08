@@ -202,7 +202,12 @@ def test_existing_kernel_procedure_proposal_boundary(pdag,monkeypatch,mode):
         provider.propose_verified_procedure.assert_called_once_with(
             "trajectory:abrir teste",original,expected_intent="abrir teste")
         assert budget.check_active.call_count==2
-    if mode=="ready":assert not r["procedural_proposal"]["execution_authorized"]
+    if mode=="ready":
+        receipt=r["procedural_proposal"]
+        assert not receipt["execution_authorized"]
+        assert receipt["route_version"]==pdag.route_versions("abrir teste")[-1]["version"]
+        assert len(receipt["route_spec_sha256"])==64
+        assert receipt["source_kind"]=="exact_objective_read"
 
 
 @pytest.mark.parametrize("kind",["myelinated","teacher","taught"])
@@ -987,3 +992,50 @@ def test_inactive_route_cannot_revalidate_linked_skill_from_transition(pdag,lega
         assert conn.execute("SELECT status_habilidade FROM concepts WHERE id='inactive_validation'").fetchone()==(1,)
         assert conn.execute("SELECT COUNT(*) FROM transitions WHERE trajectory_id='inactive-traj'").fetchone()==(1,)
     assert pdag.route_versions(key)[-1]["is_active"] is False
+
+
+def test_verified_proposal_provenance_survives_reload_without_writes(pdag):
+    import hashlib
+    import sqlite3
+    key="trajectory:rota teste"
+    _record_verified_fixture(pdag,key,"rota teste")
+    with closing(sqlite3.connect(pdag.db_path)) as con:
+        version,spec=con.execute("SELECT version,pipeline_spec FROM pdag_nodes WHERE context_key=?",(key,)).fetchone()
+        before=tuple(con.iterdump())
+    ctx={"hwnd":7,"pid":8}
+    first=pdag.propose_verified_procedure(key,ctx,expected_intent="rota teste")
+    assert first["route_version"]==version
+    assert first["route_spec_sha256"]==hashlib.sha256(spec.encode("utf-8")).hexdigest()
+    assert first["source_kind"]=="exact_objective_read"
+    assert not first["execution_authorized"]
+    pdag.close()
+    restored=MyelinatedPDAGEngine(pdag.db_path,max_nodes=100,dim=pdag.dim)
+    try:
+        assert restored.propose_verified_procedure(key,ctx,expected_intent="rota teste")==first
+        with closing(sqlite3.connect(restored.db_path)) as con:
+            assert tuple(con.iterdump())==before
+    finally:restored.close()
+
+
+def test_restoring_pre_failure_version_preserves_spec_but_not_validity(pdag):
+    import sqlite3
+    import json
+    key="trajectory:rota teste"
+    _record_verified_fixture(pdag,key,"rota teste")
+    with closing(sqlite3.connect(pdag.db_path)) as con:
+        original,version=con.execute("SELECT pipeline_spec,version FROM pdag_nodes WHERE context_key=?",(key,)).fetchone()
+    assert pdag.apply_user_report_penalty("rota teste","fixture")["status"]=="PENALTY_APPLIED"
+    # The restored content predates the recorded failure. No replay.
+    assert pdag.revert_route(key)==version+2
+    with closing(sqlite3.connect(pdag.db_path)) as con:
+        assert con.execute("SELECT pipeline_spec,is_active,teacher_verified,is_myelinated FROM pdag_nodes WHERE context_key=?",(key,)).fetchone()==(original,0,0,0)
+        archived=con.execute("SELECT snapshot_json FROM habits_history WHERE context_key=? AND version=?",(key,version)).fetchone()
+        assert json.loads(archived[0])["pipeline_spec"]==original
+    assert pdag.find_objective_path("rota teste") is None
+    assert pdag.propose_verified_procedure(key,{"hwnd":7,"pid":8},expected_intent="rota teste") is None
+    pdag.close()
+    restored=MyelinatedPDAGEngine(pdag.db_path,max_nodes=100,dim=pdag.dim)
+    try:
+        assert restored.route_versions(key)[-1]["is_active"] is False
+        assert restored.find_objective_path("rota teste",teacher_only=True) is None
+    finally:restored.close()

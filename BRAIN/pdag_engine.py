@@ -290,8 +290,22 @@ class MyelinatedPDAGEngine:
                     raise ValueError("A rota não possui versão anterior.")
                 snapshot = {k: bytes.fromhex(v["bytes_hex"]) if isinstance(v, dict) and "bytes_hex" in v else v
                             for k, v in json.loads(previous[0]).items()}
+                # An administrative restore is not fresh evidence after a
+                # recorded failure. Keep the restored specification readable
+                # as history, but unavailable for replay or skill validation.
+                failure_at = conn.execute(
+                    "SELECT MAX(timestamp) FROM causal_blackbox WHERE context_key=? AND lambda_obs=0",
+                    (key,)).fetchone()[0]
+                stale = failure_at is not None and (
+                    type(failure_at) not in (int,float) or not np.isfinite(failure_at)
+                    or type(snapshot.get("last_active")) not in (int,float)
+                    or not np.isfinite(snapshot["last_active"])
+                    or snapshot["last_active"] <= failure_at)
                 self._archive_route(conn, key)
-                snapshot.update(version=version + 1, is_active=1, created_at=time.time(), last_active=time.time())
+                snapshot.update(version=version + 1, is_active=int(not stale),
+                                created_at=time.time(), last_active=time.time())
+                if stale:
+                    snapshot.update(teacher_verified=0, is_myelinated=0, consecutive_successes=0)
                 columns = [r[1] for r in conn.execute("PRAGMA table_info(pdag_nodes)") if r[1] != "context_key"]
                 conn.execute("UPDATE pdag_nodes SET " + ", ".join(f"{column} = ?" for column in columns) + " WHERE context_key = ?",
                              tuple(snapshot[column] for column in columns) + (key,))
@@ -776,11 +790,12 @@ class MyelinatedPDAGEngine:
                 with closing(sqlite3.connect(Path(self.db_path).as_uri()+'?mode=ro',
                                              uri=True,timeout=.25)) as conn:
                     row = conn.execute(
-                        "SELECT intent,pipeline_spec,is_myelinated,teacher_verified "
+                        "SELECT intent,pipeline_spec,is_myelinated,teacher_verified,version "
                         "FROM pdag_nodes WHERE context_key=? AND is_active=1", (key,)
                     ).fetchone()
                 if (not row or row[0].lower().strip()!=objective
-                        or bool(row[2])!=myelin or bool(row[3])!=teacher):
+                        or bool(row[2])!=myelin or bool(row[3])!=teacher
+                        or type(row[4]) is not int or row[4]<1):
                     return None
                 spec = json.loads(row[1])
                 if not isinstance(spec,dict):
@@ -792,6 +807,8 @@ class MyelinatedPDAGEngine:
                     return None
                 return {**spec, '__meta__': {
                     'context_key':key, 'source':'exact_objective_read',
+                    'route_version':row[4],
+                    'route_spec_sha256':hashlib.sha256(row[1].encode('utf-8')).hexdigest(),
                     'teacher_verified':teacher, 'is_myelinated':myelin,
                     'human_taught':spec.get('human_taught') is True,
                     'weight':float(self.weights[idx]),
@@ -822,8 +839,16 @@ class MyelinatedPDAGEngine:
         if not isinstance(steps,list) or not steps:
             return None
         import copy
+        meta=route['__meta__']
+        provenance={}
+        if expected_intent is not None:
+            # Exact-objective reader binds these fields to the same persisted
+            # row as the steps. This is a historical receipt, not a live grant.
+            provenance={'route_version':meta['route_version'],
+                        'route_spec_sha256':meta['route_spec_sha256'],
+                        'source_kind':meta['source']}
         return {'status':'PROPOSED', 'steps':copy.deepcopy(steps), 'source':context_key,
-                'historically_verified':True, 'context_revalidation_required':True,
+                **provenance, 'historically_verified':True, 'context_revalidation_required':True,
                 'execution_authorized':False}
 
     def is_verified_demonstration(self, intent: str) -> bool:
