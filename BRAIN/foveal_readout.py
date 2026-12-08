@@ -72,7 +72,7 @@ def _coverage(rects):
 
 
 def sample_visible_text(vision, rect, *, revalidate, cancelled=lambda:False, clock=time.monotonic,
-                        deadline_seconds=12, max_regions=8, authorized=False):
+                        deadline_seconds=12, max_regions=8, authorized=False, preserve_historical=False):
     if authorized is not True:
         raise PermissionError('EXPLICIT_CAPTURE_AUTHORIZATION_REQUIRED')
     if (len(rect)!=4 or any(type(n) is not int for n in rect) or rect[2]<=rect[0] or rect[3]<=rect[1]
@@ -113,17 +113,21 @@ def sample_visible_text(vision, rect, *, revalidate, cancelled=lambda:False, clo
     except Exception:
         return result('UNAVAILABLE',reason='CAPTURE_FAILED')
     # Crop from the same transient pixels. No new screenshots during OCR.
+    def changed():
+        if preserve_historical is True and rows:
+            return result('HISTORICAL_SAMPLE',reason='CONTEXT_CHANGED_AFTER_CAPTURE')
+        return result('TARGET_CHANGED',discard=True,reason='CONTEXT_CHANGED_DURING_OCR')
     for roi in tiles[:max_regions]:
         if cancelled():return result('CANCELLED',discard=True)
         if clock()>=deadline:return result('PARTIAL' if processed else 'BUDGET_EXHAUSTED')
-        if not revalidate():return result('TARGET_CHANGED',discard=True,reason='CONTEXT_CHANGED_DURING_OCR')
+        if not revalidate():return changed()
         try:
             image=frame.crop((roi[0]-left,roi[1]-top,roi[2]-left,roi[3]-top))
             calls+=1;ocr_pixels+=image.width*image.height
             detected=vision.extrair_texto_e_coordenadas(image)
             if not isinstance(detected,list):return result('PARTIAL' if rows else 'UNAVAILABLE')
             if cancelled():return result('CANCELLED',discard=True)
-            if not revalidate():return result('TARGET_CHANGED',discard=True,reason='CONTEXT_CHANGED_DURING_OCR')
+            if not revalidate():return changed()
             processed.append(roi)
             for row in detected:
                 try:
@@ -166,6 +170,7 @@ def format_readout(label,result):
     lines=[f'## Leitura visual — {label}',
            f"Amostra OCR: {result['status']}; {result['regions']} regiões de um quadro; {result['pixels']} pixels capturados, {result.get('ocr_pixels',0)} processados por OCR. Cobertura amostrada: {result.get('coverage_percent',0)}%. Não é uma leitura integral nem comprova quais janelas possuem o texto."]
     if result.get('reason'):lines.append('Diagnóstico: '+result['reason']+'.')
+    if result['status']=='HISTORICAL_SAMPLE':lines.append('O foco ou contexto mudou após a captura. Estes fragmentos pertencem ao quadro anterior; não descrevem a tela atual nem autorizam qualquer gesto.')
     if result.get('duplicates_suppressed'):lines.append('Fragmentos coincidentes na mesma região suprimidos: '+str(result['duplicates_suppressed'])+'.')
     if result.get('rows_truncated'):lines.append('Limite de fragmentos atingido; a listagem é parcial.')
     if rows:

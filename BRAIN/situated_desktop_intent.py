@@ -84,7 +84,7 @@ def prompt_goal(text,windows,monitors,history,browser_selected,*,shared_context=
         'PRIMEIRO identifique o efeito solicitado, independentemente de saber se existe um adaptador. '
         'Um pedido de clicar, selecionar ou interagir com um controle existente deve usar interact_control; '
         'o executor vai inspecionar o controle antes de escolher um método. '
-        'Para foco explicitamente solicitado use focus_field. move_to_control apenas posiciona o cursor. '
+        'Para foco explicitamente solicitado use focus_field. move_to_control apenas posiciona o cursor. locate_control é exclusivamente localizar/descrever posição, sem mover nem clicar. '
         'Exemplo conceitual: "no editor toque no campo de busca" = interact_control, janela do editor, target "campo de busca". '
         'Não envie texto, não faça login nem acione outros efeitos. '
         'Para perguntas sobre em qual tela ou onde está uma janela observada, use locate_window; '
@@ -102,8 +102,8 @@ def prompt_goal(text,windows,monitors,history,browser_selected,*,shared_context=
         'document_editor (editar documento), form_field (preencher dado), other (incerto). A função não depende da aparência. '
         'Nos demais casos target_concept fica vazio. '
         'Retorne JSON exato: {"action":"","window":"","monitor":"","target":"","target_role":"","target_concept":""}. '
-        'action: interact_control|focus_field|move_to_control|web|conversation|legacy|no_action|ambiguous|unsupported|locate_window|inspect_monitor. '
-        'Para interact_control, focus_field e move_to_control, window é um ref wN fornecido, monitor é um ref mN se o usuário especificou monitor (senão vazio), '
+        'action: interact_control|focus_field|move_to_control|locate_control|web|conversation|legacy|no_action|ambiguous|unsupported|locate_window|inspect_monitor. '
+        'Para interact_control, focus_field, move_to_control e locate_control, window é um ref wN fornecido, monitor é um ref mN se o usuário especificou monitor (senão vazio), '
         'target é um trecho literal da mensagem atual que descreve o controle desejado. '
         'Para ações sobre controles, target_role é obrigatório: text_entry|button|link|selection|other. '
         'Para locate_window use apenas window; para inspect_monitor use apenas monitor. Nas demais ações os campos ficam vazios. '
@@ -128,7 +128,7 @@ def parse_goal(raw,text,windows,monitors):
     if 'target_concept' in v:
         from ui_concept_schemas import CONCEPTS
         if v['target_concept'] and (v['target_role']!='text_entry' or v['target_concept'] not in CONCEPTS):return None
-    targeted=v['action'] in ('focus_field','move_to_control','interact_control')
+    targeted=v['action'] in ('focus_field','move_to_control','interact_control','locate_control')
     if targeted:
         if v['target_role'] not in TARGET_ROLES:return None
         if v['action']=='focus_field' and v['target_role']!='text_entry':return None
@@ -137,7 +137,7 @@ def parse_goal(raw,text,windows,monitors):
         return v if v['window'] in windows and not v['monitor'] and not v['target'] else None
     if v['action']=='inspect_monitor':
         return v if v['monitor'] in monitors and not v['window'] and not v['target'] else None
-    if v['action'] not in ('focus_field','move_to_control','interact_control'):
+    if v['action'] not in ('focus_field','move_to_control','interact_control','locate_control'):
         return v if not any(v[k] for k in ('window','monitor','target')) else None
     w=windows.get(v['window'])
     if not w or not literal_target(v['target'],text):return None
@@ -157,7 +157,7 @@ def candidates(rows,window,monitors,monitor_ref,action,target_role=None):
         if rid in seen:continue
         if r.get('is_password') is True:continue
         if action=='focus_field' and not text_entry_supported(r):continue
-        if action in ('move_to_control','interact_control') and typ not in ('EditControl','ButtonControl','HyperlinkControl','MenuItemControl','TabItemControl','ComboBoxControl','CheckBoxControl','ListItemControl','TreeItemControl','SliderControl','ScrollBarControl','RadioButtonControl') and not text_entry_supported(r):continue
+        if action in ('move_to_control','interact_control','locate_control') and typ not in ('EditControl','ButtonControl','HyperlinkControl','MenuItemControl','TabItemControl','ComboBoxControl','CheckBoxControl','ListItemControl','TreeItemControl','SliderControl','ScrollBarControl','RadioButtonControl') and not text_entry_supported(r):continue
         if target_role and not matches_role(r,target_role):continue
         clipped=intersection(box,bounds)
         if scope:clipped=intersection(clipped,scope)

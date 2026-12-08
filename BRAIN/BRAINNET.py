@@ -931,6 +931,18 @@ class BrainnetBridge:
                                 'summary':'Solicitação explicativa reconhecida; encaminhando à conversa e à memória, sem ação motora.'})
                             result=self._vehicle_chat(text,())
                 deliberated=False
+                if result is None and candidate_request(text):
+                    from control_surface_routing import scoped_desktop_request
+                    scoped=scoped_desktop_request(self,text)
+                    if scoped is not None:
+                        # Named observed desktop scope takes precedence over
+                        # a selected internal tab or generic entity discovery.
+                        result=self._translate_desktop_goal(text,scope_only=True)
+                        if not isinstance(result,dict) or result.get('route'):
+                            result={'status':'TARGET_REQUIRED','code':'SCOPED_CONTROL_UNRESOLVED',
+                                'reply':'Identifiquei uma referência a uma interface aberta, mas não confirmei o controle solicitado. Não procurei outro serviço.',
+                                'logs':[],'dispatched':False}
+                        result['control_surface_scope']=scoped
                 if result is None and candidate_request(text) and not grounded_fast_path(text):
                     from situated_web_intent import situation
                     observed_context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),
@@ -1521,7 +1533,8 @@ class BrainnetBridge:
             self._kernel.get_foveal_attention()
             result=sample_visible_text(self._kernel.vision,rect,revalidate=valid,
                 cancelled=budget.cancellation_event.is_set,
-                deadline_seconds=max(.001,min(20,budget.deadline_monotonic-time.monotonic())),authorized=True)
+                deadline_seconds=max(.001,min(20,budget.deadline_monotonic-time.monotonic())),authorized=True,
+                preserve_historical=number is not None)
         except Exception as exc:
             return {'status':'UNAVAILABLE','reply':f'Leitura visual indisponível ({type(exc).__name__}).','logs':[],'dispatched':False}
         reply=format_readout(label,result)
@@ -3269,6 +3282,8 @@ class BrainnetBridge:
             receipt['observed_control_type']=native['type']
             receipt['semantic_grounding']='VISUAL_HYPOTHESIS_UIA_AFFORDANCE'
         else:native=None
+        if plan['action']=='locate_control':
+            return reply('OBSERVED','Localizei uma região candidata em '+target['app']+' na posição '+str(observation['point'])+'. Identidade funcional ainda é hipótese. Não movi o cursor nem cliquei.',situated_stage='VISUAL_LOCATION')
         if memory is not None:
             try:
                 if memory.learn(target,budget.task_id,observation,native=native is not None):
@@ -3295,7 +3310,7 @@ class BrainnetBridge:
             return {**reply('GOAL_UNVERIFIED','Localizei a região e o campo nativo, mas não confirmei seu foco ('+str(outcome.get('status'))+'). Não repeti a ação.',situated_stage='UIA_FOCUS'),'dispatched':receipt['focus_requested']}
         return reply('GOAL_UNVERIFIED','Levei meu cursor à região candidata em '+target['app']+', mas ainda não confirmei um adaptador independente para clicar ou dar foco nesse objeto. Não executei clique nem usei seu mouse.',situated_stage='ADAPTER')
 
-    def _translate_desktop_goal(self,text):
+    def _translate_desktop_goal(self,text,*,scope_only=False):
         """Semantic translation using the real perceptual present, then foveal UIA."""
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from inference_backend import InferenceError
@@ -3360,6 +3375,15 @@ class BrainnetBridge:
                             return reply('TARGET_REQUIRED','Identifiquei '+target['app']+' e inspecionei seus controles, mas a tradução ainda não confirmou uma ação e um alvo únicos. Não executei entrada.',situated_stage='GROUNDING',code='SITUATED_GOAL_UNCONFIRMED')
             if not plan:return reply('TARGET_REQUIRED','Ainda não confirmei a interpretação do objetivo situado (saída estruturada inválida). Não executei nenhuma ação.',code='SITUATED_GOAL_UNCONFIRMED',situated_stage='INTENT')
             action=plan['action']
+            from control_surface_routing import locate_request
+            if scope_only:
+                named=mentioned_windows(text,windows)
+                if action not in ('locate_control','focus_field','move_to_control','interact_control') or plan.get('window') not in named or len(named)!=1:
+                    return reply('TARGET_REQUIRED','Não confirmei uma ação e um controle na única janela explicitamente indicada. Não transferi o pedido a outro ambiente.',code='SCOPED_CONTROL_UNRESOLVED')
+            if locate_request(text) and action!='locate_control':
+                return reply('TARGET_REQUIRED','O pedido é de localização, mas a proposta não foi exclusivamente de leitura. Não movi o cursor.',code='LOCATE_EFFECT_MISMATCH')
+            if action=='locate_control' and not locate_request(text):
+                return reply('TARGET_REQUIRED','Não confirmei o objetivo de localização sem movimento.',code='LOCATE_EFFECT_UNCONFIRMED')
             if action in ('focus_field','move_to_control','interact_control'):
                 from situated_web_intent import effect_evidence
                 if not effect_evidence(text,action):
@@ -3474,6 +3498,9 @@ class BrainnetBridge:
                     return incomplete('TARGET_CHANGED','A janela ou controle mudou antes da ação.')
                 return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline,known_functions=known_functions)
             receipt['control_verified']=True
+            if action=='locate_control':
+                receipt['observed_point']=control['point']
+                return reply('OBSERVED','Localizei um controle candidato em '+target['app']+' ('+control['type']+') na posição '+str(control['point'])+'. Identidade funcional ainda é hipótese. Não movi o cursor nem cliquei.',situated_goal=receipt)
             movement=self._move_desktop_cursor('point',control['point'])
             if movement.get('status')!='EFFECT_VERIFIED':
                 return incomplete('GOAL_UNVERIFIED','Localizei o controle, mas ainda não confirmei a chegada do meu cursor.')

@@ -448,6 +448,10 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,recovery=False,diag
         return attach(propose(bridge,text,budget,context))
     if effect=='uncertain':
         return reply('CLARIFICATION_REQUIRED','Ainda não identifiquei o efeito desejado. O que você quer que aconteça? Nenhuma ação executada.')
+    if effect in ('access','search'):
+        from control_surface_routing import discovery_conflict
+        if discovery_conflict(text):
+            return reply('TARGET_REQUIRED','O pedido menciona uma operação sobre um controle, não confirmei um objetivo de abrir ou pesquisar um serviço. Indique a interface e o objeto se necessário. Não naveguei.',code='CONTROL_NOT_SERVICE')
     if effect=='access':
         if kind=='unknown':
             return reply('CLARIFICATION_REQUIRED','Interpretei que você quer acessar “'+target+'”, mas ainda não identifiquei o tipo de entidade. É um serviço web, um aplicativo ou outra coisa?')
