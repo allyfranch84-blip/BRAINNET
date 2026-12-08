@@ -757,8 +757,8 @@ def _resume_locked(bridge,context,budget,p,*,task_grant=None):
                 return finish('PLAN_WAITING','A navegação ainda está em investigação. Continue o plano após o carregamento.')
             if seq.stage in ('WAIT_COMPOSER_CONTEXT','COMPOSER') and (seq.composer is None or seq.composer.stage not in ('COMPOSER_FOCUSED','COMPOSER_UNCONFIRMED','COMPOSER_INTERRUPTED')):
                 return finish('PLAN_WAITING','Aguardando a investigação da interface.')
-            if not seq.destination or urlsplit(seq.destination).netloc!=urlsplit(context['url']).netloc:
-                return finish('TARGET_CHANGED','O destino observado mudou.')
+            if not seq.matches_observed_document(context):
+                return finish('TARGET_CHANGED','O documento observado mudou após a navegação.')
         else:
             if not receipt or receipt.get('status') not in ('DESTINATION_LOADED','SEARCH_LOADED'):
                 return finish('PLAN_WAITING','Aguardando verificação da pesquisa.')

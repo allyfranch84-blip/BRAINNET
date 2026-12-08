@@ -153,7 +153,7 @@ class BrowserGoalSequence:
         self.pointer_request=None;self.pointer_point=None;self.target=None;self.motor_cancel=None
         self.motor_status=None;self.click_acknowledged=False;self.click_requested=False
         self.prepare_composer=prepare_composer;self.composer_memory=composer_memory;self.composer=None
-        self.destination_observed=False;self.route_attention='EXPLORATION';self.route_learned=False
+        self.destination_observed=False;self.observed_document=None;self.route_attention='EXPLORATION';self.route_learned=False
         self.route_region=None;self.cancel_reason=None
         self.selected_label=None;self.selected_host=None
         self.scroll_steps=0;self.scroll_before=None;self.raw_candidate_count=0
@@ -181,6 +181,13 @@ class BrowserGoalSequence:
                 'physical_input_dispatched':False,'destination_observed':self.destination_observed,
                 'route_attention':self.route_attention,'route_learned':self.route_learned,
                 **(self.composer.summary() if self.composer is not None and not self.cancelled.is_set() and self.stage=='COMPOSER' else {})}
+    def matches_observed_document(self,context):
+        """Private receipt identity; not service identity or execution authority."""
+        return (self.destination_observed and self.observed_document is not None
+                and isinstance(context,dict) and context.get('status')=='LOADED'
+                and type(context.get('generation')) is int
+                and self.observed_document==(context.get('tab_id'),context.get('url'),context['generation']))
+
     def eligible_candidates(self,probe,*,rejections=None):
         rows=observed_candidates(probe,rejections=rejections,source=self.goal.url)
         excluded=[r for r in rows if r['url'] in self.excluded_destinations]
@@ -204,7 +211,7 @@ class BrowserGoalSequence:
         if not result.get('ok'):
             self.stage='FAILED';self.detail='Retorno à pesquisa não confirmado.';return self.summary()
         self.return_generation=ctx['generation'];self.composer=None
-        self.destination_observed=False;self.pointer_request=None;self.click_requested=False;self.click_acknowledged=False
+        self.destination_observed=False;self.observed_document=None;self.pointer_request=None;self.click_requested=False;self.click_acknowledged=False
         self.stage='WAIT_RETURN';self.deadline=min(self.hard_deadline,self.clock()+45)
         self.detail='Hipótese de destino não confirmada; retomando a pesquisa por outro candidato.'
         return self.summary()
@@ -275,8 +282,8 @@ class BrowserGoalSequence:
                 return self.summary()
             if self.stage=='WAIT_COMPOSER_CONTEXT':
                 from browser_composer_goal import origin,BrowserComposerGoal
-                if origin(state.get('url'))!=origin(self.destination):
-                    self.stage='DESTINATION_UNCONFIRMED';self.detail='Destino mudou antes da percepção do campo.';return self.summary()
+                if not self.matches_observed_document({**state,'tab_id':key}):
+                    self.stage='CONTEXT_CHANGED';self.detail='Documento observado mudou antes da percepção do campo.';return self.summary()
                 ctx=host.call('active_context')
                 if (ctx.get('ok') and ctx.get('scope')=='INTERNAL_BROWSER' and ctx.get('tab_id')==key
                         and ctx.get('url')==state.get('url') and ctx.get('generation')==generation and ctx.get('status')=='LOADED'):
@@ -313,6 +320,7 @@ class BrowserGoalSequence:
                     self.stage='DESTINATION_UNCONFIRMED';self.detail='Redirecionamento para outro domínio; identidade não confirmada.'
                     return self.summary()
                 self.destination_observed=True
+                self.observed_document=(key,state['url'],generation)
                 self.stage='CANDIDATE_LOADED';self.detail='Destino candidato carregado no mesmo domínio; identidade oficial não confirmada.'
                 if self.prepare_composer:
                     # Loading and active context may become consistent in different polls.

@@ -192,3 +192,53 @@ def test_workspace_switch_clears_browser_task_receipt_and_tracker():
              if isinstance(n,ast.Assign) for target in n.targets}
     assert targets['self._browser_task_progress']=='{}'
     assert targets['self._browser_goal_tracker']=='None'
+
+
+def _observed_sequence_fixture(*,prepare_composer=False):
+    from browser_goal_sequence import BrowserGoalSequence
+    from browser_goal_planner import WebGoal
+    b,p,ctx,budget=BrowserTaskLifecycleTests().fixture(phase='NAVIGATION')
+    seq=BrowserGoalSequence(WebGoal(ctx['url'],'candidate','Fixture'),
+                            tab_id=ctx['tab_id'],previous_generation=0,
+                            prepare_composer=prepare_composer)
+    host=Mock()
+    host.call.return_value={'ok':True,'scope':'NONE'}
+    loaded={**ctx,'ok':True,'visible':True}
+    seq.observe('status',ctx['tab_id'],loaded,host)
+    p['sequence']=b._browser_goal_sequence=seq
+    # Model the already requested navigation followed by one existing write step.
+    p['steps'].insert(0,{'op':'open_service'})
+    p['frames'].insert(0,NS(operation='open_service',postconditions=('observed',)))
+    return b,p,ctx,budget,seq,host,loaded
+
+
+def test_observed_sequence_allows_only_same_document_with_authority():
+    from execution_authority import authorization_scope
+    b,p,ctx,budget,seq,host,loaded=_observed_sequence_fixture()
+    assert seq.matches_observed_document(ctx)
+    with authorization_scope(threading.Event()):
+        r=resume(b,ctx,budget)
+    assert r['status']=='PLAN_COMPLETED'
+    assert r['goal_verified'] is False
+    b._situated_web_request.assert_called_once()
+
+
+def test_observed_sequence_refuses_changed_same_origin_document():
+    from execution_authority import authorization_scope
+    for change in ({'url':'https://example.org/other'},{'generation':2},{'generation':True}):
+        b,p,ctx,budget,seq,host,loaded=_observed_sequence_fixture()
+        with authorization_scope(threading.Event()):
+            r=resume(b,{**ctx,**change},budget)
+        assert r['status']=='TARGET_CHANGED'
+        b._situated_web_request.assert_not_called()
+
+
+def test_composer_wait_does_not_rebind_after_destination_observed():
+    for change in ({'url':'https://example.org/other'},{'generation':2}):
+        b,p,ctx,budget,seq,host,loaded=_observed_sequence_fixture(prepare_composer=True)
+        assert seq.stage=='WAIT_COMPOSER_CONTEXT'
+        host.reset_mock()
+        r=seq.observe('status',ctx['tab_id'],{**loaded,**change},host)
+        assert r['stage']=='CONTEXT_CHANGED'
+        assert seq.composer is None
+        host.call.assert_not_called()
