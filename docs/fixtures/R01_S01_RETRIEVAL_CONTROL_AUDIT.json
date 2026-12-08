@@ -1,0 +1,1989 @@
+{
+  "schema": "brainnet.r01.retrieval_control_audit.v1",
+  "source_commit": "c17cf4d7a1d53389d26c8641e45b885865878667",
+  "corpus_blob": "d70cd8b79370db258fdb8055d0e534b8474b3269",
+  "case_count": 12,
+  "methodology": "Exploratory post-hoc JS diagnostic on previously inspected public controlled pilot, same 5 candidate descriptions per question, no oracle in score. BM25 k1=1.2 b=0.75, IDF over each candidate set; trigram cosine uses unique within-word character trigrams. Equal scores sorted by ID. No tuning, not a held-out benchmark, no Python/LLM/encoder inference or latency claim.",
+  "summary": [
+    {
+      "method": "overlap",
+      "metrics": [
+        {
+          "k": 1,
+          "precision": 0.8333333333333334,
+          "recall": 0.6666666666666666,
+          "complete": 6,
+          "boundary_ties": 2
+        },
+        {
+          "k": 2,
+          "precision": 0.625,
+          "recall": 0.9583333333333334,
+          "complete": 11,
+          "boundary_ties": 4
+        },
+        {
+          "k": 3,
+          "precision": 0.4444444444444444,
+          "recall": 1,
+          "complete": 12,
+          "boundary_ties": 10
+        }
+      ]
+    },
+    {
+      "method": "bm25",
+      "metrics": [
+        {
+          "k": 1,
+          "precision": 0.8333333333333334,
+          "recall": 0.6666666666666666,
+          "complete": 6,
+          "boundary_ties": 0
+        },
+        {
+          "k": 2,
+          "precision": 0.6666666666666666,
+          "recall": 1,
+          "complete": 12,
+          "boundary_ties": 0
+        },
+        {
+          "k": 3,
+          "precision": 0.4444444444444444,
+          "recall": 1,
+          "complete": 12,
+          "boundary_ties": 0
+        }
+      ]
+    },
+    {
+      "method": "trigram_cosine",
+      "metrics": [
+        {
+          "k": 1,
+          "precision": 1,
+          "recall": 0.8333333333333334,
+          "complete": 8,
+          "boundary_ties": 0
+        },
+        {
+          "k": 2,
+          "precision": 0.6666666666666666,
+          "recall": 1,
+          "complete": 12,
+          "boundary_ties": 0
+        },
+        {
+          "k": 3,
+          "precision": 0.4444444444444444,
+          "recall": 1,
+          "complete": 12,
+          "boundary_ties": 0
+        }
+      ]
+    }
+  ],
+  "perCase": [
+    {
+      "id": "hash-01",
+      "required_ids": [
+        1
+      ],
+      "results": {
+        "overlap": {
+          "ranked": [
+            {
+              "id": 2,
+              "score": 0.2857142857142857
+            },
+            {
+              "id": 1,
+              "score": 0.21428571428571427
+            },
+            {
+              "id": 5,
+              "score": 0.14285714285714285
+            },
+            {
+              "id": 8,
+              "score": 0.14285714285714285
+            },
+            {
+              "id": 6,
+              "score": 0.07142857142857142
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 0,
+              "precision": 0,
+              "recall": 0,
+              "complete": false,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": true
+            }
+          ]
+        },
+        "bm25": {
+          "ranked": [
+            {
+              "id": 2,
+              "score": 2.942395809691096
+            },
+            {
+              "id": 1,
+              "score": 1.7548857842202186
+            },
+            {
+              "id": 8,
+              "score": 0.5214441813222321
+            },
+            {
+              "id": 5,
+              "score": 0.36515836637362725
+            },
+            {
+              "id": 6,
+              "score": 0.10212231987205121
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 0,
+              "precision": 0,
+              "recall": 0,
+              "complete": false,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        },
+        "trigram_cosine": {
+          "ranked": [
+            {
+              "id": 1,
+              "score": 0.3759047057780561
+            },
+            {
+              "id": 2,
+              "score": 0.1563858105428061
+            },
+            {
+              "id": 6,
+              "score": 0.09430419201928972
+            },
+            {
+              "id": 8,
+              "score": 0.08846517369293828
+            },
+            {
+              "id": 5,
+              "score": 0.07699905035090181
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hash-02",
+      "required_ids": [
+        2
+      ],
+      "results": {
+        "overlap": {
+          "ranked": [
+            {
+              "id": 2,
+              "score": 0.29411764705882354
+            },
+            {
+              "id": 1,
+              "score": 0.11764705882352941
+            },
+            {
+              "id": 3,
+              "score": 0.11764705882352941
+            },
+            {
+              "id": 7,
+              "score": 0.11764705882352941
+            },
+            {
+              "id": 4,
+              "score": 0.058823529411764705
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": true
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": true
+            }
+          ]
+        },
+        "bm25": {
+          "ranked": [
+            {
+              "id": 2,
+              "score": 4.278334958568314
+            },
+            {
+              "id": 3,
+              "score": 0.4338188382041459
+            },
+            {
+              "id": 7,
+              "score": 0.40111542960688007
+            },
+            {
+              "id": 1,
+              "score": 0.3864123415518119
+            },
+            {
+              "id": 4,
+              "score": 0.12950530528689075
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        },
+        "trigram_cosine": {
+          "ranked": [
+            {
+              "id": 2,
+              "score": 0.35045651291117486
+            },
+            {
+              "id": 1,
+              "score": 0.1495371511386448
+            },
+            {
+              "id": 4,
+              "score": 0.115278083540847
+            },
+            {
+              "id": 3,
+              "score": 0.10783277320343841
+            },
+            {
+              "id": 7,
+              "score": 0
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "copy-01",
+      "required_ids": [
+        3
+      ],
+      "results": {
+        "overlap": {
+          "ranked": [
+            {
+              "id": 3,
+              "score": 0.25
+            },
+            {
+              "id": 2,
+              "score": 0.1875
+            },
+            {
+              "id": 5,
+              "score": 0.125
+            },
+            {
+              "id": 4,
+              "score": 0.0625
+            },
+            {
+              "id": 6,
+              "score": 0.0625
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        },
+        "bm25": {
+          "ranked": [
+            {
+              "id": 3,
+              "score": 3.450739401890976
+            },
+            {
+              "id": 2,
+              "score": 1.7606536496187721
+            },
+            {
+              "id": 5,
+              "score": 0.5394395253506139
+            },
+            {
+              "id": 4,
+              "score": 0.41740374315856543
+            },
+            {
+              "id": 6,
+              "score": 0.3282837642212119
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        },
+        "trigram_cosine": {
+          "ranked": [
+            {
+              "id": 3,
+              "score": 0.6516075439283587
+            },
+            {
+              "id": 2,
+              "score": 0.1563858105428061
+            },
+            {
+              "id": 5,
+              "score": 0.12833175058483634
+            },
+            {
+              "id": 4,
+              "score": 0
+            },
+            {
+              "id": 6,
+              "score": 0
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "copy-02",
+      "required_ids": [
+        4
+      ],
+      "results": {
+        "overlap": {
+          "ranked": [
+            {
+              "id": 4,
+              "score": 0.25
+            },
+            {
+              "id": 1,
+              "score": 0.125
+            },
+            {
+              "id": 3,
+              "score": 0.125
+            },
+            {
+              "id": 5,
+              "score": 0.125
+            },
+            {
+              "id": 8,
+              "score": 0.125
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": true
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": true
+            }
+          ]
+        },
+        "bm25": {
+          "ranked": [
+            {
+              "id": 4,
+              "score": 4.7381136268386195
+            },
+            {
+              "id": 8,
+              "score": 0.5183728924602974
+            },
+            {
+              "id": 3,
+              "score": 0.42763556288534776
+            },
+            {
+              "id": 1,
+              "score": 0.3797630735426045
+            },
+            {
+              "id": 5,
+              "score": 0.3618223004147972
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        },
+        "trigram_cosine": {
+          "ranked": [
+            {
+              "id": 4,
+              "score": 0.3779644730092272
+            },
+            {
+              "id": 3,
+              "score": 0.15152288168283162
+            },
+            {
+              "id": 8,
+              "score": 0.02857142857142857
+            },
+            {
+              "id": 5,
+              "score": 0.02486823656509969
+            },
+            {
+              "id": 1,
+              "score": 0
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "zlib-01",
+      "required_ids": [
+        5
+      ],
+      "results": {
+        "overlap": {
+          "ranked": [
+            {
+              "id": 1,
+              "score": 0.21428571428571427
+            },
+            {
+              "id": 5,
+              "score": 0.21428571428571427
+            },
+            {
+              "id": 3,
+              "score": 0.14285714285714285
+            },
+            {
+              "id": 7,
+              "score": 0.14285714285714285
+            },
+            {
+              "id": 6,
+              "score": 0.07142857142857142
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 0,
+              "precision": 0,
+              "recall": 0,
+              "complete": false,
+              "boundary_tie": true
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": true
+            }
+          ]
+        },
+        "bm25": {
+          "ranked": [
+            {
+              "id": 1,
+              "score": 1.7390534882599757
+            },
+            {
+              "id": 5,
+              "score": 1.700495862870264
+            },
+            {
+              "id": 3,
+              "score": 0.5419797460276311
+            },
+            {
+              "id": 7,
+              "score": 0.47014214122871767
+            },
+            {
+              "id": 6,
+              "score": 0.10144644413998302
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 0,
+              "precision": 0,
+              "recall": 0,
+              "complete": false,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        },
+        "trigram_cosine": {
+          "ranked": [
+            {
+              "id": 5,
+              "score": 0.3768891807222045
+            },
+            {
+              "id": 3,
+              "score": 0.1786086270779401
+            },
+            {
+              "id": 7,
+              "score": 0.17588161767036212
+            },
+            {
+              "id": 1,
+              "score": 0.14153462926807445
+            },
+            {
+              "id": 6,
+              "score": 0.09231861823449955
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "zlib-02",
+      "required_ids": [
+        6
+      ],
+      "results": {
+        "overlap": {
+          "ranked": [
+            {
+              "id": 6,
+              "score": 0.42857142857142855
+            },
+            {
+              "id": 1,
+              "score": 0.14285714285714285
+            },
+            {
+              "id": 2,
+              "score": 0.14285714285714285
+            },
+            {
+              "id": 5,
+              "score": 0.14285714285714285
+            },
+            {
+              "id": 8,
+              "score": 0.14285714285714285
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": true
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": true
+            }
+          ]
+        },
+        "bm25": {
+          "ranked": [
+            {
+              "id": 6,
+              "score": 8.237357106466641
+            },
+            {
+              "id": 8,
+              "score": 0.5214441813222321
+            },
+            {
+              "id": 1,
+              "score": 0.45883843395080914
+            },
+            {
+              "id": 5,
+              "score": 0.36515836637362725
+            },
+            {
+              "id": 2,
+              "score": 0.3503011091522772
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        },
+        "trigram_cosine": {
+          "ranked": [
+            {
+              "id": 6,
+              "score": 0.6567895774291854
+            },
+            {
+              "id": 8,
+              "score": 0.0560112033611204
+            },
+            {
+              "id": 2,
+              "score": 0.02475368857441686
+            },
+            {
+              "id": 1,
+              "score": 0
+            },
+            {
+              "id": 5,
+              "score": 0
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "cache-01",
+      "required_ids": [
+        7
+      ],
+      "results": {
+        "overlap": {
+          "ranked": [
+            {
+              "id": 7,
+              "score": 0.4166666666666667
+            },
+            {
+              "id": 8,
+              "score": 0.16666666666666666
+            },
+            {
+              "id": 2,
+              "score": 0.08333333333333333
+            },
+            {
+              "id": 6,
+              "score": 0.08333333333333333
+            },
+            {
+              "id": 4,
+              "score": 0
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": true
+            }
+          ]
+        },
+        "bm25": {
+          "ranked": [
+            {
+              "id": 7,
+              "score": 4.9897364350192515
+            },
+            {
+              "id": 8,
+              "score": 1.2495769621423007
+            },
+            {
+              "id": 6,
+              "score": 0.3282837642212119
+            },
+            {
+              "id": 2,
+              "score": 0.2582042130354693
+            },
+            {
+              "id": 4,
+              "score": 0
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        },
+        "trigram_cosine": {
+          "ranked": [
+            {
+              "id": 7,
+              "score": 0.5229577884350213
+            },
+            {
+              "id": 8,
+              "score": 0.09486832980505139
+            },
+            {
+              "id": 6,
+              "score": 0.033709993123162106
+            },
+            {
+              "id": 4,
+              "score": 0.02988071523335984
+            },
+            {
+              "id": 2,
+              "score": 0
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "cache-02",
+      "required_ids": [
+        8
+      ],
+      "results": {
+        "overlap": {
+          "ranked": [
+            {
+              "id": 8,
+              "score": 0.35714285714285715
+            },
+            {
+              "id": 7,
+              "score": 0.2857142857142857
+            },
+            {
+              "id": 1,
+              "score": 0.14285714285714285
+            },
+            {
+              "id": 5,
+              "score": 0.14285714285714285
+            },
+            {
+              "id": 6,
+              "score": 0.07142857142857142
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": true
+            }
+          ]
+        },
+        "bm25": {
+          "ranked": [
+            {
+              "id": 8,
+              "score": 4.19916466624774
+            },
+            {
+              "id": 7,
+              "score": 2.6542110874648586
+            },
+            {
+              "id": 1,
+              "score": 0.45549457384704856
+            },
+            {
+              "id": 5,
+              "score": 0.3618223004147972
+            },
+            {
+              "id": 6,
+              "score": 0.10144644413998302
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        },
+        "trigram_cosine": {
+          "ranked": [
+            {
+              "id": 8,
+              "score": 0.5246313898711126
+            },
+            {
+              "id": 1,
+              "score": 0.21182963643408087
+            },
+            {
+              "id": 7,
+              "score": 0.1074430618700507
+            },
+            {
+              "id": 5,
+              "score": 0.05372153093502535
+            },
+            {
+              "id": 6,
+              "score": 0.03289758474798845
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 1,
+              "precision": 0.3333333333333333,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "combined-01",
+      "required_ids": [
+        3,
+        4
+      ],
+      "results": {
+        "overlap": {
+          "ranked": [
+            {
+              "id": 3,
+              "score": 0.4166666666666667
+            },
+            {
+              "id": 1,
+              "score": 0.16666666666666666
+            },
+            {
+              "id": 4,
+              "score": 0.16666666666666666
+            },
+            {
+              "id": 7,
+              "score": 0.16666666666666666
+            },
+            {
+              "id": 6,
+              "score": 0.08333333333333333
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 0.5,
+              "complete": false,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 1,
+              "precision": 0.5,
+              "recall": 0.5,
+              "complete": false,
+              "boundary_tie": true
+            },
+            {
+              "k": 3,
+              "hits": 2,
+              "precision": 0.6666666666666666,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": true
+            }
+          ]
+        },
+        "bm25": {
+          "ranked": [
+            {
+              "id": 3,
+              "score": 4.811148598591616
+            },
+            {
+              "id": 4,
+              "score": 1.917900843409614
+            },
+            {
+              "id": 7,
+              "score": 0.6479647113054455
+            },
+            {
+              "id": 1,
+              "score": 0.6249794698270928
+            },
+            {
+              "id": 6,
+              "score": 0.3282837642212119
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 0.5,
+              "complete": false,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 2,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 2,
+              "precision": 0.6666666666666666,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        },
+        "trigram_cosine": {
+          "ranked": [
+            {
+              "id": 3,
+              "score": 0.5584893708554268
+            },
+            {
+              "id": 4,
+              "score": 0.18171094607790775
+            },
+            {
+              "id": 1,
+              "score": 0.10775449168807306
+            },
+            {
+              "id": 7,
+              "score": 0.023911404992940522
+            },
+            {
+              "id": 6,
+              "score": 0
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 0.5,
+              "complete": false,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 2,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 2,
+              "precision": 0.6666666666666666,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "combined-02",
+      "required_ids": [
+        1,
+        6
+      ],
+      "results": {
+        "overlap": {
+          "ranked": [
+            {
+              "id": 6,
+              "score": 0.29411764705882354
+            },
+            {
+              "id": 1,
+              "score": 0.23529411764705882
+            },
+            {
+              "id": 2,
+              "score": 0.17647058823529413
+            },
+            {
+              "id": 5,
+              "score": 0.11764705882352941
+            },
+            {
+              "id": 8,
+              "score": 0.11764705882352941
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 0.5,
+              "complete": false,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 2,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 2,
+              "precision": 0.6666666666666666,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        },
+        "bm25": {
+          "ranked": [
+            {
+              "id": 6,
+              "score": 6.610310149147724
+            },
+            {
+              "id": 1,
+              "score": 2.573361981710212
+            },
+            {
+              "id": 2,
+              "score": 1.1687773066422704
+            },
+            {
+              "id": 8,
+              "score": 0.5214441813222321
+            },
+            {
+              "id": 5,
+              "score": 0.36515836637362725
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 0.5,
+              "complete": false,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 2,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 2,
+              "precision": 0.6666666666666666,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        },
+        "trigram_cosine": {
+          "ranked": [
+            {
+              "id": 6,
+              "score": 0.5828837507360374
+            },
+            {
+              "id": 1,
+              "score": 0.1276607302970413
+            },
+            {
+              "id": 8,
+              "score": 0.1041511287846591
+            },
+            {
+              "id": 2,
+              "score": 0.023014365447458086
+            },
+            {
+              "id": 5,
+              "score": 0
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 0.5,
+              "complete": false,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 2,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 2,
+              "precision": 0.6666666666666666,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "combined-03",
+      "required_ids": [
+        7,
+        8
+      ],
+      "results": {
+        "overlap": {
+          "ranked": [
+            {
+              "id": 7,
+              "score": 0.25
+            },
+            {
+              "id": 8,
+              "score": 0.25
+            },
+            {
+              "id": 2,
+              "score": 0.08333333333333333
+            },
+            {
+              "id": 5,
+              "score": 0.08333333333333333
+            },
+            {
+              "id": 4,
+              "score": 0
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 0.5,
+              "complete": false,
+              "boundary_tie": true
+            },
+            {
+              "k": 2,
+              "hits": 2,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 2,
+              "precision": 0.6666666666666666,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": true
+            }
+          ]
+        },
+        "bm25": {
+          "ranked": [
+            {
+              "id": 8,
+              "score": 2.702188028795603
+            },
+            {
+              "id": 7,
+              "score": 2.484567678357249
+            },
+            {
+              "id": 5,
+              "score": 0.2803612280067308
+            },
+            {
+              "id": 2,
+              "score": 0.2689541256013937
+            },
+            {
+              "id": 4,
+              "score": 0
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 0.5,
+              "complete": false,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 2,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 2,
+              "precision": 0.6666666666666666,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        },
+        "trigram_cosine": {
+          "ranked": [
+            {
+              "id": 7,
+              "score": 0.3938927711338647
+            },
+            {
+              "id": 8,
+              "score": 0.3676955262170047
+            },
+            {
+              "id": 4,
+              "score": 0.16035674514745463
+            },
+            {
+              "id": 5,
+              "score": 0.07385489458759964
+            },
+            {
+              "id": 2,
+              "score": 0.025
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 0.5,
+              "complete": false,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 2,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 2,
+              "precision": 0.6666666666666666,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "combined-04",
+      "required_ids": [
+        4,
+        5
+      ],
+      "results": {
+        "overlap": {
+          "ranked": [
+            {
+              "id": 4,
+              "score": 0.4166666666666667
+            },
+            {
+              "id": 5,
+              "score": 0.25
+            },
+            {
+              "id": 1,
+              "score": 0.16666666666666666
+            },
+            {
+              "id": 8,
+              "score": 0.16666666666666666
+            },
+            {
+              "id": 6,
+              "score": 0.08333333333333333
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 0.5,
+              "complete": false,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 2,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 2,
+              "precision": 0.6666666666666666,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": true
+            }
+          ]
+        },
+        "bm25": {
+          "ranked": [
+            {
+              "id": 4,
+              "score": 6.419392144162759
+            },
+            {
+              "id": 5,
+              "score": 1.8391763594630188
+            },
+            {
+              "id": 8,
+              "score": 0.7809103028389806
+            },
+            {
+              "id": 1,
+              "score": 0.6249794698270928
+            },
+            {
+              "id": 6,
+              "score": 0.3282837642212119
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 0.5,
+              "complete": false,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 2,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 2,
+              "precision": 0.6666666666666666,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        },
+        "trigram_cosine": {
+          "ranked": [
+            {
+              "id": 4,
+              "score": 0.545544725589981
+            },
+            {
+              "id": 5,
+              "score": 0.22613350843332272
+            },
+            {
+              "id": 8,
+              "score": 0.08660254037844385
+            },
+            {
+              "id": 1,
+              "score": 0.05661385170722978
+            },
+            {
+              "id": 6,
+              "score": 0
+            }
+          ],
+          "metrics": [
+            {
+              "k": 1,
+              "hits": 1,
+              "precision": 1,
+              "recall": 0.5,
+              "complete": false,
+              "boundary_tie": false
+            },
+            {
+              "k": 2,
+              "hits": 2,
+              "precision": 1,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            },
+            {
+              "k": 3,
+              "hits": 2,
+              "precision": 0.6666666666666666,
+              "recall": 1,
+              "complete": true,
+              "boundary_tie": false
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
