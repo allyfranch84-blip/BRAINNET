@@ -214,3 +214,32 @@ def observe_missing_button_labels(window,rows,functions,vision,budget,*,capture=
         except BudgetExhausted:raise
         except Exception:continue
     return labels
+
+
+def functional_conflict(info,requested):
+    return bool(info and (info['concept'] not in ('text_entry','unknown',requested)
+                           or 'conflicting_functional_signals' in info.get('evidence',())))
+
+
+def reobserve_native_function(bridge,window,control,requested,budget):
+    """Refresh the selected identity after model selection, before any motor."""
+    from situated_desktop_intent import same_geometry
+    from adaptive_resource_controller import BudgetExhausted
+    eye=getattr(bridge._kernel,'eye',None)
+    if eye is None:return None
+    try:
+        budget.check_active()
+        if not same_geometry(window):return None
+        rows=eye.scan_uia_properties(window['hwnd'],max_controls=1200,max_depth=24)
+        budget.check_active()
+        if not same_geometry(window):return None
+        functions=native_functional_context(window,rows,{'selected':control})
+        info=functions.get('selected')
+        if info and info['concept']!=requested and not functional_conflict(info,requested) and info['unlabelled_buttons']:
+            vision=getattr(bridge._kernel,'vision',None)
+            if vision is not None:
+                labels=observe_missing_button_labels(window,rows,functions,vision,budget)
+                info=native_functional_context(window,rows,{'selected':control},ocr_labels=labels).get('selected')
+        return info if same_geometry(window) else None
+    except BudgetExhausted:raise
+    except Exception:return None
