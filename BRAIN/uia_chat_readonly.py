@@ -90,6 +90,11 @@ def window_binding(value):
     """Freeze the relevant native identity, without retaining mutable callbacks."""
     if not isinstance(value,dict) or not _valid_rect(value.get('rect')):
         return None
+    hwnd,pid,started=(value.get(k) for k in ('hwnd','pid','started'))
+    if (type(hwnd) is not int or not 0<hwnd<2**(8*struct.calcsize('P'))
+            or type(pid) is not int or not 0<pid<2**32
+            or type(started) not in (int,float) or not math.isfinite(started) or started<=0):
+        return None
     return {**{k:value.get(k) for k in ('hwnd','pid','started')},
             'rect':tuple(value['rect'])}
 
@@ -106,6 +111,13 @@ def scan_explicit_window(hwnd, pid, *, scanner, provider_available, inspector=No
     from adaptive_resource_controller import current_task_budget
     budget = current_task_budget.get()
     started_at = clock()
+    # The existing concept observer has a five-second validity window.
+    # Use the same bound for explicit UIA receipts, not a provider timeout.
+    def fresh():
+        now = clock()
+        return (type(started_at) in (int,float) and type(now) in (int,float)
+                and math.isfinite(started_at) and math.isfinite(now)
+                and 0 <= now-started_at <= 5.0)
     result = {"status": "TARGET_INVALID", "hwnd": hwnd, "pid": pid,
               "control_count": None, "types": [], "examples": [],
               "execution_authorized": False}
@@ -114,7 +126,10 @@ def scan_explicit_window(hwnd, pid, *, scanner, provider_available, inspector=No
         result["status"] = status
         if reason:
             result["reason"] = reason
-        result["elapsed_ms"] = round((clock() - started_at) * 1000, 3)
+        now=clock()
+        elapsed=(now-started_at if type(now) in (int,float)
+                 and type(started_at) in (int,float) else float('nan'))
+        result["elapsed_ms"] = round(elapsed*1000,3) if math.isfinite(elapsed) and elapsed>=0 else None
         return result
 
     if (type(hwnd) is not int or type(pid) is not int or hwnd <= 0 or pid <= 0 or
@@ -136,17 +151,23 @@ def scan_explicit_window(hwnd, pid, *, scanner, provider_available, inspector=No
         return done("TARGET_INVALID", "Identidade ou geometria da janela não confirmada")
     if not task_active(budget):
         return done("UNAVAILABLE", "Tarefa de observação interrompida")
+    if not fresh():
+        return done("OBSERVATION_EXPIRED", "Janela temporal da observação excedida")
     if not provider_available:
         return done("PROVIDER_UNAVAILABLE", "Biblioteca UIA indisponível")
     try:
         rows = scanner(hwnd, max_controls=100, include_sensitive=False)
         if not task_active(budget):
             return done("UNAVAILABLE", "Tarefa de observação interrompida")
+        if not fresh():
+            return done("OBSERVATION_EXPIRED", "Leitura UIA retornou fora da janela temporal")
         after = window_binding(inspect(hwnd))
     except Exception as exc:
         return done("UNAVAILABLE", "Leitura UIA indisponível: " + type(exc).__name__)
     if not task_active(budget):
         return done("UNAVAILABLE", "Tarefa de observação interrompida")
+    if not fresh():
+        return done("OBSERVATION_EXPIRED", "Revalidação retornou fora da janela temporal")
     if after != before:
         return done("CONTEXT_CHANGED", "Janela, processo ou geometria mudaram durante a leitura")
     if not isinstance(rows, list):
@@ -170,6 +191,9 @@ def scan_explicit_window(hwnd, pid, *, scanner, provider_available, inspector=No
     if not task_active(budget):
         result.update(control_count=None, types=[], examples=[])
         return done("UNAVAILABLE", "Tarefa de observação interrompida")
+    if not fresh():
+        result.update(control_count=None, types=[], examples=[])
+        return done("OBSERVATION_EXPIRED", "Evidência fora da janela temporal")
     if keep_rows is True:
         result["rows"] = rows
         result["_window_binding"] = before
