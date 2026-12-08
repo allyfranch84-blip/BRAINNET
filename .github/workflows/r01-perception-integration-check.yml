@@ -1,0 +1,50 @@
+name: R01 perception-HMEM integration check
+on:
+  push:
+    branches: [review/neuro-chat2-r01]
+    paths:
+      - .github/workflows/r01-perception-integration-check.yml
+permissions:
+  contents: read
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: proposed
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 1d911f3ce4dbab9c1930adb87a438b298fa02d0c
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify and overlay only the three proposed files
+        shell: pwsh
+        run: |
+          python -c "from pathlib import Path; import hashlib,subprocess; assert subprocess.check_output(['git','-C','candidate','rev-parse','HEAD'],text=True).strip()=='1d911f3ce4dbab9c1930adb87a438b298fa02d0c'; files={'perception_hmem_route.py':'a85c011ff4174bea2499eab3b18a4dc60ee58a00','test_perception_hmem_integration.py':'5df422154928585c701dab84f8c5ef3c1ef5de44','test_perception_hmem_route.py':'b749b19fa6387c9ab4a65556ab35894dbab70b73'}; exec('for name,sha in files.items():\n data=subprocess.check_output([\'git\',\'-C\',\'proposed\',\'show\',\'HEAD:BRAIN/\'+name]); assert hashlib.sha1(b\'blob \'+str(len(data)).encode()+bytes([0])+data).hexdigest()==sha; p=Path(\'candidate/BRAIN\')/name; assert not p.exists(); p.write_bytes(data)'); print('Exact candidate and three verified blobs')"
+          exit $LASTEXITCODE
+      - name: Install existing pinned test dependencies
+        working-directory: candidate
+        shell: pwsh
+        run: |
+          python -c "from pathlib import Path; import subprocess,sys; names={'pytest','numpy','pillow','opencv-python','psutil'}; data=Path('requirements.txt').read_bytes(); pins=[s.strip() for s in data.decode('utf-16' if data.startswith((bytes([255,254]),bytes([254,255]))) else 'utf-8-sig').splitlines() if s.split('==',1)[0].lower() in names]; assert len(pins)==len(names); subprocess.check_call([sys.executable,'-m','pip','install','--only-binary=:all:',*pins])"
+          exit $LASTEXITCODE
+      - name: Full-module integration contracts
+        working-directory: candidate
+        shell: pwsh
+        run: |
+          python -m pytest -q -p no:cacheprovider BRAIN/test_perceptual_concept_bridge.py BRAIN/test_perception_hmem_integration.py BRAIN/test_perception_hmem_route.py
+          exit $LASTEXITCODE
