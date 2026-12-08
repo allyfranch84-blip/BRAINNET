@@ -253,41 +253,90 @@ def test_explicit_uia_consumer_abstains(public_memory,mode,status):
     if mode=="scope":scanner.assert_not_called()
 
 
+def kernel_handler():
+    """Execute the exact checked-in handler, without importing GUI/Win32.
+    Same contract-test pattern as test_kernel_k05a_visual_routing.
+    This is not a full BrainnetBridge import or send_command integration.
+    """
+    import ast
+    import os
+    import re
+    from pathlib import Path
+    path=Path(__file__).with_name("BRAINNET.py")
+    tree=ast.parse(path.read_text(encoding="utf-8-sig"))
+    cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=="BrainnetBridge")
+    fn=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=="_manual_capability_command")
+    namespace={"os":os,"re":re}
+    exec(compile(ast.Module(body=[fn],type_ignores=[]),str(path),"exec"),namespace)
+    return namespace[fn.name]
+
+
 def test_kernel_explicit_concept_default_disabled(monkeypatch):
-    from BRAINNET import BrainnetBridge
     from types import SimpleNamespace
-    b=BrainnetBridge.__new__(BrainnetBridge)
-    b._kernel=SimpleNamespace(eye=Mock())
+    eye=Mock()
+    b=SimpleNamespace(_kernel=SimpleNamespace(eye=eye))
     monkeypatch.delenv("BRAINNET_UI_SCENE_OBSERVE",raising=False)
     cmd="/uia scan 7 912345 conceito button"
-    r=b._manual_capability_command(cmd,cmd)
+    r=kernel_handler()(b,cmd,cmd)
     assert r["status"]=="DISABLED"
-    b._kernel.eye.scan_uia_properties.assert_not_called()
+    eye.scan_uia_properties.assert_not_called()
 
 
-def test_kernel_explicit_concept_calls_existing_modules(public_memory,monkeypatch):
-    from BRAINNET import BrainnetBridge
+@pytest.mark.parametrize("mode,status",[("ready","PERCEPTUAL_CONCEPT_READY"),
+    ("scope_changed","CONTEXT_OR_MEMORY_UNAVAILABLE"),
+    ("inactive","CONTEXT_OR_MEMORY_UNAVAILABLE"),
+    ("missing_memory","MEMORY_UNAVAILABLE")])
+def test_kernel_explicit_concept_calls_existing_modules(public_memory,monkeypatch,tmp_path,mode,status):
     from adaptive_resource_controller import current_task_budget
-    from types import SimpleNamespace
+    from types import SimpleNamespace,ModuleType
+    import sys
     import workspace_chat_archive as archive
     import uia_chat_readonly
-    import perception_eye
     m,_=public_memory
-    scanner=Mock(return_value=[dict(control_type="ButtonControl",rect=(10,10,40,40))])
-    b=BrainnetBridge.__new__(BrainnetBridge)
-    b._kernel=SimpleNamespace(eye=SimpleNamespace(scan_uia_properties=scanner),_kiwix_hmem=m)
-    b._active_workspace_chat="task-a"
+    before=dump(m)
+    state={"active":True}
+    b=SimpleNamespace(_active_workspace_chat="task-a")
+    def scan(*args,**kwargs):
+        if mode=="scope_changed":b._active_workspace_chat="task-b"
+        if mode=="inactive":state["active"]=False
+        return [dict(control_type="ButtonControl",rect=(10,10,40,40),name="PRIVATE_FIXTURE")]
+    scanner=Mock(side_effect=scan)
+    memory=SimpleNamespace(db_path=str(tmp_path/"absent.db")) if mode=="missing_memory" else m
+    b._kernel=SimpleNamespace(eye=SimpleNamespace(scan_uia_properties=scanner),_kiwix_hmem=memory)
     monkeypatch.setenv("BRAINNET_UI_SCENE_OBSERVE","1")
     monkeypatch.setattr(archive,"concept_scope_available",lambda s:s=="task-a")
-    monkeypatch.setattr(perception_eye,"HAS_UIA_NATIVE",True)
+    # Only the native provider availability flag is substituted. The
+    # scanner, native inspector and task context are simulated; all graph,
+    # SQLite retrieval and MOAC realization modules are real.
+    provider=ModuleType("perception_eye")
+    provider.HAS_UIA_NATIVE=True
+    monkeypatch.setitem(sys.modules,"perception_eye",provider)
     monkeypatch.setattr(uia_chat_readonly,"inspect_window",
         lambda h:dict(hwnd=h,pid=912345,started=1.,rect=(0,0,100,100)))
-    token=current_task_budget.set(SimpleNamespace(check_active=lambda:None))
+    def check():
+        if not state["active"]:raise RuntimeError("inactive")
+    token=current_task_budget.set(SimpleNamespace(check_active=check))
     try:
         cmd="/uia scan 7 912345 conceito button"
-        r=b._manual_capability_command(cmd,cmd)
-        assert r["status"]=="PERCEPTUAL_CONCEPT_READY" and r["inference_calls"]==0
+        r=kernel_handler()(b,cmd,cmd)
+        # The existing scanner may reject the observation at its own
+        # boundary before the consumer reaches its final context guard.
+        if mode in ("scope_changed","inactive"):
+            assert r["status"] in (status,"UNAVAILABLE")
+        else:
+            assert r["status"]==status
         assert r["semantic_learning_blocked"] and not r["action_authorized"]
-        scanner.assert_called_once_with(7,max_controls=100,include_sensitive=False)
+        if mode=="ready":
+            assert r["inference_calls"]==0 and r["structural_verified"]
+            assert "controle de interface" in r["reply"]
+        else:
+            assert "controle de interface" not in r["reply"]
+        if mode=="missing_memory":
+            scanner.assert_not_called()
+            assert not (tmp_path/"absent.db").exists()
+        else:
+            scanner.assert_called_once_with(7,max_controls=100,include_sensitive=False)
+        assert "PRIVATE_FIXTURE" not in repr(r)
+        assert dump(m)==before
     finally:
         current_task_budget.reset(token)
