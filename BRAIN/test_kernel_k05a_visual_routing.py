@@ -96,7 +96,7 @@ def test_feature_only_context_change_discard():
     assert r['status']=='TARGET_CHANGED'
     v.extrair_texto_e_coordenadas.assert_not_called()
 
-def test_manual_selection_rejects_encoder_without_writing():
+def test_manual_selection_rejects_encoder_without_writing(monkeypatch):
     import ast
     import re
     import json
@@ -111,7 +111,10 @@ def test_manual_selection_rejects_encoder_without_writing():
     response.__enter__=Mock(return_value=response);response.__exit__=Mock(return_value=False)
     response.read.return_value=json.dumps({'models':[{'name':'all-minilm:latest'},{'name':'alias:latest','details':{'family':'bert'}}]}).encode()
     save=Mock(side_effect=AssertionError('no config write'))
-    scope={'re':re,'json':json,'urllib':NS(request=NS(urlopen=Mock(return_value=response))),
+    import inference_backend
+    opener=Mock(return_value=response)
+    monkeypatch.setattr(inference_backend,'local_http_opener',lambda:opener)
+    scope={'re':re,'json':json,'urllib':NS(request=NS(urlopen=Mock(side_effect=AssertionError('default transport')))),
            'OLLAMA_GENERATE_URL':'http://127.0.0.1:11435/api/generate','_save_app_config':save}
     exec(compile(ast.Module(body=[fn],type_ignores=[]),'kernel_selector','exec'),scope)
     for name in ('all-minilm:latest','alias:latest'):
@@ -119,6 +122,9 @@ def test_manual_selection_rejects_encoder_without_writing():
         result=scope[fn.name](NS(),command,command)
         assert result['status']=='MODEL_ROLE_MISMATCH'
     save.assert_not_called()
+    assert opener.call_count==2
+    assert all(c.args==('http://127.0.0.1:11435/api/tags',) and c.kwargs=={'timeout':3} for c in opener.call_args_list)
+    scope['urllib'].request.urlopen.assert_not_called()
 
 def test_kernel_draw_consumes_pixel_map_before_model(monkeypatch):
     from test_kernel_k04d_functional_scene import bridge_method

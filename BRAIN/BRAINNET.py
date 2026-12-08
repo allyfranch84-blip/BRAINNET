@@ -1308,8 +1308,9 @@ class BrainnetBridge:
             return {'reply':'Seleção automática de modelo ativada. O modelo será escolhido entre os disponíveis por tarefa.','logs':[],'status':'CONFIGURED'}
         if normalized == '/modelo listar' or normalized.startswith('/modelo usar '):
             try:
-                url = OLLAMA_GENERATE_URL.removesuffix('/api/generate') + '/api/tags'
-                with urllib.request.urlopen(url, timeout=3) as response:
+                from inference_backend import _local_endpoint, local_http_opener
+                url = _local_endpoint(OLLAMA_GENERATE_URL.removesuffix('/api/generate')) + '/api/tags'
+                with local_http_opener()(url, timeout=3) as response:
                     data = json.loads(response.read(1024*1024).decode('utf-8'))
                 from model_role import catalog_roles
                 roles=catalog_roles(data.get('models',[]))
@@ -2348,12 +2349,13 @@ class BrainnetBridge:
                 state=supervisor.status()
                 return {'status':state['state'],'reply':f"Inferência: {state['backend']} | {state['state']} | {state['endpoint']} | {state['model']} | reinícios: {state['restarts']} | {state['error'] or 'sem erro registrado'}",'logs':[],'dispatched':False}
             from assistant_prompts import MODELO_PARSER
-            from urllib.request import urlopen
+            from inference_backend import _local_endpoint, local_http_opener
             import json
             endpoint = OLLAMA_GENERATE_URL.removesuffix('/api/generate')
             model = os.getenv('BRAINNET_MOTOR_MODEL', MODELO_PARSER)
             try:
-                with urlopen(endpoint+'/api/tags', timeout=3) as response:
+                endpoint = _local_endpoint(endpoint)
+                with local_http_opener()(endpoint+'/api/tags', timeout=3) as response:
                     models = [m.get('name') for m in json.load(response).get('models', [])]
                 ready = model in models
                 return {'status':'READY' if ready else 'UNAVAILABLE','reply':f'Ollama: conectado em {endpoint}. Modelo {model}: {"instalado" if ready else "não encontrado"}. Modelos locais: {", ".join(str(m) for m in models) or "nenhum"}.','logs':[]}
@@ -5670,7 +5672,10 @@ class BrainnetBridge:
         if getattr(self._kernel,'minimal_mode',False) and settings.get('automatic') and not vehicle_model:
             from conversation_policy import choose_model
             try:
-                with urllib.request.urlopen(OLLAMA_GENERATE_URL.removesuffix('/api/generate')+'/api/tags',
+                from inference_backend import _local_endpoint, local_http_opener
+                endpoint = _local_endpoint(OLLAMA_GENERATE_URL.removesuffix('/api/generate'))
+                opener = local_http_opener()
+                with opener(endpoint+'/api/tags',
                         timeout=min(2,max(.001,budget.deadline_monotonic-time.monotonic()))) as response:
                     catalog=json.loads(response.read(1024*1024))
                 from model_role import catalog_roles
@@ -5686,7 +5691,7 @@ class BrainnetBridge:
                         try:
                             remaining=budget.deadline_monotonic-time.monotonic()
                             if remaining>0 and not budget.cancellation_event.is_set():
-                                with urllib.request.urlopen(OLLAMA_GENERATE_URL.removesuffix('/api/generate')+'/api/ps',timeout=min(.35,remaining)) as response:
+                                with opener(endpoint+'/api/ps',timeout=min(.35,remaining)) as response:
                                     residents=resident_inventory(json.loads(response.read(1024*1024)))
                         except (OSError,ValueError,TypeError):
                             pass

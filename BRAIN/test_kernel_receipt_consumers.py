@@ -207,3 +207,92 @@ def test_old_rem_export_remains_historical_after_identical_relearning(tmp_path):
         assert 'payload' not in r['result']
         assert file.read_bytes()==original and dump(pdag)==before
     finally:pdag.close()
+
+
+# C1: actual Kernel consumers, using the same transport as the inference backend.
+def _c1_local_catalog_consumer(kind, endpoint):
+    import json, os, re, time
+    from types import SimpleNamespace as NS
+    from unittest.mock import Mock
+    cls=next(n for n in source().body if isinstance(n,ast.ClassDef) and n.name=='BrainnetBridge')
+    ns={'OLLAMA_GENERATE_URL':endpoint+'/api/generate','json':json,'os':os,'re':re,'time':time,
+        'logger':Mock(),'urllib':NS(request=NS(urlopen=Mock(side_effect=AssertionError('legacy transport')))),
+        '_save_app_config':Mock(side_effect=AssertionError('no write'))}
+    if kind=='manual':
+        node=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=='_manual_capability_command')
+        exec(compile(ast.Module(body=[node],type_ignores=[]),'local_catalog_manual','exec'),ns)
+        return lambda:ns[node.name](NS(),'/modelo listar','/modelo listar'),ns
+    if kind=='status':
+        block=next(n for n in ast.walk(cls) if isinstance(n,ast.If)
+                   and ast.unparse(n.test)=="p_norm in ('/motor status', '/inference status')")
+        node=ast.parse('def consume(self,p_norm):\n    pass')
+        node.body[0].body=[block]
+        exec(compile(ast.fix_missing_locations(node),'local_catalog_status','exec'),ns)
+        return lambda:ns['consume'](NS(_kernel=NS()),'/motor status'),ns
+    method=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=='_budgeted_conversation')
+    block=next(n for n in method.body if isinstance(n,ast.If)
+               and "settings.get('automatic')" in ast.unparse(n.test))
+    ns.update(self=NS(_kernel=NS(minimal_mode=True)),settings={'automatic':True},
+              vehicle_model=None,visual_generation=False,structured_intent=False,vehicle_stage=None,
+              budget=NS(deadline_monotonic=time.monotonic()+10,reasoning_mode='BALANCED',
+                        cancellation_event=NS(is_set=lambda:False)),
+              model='qwen2.5:1.5b',model_roles={},specialist_role='GENERAL',
+              specialist_question='escreva código Python',residency_before=None,limits={'num_ctx':4096})
+    def run():
+        exec(compile(ast.Module(body=[block],type_ignores=[]),'local_catalog_auto','exec'),ns)
+        return ns
+    return run,ns
+
+
+@pytest.mark.parametrize('kind',['manual','status','auto'])
+@pytest.mark.parametrize('endpoint',['http://example.invalid:11435','http://user:pass@127.0.0.1:11435','http://127.0.0.1:11435/wrong'])
+def test_c1_catalog_rejects_nonlocal_or_malformed_endpoint(monkeypatch,kind,endpoint):
+    import inference_backend
+    factory=Mock(side_effect=AssertionError('no transport before endpoint validation'))
+    monkeypatch.setattr(inference_backend,'local_http_opener',factory)
+    run,ns=_c1_local_catalog_consumer(kind,endpoint)
+    out=run()
+    if kind=='auto':
+        assert out['model']=='qwen2.5:1.5b' and out['model_roles']=={}
+        ns['logger'].warning.assert_called_once()
+    else:
+        assert out['status']=='UNAVAILABLE'
+    factory.assert_not_called()
+    ns['urllib'].request.urlopen.assert_not_called()
+    ns['_save_app_config'].assert_not_called()
+
+
+def test_c1_auto_catalog_and_residency_share_local_transport(monkeypatch):
+    import io,json,inference_backend
+    endpoint='http://127.0.0.1:11435'
+    catalog={'models':[{'name':'qwen2.5:1.5b'},{'name':'qwen2.5-coder:3b'},{'name':'qwen2.5-coder:7b'}]}
+    residency={'models':[{'name':'qwen2.5-coder:7b','size':100,'size_vram':100,'context_length':8192}]}
+    opener=Mock(side_effect=[io.BytesIO(json.dumps(catalog).encode()),io.BytesIO(json.dumps(residency).encode())])
+    factory=Mock(return_value=opener)
+    monkeypatch.setattr(inference_backend,'local_http_opener',factory)
+    run,ns=_c1_local_catalog_consumer('auto',endpoint)
+    out=run()
+    assert out['model']=='qwen2.5-coder:7b' and out['specialist_role']=='CODING'
+    assert out['residency_before']['placement']=='GPU'
+    factory.assert_called_once_with()
+    assert [c.args[0] for c in opener.call_args_list]==[endpoint+'/api/tags',endpoint+'/api/ps']
+    assert 0<opener.call_args_list[0].kwargs['timeout']<=2
+    assert 0<opener.call_args_list[1].kwargs['timeout']<=.35
+    ns['urllib'].request.urlopen.assert_not_called()
+
+
+@pytest.mark.parametrize('kind',['manual','status'])
+def test_c1_manual_and_status_catalog_use_local_transport(monkeypatch,kind):
+    import io,json,inference_backend
+    endpoint='http://127.0.0.1:11435'
+    monkeypatch.setenv('BRAINNET_MOTOR_MODEL','qwen2.5:1.5b')
+    opener=Mock(return_value=io.BytesIO(json.dumps({'models':[{'name':'qwen2.5:1.5b'}]}).encode()))
+    factory=Mock(return_value=opener)
+    monkeypatch.setattr(inference_backend,'local_http_opener',factory)
+    run,ns=_c1_local_catalog_consumer(kind,endpoint)
+    out=run()
+    assert out['status']==('AVAILABLE' if kind=='manual' else 'READY')
+    factory.assert_called_once_with()
+    opener.assert_called_once_with(endpoint+'/api/tags',timeout=3)
+    ns['urllib'].request.urlopen.assert_not_called()
+    ns['_save_app_config'].assert_not_called()
