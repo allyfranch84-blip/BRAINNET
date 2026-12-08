@@ -1,7 +1,7 @@
 name: Kernel K05a model roles and pixel spectrum
 on:
   push:
-    branches: [review/kernel-k05a, review/kernel-k05c-visual-detector, review/moac-semantic-expansion-s01, review/r01-integration-preflight]
+    branches: [review/kernel-k05a, review/kernel-k05c-visual-detector, review/moac-semantic-expansion-s01, review/r01-integration-preflight, review/c4-chat-host-preflight-d5aa8df]
 permissions:
   contents: read
 jobs:
@@ -106,6 +106,18 @@ jobs:
         shell: pwsh
         run: |
           python -m pytest -q -p no:cacheprovider BRAIN/test_uia_chat_readonly.py BRAIN/test_uia_property_read.py
+          exit $LASTEXITCODE
+      - name: Isolated Windows host import dependencies
+        if: runner.os == 'Windows' && github.ref_name == 'review/c4-chat-host-preflight-d5aa8df'
+        shell: pwsh
+        run: |
+          python -c "from pathlib import Path; import subprocess,sys,tempfile; data=Path('requirements.txt').read_bytes(); rows=data.decode('utf-16' if data.startswith((bytes([255,254]),bytes([254,255]))) else 'utf-8-sig').splitlines(); pins={s.split('==',1)[0].lower():s.strip() for s in rows if '==' in s}; names={'pywebview','mss','proxy_tools','bottle','pythonnet','clr_loader','typing_extensions'}; assert names<=pins.keys(); p=Path(tempfile.gettempdir())/'brainnet-c4-pins.txt'; p.write_text(chr(10).join(pins.values()),encoding='utf-8'); subprocess.check_call([sys.executable,'-m','pip','install','--only-binary=:all:','--no-binary=proxy_tools','-c',str(p),*[pins[n] for n in sorted(names)]])"
+          exit $LASTEXITCODE
+      - name: Isolated actual chat consumer (mocked transport, no app launch)
+        if: runner.os == 'Windows' && github.ref_name == 'review/c4-chat-host-preflight-d5aa8df'
+        shell: pwsh
+        run: |
+          python -m pytest -q -p no:cacheprovider BRAIN/test_moac_chat_vehicle.py::test_function_construction_reaches_daily_chat_without_neural_call BRAIN/test_moac_chat_vehicle.py::test_minimal_bridge_persists_and_recalls_public_evidence_without_vsa
           exit $LASTEXITCODE
       - name: Native UIA to H-MEM smoke (disposable fixture only)
         if: runner.os == 'Windows'
