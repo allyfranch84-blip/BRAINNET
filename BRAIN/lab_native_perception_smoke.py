@@ -45,7 +45,7 @@ def run():
     from moac_conceptual_memory import ConceptualIndex, PUBLIC_SCOPE
     from moac_semantic import source_candidates
     from perception_eye import PerceptionEye, HAS_UIA_NATIVE
-    from uia_chat_readonly import inspect_window, scan_explicit_concept
+    from uia_chat_readonly import inspect_window, scan_explicit_concept, scan_explicit_window
     if not HAS_UIA_NATIVE:
         raise RuntimeError('UIA_PROVIDER_UNAVAILABLE')
     with tempfile.TemporaryDirectory(prefix='brainnet-native-smoke-') as tmp:
@@ -107,6 +107,32 @@ def run():
             assert report['expected_source'] and report['expected_phrase']
             assert report['action_authorized'] is False and report['facts_verified'] is False
             assert report['inference_calls']==0
+
+            # End only the disposable fixture process we created. The real HWND
+            # must no longer be accepted, even with the prior exact PID.
+            proc.terminate()
+            proc.wait(timeout=10)
+            assert inspect_window(ids['hwnd']) is None
+            scan_count = len(calls)
+            invalid = scan_explicit_window(ids['hwnd'], ids['pid'],
+                scanner=scan, provider_available=HAS_UIA_NATIVE, keep_rows=True)
+            assert invalid['status']=='TARGET_INVALID', invalid
+            assert invalid['control_count'] is None and 'rows' not in invalid
+            assert invalid['execution_authorized'] is False
+            stale = scan_explicit_concept(ids['hwnd'], ids['pid'], 'button',
+                scanner=scan, provider_available=HAS_UIA_NATIVE,
+                index=ConceptualIndex(path,read_only=True),
+                check_active=lambda:None, scope_allowed=lambda:True)
+            assert stale['status']=='CONTEXT_CHANGED', stale
+            assert stale['action_authorized'] is False and stale['dispatched'] is False
+            assert not stale.get('source_urls') and 'controle de interface' not in stale['reply']
+            assert len(calls)==scan_count and logical_dump(path)==before
+            print(json.dumps(dict(schema='brainnet.native.context_loss.v1',
+                native_context_loss=True, own_fixture_terminated=True,
+                native_window_absent=True, raw_status=invalid['status'],
+                concept_status=stale['status'], new_scans=len(calls)-scan_count,
+                database_unchanged=True, action_authorized=False,
+                host_callbacks_simulated=True),allow_nan=False),flush=True)
         finally:
             # Only stop the subprocess created by this test.
             if proc.poll() is None:
