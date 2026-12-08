@@ -216,3 +216,50 @@ def test_changed_task_context_discards_reconstruction(stored,monkeypatch):
         assert r['status']=='UNAVAILABLE' and 'reconstruction' not in r
     finally:
         current_task_budget.reset(token)
+
+ 
+@pytest.mark.parametrize('cue,expected',[('janela','OBSERVED'),('inexistente-fixture','EMPTY')])
+def test_real_scoped_read_publishes_existing_wave_interval(stored,monkeypatch,cue,expected):
+    import json
+    from temporal_evidence import TemporalEvidence
+    from wave_task_context import wave_task
+    bus=TemporalEvidence()
+    kernel=SimpleNamespace(vsa=SimpleNamespace(wave_monitor=SimpleNamespace(temporal=bus)))
+    host=SimpleNamespace(_kernel=kernel,_active_workspace_chat='chat')
+    monkeypatch.setenv('BRAINNET_WAVES_MULTIMODAL_RECALL','1')
+    before=hashlib.sha256(stored.read_bytes()).digest()
+    @wave_task
+    def command():
+        return reconstruct_chat(host,cue,default_path=stored,scope_available=lambda s:True)
+    r=command()
+    assert r['status']==('RECALLED_PROPOSALS' if expected=='OBSERVED' else 'NO_MATCH')
+    snap=bus.snapshot()
+    assert snap['channels']['hmem_recall']['status']==expected
+    assert snap['task_correlation']['scoped_receipts']==1
+    assert snap['task_correlation']['contexts']==1
+    assert not snap['action_authorized']
+    serialized=json.dumps(snap)
+    assert 'Stored proposal' not in serialized and cue not in serialized
+    assert hashlib.sha256(stored.read_bytes()).digest()==before
+
+
+def test_cancelled_read_reports_cancelled_interval_without_payload(stored,monkeypatch):
+    from temporal_evidence import TemporalEvidence
+    from adaptive_resource_controller import current_task_budget
+    import shared_episode_recall as shared
+    bus=TemporalEvidence()
+    host=SimpleNamespace(_kernel=SimpleNamespace(vsa=SimpleNamespace(
+        wave_monitor=SimpleNamespace(temporal=bus))),_active_workspace_chat='chat')
+    budget=_task_budget()
+    original=shared.recall_shared_episode
+    def cancel(*args,**kwargs):
+        r=original(*args,**kwargs)
+        budget.cancellation_event.set()
+        return r
+    monkeypatch.setattr(shared,'recall_shared_episode',cancel)
+    token=current_task_budget.set(budget)
+    try:
+        r=reconstruct_chat(host,'janela',default_path=stored,scope_available=lambda s:True)
+        assert r['status']=='BUDGET_EXHAUSTED' and 'reconstruction' not in r
+        assert bus.snapshot()['channels']['hmem_recall']['status']=='CANCELLED'
+    finally:current_task_budget.reset(token)
