@@ -128,3 +128,49 @@ def test_apply_mismatched_root_and_pressure_fall_back():
             auxiliary=gate(resource),planner=memory_plan,clock=lambda:0.)
         assert selected is plan and receipt['status']==expected
         assert not receipt['order_changed']
+
+
+@pytest.mark.parametrize('result_kind', ['valid','empty','plan_error'])
+def test_expansion_rechecks_budget_after_recall_even_without_an_eligible_plan(result_kind):
+    from moac_vehicle import PlanError
+    class BudgetExpired(RuntimeError):
+        pass
+    expired=False
+    calls=[]
+    def check():
+        if expired:
+            raise BudgetExpired('lookup exhausted budget')
+    def recall(name):
+        nonlocal expired
+        calls.append(name)
+        expired=True
+        if result_kind=='plan_error':
+            raise PlanError('NO_RESULT','memory')
+        if result_kind=='empty':
+            return ()
+        return (candidate(name,'is_a','componente',source=2),)
+    with pytest.raises(BudgetExpired):
+        expand_memory_plan('motor',root('motor','rotor','eixo'),recall,check,max_lookups=1)
+    assert len(calls)==1
+
+
+def test_expansion_rechecks_budget_after_final_parse(monkeypatch):
+    import moac_vehicle as vehicle
+    class BudgetExpired(RuntimeError):
+        pass
+    root_rows=root('motor','rotor','eixo')
+    prepared=vehicle.memory_plan('motor',root_rows)
+    monkeypatch.setattr(vehicle,'memory_plan',lambda *a,**k: prepared)
+    original=vehicle.parse_plan
+    expired=False
+    def parse(raw):
+        nonlocal expired
+        result=original(raw)
+        expired=True
+        return result
+    def check():
+        if expired:
+            raise BudgetExpired('parse exhausted budget')
+    monkeypatch.setattr(vehicle,'parse_plan',parse)
+    with pytest.raises(BudgetExpired):
+        expand_memory_plan('motor',root('motor','rotor','eixo'),lambda name: (),check,max_lookups=0)

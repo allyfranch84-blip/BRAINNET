@@ -444,6 +444,7 @@ def expand_memory_plan(topic,candidates,recall,check=lambda:None,*,max_lookups=8
         raise ValueError("INVALID_EXPANSION_BUDGET")
     check()
     plan,refs,urls=memory_plan(topic,candidates)
+    check()
     if not any(q.predicate=="is_a" for _,cs in plan.sections for q in cs):
         raise PlanError("DEFINITION_MISSING","memory")
     sections=list(plan.sections)
@@ -474,9 +475,19 @@ def expand_memory_plan(topic,candidates,recall,check=lambda:None,*,max_lookups=8
         visited.add(target)
         lookup_count+=1
         try:
-            child,child_refs,child_urls=memory_plan(target,recall(target))
+            rows=recall(target)
         except PlanError:
+            check()
             continue
+        # A synchronous lookup may exhaust the task budget while it runs.
+        # Do not interpret or compose results before revalidating the caller.
+        check()
+        try:
+            child,child_refs,child_urls=memory_plan(target,rows)
+        except PlanError:
+            check()
+            continue
+        check()
         if not any(q.predicate=="is_a" for _,cs in child.sections for q in cs):
             continue
         identities={canonical(r["subject"]) for r in child_refs}
@@ -513,6 +524,7 @@ def expand_memory_plan(topic,candidates,recall,check=lambda:None,*,max_lookups=8
                              "status":"LEXICAL_CANDIDATE"})
         enqueue(selected_refs,depth+1,identity)
     expanded=parse_plan(json.dumps(Plan(plan.title,tuple(sections)).as_dict(),ensure_ascii=False))
+    check()
     return expanded,refs,sorted(source_urls),{
         "lookups":lookup_count,"related_concepts":len(associations),
         "associations":associations,"identity_verified":False,
