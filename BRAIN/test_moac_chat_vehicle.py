@@ -30,6 +30,9 @@ def isolated_chat_storage(monkeypatch, tmp_path):
 def setup_bridge(monkeypatch):
     from test_v97r22_production import make_bridge
     b=make_bridge()
+    # Mirror the real constructor's in-memory task activity, without starting the host.
+    from concept_activity import ConceptActivity
+    b._concept_activity=ConceptActivity()
     b._kernel.minimal_mode=True
     b._active_workspace_chat="v2-chat"
     # make_bridge bypasses __init__; mirror the app-choice state required
