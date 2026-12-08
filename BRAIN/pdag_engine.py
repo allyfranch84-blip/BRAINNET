@@ -807,8 +807,10 @@ class MyelinatedPDAGEngine:
                     return None
                 if not myelin and (teacher_only or spec.get('human_taught') is not True):
                     return None
+                from memory_recall import historical_route_evidence
                 return {**spec, '__meta__': {
                     'context_key':key, 'source':'exact_objective_read',
+                    'historical_evidence_kind':historical_route_evidence(spec),
                     'route_version':row[4],
                     'route_spec_sha256':hashlib.sha256(row[1].encode('utf-8')).hexdigest(),
                     'teacher_verified':teacher, 'is_myelinated':myelin,
@@ -848,7 +850,9 @@ class MyelinatedPDAGEngine:
             # row as the steps. This is a historical receipt, not a live grant.
             provenance={'route_version':meta['route_version'],
                         'route_spec_sha256':meta['route_spec_sha256'],
-                        'source_kind':meta['source']}
+                        'source_kind':meta['source'],
+                        'historical_evidence_kind':meta['historical_evidence_kind'],
+                        'live_context_verified':False}
         return {'status':'PROPOSED', 'steps':copy.deepcopy(steps), 'source':context_key,
                 **provenance, 'historically_verified':True, 'context_revalidation_required':True,
                 'execution_authorized':False}

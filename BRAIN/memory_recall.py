@@ -20,6 +20,29 @@ SOURCES=(
     ('long_context.db','long_context_state','doc_id','doc_id','updated_at','current_chunk'),
 )
 
+def historical_route_evidence(spec):
+    """Describe stored evidence, without verifying any historical or live effect."""
+    if not isinstance(spec,dict):
+        return 'UNCONFIRMED'
+    if spec.get('human_confirmed') is True or spec.get('evidence_source')=='HUMAN_CONFIRMATION':
+        return 'HUMAN_ATTESTATION'
+    steps=spec.get('passos')
+    if isinstance(steps,list) and 1<=len(steps)<=100:
+        def recorded(step):
+            feedback=step.get('feedback') if isinstance(step,dict) else None
+            if not isinstance(feedback,dict):
+                return False
+            ncd=feedback.get('ncd_real')
+            hwnd=feedback.get('observed_hwnd')
+            observed=feedback.get('lambda_obs')
+            return (type(observed) is int and observed==1
+                    and type(ncd) in (int,float) and .02<=ncd<=1.
+                    and type(hwnd) is int and hwnd>0)
+        if all(recorded(step) for step in steps):
+            return 'RECORDED_STEP_FEEDBACK'
+    return 'STORED_ROUTE_ONLY'
+
+
 def _words(value):
     folded=''.join(c for c in unicodedata.normalize('NFKD',str(value).casefold()) if not unicodedata.combining(c))
     return set(''.join(c if c.isalnum() else ' ' for c in folded).split())
@@ -238,6 +261,11 @@ def _read_record(directory,table,record_id,*,seconds,budget):
             # Never misrepresent a truncated payload as the full spec digest.
             if isinstance(row[2],str) and not result['truncated'] and len(row[2])==row[3]:
                 provenance['route_spec_sha256']=hashlib.sha256(row[2].encode('utf-8')).hexdigest()
+                import json
+                try:
+                    provenance['historical_evidence_kind']=historical_route_evidence(json.loads(row[2]))
+                except (ValueError,TypeError,RecursionError):
+                    provenance['historical_evidence_kind']='UNCONFIRMED'
         result['route_provenance']=provenance
     _guard(deadline,budget)
     return result

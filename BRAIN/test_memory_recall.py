@@ -314,3 +314,47 @@ def test_memory_recall_reports_bounded_search_without_claiming_absence(tmp_path)
     assert source['scanned']==5000 and source['possibly_truncated']
     assert limited['search_truncated'] and limited['matches']==[]
     assert not limited['execution_authorized'] and path.read_bytes()==before
+
+
+def test_route_receipts_distinguish_attestation_from_recorded_step_evidence(tmp_path):
+    import numpy as np
+    from pdag_engine import MyelinatedPDAGEngine
+    path=tmp_path/'core1_pdag.db'
+    demonstrated='trajectory:abrir teste'
+    attested='trajectory:rota teste'
+    first=MyelinatedPDAGEngine(str(path),max_nodes=16,dim=16)
+    try:
+        steps=[{'acao':'CLICK','feedback':{'lambda_obs':1,'ncd_real':.5,'observed_hwnd':7}}]
+        assert first.record_demonstration(demonstrated,'abrir teste',{'passos':steps})
+        assert first.record_user_confirmed_route(attested,'rota teste',{'passos':steps},
+                         np.ones(first.dim,dtype=np.complex64),None)
+        assert first.flush_pending_writes(5.)
+    finally:first.close()
+    second=MyelinatedPDAGEngine(str(path),max_nodes=16,dim=16)
+    try:
+        with closing(sqlite3.connect(path)) as conn:before=tuple(conn.iterdump())
+        for key,objective,kind in [(demonstrated,'abrir teste','RECORDED_STEP_FEEDBACK'),
+                                  (attested,'rota teste','HUMAN_ATTESTATION')]:
+            record=read_record(tmp_path,'pdag_nodes',key)
+            meta=record['route_provenance']
+            proposal=second.propose_verified_procedure(key,{'hwnd':80,'pid':90},
+                                                      expected_intent=objective)
+            assert meta['historical_evidence_kind']==proposal['historical_evidence_kind']==kind
+            assert meta['route_spec_sha256']==proposal['route_spec_sha256']
+            assert meta['route_version']==proposal['route_version']
+            assert not proposal['live_context_verified'] and not meta['live_context_verified']
+            assert not proposal['execution_authorized'] and proposal['context_revalidation_required']
+        with closing(sqlite3.connect(path)) as conn:assert tuple(conn.iterdump())==before
+    finally:second.close()
+
+
+def test_historical_evidence_never_invents_step_feedback():
+    from memory_recall import historical_route_evidence
+    assert historical_route_evidence(None)=='UNCONFIRMED'
+    assert historical_route_evidence({'passos':[{'acao':'CLICK'}]})=='STORED_ROUTE_ONLY'
+    assert historical_route_evidence({'passos':[{'feedback':{'lambda_obs':True,
+        'ncd_real':.5,'observed_hwnd':7}}]})=='STORED_ROUTE_ONLY'
+    assert historical_route_evidence({'passos':[{'feedback':{'lambda_obs':1,
+        'ncd_real':1.1,'observed_hwnd':7}}]})=='STORED_ROUTE_ONLY'
+    assert historical_route_evidence({'evidence_source':'HUMAN_CONFIRMATION',
+        'passos':[{'acao':'CLICK'}]})=='HUMAN_ATTESTATION'
