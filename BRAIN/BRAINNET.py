@@ -7947,14 +7947,57 @@ class BrainnetBridge:
         return {"ok": True, "aborted": True, "log": "Interrompido."}
 
     def run_skill(self, skill_id: str, action: str, payload: dict) -> Dict[str, Any]:
+        # Existing explicit UI entry only: never initialize a loader in minimal mode.
+        kernel = self._kernel
+        loader = getattr(kernel, 'skill_loader', None)
+        if getattr(kernel, 'minimal_mode', False) or loader is None:
+            return {"ok": False, "log": "Registro de habilidades indisponível neste perfil."}
         payload = payload or {}
         sid = (skill_id or "").lower()
-        if sid in self._kernel.skill_registry:
-            func = self._kernel.skill_registry[sid]
-            from skill_loader import normalize_skill_result
-            res = normalize_skill_result(func(**payload) if payload else func())
-            return {"ok": not (isinstance(res, dict) and res.get('status') == 'PROPOSAL_ONLY'), "result": res, "log": str(res)}
-        return {"ok": False, "log": f"Skill '{sid}' não encontrada."}
+        # Refresh only the existing local trusted plugin registry before lookup.
+        # A failed refresh must not fall back to a stale callable.
+        try:
+            registry = loader.sync_skills(force=False)
+            func = registry.get(sid)
+        except Exception:
+            return {"ok": False, "log": "Não foi possível atualizar o registro de habilidades."}
+        if not callable(func):
+            return {"ok": False, "log": f"Skill '{sid}' não encontrada."}
+        from skill_loader import normalize_skill_result
+        res = normalize_skill_result(func(**payload) if payload else func())
+        if isinstance(res, dict) and res.get('mode') == 'CRYSTALLIZED_ZERO_LLM':
+            # REM exports are historical data, never action authority. Reuse the
+            # existing exact, read-only P-DAG lookup, without starting a motor.
+            import json
+            intent, proposal = res.get('intent'), res.get('payload')
+            pdag = getattr(kernel, 'pdag', None)
+            valid = False
+            try:
+                if (res.get('status') == 'PROPOSAL_ONLY'
+                        and isinstance(intent, str) and 0 < len(intent.strip()) < 40
+                        and isinstance(proposal, dict) and set(proposal) == {'passos'}
+                        and isinstance(proposal['passos'], list)
+                        and 1 <= len(proposal['passos']) <= 100):
+                    historical = pdag.find_objective_path(intent, teacher_only=True)
+                    if isinstance(historical, dict):
+                        meta = historical.get('__meta__', {})
+                        valid = (meta.get('teacher_verified') is True
+                            and meta.get('is_myelinated') is True
+                            and meta.get('context_key') == 'trajectory:' + intent.lower().strip()
+                            and json.dumps(proposal['passos'], sort_keys=True, allow_nan=False)
+                                == json.dumps(historical.get('passos'), sort_keys=True, allow_nan=False))
+            except Exception:
+                valid = False
+            if not valid:
+                res = {"status": "PROPOSAL_UNAVAILABLE", "executed": False,
+                       "verified": False, "execution_authorized": False}
+                return {"ok": False, "result": res,
+                        "log": "Proposta histórica indisponível ou alterada."}
+            res = {"status": "PROPOSAL_ONLY", "mode": "CRYSTALLIZED_ZERO_LLM",
+                   "intent": intent, "payload": proposal, "executed": False,
+                   "verified": False, "execution_authorized": False,
+                   "context_revalidation_required": True}
+        return {"ok": not (isinstance(res, dict) and res.get('status') == 'PROPOSAL_ONLY'), "result": res, "log": str(res)}
 
     def toggle_fullscreen(self) -> bool:
         if self._window:

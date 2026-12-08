@@ -29,9 +29,12 @@ def test_new_crystallized_skill_is_proposal(tmp_path):
 def test_kernel_skill_entry_does_not_claim_success():
     from BRAINNET import BrainnetBridge
     bridge=object.__new__(BrainnetBridge)
-    bridge._kernel=SimpleNamespace(skill_registry={'demo':lambda:{'status':'COMPLETED','mode':'CRYSTALLIZED_ZERO_LLM'}})
+    registry={'demo':lambda:{'status':'COMPLETED','mode':'CRYSTALLIZED_ZERO_LLM'}}
+    bridge._kernel=SimpleNamespace(skill_registry=registry,
+        skill_loader=SimpleNamespace(sync_skills=lambda **kw:registry))
     result=bridge.run_skill('demo','execute',{})
-    assert result['ok'] is False and result['result']['status']=='PROPOSAL_ONLY'
+    assert result['ok'] is False and result['result']['status']=='PROPOSAL_UNAVAILABLE'
+    assert 'payload' not in result['result']
 
 def test_vectorized_packing_matches_legacy_bytes():
     def reference(values):

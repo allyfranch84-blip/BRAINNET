@@ -165,3 +165,94 @@ def test_loader_directory_disappearance_clears_shared_registry(tmp_path):
     shared=loader.registry
     directory.rename(tmp_path/"archived")
     assert loader.sync_skills() is shared and not shared
+
+
+def _bridge_run_skill(kernel, name):
+    # Execute the exact production method without booting the Windows Kernel.
+    path=Path(__file__).with_name("BRAINNET.py")
+    tree=ast.parse(path.read_text(encoding="utf-8-sig"))
+    cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=="BrainnetBridge")
+    fn=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=="run_skill")
+    env={"Dict":dict,"Any":object}
+    exec(compile(ast.Module(body=[fn],type_ignores=[]),str(path),"exec"),env)
+    return env["run_skill"](SimpleNamespace(_kernel=kernel),name,"execute",{})
+
+
+def test_bridge_refreshes_existing_registry_before_dispatch(tmp_path):
+    from skill_loader import DynamicSkillLoader
+    path=tmp_path/"a.py"
+    _write_skill(path,"demo",1)
+    loader=DynamicSkillLoader(tmp_path)
+    k=SimpleNamespace(skill_loader=loader,skill_registry=loader.registry)
+    assert _bridge_run_skill(k,"demo")["result"]==1
+    path.unlink()
+    assert not _bridge_run_skill(k,"demo")["ok"]
+    assert not loader.registry
+
+
+def test_bridge_never_falls_back_on_failed_refresh():
+    def fail(**kwargs):
+        raise RuntimeError("unavailable")
+    def old():
+        pytest.fail("stale callable invoked")
+    k=SimpleNamespace(skill_loader=SimpleNamespace(sync_skills=fail),skill_registry={"demo":old})
+    assert not _bridge_run_skill(k,"demo")["ok"]
+    k.minimal_mode=True
+    k.skill_loader=SimpleNamespace(sync_skills=old)
+    assert not _bridge_run_skill(k,"demo")["ok"]
+    assert not _bridge_run_skill(SimpleNamespace(skill_registry={"demo":old}),"demo")["ok"]
+
+
+def test_bridge_delivers_current_rem_proposal_never_success(pdag,tmp_path):
+    from skill_loader import DynamicSkillLoader
+    _record_verified_fixture(pdag,"trajectory:rota teste","rota teste")
+    assert export(pdag,tmp_path)==["rota_teste"]
+    loader=DynamicSkillLoader(tmp_path)
+    k=SimpleNamespace(skill_loader=loader,skill_registry=loader.registry,pdag=pdag)
+    before=dump(pdag)
+    result=_bridge_run_skill(k,"rota_teste")
+    assert result["ok"] is False
+    res=result["result"]
+    assert res["status"]=="PROPOSAL_ONLY" and res["context_revalidation_required"]
+    assert not res["executed"] and not res["verified"] and not res["execution_authorized"]
+    assert res["payload"]["passos"][0]["acao"]=="CLICK"
+    assert dump(pdag)==before
+
+
+def test_bridge_rejects_revoked_rem_proposal_without_deleting_file(pdag,tmp_path):
+    from skill_loader import DynamicSkillLoader
+    _record_verified_fixture(pdag,"trajectory:rota teste","rota teste")
+    assert export(pdag,tmp_path)==["rota_teste"]
+    loader=DynamicSkillLoader(tmp_path)
+    k=SimpleNamespace(skill_loader=loader,skill_registry=loader.registry,pdag=pdag)
+    file=tmp_path/"auto_rota_teste.py"
+    original=file.read_bytes()
+    pdag.deactivate_route("trajectory:rota teste")
+    assert pdag.flush_pending_writes(5.)
+    before=dump(pdag)
+    result=_bridge_run_skill(k,"rota_teste")
+    assert not result["ok"] and result["result"]["status"]=="PROPOSAL_UNAVAILABLE"
+    assert "payload" not in result["result"]
+    assert file.read_bytes()==original and dump(pdag)==before
+
+
+@pytest.mark.parametrize("mode",["missing","changed","legacy","exception"])
+def test_bridge_rejects_unavailable_or_mismatched_rem_proposal(tmp_path,mode):
+    from skill_loader import DynamicSkillLoader
+    result={"status":"PROPOSAL_ONLY","mode":"CRYSTALLIZED_ZERO_LLM",
+            "intent":"rota teste","payload":{"passos":[{"acao":"CLICK"}]}}
+    if mode=="legacy":
+        result.pop("intent")
+    _write_skill(tmp_path/"a.py","demo",result)
+    loader=DynamicSkillLoader(tmp_path)
+    def lookup(intent, *, teacher_only):
+        assert teacher_only is True
+        if mode=="exception":
+            raise RuntimeError("unavailable")
+        return {"passos":[{"acao":"TYPE"}],"__meta__":{"teacher_verified":True,
+            "is_myelinated":True,"context_key":"trajectory:rota teste"}}
+    k=SimpleNamespace(skill_loader=loader,skill_registry=loader.registry,
+        pdag=None if mode=="missing" else SimpleNamespace(find_objective_path=lookup))
+    r=_bridge_run_skill(k,"demo")
+    assert r["ok"] is False and r["result"]["status"]=="PROPOSAL_UNAVAILABLE"
+    assert "payload" not in r["result"]
