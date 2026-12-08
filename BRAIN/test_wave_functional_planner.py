@@ -205,3 +205,38 @@ def test_function_candidate_cannot_use_copular_evidence_as_function_verb():
     row=replace(row,source_span='bateria é uma ferramenta.')
     with pytest.raises(PlanError,match='NO_REUSABLE_SOURCE_RELATIONS'):
         memory_plan('bateria',(row,))
+
+
+def test_qualified_article_reuses_internal_subject_without_creating_bare_alias():
+    from moac_semantic import source_candidates
+    from moac_vehicle import PlanError
+    records=[
+        {'title':'Banco (móvel)','extract':'Banco é um assento.',
+         'url':'https://pt.wikipedia.org/?oldid=43'},
+        {'title':'Banco (finanças)','extract':'Banco é uma instituição financeira.',
+         'url':'https://pt.wikipedia.org/?oldid=44'},
+    ]
+    groups=[source_candidates([row],'candidate:fixture')[0] for row in records]
+    assert all(len(group)==1 for group in groups)
+    rows=groups[0]+groups[1]
+    assert all(not row.source_alias for row in rows)
+    for record,group in zip(records,groups):
+        plan,refs,urls=memory_plan(record['title'],rows)
+        assert len(refs)==1 and refs[0]['subject']==canonical(record['title'])
+        assert refs[0]['span']==record['extract'] and urls==[record['url']]
+        assert plan.sections[0][1][0].object==group[0].object_surface
+        text,spans=realize(plan)
+        assert verify_realization(plan,text,spans)
+    with pytest.raises(PlanError,match='NO_REUSABLE_SOURCE_RELATIONS'):
+        memory_plan('Banco',rows)
+
+
+def test_qualified_surface_requires_consistent_article_title():
+    from moac_semantic import source_candidates
+    from moac_vehicle import PlanError
+    rows,_=source_candidates([{'title':'Banco (móvel)','extract':'Banco é um assento.',
+        'url':'https://pt.wikipedia.org/?oldid=43'}],'candidate:fixture')
+    assert len(rows)==1
+    corrupted=replace(rows[0],source_title='Banco (finanças)')
+    with pytest.raises(PlanError,match='NO_REUSABLE_SOURCE_RELATIONS'):
+        memory_plan('Banco (móvel)',(corrupted,))

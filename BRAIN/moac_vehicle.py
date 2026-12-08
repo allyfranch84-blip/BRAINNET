@@ -258,18 +258,25 @@ def memory_plan(topic,candidates):
     morphology rather than invent it. Source text is evidence, not certainty.
     """
     from moac_semantic import (canonical,PUBLIC_URL,source_plain,source_forms,
-                               PUBLIC_FUNCTION_PATTERN,PUBLIC_FUNCTION_VERBS)
+                               public_source_forms,PUBLIC_FUNCTION_PATTERN,PUBLIC_FUNCTION_VERBS)
+    topic_key=canonical(topic)
     buckets=OrderedDict()
     refs=[];seen=set();urls=set()
     for c in candidates:
         r=c.relation
         if c.source!="PUBLIC_SOURCE_UNVERIFIED" or not PUBLIC_URL.fullmatch(c.source_url) or r.negative:
             continue
-        if canonical(topic) not in (r.subject,c.source_alias) or r.predicate not in ("is_a","has_part","has_function"):continue
+        if topic_key not in (r.subject,c.source_alias) or r.predicate not in ("is_a","has_part","has_function"):continue
         # Find the grammatical subject immediately before an explicit verb
         # of the observed relation. Article is optional; number is not guessed
         # from the object. For the singular source title, allow its regular plural.
-        forms=[re.escape(x) for x in sorted(source_forms(r.subject,c.source_alias),key=lambda x:(-len(x),x))]
+        lexical_forms=source_forms(r.subject,c.source_alias)
+        # Internal base spelling is admitted only after selecting the exact
+        # qualified article identity; it never becomes a lookup alias.
+        if (topic_key==r.subject and isinstance(c.source_title,str)
+                and canonical(c.source_title)==r.subject):
+            lexical_forms=public_source_forms(c.source_title,c.source_alias)
+        forms=[re.escape(x) for x in sorted(lexical_forms,key=lambda x:(-len(x),x))]
         form="(?:"+"|".join(forms)+")"
         # Preserve an explicit synonymous subject with its grammatical number.
         subject=r"(?:(?:um|uma|o|a|os|as|uns|umas) )?"+form+r"(?: ou "+form+r")?"

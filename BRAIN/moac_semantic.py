@@ -112,6 +112,13 @@ def source_forms(title,alias=""):
     forms.update(x+"s" for x in tuple(forms) if x[-1:] in "aeiouáéíóú")
     return forms
 
+def public_source_forms(title,alias=""):
+    """Recognize the subject inside an article, without creating aliases."""
+    forms=source_forms(title,alias)
+    if ' (' in title:
+        forms.update(source_forms(title.split(' (',1)[0]))
+    return forms
+
 def source_subject_matches(subject,forms):
     # An explicit "X ou Y" heading is acceptable only if both forms were
     # already grounded in the article identity or redirect.
@@ -227,10 +234,9 @@ def source_candidates(rows, scope):
         alias=row.get("resolved_from","") if row.get("identity_resolution")=="MEDIAWIKI_REDIRECT" else ""
         if not isinstance(alias,str) or not re.fullmatch(PHRASE_TITLE,alias):alias=""
         alias=canonical(alias) if alias else ""
-        forms=source_forms(title,alias)
-        # A qualified article may refer to its own base title internally.
-        # Do not register that base as an alias or merge it with another sense.
-        if ' (' in title:forms.update(source_forms(title.split(' (',1)[0]))
+        # A qualified article may use its base title internally; this
+        # lexical form is not a lookup alias or a shared sense identity.
+        forms=public_source_forms(title,alias)
         # A truncated final parenthesis must not invalidate complete earlier
         # sentences. Reject unmatched closing delimiters in each span.
         # For original evidence use sentence boundaries outside parentheses.
