@@ -119,3 +119,76 @@ class BrowserTaskLifecycleTests(TestCase):
         self.assertEqual(r['task_plan']['completed'],0)
         self.assertEqual(resume(b,ctx,budget)['status'],'TARGET_CHANGED')
         b._situated_web_request.assert_not_called()
+
+
+def test_browser_progress_is_owned_by_chat_and_tab():
+    from browser_task_continuation import progress,public_task_progress
+    grant=NS(chat='chat',tab_id='tab')
+    plan={'task_id':'task'}
+    bridge=NS(_active_workspace_chat='chat',_browser_task_progress={
+        'task_id':'task','chat':'chat','tab_id':'tab','status':'WAIT_SEARCH',
+        'detail':'Waiting','receipts':[{'op':'search','status':'SEARCH_LOADED'}]})
+    progress(bridge,plan,grant,'PLAN_COMPLETED','Done')
+    assert public_task_progress(bridge,'tab')=={
+        'task_id':'task','status':'PLAN_COMPLETED','detail':'Done',
+        'receipts':[{'op':'search','status':'SEARCH_LOADED'}]}
+    assert public_task_progress(bridge,'other') is None
+    bridge._active_workspace_chat='other'
+    progress(bridge,plan,grant,'PARTIAL','Old')
+    assert public_task_progress(bridge,'tab') is None
+    assert bridge._browser_task_progress['status']=='PLAN_COMPLETED'
+    bridge._browser_task_progress={}
+    bridge._active_workspace_chat='chat'
+    progress(bridge,plan,grant,'PARTIAL','Old')
+    assert public_task_progress(bridge,'tab') is None
+
+
+def test_unscoped_legacy_progress_is_not_public():
+    from browser_task_continuation import public_task_progress
+    bridge=NS(_active_workspace_chat=None,_browser_task_progress={
+        'task_id':'old','tab_id':'tab','status':'PLAN_COMPLETED'})
+    assert public_task_progress(bridge,'tab') is None
+
+
+def test_native_shell_poll_cannot_deliver_previous_chat_receipts(monkeypatch):
+    import ast
+    import sys
+    from pathlib import Path
+    from contextlib import nullcontext
+    from browser_task_continuation import public_task_progress
+    tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8-sig'))
+    cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='BrainnetBridge')
+    fn=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=='browser_tab')
+    env={'logger':Mock()}
+    exec(compile(ast.Module(body=[fn],type_ignores=[]),'browser_tab','exec'),env)
+    monkeypatch.setitem(sys.modules,'embedded_browser',NS(EmbeddedBrowser=Mock()))
+    for change in (False,True):
+        tracker=NS(observe=Mock(return_value=None))
+        b=NS(_window=object(),_embedded_browser_lock=nullcontext(),
+            _active_workspace_chat='chat',_browser_goal_tracker=tracker,
+            _browser_task_progress={'task_id':'task','tab_id':'tab','chat':'chat',
+                                    'status':'PLAN_COMPLETED','detail':'Done'})
+        def native(*args):
+            if change:b._active_workspace_chat='other'
+            return {'ok':True,'status':'LOADED'}
+        b._embedded_browser=NS(call=Mock(side_effect=native))
+        result=env['browser_tab'](b,'status','tab')
+        assert ('browser_task_progress' in result) is not change
+        assert tracker.observe.call_count==(0 if change else 1)
+        if not change:
+            assert 'chat' not in result['browser_task_progress']
+            assert 'tab_id' not in result['browser_task_progress']
+
+
+def test_workspace_switch_clears_browser_task_receipt_and_tracker():
+    import ast
+    from pathlib import Path
+    tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8-sig'))
+    fn=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef)
+            and n.name=='workspace_chat_activate')
+    guard=next(n for n in ast.walk(fn) if isinstance(n,ast.If)
+               and 'chat_id != getattr' in ast.unparse(n.test))
+    targets={ast.unparse(target):ast.unparse(n.value) for n in guard.body
+             if isinstance(n,ast.Assign) for target in n.targets}
+    assert targets['self._browser_task_progress']=='{}'
+    assert targets['self._browser_goal_tracker']=='None'

@@ -2786,13 +2786,19 @@ class BrainnetBridge:
             reason=('BROWSER_'+action.upper() if action in ('navigate','back','forward','reload','stop','close')
                     and sequence.tab_id==key else 'AUTHORITY_REQUIRED')
             sequence.cancel(reason)
+        receipt_chat=getattr(self,'_active_workspace_chat',None)
+        tracker=getattr(self,'_browser_goal_tracker',None)
         result=host.call(action,key,payload)
+        # A shell poll may return after a workspace switch. Do not consume
+        # its old observation as evidence for the new conversation's task.
+        if receipt_chat!=getattr(self,'_active_workspace_chat',None):
+            return result
         if sequence is not None and action in ('show','status','close','hide') and not result.get('stale'):
             result={**result,'browser_goal_sequence':{'stage':'CANCELLED','cancel_reason':reason,
                 'detail':'Continuação automática indisponível neste perfil; use etapas supervisionadas.',
                 'goal_verified':False,'physical_input_dispatched':False}}
-        tracker=getattr(self,'_browser_goal_tracker',None)
-        if tracker is not None and action in ('show','status','close'):
+        if (tracker is not None and tracker is getattr(self,'_browser_goal_tracker',None)
+                and action in ('show','status','close')):
             try:
                 receipt=tracker.observe(action,key,result,
                     requested_url=payload.get('url') if isinstance(payload,dict) else None)
@@ -2802,9 +2808,11 @@ class BrainnetBridge:
                     result={**result,'browser_goal_verification':public_navigation_receipt(receipt)}
             except Exception:
                 logger.warning('[BROWSER_GOAL] Verificação indisponível.')
-        progress=getattr(self,'_browser_task_progress',None)
-        if action in ('show','status') and progress and progress.get('tab_id')==key:
-            result={**result,'browser_task_progress':{k:v for k,v in progress.items() if k!='tab_id'}}
+        if action in ('show','status') and receipt_chat==getattr(self,'_active_workspace_chat',None):
+            from browser_task_continuation import public_task_progress
+            progress=public_task_progress(self,key)
+            if progress is not None:
+                result={**result,'browser_task_progress':progress}
         return result
 
     def _get_global_proprioception(self):
@@ -7657,6 +7665,8 @@ class BrainnetBridge:
                 if chat_id != getattr(self, '_active_workspace_chat', None):
                     from browser_task_plan import cancel_browser_task
                     cancel_browser_task(self)
+                    self._browser_task_progress={}
+                    self._browser_goal_tracker=None
                     self._pending_response_choice=None
                     with self._p4_lock:
                         self._pending_app_choice = None

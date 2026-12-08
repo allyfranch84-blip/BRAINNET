@@ -11,11 +11,22 @@ from browser_goal_sequence import same_search
 from wave_task_context import bind_wave_context
 
 def progress(bridge, plan, grant, status, detail):
-    if getattr(bridge,'_browser_task_progress',{}).get('task_id')==plan['task_id']:
-        previous=bridge._browser_task_progress
+    previous=getattr(bridge,'_browser_task_progress',{})
+    if (previous.get('task_id')==plan['task_id'] and previous.get('chat')==grant.chat
+            and getattr(bridge,'_active_workspace_chat',None)==grant.chat):
         bridge._browser_task_progress={'task_id':plan['task_id'],'tab_id':grant.tab_id,
-                                      'status':status,'detail':detail,
+                                      'chat':grant.chat,'status':status,'detail':detail,
                                       **({'receipts':previous['receipts']} if 'receipts' in previous else {})}
+
+
+def public_task_progress(bridge,key):
+    """A tab is not a conversation identity; expose only its owned receipt."""
+    row=getattr(bridge,'_browser_task_progress',None)
+    if (not isinstance(row,dict) or 'chat' not in row
+            or row['chat']!=getattr(bridge,'_active_workspace_chat',None)
+            or row.get('tab_id')!=key):
+        return None
+    return {k:v for k,v in row.items() if k in ('task_id','status','detail','receipts')}
 
 def launch(bridge,plan,result):
     tracker=plan.get('tracker')
@@ -32,7 +43,7 @@ def launch(bridge,plan,result):
         plan['grant']=grant
         if getattr(bridge,'_browser_task_plan',None) is not plan:
             grant.revoke();lock.release();return
-        bridge._browser_task_progress={'task_id':plan['task_id'],'tab_id':tab,
+        bridge._browser_task_progress={'task_id':plan['task_id'],'tab_id':tab,'chat':grant.chat,
             'status':'WAIT_SEARCH','detail':'Aguardando pesquisa carregada para selecionar o resultado autorizado.'}
         Thread(target=bind_wave_context(_run),args=(bridge,plan,grant,lock),name='browser-task-continuation',daemon=True).start()
         result['reply']=result['reply'].split('\nPlano preservado.')[0]+' Continuarei após confirmar a pesquisa; não repetirei um clique incerto.'
@@ -76,9 +87,11 @@ def _run(bridge,plan,grant,lock):
             out=resume(bridge,context,grant,expected_plan=plan,task_grant=grant)
         status=out.get('status','PARTIAL')
         receipts=out.get('task_plan',{}).get('receipts',[])
-        if getattr(bridge,'_browser_task_progress',{}).get('task_id')==plan['task_id']:
+        previous=getattr(bridge,'_browser_task_progress',{})
+        if (previous.get('task_id')==plan['task_id'] and previous.get('chat')==grant.chat
+                and getattr(bridge,'_active_workspace_chat',None)==grant.chat):
             # Status-only evidence; no search text, URL, page body or credentials.
-            bridge._browser_task_progress['receipts']=[{k:v for k,v in row.items() if k in
+            previous['receipts']=[{k:v for k,v in row.items() if k in
                 ('op','status','effect_verified','destination_verified','native_dispatch_observed','stop_reason')} for row in receipts]
         last=receipts[-1] if receipts else {}
         if last.get('stop_reason')=='SPONSORED':
