@@ -1039,3 +1039,59 @@ def test_restoring_pre_failure_version_preserves_spec_but_not_validity(pdag):
         assert restored.route_versions(key)[-1]["is_active"] is False
         assert restored.find_objective_path("rota teste",teacher_only=True) is None
     finally:restored.close()
+
+
+@pytest.mark.parametrize("column,value",[
+    ("is_myelinated",0),("teacher_verified",0),("is_active",0),
+    ("pipeline_spec","not json"),("pipeline_spec","[]"),
+    ("pipeline_spec",'{"passos":[null]}'),
+])
+def test_legacy_procedure_reader_rejects_persisted_inconsistency(pdag,column,value):
+    import sqlite3
+    key="trajectory:abrir_app_generico"
+    _record_verified_fixture(pdag,key,"abrir_app_generico")
+    idx=pdag.id_to_index[key]
+    assert pdag.is_verified_demonstration("abrir_app_generico")
+    with closing(sqlite3.connect(pdag.db_path)) as con,con:
+        con.execute(f"UPDATE pdag_nodes SET {column}=? WHERE context_key=?",(value,key))
+    assert pdag.is_myelinated[idx] and pdag.teacher_verified[idx]
+    assert pdag.find_myelinated_path(key,exact_only=True) is None
+    assert pdag.propose_verified_procedure(key,{"hwnd":7,"pid":8}) is None
+    assert not pdag.is_verified_demonstration("abrir_app_generico")
+
+
+def test_legacy_procedure_receipt_is_bound_to_durable_payload(pdag):
+    import hashlib
+    import sqlite3
+    key="trajectory:abrir_app_generico"
+    _record_verified_fixture(pdag,key,"abrir_app_generico")
+    with closing(sqlite3.connect(pdag.db_path)) as con:
+        row=con.execute("SELECT version,pipeline_spec FROM pdag_nodes WHERE context_key=?",(key,)).fetchone()
+        before=tuple(con.iterdump())
+    result=pdag.find_myelinated_path(key,exact_only=True)
+    assert result["__meta__"]["route_version"]==row[0]
+    assert result["__meta__"]["route_spec_sha256"]==hashlib.sha256(row[1].encode("utf-8")).hexdigest()
+    assert result["__meta__"]["teacher_verified"] is True
+    assert result["__meta__"]["execution_authorized"] is False
+    assert result["__meta__"]["context_revalidation_required"] is True
+    with closing(sqlite3.connect(pdag.db_path)) as con:
+        assert tuple(con.iterdump())==before
+
+
+def test_approximate_lookup_cannot_recover_newly_teacher_verified_row(pdag):
+    import sqlite3
+    import numpy as np
+    from types import SimpleNamespace
+    key="trajectory:rota aproximada"
+    for _ in range(4):
+        pdag.record_execution(key,"rota aproximada",{"passos":[{"acao":"WAIT"}]},.85)
+    assert pdag.flush_pending_writes(5.)
+    idx=pdag.id_to_index[key]
+    vector=np.ones(pdag.dim,dtype=np.complex64)
+    pdag.phase_matrix[idx]=vector
+    engine=SimpleNamespace(text_to_hypervector=lambda _:vector)
+    assert pdag.find_myelinated_path("other",engine)["__meta__"]["teacher_verified"] is False
+    with closing(sqlite3.connect(pdag.db_path)) as con,con:
+        con.execute("UPDATE pdag_nodes SET teacher_verified=1 WHERE context_key=?",(key,))
+    assert not pdag.teacher_verified[idx]
+    assert pdag.find_myelinated_path("other",engine) is None

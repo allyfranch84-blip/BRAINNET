@@ -472,74 +472,74 @@ class MyelinatedPDAGEngine:
 
     @observe_memory("pdag_recall", result_kind="recall", callback=True)
     def find_myelinated_path(self, context_key: str, vsa_engine: Optional[Any] = None, exact_only: bool = False) -> Optional[Dict[str, Any]]:
-        t0 = time.perf_counter_ns()
-        
-        # 1. Busca Exata (Hash)
-        idx = self.id_to_index.get(context_key)
+        """Legacy candidate lookup. RAM ranks; persisted eligibility must agree."""
+        from pathlib import Path
+
+        def read_candidate(key, idx, *, approximate=False, similarity=None):
+            with self._lock:
+                if (self.id_to_index.get(key) != idx or not self.is_active[idx]
+                        or not self.is_myelinated[idx]
+                        or (approximate and self.teacher_verified[idx])):
+                    return None
+                try:
+                    with closing(sqlite3.connect(Path(self.db_path).as_uri()+'?mode=ro',
+                                                 uri=True,timeout=.25)) as conn:
+                        row = conn.execute(
+                            "SELECT pipeline_spec,is_myelinated,teacher_verified,version,weight,"
+                            "consecutive_successes,alpha,beta FROM pdag_nodes "
+                            "WHERE context_key=? AND is_active=1", (key,)).fetchone()
+                    if (row is None or type(row[1]) is not int or row[1]!=1
+                            or type(row[2]) is not int or row[2] not in (0,1)
+                            or bool(row[2]) != bool(self.teacher_verified[idx])
+                            or (approximate and row[2]!=0)
+                            or type(row[3]) is not int or row[3]<1
+                            or not isinstance(row[0],str)):
+                        return None
+                    spec=json.loads(row[0])
+                    if not isinstance(spec,dict):
+                        return None
+                    steps=spec.get("passos")
+                    if not isinstance(steps,list) or not steps or not all(isinstance(x,dict) for x in steps):
+                        return None
+                    meta={"weight":float(row[4]),"consecutive_successes":int(row[5]),
+                          "is_myelinated":True,"teacher_verified":bool(row[2]),
+                          "source":"ram_cache_thompson" if approximate else "ram_cache_exact",
+                          "context_key":key,"alpha":float(row[6]),"beta":float(row[7]),
+                          "route_version":row[3],
+                          "route_spec_sha256":hashlib.sha256(row[0].encode('utf-8')).hexdigest(),
+                          "execution_authorized":False,"context_revalidation_required":True}
+                    if approximate:
+                        meta["similarity"]=round(similarity,4)
+                        return {"passos":steps,"__meta__":meta}
+                    return {"passos":steps,"meta_primitive":spec.get("meta_primitive"),
+                            "slot_roles":spec.get("slot_roles",{}),
+                            "slot_defaults":spec.get("slot_defaults",{}),"__meta__":meta}
+                except (sqlite3.Error,ValueError,TypeError,AttributeError,OverflowError):
+                    return None
+
+        idx=self.id_to_index.get(context_key)
         if idx is not None and not self.is_active[idx]:
             return None
         if idx is not None and self.is_myelinated[idx]:
-            with closing(sqlite3.connect(self.db_path)) as conn, conn:
-                cursor = conn.execute("SELECT pipeline_spec FROM pdag_nodes WHERE context_key = ? AND is_active = 1", (context_key,))
-                row = cursor.fetchone()
-                if row:
-                    spec = json.loads(row[0])
-                    return {
-                        "passos": spec.get("passos", []),
-                        "meta_primitive": spec.get("meta_primitive"),
-                        "slot_roles": spec.get("slot_roles", {}),
-                        "slot_defaults": spec.get("slot_defaults", {}),
-                        "__meta__": {
-                            "weight": float(self.weights[idx]),
-                            "consecutive_successes": int(self.consecutive_successes[idx]),
-                            "is_myelinated": True,
-                            "source": "ram_cache_exact",
-                            "teacher_verified": bool(self.teacher_verified[idx]),
-                            "context_key": context_key,
-                            "alpha": float(self.alpha[idx]), "beta": float(self.beta[idx])
-                        }
-                    }
-
+            # An inconsistent exact record must not become an approximate hit.
+            return read_candidate(context_key,idx)
         if exact_only:
             return None
-        # 2. Busca por Similaridade Fasorial
-        if vsa_engine is not None and self.active_count > 0:
+        if vsa_engine is not None and self.active_count>0:
             try:
-                q_vec = vsa_engine.text_to_hypervector(context_key)
+                q_vec=vsa_engine.text_to_hypervector(context_key)
             except Exception:
                 return None
-                
-            sims = np.real(np.dot(self.phase_matrix[:self.active_count], np.conj(q_vec))) / self.dim
-            sims[~self.is_myelinated[:self.active_count]] = -1.0
-            sims[~self.is_active[:self.active_count]] = -1.0
-            sims[self.teacher_verified[:self.active_count]] = -1.0  # Demonstracoes exigem invocacao exata.
-            
-            candidates = np.flatnonzero(sims >= 0.70)
-            if not candidates.size:
-                return None
-            samples = self._rng.beta(self.alpha[candidates], self.beta[candidates])
-            best_idx = int(candidates[np.argmax(samples)])
-            best_sim = float(sims[best_idx])
-            
-            if best_sim >= 0.70:
-                best_key = self.node_ids[best_idx]
-                with closing(sqlite3.connect(self.db_path)) as conn, conn:
-                    cursor = conn.execute("SELECT pipeline_spec FROM pdag_nodes WHERE context_key = ? AND is_active = 1", (best_key,))
-                    row = cursor.fetchone()
-                    if row:
-                        spec = json.loads(row[0])
-                        return {
-                            "passos": spec.get("passos", []),
-                            "__meta__": {
-                                "weight": float(self.weights[best_idx]),
-                                "consecutive_successes": int(self.consecutive_successes[best_idx]),
-                                "is_myelinated": True,
-                                "source": "ram_cache_thompson",
-                                "context_key": best_key,
-                                "alpha": float(self.alpha[best_idx]), "beta": float(self.beta[best_idx]),
-                                "similarity": round(best_sim, 4)
-                            }
-                        }
+            sims=np.real(np.dot(self.phase_matrix[:self.active_count],np.conj(q_vec)))/self.dim
+            sims[~self.is_myelinated[:self.active_count]]=-1.0
+            sims[~self.is_active[:self.active_count]]=-1.0
+            sims[self.teacher_verified[:self.active_count]]=-1.0
+            candidates=np.flatnonzero(sims>=0.70)
+            if candidates.size:
+                samples=self._rng.beta(self.alpha[candidates],self.beta[candidates])
+                best_idx=int(candidates[np.argmax(samples)])
+                return read_candidate(self.node_ids[best_idx],best_idx,approximate=True,
+                                      similarity=float(sims[best_idx]))
         return None
 
     def update_hebbian(
@@ -852,10 +852,7 @@ class MyelinatedPDAGEngine:
                 'execution_authorized':False}
 
     def is_verified_demonstration(self, intent: str) -> bool:
-        key = f"trajectory:{intent.casefold().strip()}"
-        with self._lock:
-            idx = self.id_to_index.get(key)
-            return bool(idx is not None and self.is_active[idx] and self.teacher_verified[idx] and self.is_myelinated[idx])
+        return self.find_objective_path(intent,teacher_only=True) is not None
 
     def record_user_confirmed_route(self, context_key, intent, pipeline, vector, vsa_engine):
         """Explicit /fim attestation; retains original NCD, never fabricates step feedback."""
