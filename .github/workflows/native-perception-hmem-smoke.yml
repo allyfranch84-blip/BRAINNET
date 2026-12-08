@@ -1,0 +1,33 @@
+name: Native perception HMEM smoke
+on:
+  push:
+    branches: [review/neuro-chat2-native-integration]
+    paths:
+      - BRAIN/lab_native_perception_smoke.py
+      - .github/workflows/native-perception-hmem-smoke.yml
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install existing pinned dependencies
+        shell: pwsh
+        run: |
+          python -c "from pathlib import Path; import subprocess,sys; names={'numpy','pillow','psutil','pywin32','comtypes','uiautomation'}; data=Path('requirements.txt').read_bytes(); pins=[s.strip() for s in data.decode('utf-16' if data.startswith((bytes([255,254]),bytes([254,255]))) else 'utf-8-sig').splitlines() if s.split('==',1)[0].lower() in names]; assert len(pins)==len(names); subprocess.check_call([sys.executable,'-m','pip','install','--only-binary=:all:',*pins])"
+          exit $LASTEXITCODE
+      - name: Exercise native UIA and existing H-MEM MOAC route
+        shell: pwsh
+        run: |
+          python -B BRAIN/lab_native_perception_smoke.py
+          exit $LASTEXITCODE
