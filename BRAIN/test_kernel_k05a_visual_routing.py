@@ -319,3 +319,36 @@ def test_c3_supervisor_rejects_duplicate_catalog_identity():
 
 def test_c3_catalog_malformed_family_is_not_generation_evidence():
     assert role('alias',{'details':{'family':['bert']}})=='UNKNOWN'
+
+
+@pytest.mark.parametrize("reverse",[False,True])
+def test_c3_catalog_duplicate_identity_never_overwrites_capability(reverse):
+    rows=[{'name':'alias:latest','capabilities':['embedding']},
+          {'name':'alias:latest','capabilities':['completion']},
+          {'name':'qwen2.5:1.5b'}]
+    if reverse: rows.reverse()
+    roles=catalog_roles(rows)
+    assert roles=={'qwen2.5:1.5b':'TEXT_GENERATION'}
+    assert choose_model(roles,'FAST','alias:latest')=='qwen2.5:1.5b'
+    assert not catalog_roles(rows[:0])
+    assert catalog_roles(None)=={}
+
+
+@pytest.mark.parametrize("reverse",[False,True])
+def test_c3_duplicate_residency_cannot_promote_large_coder(reverse):
+    from neural_specialist import resident_inventory,choose_coder
+    small,large='qwen2.5-coder:3b','qwen2.5-coder:7b'
+    rows=[{'name':large,'size':200,'size_vram':200,'context_length':8192},
+          {'model':large,'size':200,'size_vram':0,'context_length':8192}]
+    if reverse: rows.reverse()
+    observed=resident_inventory({'models':rows})
+    assert large not in observed
+    assert choose_coder([small,large],'BALANCED',observed,4096)==small
+
+
+def test_c3_malformed_duplicate_residency_is_not_positive_evidence():
+    from neural_specialist import resident_inventory
+    row={'name':'alias','size':100,'size_vram':100,'context_length':4096}
+    assert resident_inventory({'models':[row,{'name':'alias'}]})=={}
+    assert resident_inventory({'models':[row]})['alias']['placement']=='GPU'
+    assert catalog_roles([{'name':' '},{'name':'valid'}])=={'valid':'UNKNOWN'}

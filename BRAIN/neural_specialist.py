@@ -1,5 +1,6 @@
 """Read-only specialist routing. Hints never authorize tools or file writes."""
 import unicodedata
+from model_role import unique_named_rows
 
 CODERS = ('qwen2.5-coder:3b', 'qwen2.5-coder:7b')
 
@@ -23,16 +24,11 @@ def coding_hint(question):
 def resident_inventory(payload):
     """Ollama /api/ps reports allocations, not OS page-cache residency."""
     rows = payload.get('models', []) if isinstance(payload, dict) else []
-    if not isinstance(rows, list):
-        return {}
     result = {}
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        name = row.get('name') or row.get('model')
+    for name,row in unique_named_rows(rows,fallback_model=True).items():
         size, gpu = row.get('size'), row.get('size_vram')
-        if (not isinstance(name, str) or not name or type(size) is not int or
-                type(gpu) is not int or not 0 <= gpu <= size or size == 0):
+        if (type(size) is not int or type(gpu) is not int or
+                not 0 <= gpu <= size or size == 0):
             continue
         ctx = row.get('context_length')
         result[name] = {'reported_bytes': size, 'vram_bytes': gpu,

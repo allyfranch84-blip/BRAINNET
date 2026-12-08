@@ -33,5 +33,29 @@ def role(name,metadata=None):
 def generation_blocked(name,metadata=None):
     return role(name,metadata) in ('EMBEDDING_ONLY','NO_COMPLETION')
 
+def unique_named_rows(rows, *, fallback_model=False):
+    """Discard ambiguous exact identities, including malformed duplicate rows.
+
+    Neither a capability nor a residency observation is established by
+    whichever duplicate happened to arrive last. Do not infer alias equality.
+    """
+    if not isinstance(rows,list):
+        return {}
+    unique={}
+    duplicate=set()
+    for row in rows:
+        if not isinstance(row,dict):
+            continue
+        name=row.get('name')
+        if fallback_model and not name:
+            name=row.get('model')
+        if not isinstance(name,str) or not name or name!=name.strip():
+            continue
+        if name in unique:
+            duplicate.add(name)
+        unique[name]=row
+    return {name:row for name,row in unique.items() if name not in duplicate}
+
+
 def catalog_roles(rows):
-    return {r['name']:role(r['name'],r) for r in rows if isinstance(r,dict) and isinstance(r.get('name'),str)}
+    return {name:role(name,row) for name,row in unique_named_rows(rows).items()}
