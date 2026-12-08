@@ -1,0 +1,420 @@
+{
+  "provenance": {
+    "commit": "56df0718de91ded719c897e5189548db543ceabd",
+    "run": 47980651211,
+    "windows_job": 147188868519,
+    "linux_job": 147188868527,
+    "source": "Identical aggregate JSON extracted from both job logs; not a fresh execution."
+  },
+  "report": {
+    "schema": "brainnet.r01.proposition_mixed_selective_report.v1",
+    "summary": {
+      "1": {
+        "lexical": {
+          "block": {
+            "cases": 12,
+            "positive_cases": 9,
+            "negative_cases": 3,
+            "blocked": 0,
+            "required": 15,
+            "covered": 8,
+            "emitted": 36,
+            "outside": 28,
+            "positive_complete": 4,
+            "acceptable_complete": 0,
+            "negative_false_accepts": 3,
+            "required_recall": 0.5333333333333333,
+            "annotated_relevance_precision": 0.2222222222222222
+          },
+          "claim": {
+            "cases": 12,
+            "positive_cases": 9,
+            "negative_cases": 3,
+            "blocked": 1,
+            "required": 15,
+            "covered": 11,
+            "emitted": 33,
+            "outside": 22,
+            "positive_complete": 6,
+            "acceptable_complete": 0,
+            "negative_false_accepts": 3,
+            "required_recall": 0.7333333333333333,
+            "annotated_relevance_precision": 0.3333333333333333
+          },
+          "selective_claim": {
+            "cases": 12,
+            "positive_cases": 9,
+            "negative_cases": 3,
+            "blocked": 0,
+            "required": 15,
+            "covered": 12,
+            "emitted": 24,
+            "outside": 12,
+            "positive_complete": 7,
+            "acceptable_complete": 1,
+            "negative_false_accepts": 2,
+            "budget": 36,
+            "unused_budget": 12,
+            "context_only": 1,
+            "context_outside_oracle": 0,
+            "positive_empty": 0,
+            "negative_empty": 1,
+            "statuses": {
+              "PARTIAL_BUDGET_OR_TIE": 11,
+              "ABSTAIN_BUDGET_OR_TIE": 1
+            },
+            "required_recall": 0.8,
+            "annotated_relevance_precision": 0.5,
+            "delta_vs_fixed_claim": {
+              "covered": 1,
+              "emitted": -9,
+              "outside": -10,
+              "positive_complete": 1,
+              "acceptable_complete": 1,
+              "negative_false_accepts": -1
+            }
+          }
+        },
+        "bm25": {
+          "block": {
+            "cases": 12,
+            "positive_cases": 9,
+            "negative_cases": 3,
+            "blocked": 0,
+            "required": 15,
+            "covered": 8,
+            "emitted": 36,
+            "outside": 28,
+            "positive_complete": 4,
+            "acceptable_complete": 0,
+            "negative_false_accepts": 3,
+            "required_recall": 0.5333333333333333,
+            "annotated_relevance_precision": 0.2222222222222222
+          },
+          "claim": {
+            "cases": 12,
+            "positive_cases": 9,
+            "negative_cases": 3,
+            "blocked": 1,
+            "required": 15,
+            "covered": 13,
+            "emitted": 33,
+            "outside": 20,
+            "positive_complete": 8,
+            "acceptable_complete": 0,
+            "negative_false_accepts": 3,
+            "required_recall": 0.8666666666666667,
+            "annotated_relevance_precision": 0.3939393939393939
+          },
+          "selective_claim": {
+            "cases": 12,
+            "positive_cases": 9,
+            "negative_cases": 3,
+            "blocked": 0,
+            "required": 15,
+            "covered": 15,
+            "emitted": 34,
+            "outside": 19,
+            "positive_complete": 9,
+            "acceptable_complete": 1,
+            "negative_false_accepts": 3,
+            "budget": 36,
+            "unused_budget": 2,
+            "context_only": 1,
+            "context_outside_oracle": 0,
+            "positive_empty": 0,
+            "negative_empty": 0,
+            "statuses": {
+              "PARTIAL_BUDGET_OR_TIE": 12
+            },
+            "required_recall": 1,
+            "annotated_relevance_precision": 0.4411764705882353,
+            "delta_vs_fixed_claim": {
+              "covered": 2,
+              "emitted": 1,
+              "outside": -1,
+              "positive_complete": 1,
+              "acceptable_complete": 1,
+              "negative_false_accepts": 0
+            }
+          }
+        },
+        "trigram_cosine": {
+          "block": {
+            "cases": 12,
+            "positive_cases": 9,
+            "negative_cases": 3,
+            "blocked": 0,
+            "required": 15,
+            "covered": 9,
+            "emitted": 36,
+            "outside": 27,
+            "positive_complete": 4,
+            "acceptable_complete": 0,
+            "negative_false_accepts": 3,
+            "required_recall": 0.6,
+            "annotated_relevance_precision": 0.25
+          },
+          "claim": {
+            "cases": 12,
+            "positive_cases": 9,
+            "negative_cases": 3,
+            "blocked": 1,
+            "required": 15,
+            "covered": 13,
+            "emitted": 33,
+            "outside": 20,
+            "positive_complete": 8,
+            "acceptable_complete": 0,
+            "negative_false_accepts": 3,
+            "required_recall": 0.8666666666666667,
+            "annotated_relevance_precision": 0.3939393939393939
+          },
+          "selective_claim": {
+            "cases": 12,
+            "positive_cases": 9,
+            "negative_cases": 3,
+            "blocked": 0,
+            "required": 15,
+            "covered": 15,
+            "emitted": 35,
+            "outside": 20,
+            "positive_complete": 9,
+            "acceptable_complete": 1,
+            "negative_false_accepts": 3,
+            "budget": 36,
+            "unused_budget": 1,
+            "context_only": 0,
+            "context_outside_oracle": 0,
+            "positive_empty": 0,
+            "negative_empty": 0,
+            "statuses": {
+              "PARTIAL_BUDGET_OR_TIE": 12
+            },
+            "required_recall": 1,
+            "annotated_relevance_precision": 0.42857142857142855,
+            "delta_vs_fixed_claim": {
+              "covered": 2,
+              "emitted": 2,
+              "outside": 0,
+              "positive_complete": 1,
+              "acceptable_complete": 1,
+              "negative_false_accepts": 0
+            }
+          }
+        }
+      },
+      "2": {
+        "lexical": {
+          "block": {
+            "cases": 12,
+            "positive_cases": 9,
+            "negative_cases": 3,
+            "blocked": 0,
+            "required": 15,
+            "covered": 14,
+            "emitted": 72,
+            "outside": 58,
+            "positive_complete": 8,
+            "acceptable_complete": 0,
+            "negative_false_accepts": 3,
+            "required_recall": 0.9333333333333333,
+            "annotated_relevance_precision": 0.19444444444444445
+          },
+          "claim": {
+            "cases": 12,
+            "positive_cases": 9,
+            "negative_cases": 3,
+            "blocked": 2,
+            "required": 15,
+            "covered": 11,
+            "emitted": 60,
+            "outside": 49,
+            "positive_complete": 7,
+            "acceptable_complete": 0,
+            "negative_false_accepts": 3,
+            "required_recall": 0.7333333333333333,
+            "annotated_relevance_precision": 0.18333333333333332
+          },
+          "selective_claim": {
+            "cases": 12,
+            "positive_cases": 9,
+            "negative_cases": 3,
+            "blocked": 0,
+            "required": 15,
+            "covered": 15,
+            "emitted": 59,
+            "outside": 44,
+            "positive_complete": 9,
+            "acceptable_complete": 0,
+            "negative_false_accepts": 3,
+            "budget": 72,
+            "unused_budget": 13,
+            "context_only": 0,
+            "context_outside_oracle": 0,
+            "positive_empty": 0,
+            "negative_empty": 0,
+            "statuses": {
+              "PARTIAL_BUDGET_OR_TIE": 9,
+              "CANDIDATES": 3
+            },
+            "required_recall": 1,
+            "annotated_relevance_precision": 0.2542372881355932,
+            "delta_vs_fixed_claim": {
+              "covered": 4,
+              "emitted": -1,
+              "outside": -5,
+              "positive_complete": 2,
+              "acceptable_complete": 0,
+              "negative_false_accepts": 0
+            }
+          }
+        },
+        "bm25": {
+          "block": {
+            "cases": 12,
+            "positive_cases": 9,
+            "negative_cases": 3,
+            "blocked": 0,
+            "required": 15,
+            "covered": 13,
+            "emitted": 72,
+            "outside": 59,
+            "positive_complete": 7,
+            "acceptable_complete": 0,
+            "negative_false_accepts": 3,
+            "required_recall": 0.8666666666666667,
+            "annotated_relevance_precision": 0.18055555555555555
+          },
+          "claim": {
+            "cases": 12,
+            "positive_cases": 9,
+            "negative_cases": 3,
+            "blocked": 4,
+            "required": 15,
+            "covered": 10,
+            "emitted": 48,
+            "outside": 38,
+            "positive_complete": 6,
+            "acceptable_complete": 0,
+            "negative_false_accepts": 2,
+            "required_recall": 0.6666666666666666,
+            "annotated_relevance_precision": 0.20833333333333334
+          },
+          "selective_claim": {
+            "cases": 12,
+            "positive_cases": 9,
+            "negative_cases": 3,
+            "blocked": 0,
+            "required": 15,
+            "covered": 15,
+            "emitted": 69,
+            "outside": 54,
+            "positive_complete": 9,
+            "acceptable_complete": 0,
+            "negative_false_accepts": 3,
+            "budget": 72,
+            "unused_budget": 3,
+            "context_only": 4,
+            "context_outside_oracle": 4,
+            "positive_empty": 0,
+            "negative_empty": 0,
+            "statuses": {
+              "PARTIAL_BUDGET_OR_TIE": 9,
+              "CANDIDATES": 3
+            },
+            "required_recall": 1,
+            "annotated_relevance_precision": 0.21739130434782608,
+            "delta_vs_fixed_claim": {
+              "covered": 5,
+              "emitted": 21,
+              "outside": 16,
+              "positive_complete": 3,
+              "acceptable_complete": 0,
+              "negative_false_accepts": 1
+            }
+          }
+        },
+        "trigram_cosine": {
+          "block": {
+            "cases": 12,
+            "positive_cases": 9,
+            "negative_cases": 3,
+            "blocked": 0,
+            "required": 15,
+            "covered": 15,
+            "emitted": 72,
+            "outside": 57,
+            "positive_complete": 9,
+            "acceptable_complete": 0,
+            "negative_false_accepts": 3,
+            "required_recall": 1,
+            "annotated_relevance_precision": 0.20833333333333334
+          },
+          "claim": {
+            "cases": 12,
+            "positive_cases": 9,
+            "negative_cases": 3,
+            "blocked": 1,
+            "required": 15,
+            "covered": 13,
+            "emitted": 66,
+            "outside": 53,
+            "positive_complete": 8,
+            "acceptable_complete": 0,
+            "negative_false_accepts": 3,
+            "required_recall": 0.8666666666666667,
+            "annotated_relevance_precision": 0.19696969696969696
+          },
+          "selective_claim": {
+            "cases": 12,
+            "positive_cases": 9,
+            "negative_cases": 3,
+            "blocked": 0,
+            "required": 15,
+            "covered": 15,
+            "emitted": 69,
+            "outside": 54,
+            "positive_complete": 9,
+            "acceptable_complete": 0,
+            "negative_false_accepts": 3,
+            "budget": 72,
+            "unused_budget": 3,
+            "context_only": 0,
+            "context_outside_oracle": 0,
+            "positive_empty": 0,
+            "negative_empty": 0,
+            "statuses": {
+              "PARTIAL_BUDGET_OR_TIE": 12
+            },
+            "required_recall": 1,
+            "annotated_relevance_precision": 0.21739130434782608,
+            "delta_vs_fixed_claim": {
+              "covered": 2,
+              "emitted": 3,
+              "outside": 1,
+              "positive_complete": 1,
+              "acceptable_complete": 0,
+              "negative_false_accepts": 0
+            }
+          }
+        }
+      }
+    },
+    "synthetic": true,
+    "fixed_k": false,
+    "calibrated_abstention": false,
+    "independent_test_verified": false,
+    "facts_verified": false,
+    "automatic_promotion": false,
+    "action_authorized": false,
+    "diagnostic_floors": {
+      "lexical": 1e-12,
+      "bm25": 1e-12,
+      "trigram_cosine": 1e-12
+    },
+    "paired_budgets": true,
+    "no_calibration": true,
+    "test_reused": true
+  }
+}

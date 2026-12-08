@@ -582,3 +582,47 @@ def test_selective_mixed_report_per_case_distinguishes_empty_and_partial():
             if status.startswith("PARTIAL_"):
                 assert audit["emitted_claims"] > 0
             assert not audit["facts_verified"] and not audit["quality_verified"]
+
+
+@pytest.mark.parametrize("index", range(16))
+def test_source_proposition_diagnostic_annotation_and_budget(index):
+    import json
+    from pathlib import Path
+    from semantic_vehicle_expansion import prepare_case, evaluate_proposition_coverage
+    from semantic_vehicle_retrieval import compare_proposition_units
+    from lab_r01_proposition_units import METHODS, DIAGNOSTIC_FLOOR
+    path = Path(__file__).resolve().parents[1] / "docs/fixtures/R01_PROPOSITION_SOURCE_DIAGNOSTIC.json"
+    corpus = json.loads(path.read_text(encoding="utf-8"))
+    row = corpus["cases"][index]
+    assert len(corpus["cases"]) == len({r["id"] for r in corpus["cases"]}) == 16
+    assert len({r["source_group"] for r in corpus["cases"]}) == 4
+    _, blocks, _ = prepare_case(row["case"], allow_empty_required=True)
+    source = next(r["url"] for r in corpus["sources"] if r["group"] == row["source_group"])
+    assert len(blocks)==3 and all(ref == source for _,_,refs in blocks.values() for ref in refs)
+    required = [ref for objective in row["objectives"] for ref in objective["claims"]]
+    oracle = evaluate_proposition_coverage(row["case"], selected_claims=required,
+        objectives=row["objectives"], optional_claims=row["optional_claims"])
+    assert oracle["acceptable_complete_selection"] and oracle["exact_required_selection"]
+    for k in (1,2):
+        r = compare_proposition_units(row["case"],top_k=k,objectives=row["objectives"],
+            optional_claims=row["optional_claims"],selective_claim_floors=dict.fromkeys(METHODS,DIAGNOSTIC_FLOOR))
+        for arm in r["methods"].values():
+            chosen=arm["selective_claim"]
+            assert chosen["audit"]["emitted_claims"] + chosen["unused_budget"] == arm["matched_claim_budget"]
+            assert not chosen["context_only_claims"]
+            assert not chosen["calibration_verified"]
+
+
+def test_source_proposition_report_keeps_explicit_scope_and_all_cases():
+    from lab_r01_proposition_units import run
+    r=run(selective=True,source_backed=True)
+    assert r["schema"]=="brainnet.r01.proposition_source_diagnostic.v1"
+    assert r["source_backed"] and not r["synthetic"]
+    assert not r["independent_test_verified"] and not r["facts_verified"]
+    assert r["no_calibration"] and not r["automatic_promotion"]
+    assert len(r["rows"])==32 and len(r["source_groups"])==4
+    for methods in r["summary"].values():
+        for arms in methods.values():
+            for a in arms.values():
+                assert a["cases"]==16 and a["positive_cases"]==12 and a["negative_cases"]==4
+                assert a["required"]==20

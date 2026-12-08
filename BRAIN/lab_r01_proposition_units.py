@@ -11,10 +11,12 @@ METHODS = ("lexical", "bm25", "trigram_cosine")
 DIAGNOSTIC_FLOOR = 1e-12
 
 
-def run(*, selective=False):
-    path = Path(__file__).resolve().parents[1] / "docs/fixtures/R01_PROPOSITION_MIXED_SYNTHETIC.json"
+def run(*, selective=False, source_backed=False):
+    filename = ("R01_PROPOSITION_SOURCE_DIAGNOSTIC.json" if source_backed
+                else "R01_PROPOSITION_MIXED_SYNTHETIC.json")
+    path = Path(__file__).resolve().parents[1] / "docs/fixtures" / filename
     corpus = json.loads(path.read_text(encoding="utf-8"))
-    if len(corpus["cases"]) != 12:
+    if len(corpus["cases"]) != (16 if source_backed else 12):
         raise ValueError("UNEXPECTED_CORPUS_SIZE")
     rows = []
     floors = dict.fromkeys(METHODS, DIAGNOSTIC_FLOOR) if selective else None
@@ -99,12 +101,19 @@ def run(*, selective=False):
                 chosen["delta_vs_fixed_claim"] = {key:chosen[key]-fixed[key]
                     for key in ("covered","emitted","outside","positive_complete",
                                 "acceptable_complete","negative_false_accepts")}
+    if source_backed:
+        receipt.update(schema="brainnet.r01.proposition_source_diagnostic.v1",
+            synthetic=False, source_backed=True, test_reused=False,
+            independent_test_verified=False, facts_verified=False,
+            source_groups=sorted({r["source_group"] for r in corpus["cases"]}))
     return receipt
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--selective", action="store_true")
-    report = run(selective=parser.parse_args().selective)
+    parser.add_argument("--source-backed", action="store_true")
+    args = parser.parse_args()
+    report = run(selective=args.selective, source_backed=args.source_backed)
     # CI logs need only aggregates; the function retains per-case receipts.
     print(json.dumps({k:v for k,v in report.items() if k != "rows"}, allow_nan=False))

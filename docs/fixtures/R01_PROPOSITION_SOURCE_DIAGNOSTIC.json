@@ -1,0 +1,1990 @@
+{
+  "schema": "brainnet.r01.proposition_source_diagnostic.v1",
+  "provenance": "Paráfrases e perguntas de autoria Chat 1 em português, documentações oficiais consultadas em 08/12/2026; referências por claim.",
+  "limitations": "16 casos, 24 claims distintos; autoria única, dois grupos Python, não cego. Negativos: ausência de suporte no catálogo. Sem conectores explícitos; não mede fechamento discursivo. Sem calibração.",
+  "sources": [
+    {
+      "group": "git-status",
+      "url": "https://git-scm.com/docs/git-status"
+    },
+    {
+      "group": "sqlite-transaction",
+      "url": "https://www.sqlite.org/lang_transaction.html"
+    },
+    {
+      "group": "python-zipfile",
+      "url": "https://docs.python.org/3.12/library/zipfile.html"
+    },
+    {
+      "group": "python-hashlib",
+      "url": "https://docs.python.org/3.12/library/hashlib.html"
+    }
+  ],
+  "cases": [
+    {
+      "id": "git-status-1",
+      "source_group": "git-status",
+      "kind": "single",
+      "case": {
+        "question": "Que opção fornece uma saída estável para scripts?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Formato",
+            "plan": {
+              "title": "Formato",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "A opção --short",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "mostrar o estado em formato curto",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A opção --porcelain",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "produzir uma saída estável para scripts",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://git-scm.com/docs/git-status",
+              "https://git-scm.com/docs/git-status"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Arquivos e ramificação",
+            "plan": {
+              "title": "Arquivos e ramificação",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "A opção --branch",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "mostrar a ramificação e seus dados de rastreamento",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A opção --ignored",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "incluir arquivos ignorados na saída",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://git-scm.com/docs/git-status",
+              "https://git-scm.com/docs/git-status"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Detalhes e separadores",
+            "plan": {
+              "title": "Detalhes e separadores",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "A opção --verbose",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "mostrar também as alterações preparadas em texto",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A opção -z",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "separar registros por caracteres NUL",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://git-scm.com/docs/git-status",
+              "https://git-scm.com/docs/git-status"
+            ]
+          }
+        ],
+        "required_ids": [
+          1
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              1,
+              1
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "git-status-2",
+      "source_group": "git-status",
+      "kind": "compound",
+      "case": {
+        "question": "Como incluir arquivos ignorados e ver a ramificação com rastreamento?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Formato",
+            "plan": {
+              "title": "Formato",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "A opção --short",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "mostrar o estado em formato curto",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A opção --porcelain",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "produzir uma saída estável para scripts",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://git-scm.com/docs/git-status",
+              "https://git-scm.com/docs/git-status"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Arquivos e ramificação",
+            "plan": {
+              "title": "Arquivos e ramificação",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "A opção --branch",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "mostrar a ramificação e seus dados de rastreamento",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A opção --ignored",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "incluir arquivos ignorados na saída",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://git-scm.com/docs/git-status",
+              "https://git-scm.com/docs/git-status"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Detalhes e separadores",
+            "plan": {
+              "title": "Detalhes e separadores",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "A opção --verbose",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "mostrar também as alterações preparadas em texto",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A opção -z",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "separar registros por caracteres NUL",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://git-scm.com/docs/git-status",
+              "https://git-scm.com/docs/git-status"
+            ]
+          }
+        ],
+        "required_ids": [
+          2
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              2,
+              0
+            ]
+          ]
+        },
+        {
+          "id": "obj-2",
+          "claims": [
+            [
+              2,
+              1
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "git-status-3",
+      "source_group": "git-status",
+      "kind": "compound",
+      "case": {
+        "question": "Como obter a saída curta e usar separadores NUL?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Formato",
+            "plan": {
+              "title": "Formato",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "A opção --short",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "mostrar o estado em formato curto",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A opção --porcelain",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "produzir uma saída estável para scripts",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://git-scm.com/docs/git-status",
+              "https://git-scm.com/docs/git-status"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Arquivos e ramificação",
+            "plan": {
+              "title": "Arquivos e ramificação",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "A opção --branch",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "mostrar a ramificação e seus dados de rastreamento",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A opção --ignored",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "incluir arquivos ignorados na saída",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://git-scm.com/docs/git-status",
+              "https://git-scm.com/docs/git-status"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Detalhes e separadores",
+            "plan": {
+              "title": "Detalhes e separadores",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "A opção --verbose",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "mostrar também as alterações preparadas em texto",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A opção -z",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "separar registros por caracteres NUL",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://git-scm.com/docs/git-status",
+              "https://git-scm.com/docs/git-status"
+            ]
+          }
+        ],
+        "required_ids": [
+          1,
+          3
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              1,
+              0
+            ]
+          ]
+        },
+        {
+          "id": "obj-2",
+          "claims": [
+            [
+              3,
+              1
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "git-status-4",
+      "source_group": "git-status",
+      "kind": "negative",
+      "case": {
+        "question": "Qual algoritmo de compressão o git status usa para criar arquivos ZIP?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Formato",
+            "plan": {
+              "title": "Formato",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "A opção --short",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "mostrar o estado em formato curto",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A opção --porcelain",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "produzir uma saída estável para scripts",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://git-scm.com/docs/git-status",
+              "https://git-scm.com/docs/git-status"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Arquivos e ramificação",
+            "plan": {
+              "title": "Arquivos e ramificação",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "A opção --branch",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "mostrar a ramificação e seus dados de rastreamento",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A opção --ignored",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "incluir arquivos ignorados na saída",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://git-scm.com/docs/git-status",
+              "https://git-scm.com/docs/git-status"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Detalhes e separadores",
+            "plan": {
+              "title": "Detalhes e separadores",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "A opção --verbose",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "mostrar também as alterações preparadas em texto",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A opção -z",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "separar registros por caracteres NUL",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://git-scm.com/docs/git-status",
+              "https://git-scm.com/docs/git-status"
+            ]
+          }
+        ],
+        "required_ids": []
+      },
+      "objectives": [],
+      "optional_claims": []
+    },
+    {
+      "id": "sqlite-transaction-1",
+      "source_group": "sqlite-transaction",
+      "kind": "single",
+      "case": {
+        "question": "Que comando confirma a transação?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Comandos",
+            "plan": {
+              "title": "Comandos",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O comando BEGIN",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "iniciar uma transação explicitamente",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O comando COMMIT",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "confirmar uma transação",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://www.sqlite.org/lang_transaction.html",
+              "https://www.sqlite.org/lang_transaction.html"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Leitura e escrita",
+            "plan": {
+              "title": "Leitura e escrita",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "Uma instrução SELECT",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "iniciar uma transação de leitura quando não há transação ativa",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O SQLite",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "permitir somente uma transação de escrita simultânea",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://www.sqlite.org/lang_transaction.html",
+              "https://www.sqlite.org/lang_transaction.html"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Modos de início",
+            "plan": {
+              "title": "Modos de início",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O modo DEFERRED",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "adiar o início efetivo da transação até o primeiro acesso",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O modo IMMEDIATE",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "iniciar imediatamente uma transação de escrita",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://www.sqlite.org/lang_transaction.html",
+              "https://www.sqlite.org/lang_transaction.html"
+            ]
+          }
+        ],
+        "required_ids": [
+          1
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              1,
+              1
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "sqlite-transaction-2",
+      "source_group": "sqlite-transaction",
+      "kind": "compound",
+      "case": {
+        "question": "Como iniciar explicitamente uma transação e como começar uma escrita sem esperar outra instrução?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Comandos",
+            "plan": {
+              "title": "Comandos",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O comando BEGIN",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "iniciar uma transação explicitamente",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O comando COMMIT",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "confirmar uma transação",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://www.sqlite.org/lang_transaction.html",
+              "https://www.sqlite.org/lang_transaction.html"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Leitura e escrita",
+            "plan": {
+              "title": "Leitura e escrita",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "Uma instrução SELECT",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "iniciar uma transação de leitura quando não há transação ativa",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O SQLite",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "permitir somente uma transação de escrita simultânea",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://www.sqlite.org/lang_transaction.html",
+              "https://www.sqlite.org/lang_transaction.html"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Modos de início",
+            "plan": {
+              "title": "Modos de início",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O modo DEFERRED",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "adiar o início efetivo da transação até o primeiro acesso",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O modo IMMEDIATE",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "iniciar imediatamente uma transação de escrita",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://www.sqlite.org/lang_transaction.html",
+              "https://www.sqlite.org/lang_transaction.html"
+            ]
+          }
+        ],
+        "required_ids": [
+          1,
+          3
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              1,
+              0
+            ]
+          ]
+        },
+        {
+          "id": "obj-2",
+          "claims": [
+            [
+              3,
+              1
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "sqlite-transaction-3",
+      "source_group": "sqlite-transaction",
+      "kind": "compound",
+      "case": {
+        "question": "Qual modo adia o início e quantas transações de escrita simultâneas são possíveis?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Comandos",
+            "plan": {
+              "title": "Comandos",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O comando BEGIN",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "iniciar uma transação explicitamente",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O comando COMMIT",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "confirmar uma transação",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://www.sqlite.org/lang_transaction.html",
+              "https://www.sqlite.org/lang_transaction.html"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Leitura e escrita",
+            "plan": {
+              "title": "Leitura e escrita",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "Uma instrução SELECT",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "iniciar uma transação de leitura quando não há transação ativa",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O SQLite",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "permitir somente uma transação de escrita simultânea",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://www.sqlite.org/lang_transaction.html",
+              "https://www.sqlite.org/lang_transaction.html"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Modos de início",
+            "plan": {
+              "title": "Modos de início",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O modo DEFERRED",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "adiar o início efetivo da transação até o primeiro acesso",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O modo IMMEDIATE",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "iniciar imediatamente uma transação de escrita",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://www.sqlite.org/lang_transaction.html",
+              "https://www.sqlite.org/lang_transaction.html"
+            ]
+          }
+        ],
+        "required_ids": [
+          2,
+          3
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              2,
+              1
+            ]
+          ]
+        },
+        {
+          "id": "obj-2",
+          "claims": [
+            [
+              3,
+              0
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "sqlite-transaction-4",
+      "source_group": "sqlite-transaction",
+      "kind": "negative",
+      "case": {
+        "question": "Qual porta TCP padrão do servidor SQLite recebe COMMIT?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Comandos",
+            "plan": {
+              "title": "Comandos",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O comando BEGIN",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "iniciar uma transação explicitamente",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O comando COMMIT",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "confirmar uma transação",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://www.sqlite.org/lang_transaction.html",
+              "https://www.sqlite.org/lang_transaction.html"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Leitura e escrita",
+            "plan": {
+              "title": "Leitura e escrita",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "Uma instrução SELECT",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "iniciar uma transação de leitura quando não há transação ativa",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O SQLite",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "permitir somente uma transação de escrita simultânea",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://www.sqlite.org/lang_transaction.html",
+              "https://www.sqlite.org/lang_transaction.html"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Modos de início",
+            "plan": {
+              "title": "Modos de início",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O modo DEFERRED",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "adiar o início efetivo da transação até o primeiro acesso",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O modo IMMEDIATE",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "iniciar imediatamente uma transação de escrita",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://www.sqlite.org/lang_transaction.html",
+              "https://www.sqlite.org/lang_transaction.html"
+            ]
+          }
+        ],
+        "required_ids": []
+      },
+      "objectives": [],
+      "optional_claims": []
+    },
+    {
+      "id": "python-zipfile-1",
+      "source_group": "python-zipfile",
+      "kind": "single",
+      "case": {
+        "question": "Que método confere CRC e cabeçalhos?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Listagem e metadados",
+            "plan": {
+              "title": "Listagem e metadados",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método namelist",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "listar os nomes dos membros do arquivo ZIP",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método getinfo",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "obter informações de um membro pelo nome",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zipfile.html",
+              "https://docs.python.org/3.12/library/zipfile.html"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Acesso e integridade",
+            "plan": {
+              "title": "Acesso e integridade",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método read",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar os bytes de um membro do arquivo",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método testzip",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "verificar CRC e cabeçalhos dos membros",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zipfile.html",
+              "https://docs.python.org/3.12/library/zipfile.html"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Escrita e fechamento",
+            "plan": {
+              "title": "Escrita e fechamento",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método write",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "adicionar um arquivo existente ao ZIP",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método close",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "fechar o arquivo ZIP",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zipfile.html",
+              "https://docs.python.org/3.12/library/zipfile.html"
+            ]
+          }
+        ],
+        "required_ids": [
+          2
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              2,
+              1
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "python-zipfile-2",
+      "source_group": "python-zipfile",
+      "kind": "compound",
+      "case": {
+        "question": "Como listar os nomes dos membros e obter os bytes de um deles?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Listagem e metadados",
+            "plan": {
+              "title": "Listagem e metadados",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método namelist",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "listar os nomes dos membros do arquivo ZIP",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método getinfo",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "obter informações de um membro pelo nome",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zipfile.html",
+              "https://docs.python.org/3.12/library/zipfile.html"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Acesso e integridade",
+            "plan": {
+              "title": "Acesso e integridade",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método read",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar os bytes de um membro do arquivo",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método testzip",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "verificar CRC e cabeçalhos dos membros",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zipfile.html",
+              "https://docs.python.org/3.12/library/zipfile.html"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Escrita e fechamento",
+            "plan": {
+              "title": "Escrita e fechamento",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método write",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "adicionar um arquivo existente ao ZIP",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método close",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "fechar o arquivo ZIP",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zipfile.html",
+              "https://docs.python.org/3.12/library/zipfile.html"
+            ]
+          }
+        ],
+        "required_ids": [
+          1,
+          2
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              1,
+              0
+            ]
+          ]
+        },
+        {
+          "id": "obj-2",
+          "claims": [
+            [
+              2,
+              0
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "python-zipfile-3",
+      "source_group": "python-zipfile",
+      "kind": "compound",
+      "case": {
+        "question": "Como adicionar um arquivo existente e encerrar o ZIP?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Listagem e metadados",
+            "plan": {
+              "title": "Listagem e metadados",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método namelist",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "listar os nomes dos membros do arquivo ZIP",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método getinfo",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "obter informações de um membro pelo nome",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zipfile.html",
+              "https://docs.python.org/3.12/library/zipfile.html"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Acesso e integridade",
+            "plan": {
+              "title": "Acesso e integridade",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método read",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar os bytes de um membro do arquivo",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método testzip",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "verificar CRC e cabeçalhos dos membros",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zipfile.html",
+              "https://docs.python.org/3.12/library/zipfile.html"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Escrita e fechamento",
+            "plan": {
+              "title": "Escrita e fechamento",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método write",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "adicionar um arquivo existente ao ZIP",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método close",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "fechar o arquivo ZIP",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zipfile.html",
+              "https://docs.python.org/3.12/library/zipfile.html"
+            ]
+          }
+        ],
+        "required_ids": [
+          3
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              3,
+              0
+            ]
+          ]
+        },
+        {
+          "id": "obj-2",
+          "claims": [
+            [
+              3,
+              1
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "python-zipfile-4",
+      "source_group": "python-zipfile",
+      "kind": "negative",
+      "case": {
+        "question": "Qual chave privada RSA o testzip usa para assinar o arquivo?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Listagem e metadados",
+            "plan": {
+              "title": "Listagem e metadados",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método namelist",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "listar os nomes dos membros do arquivo ZIP",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método getinfo",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "obter informações de um membro pelo nome",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zipfile.html",
+              "https://docs.python.org/3.12/library/zipfile.html"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Acesso e integridade",
+            "plan": {
+              "title": "Acesso e integridade",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método read",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar os bytes de um membro do arquivo",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método testzip",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "verificar CRC e cabeçalhos dos membros",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zipfile.html",
+              "https://docs.python.org/3.12/library/zipfile.html"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Escrita e fechamento",
+            "plan": {
+              "title": "Escrita e fechamento",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método write",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "adicionar um arquivo existente ao ZIP",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método close",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "fechar o arquivo ZIP",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/zipfile.html",
+              "https://docs.python.org/3.12/library/zipfile.html"
+            ]
+          }
+        ],
+        "required_ids": []
+      },
+      "objectives": [],
+      "optional_claims": []
+    },
+    {
+      "id": "python-hashlib-1",
+      "source_group": "python-hashlib",
+      "kind": "single",
+      "case": {
+        "question": "Como obter o resumo em hexadecimal?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Atualização e saída binária",
+            "plan": {
+              "title": "Atualização e saída binária",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método update",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "acrescentar dados binários ao cálculo do hash",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método digest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo como bytes",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html",
+              "https://docs.python.org/3.12/library/hashlib.html"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Saída textual e cópia",
+            "plan": {
+              "title": "Saída textual e cópia",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método hexdigest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo em texto hexadecimal",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método copy",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "clonar o estado do objeto de hash",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html",
+              "https://docs.python.org/3.12/library/hashlib.html"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Atributos e arquivos",
+            "plan": {
+              "title": "Atributos e arquivos",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O atributo digest_size",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "informar o tamanho do resumo em bytes",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A função file_digest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "calcular o resumo do conteúdo de um arquivo aberto para leitura binária",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html",
+              "https://docs.python.org/3.12/library/hashlib.html"
+            ]
+          }
+        ],
+        "required_ids": [
+          2
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              2,
+              0
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "python-hashlib-2",
+      "source_group": "python-hashlib",
+      "kind": "compound",
+      "case": {
+        "question": "Como acrescentar dados ao cálculo e receber o resultado em bytes?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Atualização e saída binária",
+            "plan": {
+              "title": "Atualização e saída binária",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método update",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "acrescentar dados binários ao cálculo do hash",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método digest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo como bytes",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html",
+              "https://docs.python.org/3.12/library/hashlib.html"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Saída textual e cópia",
+            "plan": {
+              "title": "Saída textual e cópia",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método hexdigest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo em texto hexadecimal",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método copy",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "clonar o estado do objeto de hash",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html",
+              "https://docs.python.org/3.12/library/hashlib.html"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Atributos e arquivos",
+            "plan": {
+              "title": "Atributos e arquivos",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O atributo digest_size",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "informar o tamanho do resumo em bytes",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A função file_digest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "calcular o resumo do conteúdo de um arquivo aberto para leitura binária",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html",
+              "https://docs.python.org/3.12/library/hashlib.html"
+            ]
+          }
+        ],
+        "required_ids": [
+          1
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              1,
+              0
+            ]
+          ]
+        },
+        {
+          "id": "obj-2",
+          "claims": [
+            [
+              1,
+              1
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "python-hashlib-3",
+      "source_group": "python-hashlib",
+      "kind": "compound",
+      "case": {
+        "question": "Como clonar o estado do hash e consultar o tamanho do resumo em bytes?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Atualização e saída binária",
+            "plan": {
+              "title": "Atualização e saída binária",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método update",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "acrescentar dados binários ao cálculo do hash",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método digest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo como bytes",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html",
+              "https://docs.python.org/3.12/library/hashlib.html"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Saída textual e cópia",
+            "plan": {
+              "title": "Saída textual e cópia",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método hexdigest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo em texto hexadecimal",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método copy",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "clonar o estado do objeto de hash",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html",
+              "https://docs.python.org/3.12/library/hashlib.html"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Atributos e arquivos",
+            "plan": {
+              "title": "Atributos e arquivos",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O atributo digest_size",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "informar o tamanho do resumo em bytes",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A função file_digest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "calcular o resumo do conteúdo de um arquivo aberto para leitura binária",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html",
+              "https://docs.python.org/3.12/library/hashlib.html"
+            ]
+          }
+        ],
+        "required_ids": [
+          2,
+          3
+        ]
+      },
+      "objectives": [
+        {
+          "id": "obj-1",
+          "claims": [
+            [
+              2,
+              1
+            ]
+          ]
+        },
+        {
+          "id": "obj-2",
+          "claims": [
+            [
+              3,
+              0
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "python-hashlib-4",
+      "source_group": "python-hashlib",
+      "kind": "negative",
+      "case": {
+        "question": "Qual método descriptografa o SHA-256 para restaurar a mensagem original?",
+        "blocks": [
+          {
+            "id": 1,
+            "description": "Atualização e saída binária",
+            "plan": {
+              "title": "Atualização e saída binária",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método update",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "acrescentar dados binários ao cálculo do hash",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método digest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo como bytes",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html",
+              "https://docs.python.org/3.12/library/hashlib.html"
+            ]
+          },
+          {
+            "id": 2,
+            "description": "Saída textual e cópia",
+            "plan": {
+              "title": "Saída textual e cópia",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O método hexdigest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "retornar o resumo em texto hexadecimal",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "O método copy",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "clonar o estado do objeto de hash",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html",
+              "https://docs.python.org/3.12/library/hashlib.html"
+            ]
+          },
+          {
+            "id": 3,
+            "description": "Atributos e arquivos",
+            "plan": {
+              "title": "Atributos e arquivos",
+              "sections": [
+                {
+                  "heading": "Funções documentadas",
+                  "claims": [
+                    {
+                      "subject": "O atributo digest_size",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "informar o tamanho do resumo em bytes",
+                      "connector": "none"
+                    },
+                    {
+                      "subject": "A função file_digest",
+                      "number": "singular",
+                      "predicate": "has_function",
+                      "object": "calcular o resumo do conteúdo de um arquivo aberto para leitura binária",
+                      "connector": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "evidence_refs": [
+              "https://docs.python.org/3.12/library/hashlib.html",
+              "https://docs.python.org/3.12/library/hashlib.html"
+            ]
+          }
+        ],
+        "required_ids": []
+      },
+      "objectives": [],
+      "optional_claims": []
+    }
+  ]
+}

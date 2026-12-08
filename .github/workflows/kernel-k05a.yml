@@ -50,6 +50,11 @@ jobs:
         run: |
           python BRAIN/lab_r01_proposition_units.py --selective
           exit $LASTEXITCODE
+      - name: R01 source-backed proposition diagnostic
+        shell: pwsh
+        run: |
+          python BRAIN/lab_r01_proposition_units.py --selective --source-backed
+          exit $LASTEXITCODE
       - name: R01 synthetic appearance receipt reproduction
         shell: pwsh
         run: |
