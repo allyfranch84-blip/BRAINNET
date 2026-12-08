@@ -128,3 +128,42 @@ def test_generated_field_scripts_are_valid_javascript(tmp_path):
         path=tmp_path/(mode+'.js')
         path.write_text(field_script(mode,CTX['url'],{}),encoding='utf-8')
         subprocess.run([node,'--check',str(path)],check=True,capture_output=True)
+
+
+@pytest.mark.parametrize('boundary',['start','poll'])
+def test_local_adapter_checks_task_after_native_return(boundary):
+    from adaptive_resource_controller import SharedTaskBudget, ExecutionLimits, BudgetExhausted
+    from browser_local_motor import run_local_operation
+    cancel=Event()
+    b=SharedTaskBudget('native-fixture','BALANCED',time.monotonic()+60,cancel,
+                       ExecutionLimits(1,0,0,0))
+    host=Mock()
+    def call(action,*args):
+        if action=='local_motor_start':
+            if boundary=='start':cancel.set()
+            return {'ok':True,'request_id':'fixture'}
+        assert action=='local_motor_poll'
+        cancel.set()
+        return {'ok':True,'status':'OBSERVED','fixture':'late evidence'}
+    host.call.side_effect=call
+    with pytest.raises(BudgetExhausted):
+        run_local_operation(host,CTX,'field_probe',budget=b)
+    assert host.call.call_count==(1 if boundary=='start' else 2)
+
+
+@pytest.mark.parametrize('boundary',['start','poll'])
+def test_local_adapter_discards_late_native_receipt_without_budget(boundary,monkeypatch):
+    import browser_local_motor as motor
+    now=[10.]
+    monkeypatch.setattr(motor.time,'monotonic',lambda:now[0])
+    host=Mock()
+    def call(action,*args):
+        if action=='local_motor_start':
+            if boundary=='start':now[0]=18.
+            return {'ok':True,'request_id':'fixture'}
+        assert action=='local_motor_poll'
+        now[0]=18.
+        return {'ok':True,'status':'OBSERVED','fixture':'late evidence'}
+    host.call.side_effect=call
+    assert motor.run_local_operation(host,CTX,'field_probe')=={'ok':False,'status':'TIMEOUT'}
+    assert host.call.call_count==(1 if boundary=='start' else 2)

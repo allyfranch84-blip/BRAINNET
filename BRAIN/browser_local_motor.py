@@ -270,14 +270,21 @@ def run_local_operation(host,context,mode,*,budget=None,data=None):
     def check():
         if budget is not None:budget.check_active()
     check()
+    # Include native startup in the same bounded observation envelope.
+    deadline=min(time.monotonic()+7,budget.deadline_monotonic) if budget is not None else time.monotonic()+7
     start=host.call('local_motor_start',key,{**expected,'authorized':True,'mode':mode,**(data or {})})
+    check()
+    if time.monotonic()>=deadline:return {'ok':False,'status':'TIMEOUT'}
     if not start.get('ok'):return start
     request_id=start.get('request_id')
     if not isinstance(request_id,str):return {'ok':False,'status':'UNAVAILABLE'}
-    deadline=min(time.monotonic()+7,budget.deadline_monotonic) if budget is not None else time.monotonic()+7
     while time.monotonic()<deadline:
         check()
         result=host.call('local_motor_poll',key,{**expected,'request_id':request_id})
+        # The native call may have outlived this task. Discard late evidence;
+        # never infer that an already dispatched native effect was undone.
+        check()
+        if time.monotonic()>=deadline:return {'ok':False,'status':'TIMEOUT'}
         if not result.get('ok') or result.get('status')!='PENDING':return result
         if budget is not None:budget.cancellation_event.wait(.08)
         else:time.sleep(.08)
