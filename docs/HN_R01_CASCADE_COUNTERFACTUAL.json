@@ -1,0 +1,63 @@
+{
+  "schema": "brainnet.k05d8.cascade_counterfactual.v1",
+  "source_blobs": {
+    "HN_R01_APPEARANCE_STRESS_RESULT.json": "110d5b3c0a777717f95d0ec3919b3788434833fc",
+    "HN_R01_APPEARANCE_PHOTO_RESULT.json": "5b9aba66eebb1f29740cd6708a9a41649a1d278d"
+  },
+  "synthetic": {
+    "geometry": {
+      "tp": 5,
+      "fp": 8,
+      "fn": 7,
+      "appearance_calls": 0,
+      "precision": 0.38461538461538464,
+      "recall": 0.4166666666666667
+    },
+    "appearance": {
+      "tp": 6,
+      "fp": 1,
+      "fn": 6,
+      "appearance_calls": 12,
+      "precision": 0.8571428571428571,
+      "recall": 0.5
+    },
+    "geometry_then_appearance": {
+      "tp": 6,
+      "fp": 8,
+      "fn": 6,
+      "appearance_calls": 2,
+      "precision": 0.42857142857142855,
+      "recall": 0.5
+    }
+  },
+  "photograph": {
+    "geometry": {
+      "links_recovered": 11,
+      "expected_links": 13,
+      "appearance_calls": 0
+    },
+    "appearance": {
+      "links_recovered": 7,
+      "expected_links": 13,
+      "appearance_calls": 13
+    },
+    "geometry_then_appearance": {
+      "links_recovered": 12,
+      "expected_links": 13,
+      "appearance_calls": 2
+    }
+  },
+  "unsafe_early_accept_cases": [
+    "distinct_color_swap",
+    "same_color_swap",
+    "same_histogram_texture_swap",
+    "different_color_replacement"
+  ],
+  "candidate_rejected": true,
+  "counterfactual_only": true,
+  "independent_evaluation": false,
+  "actual_cascade_latency_measured": false,
+  "real_detector_calls": 0,
+  "production_promoted": false,
+  "action_authorized": false
+}

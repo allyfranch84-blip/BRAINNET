@@ -61,6 +61,13 @@ jobs:
           python -c "import json,sys; from pathlib import Path; sys.path.insert(0,'BRAIN'); from lab_r01_appearance_stress import run; expected=json.loads(Path('docs/HN_R01_APPEARANCE_STRESS_RESULT.json').read_text(encoding='utf-8')); actual=run(); assert actual==expected; print(json.dumps(actual['totals'],allow_nan=False))"
           exit $LASTEXITCODE
 
+      - name: R01 frozen perceptual cascade reproduction
+        if: runner.os == 'Linux'
+        shell: pwsh
+        run: |
+          python -c "import json,sys; from pathlib import Path; sys.path.insert(0,'BRAIN'); from lab_r01_perceptual_cascade import replay; root=Path('docs'); actual=replay(root); expected=json.loads((root/'HN_R01_CASCADE_COUNTERFACTUAL.json').read_text(encoding='utf-8')); assert actual==expected; print(json.dumps(actual,allow_nan=False))"
+          exit $LASTEXITCODE
+
   gui:
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -1,7 +1,7 @@
 {
   "schema": "brainnet.r01.proposition_source_diagnostic.v1",
   "provenance": "Paráfrases e perguntas de autoria Chat 1 em português, documentações oficiais consultadas em 08/12/2026; referências por claim.",
-  "limitations": "16 casos, 24 claims distintos; autoria única, dois grupos Python, não cego. Negativos: ausência de suporte no catálogo. Sem conectores explícitos; não mede fechamento discursivo. Sem calibração.",
+  "limitations": "16 casos, 24 claims distintos; autoria única, dois grupos Python, não cego. Negativos: ausência de suporte no catálogo. Sem conectores explícitos; não mede fechamento discursivo. Sem calibração. Correção de representação após CI 47981339482: digest_size e file_digest mantidos nas referências oficiais com âncoras, sujeitos parafraseados em linguagem natural porque o contrato MOAC atual proíbe sublinhados. Não mede emissão fiel desses identificadores técnicos; mudança de superfície pode afetar ranking. Nenhum ajuste de score, perguntas ou oráculo.",
   "sources": [
     {
       "group": "git-status",
@@ -1576,14 +1576,14 @@
                   "heading": "Funções documentadas",
                   "claims": [
                     {
-                      "subject": "O atributo digest_size",
+                      "subject": "O atributo de tamanho do resumo",
                       "number": "singular",
                       "predicate": "has_function",
                       "object": "informar o tamanho do resumo em bytes",
                       "connector": "none"
                     },
                     {
-                      "subject": "A função file_digest",
+                      "subject": "A função de resumo de arquivo",
                       "number": "singular",
                       "predicate": "has_function",
                       "object": "calcular o resumo do conteúdo de um arquivo aberto para leitura binária",
@@ -1594,8 +1594,8 @@
               ]
             },
             "evidence_refs": [
-              "https://docs.python.org/3.12/library/hashlib.html",
-              "https://docs.python.org/3.12/library/hashlib.html"
+              "https://docs.python.org/3.12/library/hashlib.html#hash.digest_size",
+              "https://docs.python.org/3.12/library/hashlib.html#hashlib.file_digest"
             ]
           }
         ],
@@ -1697,14 +1697,14 @@
                   "heading": "Funções documentadas",
                   "claims": [
                     {
-                      "subject": "O atributo digest_size",
+                      "subject": "O atributo de tamanho do resumo",
                       "number": "singular",
                       "predicate": "has_function",
                       "object": "informar o tamanho do resumo em bytes",
                       "connector": "none"
                     },
                     {
-                      "subject": "A função file_digest",
+                      "subject": "A função de resumo de arquivo",
                       "number": "singular",
                       "predicate": "has_function",
                       "object": "calcular o resumo do conteúdo de um arquivo aberto para leitura binária",
@@ -1715,8 +1715,8 @@
               ]
             },
             "evidence_refs": [
-              "https://docs.python.org/3.12/library/hashlib.html",
-              "https://docs.python.org/3.12/library/hashlib.html"
+              "https://docs.python.org/3.12/library/hashlib.html#hash.digest_size",
+              "https://docs.python.org/3.12/library/hashlib.html#hashlib.file_digest"
             ]
           }
         ],
@@ -1827,14 +1827,14 @@
                   "heading": "Funções documentadas",
                   "claims": [
                     {
-                      "subject": "O atributo digest_size",
+                      "subject": "O atributo de tamanho do resumo",
                       "number": "singular",
                       "predicate": "has_function",
                       "object": "informar o tamanho do resumo em bytes",
                       "connector": "none"
                     },
                     {
-                      "subject": "A função file_digest",
+                      "subject": "A função de resumo de arquivo",
                       "number": "singular",
                       "predicate": "has_function",
                       "object": "calcular o resumo do conteúdo de um arquivo aberto para leitura binária",
@@ -1845,8 +1845,8 @@
               ]
             },
             "evidence_refs": [
-              "https://docs.python.org/3.12/library/hashlib.html",
-              "https://docs.python.org/3.12/library/hashlib.html"
+              "https://docs.python.org/3.12/library/hashlib.html#hash.digest_size",
+              "https://docs.python.org/3.12/library/hashlib.html#hashlib.file_digest"
             ]
           }
         ],
@@ -1958,14 +1958,14 @@
                   "heading": "Funções documentadas",
                   "claims": [
                     {
-                      "subject": "O atributo digest_size",
+                      "subject": "O atributo de tamanho do resumo",
                       "number": "singular",
                       "predicate": "has_function",
                       "object": "informar o tamanho do resumo em bytes",
                       "connector": "none"
                     },
                     {
-                      "subject": "A função file_digest",
+                      "subject": "A função de resumo de arquivo",
                       "number": "singular",
                       "predicate": "has_function",
                       "object": "calcular o resumo do conteúdo de um arquivo aberto para leitura binária",
@@ -1976,8 +1976,8 @@
               ]
             },
             "evidence_refs": [
-              "https://docs.python.org/3.12/library/hashlib.html",
-              "https://docs.python.org/3.12/library/hashlib.html"
+              "https://docs.python.org/3.12/library/hashlib.html#hash.digest_size",
+              "https://docs.python.org/3.12/library/hashlib.html#hashlib.file_digest"
             ]
           }
         ],

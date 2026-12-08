@@ -598,7 +598,12 @@ def test_source_proposition_diagnostic_annotation_and_budget(index):
     assert len({r["source_group"] for r in corpus["cases"]}) == 4
     _, blocks, _ = prepare_case(row["case"], allow_empty_required=True)
     source = next(r["url"] for r in corpus["sources"] if r["group"] == row["source_group"])
-    assert len(blocks)==3 and all(ref == source for _,_,refs in blocks.values() for ref in refs)
+    assert len(blocks)==3
+    if row["source_group"] == "python-hashlib":
+        assert list(blocks[3][2]) == [source+"#hash.digest_size", source+"#hashlib.file_digest"]
+        assert all(ref == source for i, (_,_,refs) in blocks.items() if i != 3 for ref in refs)
+    else:
+        assert all(ref == source for _,_,refs in blocks.values() for ref in refs)
     required = [ref for objective in row["objectives"] for ref in objective["claims"]]
     oracle = evaluate_proposition_coverage(row["case"], selected_claims=required,
         objectives=row["objectives"], optional_claims=row["optional_claims"])
