@@ -112,3 +112,94 @@ def test_t8_compat_find_path(pdag):
     assert res is not None
     assert "passos" in res
     assert res["passos"][0]["acao"] == "WAIT"
+
+
+def _record_verified_fixture(pdag, key, intent):
+    # Synthetic historical evidence, no native action is performed.
+    pdag.record_demonstration(key,intent,{"passos":[{"acao":"CLICK",
+        "feedback":{"lambda_obs":1,"ncd_real":.5,"observed_hwnd":7}}]})
+    assert pdag.flush_pending_writes(5.)
+
+
+def test_exact_proposal_consumes_persisted_intent_and_remains_read_only(pdag):
+    import sqlite3
+    _record_verified_fixture(pdag,"trajectory:abrir teste","abrir teste")
+    def dump():
+        with closing(sqlite3.connect(pdag.db_path)) as conn:
+            return list(conn.iterdump())
+    before=dump()
+    r=pdag.propose_verified_procedure("trajectory:abrir teste",{"hwnd":7,"pid":8},
+                                     expected_intent="  ABRIR TESTE ")
+    assert r["status"]=="PROPOSED" and r["historically_verified"]
+    assert r["context_revalidation_required"] and not r["execution_authorized"]
+    assert r["steps"][0]["acao"]=="CLICK"
+    assert dump()==before
+    r["steps"].clear()
+    assert pdag.propose_verified_procedure("trajectory:abrir teste",{"hwnd":7,"pid":8},
+                                          expected_intent="abrir teste")["steps"]
+
+
+def test_proposal_refuses_persisted_goal_mismatch(pdag):
+    _record_verified_fixture(pdag,"trajectory:abrir teste","outro objetivo")
+    assert pdag.propose_verified_procedure("trajectory:abrir teste",{"hwnd":7,"pid":8},
+                                          expected_intent="abrir teste") is None
+
+
+@pytest.mark.parametrize("suffix",[""," a"," b"])
+def test_legacy_prefix_collision_never_used_by_strict_proposal(pdag,suffix):
+    prefix="x"*40
+    _record_verified_fixture(pdag,"trajectory:"+prefix,prefix+" original")
+    assert pdag.propose_verified_procedure("trajectory:"+prefix,{"hwnd":7,"pid":8},
+                                          expected_intent=prefix+suffix) is None
+
+
+def test_exact_proposal_refuses_retracted_or_unverified(pdag):
+    key="trajectory:abrir teste"
+    pdag.record_human_demonstration(key,"abrir teste",{"passos":[{"acao":"CLICK"}]})
+    assert pdag.propose_verified_procedure(key,{"hwnd":7,"pid":8},expected_intent="abrir teste") is None
+    _record_verified_fixture(pdag,key,"abrir teste")
+    pdag.deactivate_route(key)
+    assert pdag.propose_verified_procedure(key,{"hwnd":7,"pid":8},expected_intent="abrir teste") is None
+
+
+@pytest.mark.parametrize("mode",["ready","scope_changed","budget_changed","long","disabled","no_budget"])
+def test_existing_kernel_procedure_proposal_boundary(pdag,monkeypatch,mode):
+    import ast
+    import os
+    import logging
+    from pathlib import Path
+    from types import SimpleNamespace as NS
+    from unittest.mock import Mock
+    _record_verified_fixture(pdag,"trajectory:abrir teste","abrir teste")
+    tree=ast.parse(Path(__file__).with_name("BRAINNET.py").read_text(encoding="utf-8-sig"))
+    method=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef)
+                and n.name=="_executar_comando_interno")
+    branch=next(n for n in ast.walk(method) if isinstance(n,ast.If)
+                and "BRAINNET_PROCEDURAL_PROPOSALS" in ast.unparse(n.test))
+    wrapper=ast.parse("def run(self,prompt_raw,ctx_agora):\n    pass\n    return ctx_agora")
+    wrapper.body[0].body[0]=branch
+    budget=NS(check_active=Mock())
+    current=NS(get=lambda:budget if mode!="no_budget" else None)
+    host=NS(_active_workspace_chat="chat-a")
+    def read(*args,**kwargs):
+        result=pdag.propose_verified_procedure(*args,**kwargs)
+        if mode=="scope_changed":host._active_workspace_chat="chat-b"
+        if mode=="budget_changed":current.get=lambda:None
+        return result
+    provider=NS(propose_verified_procedure=Mock(side_effect=read))
+    host._kernel=NS(pdag=provider)
+    env=dict(os=os,current_task_budget=current,logger=logging.getLogger("test"))
+    exec(compile(ast.fix_missing_locations(wrapper),"kernel_proposal_branch","exec"),env)
+    if mode=="disabled":monkeypatch.delenv("BRAINNET_PROCEDURAL_PROPOSALS",raising=False)
+    else:monkeypatch.setenv("BRAINNET_PROCEDURAL_PROPOSALS","1")
+    original={"hwnd":7,"pid":8}
+    r=env["run"](host,"x"*40+" a" if mode=="long" else "abrir teste",original)
+    assert ("procedural_proposal" in r)==(mode=="ready")
+    assert "procedural_proposal" not in original
+    if mode in ("long","disabled","no_budget"):
+        provider.propose_verified_procedure.assert_not_called()
+    else:
+        provider.propose_verified_procedure.assert_called_once_with(
+            "trajectory:abrir teste",original,expected_intent="abrir teste")
+        assert budget.check_active.call_count==2
+    if mode=="ready":assert not r["procedural_proposal"]["execution_authorized"]

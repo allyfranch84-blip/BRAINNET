@@ -4,6 +4,7 @@ on:
     branches: [review/neuro-chat2-native-integration]
     paths:
       - BRAIN/lab_native_perception_smoke.py
+      - BRAIN/uia_chat_readonly.py
       - .github/workflows/native-perception-hmem-smoke.yml
 permissions:
   contents: read

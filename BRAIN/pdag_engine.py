@@ -633,16 +633,53 @@ class MyelinatedPDAGEngine:
         with closing(sqlite3.connect(self.db_path, timeout=5)) as conn, conn:
             conn.execute("UPDATE concepts SET status_habilidade = 2 WHERE id IN (SELECT concept_id FROM concept_skill_routes WHERE route_key = ?)", (route_key,))
 
-    def propose_verified_procedure(self, context_key, current_context):
-        """Exact verified-route lookup; proposal alone never permits execution."""
+    def propose_verified_procedure(self, context_key, current_context, *, expected_intent=None):
+        """Exact verified-route lookup; proposal alone never permits execution.
+
+        The Kernel supplies the complete objective. Legacy trajectory keys
+        can be truncated to 40 characters, so reject potentially ambiguous
+        keys rather than infer identity or migrate historical records here.
+        The compatibility API without expected_intent remains unchanged.
+        """
         if not isinstance(context_key, str) or not context_key:
             return None
         if not isinstance(current_context, dict) or not current_context.get('hwnd') or not current_context.get('pid'):
             return None
-        route = self.find_myelinated_path(context_key, exact_only=True)
-        if not isinstance(route, dict) or route.get('__meta__', {}).get('teacher_verified') is not True:
-            return None
-        steps = route.get('passos')
+        if expected_intent is not None:
+            if not isinstance(expected_intent,str):
+                return None
+            objective=expected_intent.lower().strip()
+            if (not objective or len(objective)>=40
+                    or context_key!='trajectory:'+objective):
+                return None
+            # Single read of the exact persisted intent and procedure, under
+            # the existing RAM lock. Do not flush writes or start a worker.
+            from pathlib import Path
+            with self._lock:
+                idx=self.id_to_index.get(context_key)
+                if (idx is None or not self.is_active[idx] or not self.is_myelinated[idx]
+                        or not self.teacher_verified[idx]):
+                    return None
+                try:
+                    with closing(sqlite3.connect(Path(self.db_path).as_uri()+'?mode=ro',
+                                                 uri=True,timeout=.25)) as conn:
+                        row=conn.execute(
+                            "SELECT intent,pipeline_spec FROM pdag_nodes WHERE context_key=? "
+                            "AND is_active=1 AND is_myelinated=1 AND teacher_verified=1",
+                            (context_key,)).fetchone()
+                    if not row or row[0].lower().strip()!=objective:
+                        return None
+                    spec=json.loads(row[1])
+                    if not isinstance(spec,dict):
+                        return None
+                    steps=spec.get('passos')
+                except (sqlite3.Error,ValueError,TypeError,AttributeError):
+                    return None
+        else:
+            route = self.find_myelinated_path(context_key, exact_only=True)
+            if not isinstance(route, dict) or route.get('__meta__', {}).get('teacher_verified') is not True:
+                return None
+            steps = route.get('passos')
         if not isinstance(steps, list) or not steps:
             return None
         import copy

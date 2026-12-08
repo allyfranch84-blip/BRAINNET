@@ -6195,11 +6195,21 @@ class BrainnetBridge:
 
         if os.getenv('BRAINNET_PROCEDURAL_PROPOSALS') == '1' and isinstance(ctx_agora, dict):
             try:
-                key = f"trajectory:{prompt_raw.lower().strip()[:40]}"
-                proposal = self._kernel.pdag.propose_verified_procedure(key, ctx_agora)
-                if proposal is not None:
-                    ctx_agora = dict(ctx_agora)
-                    ctx_agora['procedural_proposal'] = proposal
+                budget = current_task_budget.get()
+                scope = getattr(self, '_active_workspace_chat', None)
+                objective = prompt_raw.lower().strip()
+                # Do not infer a procedural identity from a truncated goal.
+                # No new native read, lazy initialization or execution.
+                pdag = vars(self._kernel).get('pdag')
+                if budget is not None and pdag is not None and 0 < len(objective) < 40:
+                    budget.check_active()
+                    proposal = pdag.propose_verified_procedure(
+                        'trajectory:'+objective, ctx_agora, expected_intent=prompt_raw)
+                    budget.check_active()
+                    if (proposal is not None and current_task_budget.get() is budget
+                            and getattr(self, '_active_workspace_chat', None) == scope):
+                        ctx_agora = dict(ctx_agora)
+                        ctx_agora['procedural_proposal'] = proposal
             except Exception:
                 logger.debug('Consulta procedural indisponível', exc_info=True)
 
