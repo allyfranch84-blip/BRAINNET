@@ -147,7 +147,9 @@ def dispatch_comment(api,path,comment,request,lifecycle):
         elif tool in RUNTIME_READ or tool in ('eval_submit','eval_result','eval_batch_submit','eval_batch_result'):
             receipt = dispatch_runtime(request,lifecycle)
             if receipt.get('isError'):
-                receipt = {'content':[{'type':'text','text':json.dumps({'status':'KERNEL_UNREACHABLE'})}]}
+                failure = ({'status':'SELFTEST_RECEIPT_UNAVAILABLE','execution_confirmed':False}
+                           if tool=='runtime_selftest' else {'status':'KERNEL_UNREACHABLE'})
+                receipt = {'content':[{'type':'text','text':json.dumps(failure)}]}
         else:
             receipt = kernel_independent_receipt('tools/call', {'name':tool,'arguments':{}})
         payload = {'request_id': comment['id'], 'tool': request['tool'],

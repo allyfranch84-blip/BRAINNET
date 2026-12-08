@@ -5,6 +5,7 @@ import os
 import sys
 import threading
 import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -32,6 +33,7 @@ def start(bridge):
         return None
     approved_goal = os.environ.get('BRAINNET_SUPERVISOR_GOAL')
     lock = threading.Lock()
+    runtime_instance_id = uuid.uuid4().hex
     task = {}
     submitted_at = None
     from remote_evaluation import RemoteEvaluation
@@ -149,6 +151,7 @@ def start(bridge):
                                 from runtime_selftest import run as run_selftest
                                 response=run_selftest(type(bridge))
                                 response['pid']=os.getpid()
+                                response['runtime_instance_id']=runtime_instance_id
                 elif name in ('observe_browser_structure','observe_browser_drawing'):
                     kernel=getattr(bridge,'_kernel',None)
                     task_lock=getattr(kernel,'_runtime_task_lock',None)
@@ -184,6 +187,7 @@ def start(bridge):
                             active_tasks = len(kernel._runtime_tasks)
                     sequence = getattr(bridge,'_browser_goal_sequence',None)
                     response = {'status': 'ONLINE', 'pid': os.getpid(),
+                                'runtime_instance_id': runtime_instance_id,
                                 'permissions': ['observe','synthetic_evaluation']+(['submit_once'] if approved_goal else []),
                                 'active_tasks':active_tasks+int(evaluation.active()) if active_tasks is not None else None,
                                 'browser_stage':sequence.summary()['stage'] if sequence else None,
@@ -223,8 +227,10 @@ def mcp_request(method, params):
     request = Request(f'http://127.0.0.1:{port}/supervisor', json.dumps(params).encode(),
                       {'Authorization':'Bearer '+token,'Content-Type':'application/json'})
     try:
-        with build_opener(ProxyHandler({})).open(request,timeout=10 if params.get('name') in ('observe_browser_structure','observe_browser_drawing') else 4) as reply:
-            limit=65536 if params.get('name') in ('eval_result','eval_batch_result') else LIMIT
+        name=params.get('name')
+        timeout=45 if name=='runtime_selftest' else (10 if name in ('observe_browser_structure','observe_browser_drawing') else 4)
+        with build_opener(ProxyHandler({})).open(request,timeout=timeout) as reply:
+            limit=65536 if name in ('eval_result','eval_batch_result','runtime_selftest') else LIMIT
             raw=reply.read(limit+1)
             if len(raw)>limit:return {'isError':True,'content':[{'type':'text','text':'RESPONSE_LIMIT'}]}
             payload=raw.decode()
