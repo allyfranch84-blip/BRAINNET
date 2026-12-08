@@ -1,0 +1,141 @@
+{
+  "schema": "brainnet.r01.hn02_hn03_result_summary.v1",
+  "source": "Execution in isolated Linux container of exact HN02/HN03 modules, injected NumPy fallback similarity formula only; summary transcribed from local JSON receipt.",
+  "source_run": 47969746842,
+  "artifact_id": 16128315232,
+  "source_commit": "6d4169922722ecdce6a0d8ac2e6e8e853a9093f5",
+  "zip_sha256": "0e6b6b5d68e4d6f4e59d9228ec66dbe158f25ec7aab4987af7a766c3a21ceb59",
+  "embedding_sha256": "e82a9999d1852d72cc23d20bf825fe535bc05e7816af01fd2b2a73cfa2a0ffac",
+  "corpus_sha256_reported": "069d11f283eba1e444d90e5396718306f07ce1f62001d251abb8f8697d8980a3",
+  "corpus_git_blob": "a0cc9c5877dd9176affa4b86efe01d02bca34c16",
+  "corpus_metadata_checked": true,
+  "corpus_bytes_hash_independently_checked": false,
+  "model": {
+    "id": "intfloat/multilingual-e5-small",
+    "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+    "weight_sha256_reported": "1a55775f53449dac10a2bcbc312469fac40b96d53198c407081a831f81c98477",
+    "prefix": "passage: ",
+    "pooling": "attention-mask mean",
+    "normalization": "L2 float32",
+    "dimension": 384
+  },
+  "samples": {
+    "count": 30,
+    "split_counts": [
+      12,
+      6,
+      6,
+      6
+    ],
+    "norm_min": 0.9999998807907104,
+    "norm_max": 1
+  },
+  "environment": {
+    "python": "3.13.5",
+    "numpy": "2.3.5",
+    "openblas_threads": 1,
+    "omp_threads": 1,
+    "source_blobs": {
+      "hn_incremental": "45130fc94f9d7fd0d8fd578349b4527849b6d7be",
+      "hn_learned_projection": "62280be7c3bac9b501a825062b991107639e4a3e"
+    },
+    "engine": "Exact NumPy fallback arithmetic of hyperdimensional.py similarity; no complete FHRR engine/Numba/WAVES"
+  },
+  "protocol": {
+    "seed": 42,
+    "dimension": 1024,
+    "old_labels": [
+      "backup",
+      "cache",
+      "checksum"
+    ],
+    "new_labels": [
+      "compression",
+      "encryption",
+      "sync"
+    ],
+    "steps": 40,
+    "rate": 0.4,
+    "selection": "validation only, held-out published test"
+  },
+  "hn02": {
+    "real": {
+      "validation_old_before": 2,
+      "validation_old_after": 2,
+      "validation_new_before": 0,
+      "validation_new_after": 1,
+      "test_old_before": 2,
+      "test_old_after": 2,
+      "test_new_before": 0,
+      "test_new_after": 3,
+      "validation_lost": 0,
+      "test_old_lost": 0,
+      "accepted_in_lab": true
+    },
+    "fhrr": {
+      "validation_old_before": 1,
+      "validation_old_after": 1,
+      "validation_new_before": 0,
+      "validation_new_after": 2,
+      "test_old_before": 2,
+      "test_old_after": 2,
+      "test_new_before": 0,
+      "test_new_after": 3,
+      "validation_lost": 0,
+      "test_old_lost": 0,
+      "accepted_in_lab": true
+    },
+    "denominator_each_group": 3
+  },
+  "hn03": {
+    "training": {
+      "parameters": 384,
+      "optimizer_steps": 40,
+      "pairs": 12,
+      "initial_loss": 0.4100053081897613,
+      "final_loss": 0.4086712115541228,
+      "weights_changed": true,
+      "weight_sha256": "716354a8209e7cadfaedfdb603c5086c3b5ab24e4b68ba427b88d8e9f4a6ecab"
+    },
+    "arms": {
+      "real_fixed": {
+        "validation": 3,
+        "test": 5,
+        "payload_bytes": 9216
+      },
+      "fhrr_fixed": {
+        "validation": 3,
+        "test": 5,
+        "payload_bytes": 49152
+      },
+      "real_learned": {
+        "validation": 3,
+        "test": 5,
+        "payload_bytes": 9216,
+        "eligible": false
+      },
+      "fhrr_learned": {
+        "validation": 3,
+        "test": 5,
+        "payload_bytes": 49152,
+        "eligible": false
+      }
+    },
+    "denominator": 6,
+    "abstentions": 0
+  },
+  "metrics": {
+    "hosted_load_seconds": 1.6449189260000026,
+    "hosted_extraction_seconds": 0.20817464200000302,
+    "hosted_process_peak_rss_bytes": 1099104256,
+    "local_hn02_hn03_seconds": 0.020085750000362168,
+    "local_process_peak_rss_bytes": 101605376,
+    "local_adapter_training_seconds": 0.006429371000194806,
+    "projection_matrix_bytes": 1572864,
+    "adapter_weight_bytes": 4608
+  },
+  "independent_source_test": false,
+  "production_promoted": false,
+  "persistent_memory_written": false,
+  "action_authorized": false
+}
