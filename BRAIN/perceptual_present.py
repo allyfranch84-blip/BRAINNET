@@ -131,6 +131,7 @@ class PerceptualPresent:
         self._channels={}
         self._version=0
         self._last_external=None
+        self._focus_changed_at=None
 
     def _read_uia(self):
         # Peripheral UIA reads geometry/types only, not names, document contents or values.
@@ -162,6 +163,16 @@ class PerceptualPresent:
             previous=self._channels.get(name)
             if previous and ended<previous['ended']:
                 return False
+            if name=='spatial' and previous is not None:
+                old_focus=(previous['value'].get('foreground') if previous['status']=='OBSERVED'
+                           and isinstance(previous['value'],dict) else None)
+                new_focus=(value.get('foreground') if status=='OBSERVED'
+                           and isinstance(value,dict) else None)
+                # Returning to a prior HWND does not revive evidence acquired
+                # before an observed focus transition or a gap in observation.
+                if (old_focus!=new_focus or previous['status']!=status
+                        or ended-previous['ended']>self.max_age['spatial']):
+                    self._focus_changed_at=ended
             self._version+=1
             self._channels[name]={'status':status,'started':started,'ended':ended,
                                   'version':self._version,'value':deepcopy(value)}
@@ -196,6 +207,7 @@ class PerceptualPresent:
             with self._lock:
                 self._channels.clear()
                 self._last_external=None
+                self._focus_changed_at=None
                 self._version+=1
                 self._stop.clear()
             self._threads=[threading.Thread(target=self._loop,args=(name,),name='brainnet-present-'+name,daemon=True)
@@ -209,6 +221,7 @@ class PerceptualPresent:
                 self._stop.set()
                 self._channels.clear()
                 self._last_external=None
+                self._focus_changed_at=None
                 self._version+=1
             end=time.monotonic()+timeout
             for worker in self._threads:
@@ -221,6 +234,7 @@ class PerceptualPresent:
             channels=deepcopy(self._channels)
             last=deepcopy(self._last_external)
             version=self._version
+            focus_changed_at=self._focus_changed_at
         for name in self.intervals:
             channel=channels.get(name)
             if channel is None:
@@ -244,6 +258,8 @@ class PerceptualPresent:
             uia_window=uia['value'].get('window')
             if not uia_window:
                 uia['status']=uia['value'].get('status','UNAVAILABLE')
+            elif (focus_changed_at is not None and uia['started']<=focus_changed_at):
+                uia['status']='CONTEXT_CHANGED'
             elif uia_window.get('hwnd')!=foreground or not any((w['hwnd'],w['pid'],w['started'])==(uia_window['hwnd'],uia_window['pid'],uia_window['started']) for w in windows):
                 uia['status']='CONTEXT_CHANGED'
         return {'version':version,'at':now,'foreground':foreground,

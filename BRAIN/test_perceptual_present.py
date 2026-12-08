@@ -61,3 +61,38 @@ def test_monitor_query_excludes_minimized_and_outside_windows():
     present.publish('windows',{'windows':[dict(window,z_index=0),dict(window,hwnd=42,app='visible.exe',rect=(100,0,200,100),z_index=1),dict(window,hwnd=43,app='hidden.exe',rect=(100,0,200,100),minimized=True,z_index=2)]},9.9,10.)
     reply=describe_monitor(present.snapshot(),2)['reply']
     assert 'visible.exe' in reply and 'hidden.exe' not in reply and 'paint.exe' not in reply
+
+
+def test_focus_return_does_not_revive_prior_uia_sample():
+    present,time,window=make()
+    present.publish('uia',{'status':'OBSERVED','window':window,'count':2},9.9,10.)
+    assert present.snapshot()['channels']['uia']['status']=='OBSERVED'
+    time[0]=10.1
+    present.publish('spatial',{'foreground':42},10.,10.1)
+    time[0]=10.2
+    present.publish('spatial',{'foreground':41},10.1,10.2)
+    assert present.snapshot()['channels']['uia']['status']=='CONTEXT_CHANGED'
+    assert present.observation_receipt()['channels']['uia']['status']=='CONTEXT_CHANGED'
+    # Even a late-returning UIA scan started before the transition is not fresh.
+    time[0]=10.3
+    present.publish('uia',{'status':'OBSERVED','window':window,'count':2},10.05,10.3)
+    assert present.snapshot()['channels']['uia']['status']=='CONTEXT_CHANGED'
+    time[0]=10.4
+    present.publish('uia',{'status':'OBSERVED','window':window,'count':2},10.31,10.4)
+    assert present.snapshot()['channels']['uia']['status']=='OBSERVED'
+
+
+def test_unobserved_focus_gap_does_not_revalidate_old_uia():
+    present,time,window=make()
+    present.publish('uia',{'status':'OBSERVED','window':window,'count':2},9.9,10.)
+    time[0]=10.8
+    present.publish('spatial',{'foreground':41},10.7,10.8)
+    assert present.snapshot()['channels']['uia']['status']=='CONTEXT_CHANGED'
+
+
+def test_ordinary_spatial_updates_preserve_current_uia():
+    present,time,window=make()
+    present.publish('uia',{'status':'OBSERVED','window':window,'count':2},9.9,10.)
+    time[0]=10.1
+    present.publish('spatial',{'foreground':41},10.,10.1)
+    assert present.snapshot()['channels']['uia']['status']=='OBSERVED'
