@@ -156,3 +156,96 @@ def chat_reply(result):
     return (f"UIA {status}: HWND {result.get('hwnd')}, PID {result.get('pid')}; "
             f"{result.get('reason', 'sem evidência válida')}. "
             f"Latência {result['elapsed_ms']} ms. Nenhuma observação confirmada.")
+
+
+def scan_explicit_concept(hwnd,pid,kind,*,scanner,provider_available,index,
+                          check_active,scope_allowed,inspector=None,
+                          clock=time.monotonic):
+    """Reuse the explicit bounded UIA read and public H-MEM/MOAC contracts.
+    Caller owns authorization; no capture, focus, model, memory initialization
+    or action. Select a unique control category; never select the first match.
+    """
+    from ui_ontology import UIKind,kind_from_role
+    from ui_scene_graph import build_scene_graph
+    from perceptual_concept_bridge import recall_revalidated_kind
+    from moac_conceptual_memory import PUBLIC_SCOPE
+    from moac_vehicle import compose_perceived_public
+    def done(status,reply='Conceito não confirmado; nenhuma ação executada.',**extra):
+        return dict(status=status,reply=reply,logs=[],dispatched=False,
+            action_authorized=False,goal_verified=False,identity_verified=False,
+            facts_verified=False,semantic_learning_blocked=True,**extra)
+    kinds=[k for k in UIKind if k is not UIKind.UNKNOWN and k.value.casefold()==kind]
+    if len(kinds)!=1:return done('KIND_UNAVAILABLE')
+    selected=kinds[0]
+    if (type(hwnd) is not int or type(pid) is not int or hwnd<=0 or pid<=0
+            or hwnd>=2**(8*struct.calcsize('P')) or pid>=2**32 or pid==os.getpid()):
+        return done('TARGET_INVALID')
+    if getattr(index,'read_only',False) is not True:return done('MEMORY_UNAVAILABLE')
+    inspect=inspector if inspector is not None else inspect_window
+    def active():
+        if check_active() is False or scope_allowed() is not True:
+            raise ValueError('CONTEXT_CHANGED')
+    def identity():
+        active()
+        value=inspect(hwnd)
+        if (not isinstance(value,dict) or value.get('hwnd')!=hwnd or value.get('pid')!=pid
+                or type(value.get('started')) not in (int,float)
+                or not math.isfinite(value['started']) or value['started']<=0
+                or not _valid_rect(value.get('rect'))):
+            raise ValueError('CONTEXT_CHANGED')
+        return dict(hwnd=hwnd,pid=pid,process_started=value['started'],
+                    window_rect=tuple(value['rect']))
+    try:
+        start=clock()
+        before=identity()
+        def checked_inspect(h):
+            current=identity()
+            if current!=before:raise ValueError('CONTEXT_CHANGED')
+            return dict(hwnd=h,pid=pid,started=current['process_started'],
+                        rect=current['window_rect'])
+        scan=scan_explicit_window(hwnd,pid,scanner=scanner,provider_available=provider_available,
+                                  inspector=checked_inspect,keep_rows=True)
+        rows=scan.pop('rows',None)
+        if scan['status']!='OBSERVED':return done(scan['status'])
+        if not isinstance(rows,list) or len(rows)>=100:return done('OBSERVATION_INCOMPLETE')
+        def check():
+            if identity()!=before or not 0<=clock()-start<=5:
+                raise ValueError('CONTEXT_CHANGED')
+        check()
+        # Do not let a discarded invalid rectangle hide an ambiguous category.
+        matching=[r for r in rows if isinstance(r,dict)
+                  and kind_from_role(_control_type(r))==selected]
+        if len(matching)!=1:return done('TARGET_AMBIGUOUS' if matching else 'ELEMENT_UNAVAILABLE')
+        if not _valid_rect(matching[0].get('rect')):return done('OBSERVATION_INCOMPLETE')
+        # Only metadata enters the scene, not names, values, text or references.
+        clean=[dict(control_type=_control_type(r),rect=tuple(r['rect']))
+               for r in rows if isinstance(r,dict) and _valid_rect(r.get('rect'))]
+        graph=build_scene_graph(app=before,frame={'coordinate_space':'screen_physical',
+            'window_rect':before['window_rect']},uia=clean,observed_at=start)
+        matches=[e for e in graph.elements if kind_from_role(e.role)==selected]
+        if len(matches)!=1:return done('TARGET_AMBIGUOUS' if matches else 'ELEMENT_UNAVAILABLE')
+        obs={'status':'OBSERVED','scene':graph.to_dict()}
+        def binding():
+            return dict(scope=PUBLIC_SCOPE,observation_id=graph.observation_id,app=identity())
+        def recall(scope,value,**kw):
+            return index.recall_evidenced(scope,value,source_kind='public',**kw)
+        receipt=recall_revalidated_kind(obs,element_id=matches[0].element_id,
+            observation_id=graph.observation_id,scope=PUBLIC_SCOPE,
+            recall=recall,read_context=binding,check_active=active,
+            scope_allowed=lambda s:s==PUBLIC_SCOPE and scope_allowed() is True,
+            context_authorized=True,clock=clock)
+        check()
+        if receipt['status']!='CANDIDATES':return done(receipt['status'])
+        result=compose_perceived_public(receipt,recall_public_evidence=index.recall_public_evidence,
+                                       check_context=check)
+        check()
+        if result['status']!='PROPOSAL_REALIZED':return done(result['status'])
+        reply=('Tipo de interface observado: '+selected.value+' (hipótese, não identidade verificada).\n\n'
+               +result['text']+'\n\nFontes recuperadas (não verificadas como fatos):\n'
+               +'\n'.join(result['sources']))
+        check()
+        return done('PERCEPTUAL_CONCEPT_READY',reply,structural_verified=True,
+                    concept_kind=selected.value,source_urls=result['sources'],
+                    inference_calls=0,scene_observations=1)
+    except Exception:
+        return done('CONTEXT_OR_MEMORY_UNAVAILABLE')

@@ -215,3 +215,79 @@ def test_context_change_during_public_recall_discards_text(public_memory):
             raise RuntimeError("context changed")
     r=compose_perceived_public(public_receipt(m),recall_public_evidence=recall,check_context=check)
     assert r["status"]=="COMPOSITION_UNAVAILABLE" and r["text"] is None
+
+
+def test_explicit_uia_consumer_reads_once_and_uses_moac(public_memory):
+    from uia_chat_readonly import scan_explicit_concept
+    m,index=public_memory
+    before=dump(m)
+    scanner=Mock(return_value=[dict(control_type="ButtonControl",rect=(10,10,40,40),
+        name="PRIVATE_UI_LABEL",value="PRIVATE_VALUE")])
+    r=scan_explicit_concept(7,912345,"button",scanner=scanner,provider_available=True,
+        index=index,check_active=lambda:None,scope_allowed=lambda:True,
+        inspector=lambda h:dict(hwnd=h,pid=912345,started=1.,rect=(0,0,100,100)),
+        clock=lambda:11.)
+    assert r["status"]=="PERCEPTUAL_CONCEPT_READY"
+    assert r["structural_verified"] and r["scene_observations"]==1 and r["inference_calls"]==0
+    assert "controle de interface" in r["reply"] and r["source_urls"]==["https://pt.wikipedia.org/?oldid=12345"]
+    scanner.assert_called_once_with(7,max_controls=100,include_sensitive=False)
+    assert "PRIVATE" not in repr(r) and not r["action_authorized"] and r["semantic_learning_blocked"]
+    assert dump(m)==before
+
+
+@pytest.mark.parametrize("mode,status",[("duplicate","TARGET_AMBIGUOUS"),("missing","ELEMENT_UNAVAILABLE"),
+    ("scope","CONTEXT_OR_MEMORY_UNAVAILABLE"),("expired","CONTEXT_OR_MEMORY_UNAVAILABLE")])
+def test_explicit_uia_consumer_abstains(public_memory,mode,status):
+    from uia_chat_readonly import scan_explicit_concept
+    _,index=public_memory
+    row=dict(control_type="ButtonControl",rect=(10,10,40,40),name="PRIVATE_UI_LABEL")
+    rows=[row,row] if mode=="duplicate" else [dict(row,control_type="EditControl")] if mode=="missing" else [row]
+    scanner=Mock(return_value=rows)
+    times=iter([10.,16.])
+    r=scan_explicit_concept(7,912345,"button",scanner=scanner,provider_available=True,
+        index=index,check_active=lambda:None,scope_allowed=lambda:mode!="scope",
+        inspector=lambda h:dict(hwnd=h,pid=912345,started=1.,rect=(0,0,100,100)),
+        clock=(lambda:next(times)) if mode=="expired" else lambda:11.)
+    assert r["status"]==status and not r["action_authorized"]
+    assert "controle de interface" not in r["reply"] and "PRIVATE" not in repr(r)
+    if mode=="scope":scanner.assert_not_called()
+
+
+def test_kernel_explicit_concept_default_disabled(monkeypatch):
+    from BRAINNET import BrainnetBridge
+    from types import SimpleNamespace
+    b=BrainnetBridge.__new__(BrainnetBridge)
+    b._kernel=SimpleNamespace(eye=Mock())
+    monkeypatch.delenv("BRAINNET_UI_SCENE_OBSERVE",raising=False)
+    cmd="/uia scan 7 912345 conceito button"
+    r=b._manual_capability_command(cmd,cmd)
+    assert r["status"]=="DISABLED"
+    b._kernel.eye.scan_uia_properties.assert_not_called()
+
+
+def test_kernel_explicit_concept_calls_existing_modules(public_memory,monkeypatch):
+    from BRAINNET import BrainnetBridge
+    from adaptive_resource_controller import current_task_budget
+    from types import SimpleNamespace
+    import workspace_chat_archive as archive
+    import uia_chat_readonly
+    import perception_eye
+    m,_=public_memory
+    scanner=Mock(return_value=[dict(control_type="ButtonControl",rect=(10,10,40,40))])
+    b=BrainnetBridge.__new__(BrainnetBridge)
+    b._kernel=SimpleNamespace(eye=SimpleNamespace(scan_uia_properties=scanner),_kiwix_hmem=m)
+    b._active_workspace_chat="task-a"
+    monkeypatch.setenv("BRAINNET_UI_SCENE_OBSERVE","1")
+    monkeypatch.setattr(archive,"concept_scope_available",lambda s:s=="task-a")
+    monkeypatch.setattr(perception_eye,"HAS_UIA_NATIVE",True)
+    monkeypatch.setattr(uia_chat_readonly,"inspect_window",
+        lambda h:dict(hwnd=h,pid=912345,started=1.,rect=(0,0,100,100)))
+    token=current_task_budget.set(SimpleNamespace(check_active=lambda:None))
+    try:
+        cmd="/uia scan 7 912345 conceito button"
+        r=b._manual_capability_command(cmd,cmd)
+        assert r["status"]=="PERCEPTUAL_CONCEPT_READY" and r["inference_calls"]==0
+        assert r["semantic_learning_blocked"] and not r["action_authorized"]
+        scanner.assert_called_once_with(7,max_controls=100,include_sensitive=False)
+    finally:
+        current_task_budget.reset(token)

@@ -82,7 +82,7 @@ def recall_perceived_kind(observation, *, element_id, observation_id, current_ap
 
 
 def recall_revalidated_kind(observation, *, element_id, observation_id, scope,
-                            recall, read_context, check_active,
+                            recall, read_context, check_active, scope_allowed=None,
                             context_authorized=False, limit=8, clock=time.monotonic):
     """Host-only composition of the existing scene bridge and read-only recall.
 
@@ -107,8 +107,13 @@ def recall_revalidated_kind(observation, *, element_id, observation_id, scope,
 
     def active():
         try:
-            check_active()
-            return True
+            return check_active() is not False
+        except Exception:
+            return False
+
+    def allowed():
+        try:
+            return scope_allowed is None or scope_allowed(scope) is True
         except Exception:
             return False
 
@@ -133,18 +138,28 @@ def recall_revalidated_kind(observation, *, element_id, observation_id, scope,
 
     if not active():
         return rejected('TASK_INACTIVE')
+    if not allowed():
+        return rejected('SCOPE_REJECTED')
     before = binding()
     if before is None:
         return rejected('CONTEXT_CHANGED')
     if not active():
         return rejected('TASK_INACTIVE')
+    if not allowed():
+        return rejected('SCOPE_REJECTED')
+    def guarded_recall(s, value, **kwargs):
+        if s != scope or not active() or not allowed():
+            raise ValueError('CONTEXT_UNAVAILABLE')
+        return recall(s, value, **kwargs)
     # Existing bridge validates observation, element, ontology and scope.
     # It remains the sole source of the query and memory receipt.
     result = recall_perceived_kind(observation, element_id=element_id,
         observation_id=observation_id, current_app=before, scope=scope,
-        recall=recall, context_authorized=True, limit=limit, clock=clock)
+        recall=guarded_recall, context_authorized=True, limit=limit, clock=clock)
     if not active():
         return rejected('TASK_INACTIVE')
+    if not allowed():
+        return rejected('SCOPE_REJECTED')
     if result['status'] not in ('CANDIDATES', 'TRUNCATED', 'NO_MATCH'):
         return result
     after = binding()
@@ -159,5 +174,7 @@ def recall_revalidated_kind(observation, *, element_id, observation_id, scope,
             return rejected('CONTEXT_CHANGED')
     except (TypeError, KeyError, ValueError, OverflowError):
         return rejected('CONTEXT_CHANGED')
+    if not allowed():
+        return rejected('SCOPE_REJECTED')
     # Never remove the underlying need for revalidation before future use.
     return {**result, 'context_rechecked': True}

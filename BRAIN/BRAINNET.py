@@ -1339,6 +1339,43 @@ class BrainnetBridge:
                 return {'reply':str(description), 'logs':[], 'status':'OBSERVATION_UNVERIFIED'}
             except Exception as exc:
                 return {'reply':f'Visão indisponível: falha de captura ou modelo ({type(exc).__name__}).', 'logs':[], 'status':'UNAVAILABLE'}
+        # Opt-in extension of existing explicit read-only UIA route.
+        concept_target = re.fullmatch(r'/uia scan\s+([0-9]{1,20})\s+([0-9]{1,10})\s+conceito\s+([a-z]{1,32})', normalized)
+        if concept_target:
+            def unavailable(status):
+                return {'status':status,'reply':'Consulta de conceito indisponível; nenhuma ação executada.',
+                        'logs':[],'dispatched':False,'semantic_learning_blocked':True,
+                        'action_authorized':False,'goal_verified':False}
+            if os.getenv('BRAINNET_UI_SCENE_OBSERVE')!='1':
+                return unavailable('DISABLED')
+            from adaptive_resource_controller import current_task_budget
+            budget=current_task_budget.get()
+            scope=getattr(self,'_active_workspace_chat',None)
+            if budget is None or not isinstance(scope,str) or not scope:
+                return unavailable('CONTEXT_UNAVAILABLE')
+            try:
+                import workspace_chat_archive as archive
+                from moac_conceptual_memory import ConceptualIndex
+                from uia_chat_readonly import scan_explicit_concept
+                from perception_eye import HAS_UIA_NATIVE
+                from pathlib import Path
+                def allowed():
+                    return (getattr(self,'_active_workspace_chat',None)==scope
+                            and current_task_budget.get() is budget
+                            and archive.concept_scope_available(scope))
+                budget.check_active()
+                if not allowed():return unavailable('SCOPE_REJECTED')
+                scanner=getattr(getattr(self._kernel,'eye',None),'scan_uia_properties',None)
+                if not callable(scanner):return unavailable('PROVIDER_UNAVAILABLE')
+                memory=getattr(self._kernel,'_kiwix_hmem',None)
+                path=Path(memory.db_path) if memory is not None else Path(__file__).resolve().with_name('hmem_memory.db')
+                if not path.is_file():return unavailable('MEMORY_UNAVAILABLE')
+                return scan_explicit_concept(int(concept_target[1]),int(concept_target[2]),concept_target[3],
+                    scanner=scanner,provider_available=HAS_UIA_NATIVE,
+                    index=ConceptualIndex(path,read_only=True),
+                    check_active=budget.check_active,scope_allowed=allowed)
+            except Exception:
+                return unavailable('CONTEXT_OR_MEMORY_UNAVAILABLE')
         if normalized == '/uia scan' or normalized.startswith('/uia scan '):
             # Explicit external window only: foreground could be our PyWebView.
             target = re.fullmatch(r'/uia scan\s+([0-9]+)\s+([0-9]+)', normalized)
