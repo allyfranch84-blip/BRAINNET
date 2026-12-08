@@ -637,3 +637,66 @@ def test_explicit_penalty_does_not_remove_retention_tag(pdag):
     pdag.apply_user_report_penalty("rota teste","fixture")
     assert _permanent_row(pdag,key)==(1,0,0)
     assert bool(pdag.is_permanent[pdag.id_to_index[key]])
+
+
+def test_report_archives_exact_route_and_survives_reload(pdag):
+    import json
+    import sqlite3
+    key="trajectory:rota teste"
+    _record_verified_fixture(pdag,key,"rota teste")
+    with closing(sqlite3.connect(pdag.db_path)) as con:
+        original,version=con.execute("SELECT pipeline_spec,version FROM pdag_nodes WHERE context_key=?",(key,)).fetchone()
+    result=pdag.apply_user_report_penalty(" ROTA TESTE ","fixture")
+    assert result["status"]=="PENALTY_APPLIED"
+    with closing(sqlite3.connect(pdag.db_path)) as con:
+        archived=con.execute("SELECT snapshot_json FROM habits_history WHERE context_key=? AND version=?",(key,version)).fetchone()
+        assert json.loads(archived[0])["pipeline_spec"]==original
+        assert con.execute("SELECT version FROM pdag_nodes WHERE context_key=?",(key,)).fetchone()==(version+1,)
+        assert con.execute("SELECT context_key,lambda_obs FROM causal_blackbox WHERE snapshot_id=?",(result["snapshot_id"],)).fetchone()==(key,0)
+    assert pdag.find_objective_path("rota teste") is None
+    pdag.close()
+    other=MyelinatedPDAGEngine(pdag.db_path,max_nodes=100,dim=pdag.dim)
+    try:
+        assert other.find_objective_path("rota teste") is None
+        assert other.route_versions(key)[-1]["version"]==version+1
+    finally:other.close()
+
+
+def test_report_does_not_punish_ambiguous_legacy_prefix(pdag):
+    from pdag_engine import trajectory_storage_key
+    prefix="x"*40
+    legacy="trajectory:"+prefix
+    _record_verified_fixture(pdag,legacy,prefix+" histórico")
+    assert pdag.apply_user_report_penalty(prefix+" outro")["status"]=="NOT_FOUND"
+    assert _permanent_row(pdag,legacy)[1:]==(1,1)
+    objective=prefix+" Novo"
+    key=trajectory_storage_key(objective)
+    _record_verified_fixture(pdag,key,objective)
+    assert pdag.apply_user_report_penalty(prefix+" novo")["status"]=="NOT_FOUND"
+    assert pdag.apply_user_report_penalty(objective)["status"]=="PENALTY_APPLIED"
+    assert _permanent_row(pdag,key)[1:]==(0,0)
+    assert _permanent_row(pdag,legacy)[1:]==(1,1)
+
+
+def test_report_does_not_reactivate_deactivated_route(pdag):
+    key="trajectory:rota teste"
+    _record_verified_fixture(pdag,key,"rota teste")
+    pdag.deactivate_route(key)
+    before=pdag.route_versions(key)
+    assert pdag.apply_user_report_penalty("rota teste")["status"]=="NOT_FOUND"
+    assert pdag.route_versions(key)==before and not pdag.is_active[pdag.id_to_index[key]]
+
+
+def test_report_archive_failure_rolls_back_without_false_success(pdag,monkeypatch):
+    import sqlite3
+    key="trajectory:rota teste"
+    _record_verified_fixture(pdag,key,"rota teste")
+    before=pdag.route_versions(key)
+    original=pdag._archive_route
+    def fail(conn,key):
+        original(conn,key)
+        raise sqlite3.OperationalError("fixture")
+    monkeypatch.setattr(pdag,"_archive_route",fail)
+    assert pdag.apply_user_report_penalty("rota teste")["status"]=="UNAVAILABLE"
+    assert pdag.route_versions(key)==before
+    assert pdag.find_objective_path("rota teste",teacher_only=True) is not None

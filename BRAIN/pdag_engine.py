@@ -911,45 +911,53 @@ class MyelinatedPDAGEngine:
                         "raw_intent_similarity": float(vsa_engine.similarity(intention, self.phase_matrix[idx]))}
 
     def apply_user_report_penalty(self, intent: str, reason: str = "") -> Dict[str, Any]:
-        with self._lock:
-            idx = self.id_to_index.get(f"trajectory:{intent.lower().strip()[:40]}")
-            if idx is not None:
-                self.teacher_verified[idx] = False
-                self.beta[idx] += 1.0
-                new_weight = self.alpha[idx] / (self.alpha[idx] + self.beta[idx])
-                self.weights[idx] = new_weight
-                self.consecutive_successes[idx] = 0
-                self.is_myelinated[idx] = False
-                self.last_active[idx] = time.time()
-                
-                self._db_queue.put({
-                    "op": "upsert",
-                    "key": self.node_ids[idx],
-                    "intent": intent,
-                    "is_permanent": bool(self.is_permanent[idx]),
-                    "spec": json.dumps({"status": "punished"}),
-                    "phase": self.phase_matrix[idx].tobytes(),
-                    "weight": float(new_weight),
-                    "alpha": float(self.alpha[idx]),
-                    "beta": float(self.beta[idx]),
-                    "successes": 0,
-                    "myelin": 0,
-                    "time": float(self.last_active[idx])
-                })
-                
-                snapshot_id = f"SNAP_{int(time.time()*1000)}"
-                self._db_queue.put({
-                    "op": "blackbox",
-                    "snapshot_id": snapshot_id,
-                    "key": self.node_ids[idx],
-                    "reason": reason or "Report manual",
-                    "lambda": 0,
-                    "time": time.time()
-                })
-                
-                return {"status": "PENALTY_APPLIED", "snapshot_id": snapshot_id, "new_weight": new_weight}
-                
+        """Invalidate an exact active competence without deleting its history."""
+        if not isinstance(intent, str) or not intent.strip():
             return {"status": "NOT_FOUND"}
+        objective = intent.strip()
+        key = trajectory_storage_key(objective)
+        with self._lock:
+            idx = self.id_to_index.get(key)
+            if idx is None or not self.is_active[idx]:
+                return {"status": "NOT_FOUND"}
+            if not self.flush_pending_writes(5.0):
+                return {"status": "UNAVAILABLE"}
+            try:
+                with closing(sqlite3.connect(self.db_path, timeout=5)) as conn, conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    row = conn.execute(
+                        "SELECT intent,version,alpha,beta FROM pdag_nodes WHERE context_key=? AND is_active=1",
+                        (key,)).fetchone()
+                    if row is None or trajectory_storage_key(row[0]) != key:
+                        return {"status": "NOT_FOUND"}
+                    # The previous version, invalidation and failure evidence
+                    # commit together. Do not change RAM before durable success.
+                    self._archive_route(conn, key)
+                    beta = float(row[3]) + 1.0
+                    weight = float(row[2]) / (float(row[2]) + beta)
+                    now = time.time()
+                    snapshot_id = f"SNAP_{time.time_ns()}"
+                    conn.execute("""UPDATE pdag_nodes SET pipeline_spec=?, weight=?,
+                        beta=?, consecutive_successes=0, is_myelinated=0, teacher_verified=0,
+                        last_active=?, created_at=?, version=? WHERE context_key=?""",
+                        (json.dumps({"status":"punished"}), weight, beta, now, now, row[1]+1, key))
+                    conn.execute("""UPDATE concepts SET status_habilidade=1 WHERE id IN
+                        (SELECT concept_id FROM concept_skill_routes WHERE route_key=?)""", (key,))
+                    conn.execute("INSERT INTO causal_blackbox VALUES (?,?,?,?,?)",
+                        (snapshot_id, key, reason or "Report manual", 0, now))
+            except (sqlite3.Error, ValueError, TypeError, ZeroDivisionError):
+                logger.exception("Falha na persistência da penalidade P-DAG")
+                return {"status":"UNAVAILABLE"}
+            self.alpha[idx] = row[2]
+            self.beta[idx] = beta
+            self.weights[idx] = weight
+            self.teacher_verified[idx] = False
+            self.consecutive_successes[idx] = 0
+            self.is_myelinated[idx] = False
+            self.last_active[idx] = now
+            return {"status":"PENALTY_APPLIED","snapshot_id":snapshot_id,
+                    "new_weight":weight}
+
 
     def apply_ebbinghaus_decay(self, days_elapsed: float = 0.0) -> int:
         pruned = 0
