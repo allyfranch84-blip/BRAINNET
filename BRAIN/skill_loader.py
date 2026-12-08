@@ -84,7 +84,7 @@ class DynamicSkillLoader:
     def __init__(self, skills_dir: Union[str, Path] = "HABILIDADES") -> None:
         self.skills_dir = Path(skills_dir).resolve()
         self._registry: Dict[str, Callable[..., Any]] = {}
-        self._file_mtimes: Dict[str, float] = {}
+        self._file_mtimes: Dict[str, tuple[int, int]] = {}
         self._modules: Dict[str, Any] = {}
         self.ensure_skills_dir()
         self.scan_and_load(force=True)
@@ -106,63 +106,73 @@ class DynamicSkillLoader:
                 return None
             module = importlib.util.module_from_spec(spec)
             sys.modules[mod_key] = module
-            spec.loader.exec_module(module)
+            # Compile current source bytes; do not reuse stale second-resolution pyc.
+            exec(compile(file_path.read_bytes(), str(file_path), 'exec'), module.__dict__)
             self._modules[str(file_path)] = module
             return module
         except Exception as err:
+            sys.modules.pop(mod_key, None)
             logger.error(f"Falha ao carregar arquivo de habilidade '{file_path.name}': {err}")
             return None
 
-    def _inspect_and_register(self, module: Any, file_path: Path) -> int:
-        """
-        Inspeciona o modulo e registra funcoes ou classes decoradas.
-        Totalmente imune a ausencias de chaves no dicionario de metadados.
-        """
-        count = 0
+    def _inspect_and_register(self, module, file_path, registry, names, ambiguous):
+        """A collision is unavailable, never resolved by scan order."""
         for attr_name in dir(module):
             if attr_name.startswith("_"):
                 continue
             attr = getattr(module, attr_name)
-
-            # Registra estritamente funções ou classes decoradas com @skill
-            if hasattr(attr, SKILL_REGISTRY_ATTR):
-                meta_dict = getattr(attr, SKILL_REGISTRY_ATTR)
-                skill_name = meta_dict.get("name", attr_name)
-                self._registry[skill_name] = attr
-                count += 1
-        return count
+            meta = getattr(attr, SKILL_REGISTRY_ATTR, None)
+            if not isinstance(meta, dict):
+                continue
+            name = meta.get("name", attr_name)
+            if not isinstance(name, str) or not name:
+                continue
+            key = name.casefold()
+            if key in ambiguous:
+                continue
+            if key in names:
+                registry.pop(names.pop(key), None)
+                ambiguous.add(key)
+                continue
+            names[key] = name
+            registry[name] = attr
 
     def scan_and_load(self, force: bool = False) -> Dict[str, Callable[..., Any]]:
-        """Varre o diretorio e sincroniza os modulos novos ou modificados."""
-        if not self.skills_dir.exists():
-            return self._registry
+        """Rebuild the shared registry from current successfully loaded files.
 
-        current_files: Dict[str, float] = {}
-        for root, _, files in os.walk(self.skills_dir):
-            for file in files:
-                if file.endswith(".py") and not file.startswith("__"):
-                    fpath = Path(root) / file
-                    try:
-                        current_files[str(fpath)] = fpath.stat().st_mtime
-                    except OSError:
-                        continue
+        This preserves the dictionary identity held by the Kernel. No
+        automatic execution or new authority is granted by registration.
+        """
+        current_files = {}
+        if self.skills_dir.is_dir():
+            for root, _, files in os.walk(self.skills_dir):
+                for file in files:
+                    if file.endswith(".py") and not file.startswith("__"):
+                        path = Path(root) / file
+                        try:
+                            stat = path.stat()
+                            current_files[str(path)] = (stat.st_mtime_ns, stat.st_size)
+                        except OSError:
+                            continue
 
-        # Remove modulos de arquivos deletados
-        deleted = set(self._file_mtimes.keys()) - set(current_files.keys())
-        for del_path in deleted:
-            del self._file_mtimes[del_path]
-            if del_path in self._modules:
-                del self._modules[del_path]
+        for key in set(self._modules) | set(self._file_mtimes):
+            if key not in current_files:
+                self._modules.pop(key, None)
+                self._file_mtimes.pop(key, None)
 
-        # Carrega arquivos novos ou modificados
-        for fpath_str, mtime in current_files.items():
-            if force or fpath_str not in self._file_mtimes or self._file_mtimes[fpath_str] < mtime:
-                fpath = Path(fpath_str)
-                mod = self._import_file(fpath)
-                if mod:
-                    self._file_mtimes[fpath_str] = mtime
-                    self._inspect_and_register(mod, fpath)
+        for key, stamp in sorted(current_files.items()):
+            if force or self._file_mtimes.get(key) != stamp:
+                # A failed replacement must not resurrect an old callable.
+                self._modules.pop(key, None)
+                self._file_mtimes.pop(key, None)
+                if self._import_file(Path(key)) is not None:
+                    self._file_mtimes[key] = stamp
 
+        registry, names, ambiguous = {}, {}, set()
+        for key, module in sorted(self._modules.items()):
+            self._inspect_and_register(module, Path(key), registry, names, ambiguous)
+        self._registry.clear()
+        self._registry.update(registry)
         return self._registry
 
     # Alias de compatibilidade com o kernel

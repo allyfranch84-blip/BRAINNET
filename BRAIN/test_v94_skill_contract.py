@@ -15,8 +15,12 @@ def test_legacy_payload_is_not_execution():
 def test_new_crystallized_skill_is_proposal(tmp_path):
     @contextmanager
     def snapshot(**kwargs):
-        yield [{'context_key':'abc','intent':'synthetic','pipeline_spec':'{"passos": []}','consecutive_successes':5}]
-    engine=REMSleepEngine(skills_dir=tmp_path,pdag_engine=SimpleNamespace(node_snapshot=snapshot))
+        yield [{'context_key':'trajectory:synthetic','intent':'synthetic'}]
+    def exact(intent, *, teacher_only):
+        assert intent=='synthetic' and teacher_only is True
+        return {'passos':[{'acao':'WAIT'}]}
+    engine=REMSleepEngine(skills_dir=tmp_path,pdag_engine=SimpleNamespace(
+        node_snapshot=snapshot,find_objective_path=exact))
     assert engine.crystallize_habits_to_skills()==['synthetic']
     loader=DynamicSkillLoader(tmp_path)
     result=asyncio.run(loader.execute_skill('synthetic'))
