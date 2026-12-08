@@ -203,6 +203,17 @@ class REMSleepEngine:
                 route = pdag.find_objective_path(intent, teacher_only=True)
                 if not isinstance(route, dict):
                     continue
+                meta = route.get("__meta__")
+                if not isinstance(meta,dict):
+                    continue
+                version,digest = meta.get("route_version"),meta.get("route_spec_sha256")
+                if (meta.get("context_key") != node["context_key"]
+                        or meta.get("teacher_verified") is not True
+                        or meta.get("is_myelinated") is not True
+                        or type(version) is not int or version < 1
+                        or not isinstance(digest,str) or len(digest)!=64
+                        or any(ch not in "0123456789abcdef" for ch in digest)):
+                    continue
                 steps = route.get("passos")
                 if not isinstance(steps, list) or not 1 <= len(steps) <= 100:
                     continue
@@ -232,6 +243,9 @@ class REMSleepEngine:
                     "        'context_revalidation_required': True,\n"
                     "        'mode': 'CRYSTALLIZED_ZERO_LLM',\n"
                     f"        'intent': {intent!r},\n"
+                    f"        'route_version': {version!r},\n"
+                    f"        'route_spec_sha256': {digest!r},\n"
+                    f"        'route_source': {node['context_key']!r},\n"
                     f"        'payload': _json.loads({payload!r}),\n"
                     "    }\n"
                 )

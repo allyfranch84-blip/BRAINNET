@@ -793,7 +793,9 @@ class MyelinatedPDAGEngine:
                         "SELECT intent,pipeline_spec,is_myelinated,teacher_verified,version "
                         "FROM pdag_nodes WHERE context_key=? AND is_active=1", (key,)
                     ).fetchone()
-                if (not row or row[0].lower().strip()!=objective
+                if (not row or not isinstance(row[0],str) or row[0].lower().strip()!=objective
+                        or not isinstance(row[1],str)
+                        or any(type(v) is not int or v not in (0,1) for v in row[2:4])
                         or bool(row[2])!=myelin or bool(row[3])!=teacher
                         or type(row[4]) is not int or row[4]<1):
                     return None

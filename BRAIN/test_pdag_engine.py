@@ -1095,3 +1095,15 @@ def test_approximate_lookup_cannot_recover_newly_teacher_verified_row(pdag):
         con.execute("UPDATE pdag_nodes SET teacher_verified=1 WHERE context_key=?",(key,))
     assert not pdag.teacher_verified[idx]
     assert pdag.find_myelinated_path("other",engine) is None
+
+
+@pytest.mark.parametrize("column,value",[("is_myelinated",2),("teacher_verified",2),("pipeline_spec",b'{"passos":[{"acao":"CLICK"}]}')])
+def test_exact_objective_rejects_noncanonical_persisted_flags_or_spec(pdag,column,value):
+    import sqlite3
+    key="trajectory:rota teste"
+    _record_verified_fixture(pdag,key,"rota teste")
+    assert pdag.find_objective_path("rota teste",teacher_only=True) is not None
+    with closing(sqlite3.connect(pdag.db_path)) as con,con:
+        con.execute(f"UPDATE pdag_nodes SET {column}=? WHERE context_key=?",(value,key))
+    assert pdag.find_objective_path("rota teste",teacher_only=True) is None
+    assert pdag.propose_verified_procedure(key,{"hwnd":7,"pid":8},expected_intent="rota teste") is None

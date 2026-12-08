@@ -272,3 +272,43 @@ def test_existing_rem_consumer_rejects_penalized_route_and_preserves_export(pdag
     assert r["ok"] is False and r["result"]["status"]=="PROPOSAL_UNAVAILABLE"
     assert "payload" not in r["result"]
     assert path.read_bytes()==original and dump(pdag)==before
+
+
+def test_rem_export_carries_original_route_version_and_digest(pdag,tmp_path):
+    import asyncio
+    from skill_loader import DynamicSkillLoader
+    intent="rota teste"
+    key="trajectory:"+intent
+    _record_verified_fixture(pdag,key,intent)
+    meta=pdag.find_objective_path(intent,teacher_only=True)["__meta__"]
+    assert export(pdag,tmp_path)==["rota_teste"]
+    loader=DynamicSkillLoader(tmp_path)
+    result=asyncio.run(loader.execute_skill("rota_teste"))
+    assert result["route_source"]==key
+    assert result["route_version"]==meta["route_version"]
+    assert result["route_spec_sha256"]==meta["route_spec_sha256"]
+    assert not result["execution_authorized"]
+    assert pdag.apply_user_report_penalty(intent)["status"]=="PENALTY_APPLIED"
+    _record_verified_fixture(pdag,key,intent)
+    new=pdag.find_objective_path(intent,teacher_only=True)["__meta__"]
+    assert new["route_version"]>result["route_version"]
+    assert export(pdag,tmp_path)==[]
+    old=asyncio.run(loader.execute_skill("rota_teste"))
+    assert old["route_version"]==result["route_version"]
+    assert old["route_spec_sha256"]==result["route_spec_sha256"]
+
+
+@pytest.mark.parametrize("field,value",[
+    ("route_version",True),("route_spec_sha256","unknown"),
+    ("context_key","trajectory:other"),("teacher_verified",False),
+])
+def test_rem_export_refuses_missing_or_invalid_route_receipt(pdag,tmp_path,monkeypatch,field,value):
+    _record_verified_fixture(pdag,"trajectory:rota teste","rota teste")
+    original=pdag.find_objective_path
+    def changed(*args,**kwargs):
+        route=original(*args,**kwargs)
+        route["__meta__"][field]=value
+        return route
+    monkeypatch.setattr(pdag,"find_objective_path",changed)
+    assert export(pdag,tmp_path)==[]
+    assert list(tmp_path.iterdir())==[]
