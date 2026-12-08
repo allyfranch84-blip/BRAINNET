@@ -96,6 +96,7 @@ def _recall(directory,query,*,limit,seconds,engine,budget):
     qvector=_label_vector(engine,qgrams,guard) if engine is not None and qgrams else None
     scores={}
     approximate_truncated=False
+    search_truncated=False
     for name,table,key,label,stamp,count in SOURCES:
         guard()
         path=Path(directory)/name
@@ -105,8 +106,13 @@ def _recall(directory,query,*,limit,seconds,engine,budget):
         try:
             with closing(_open(path,deadline,budget)) as conn:
                 # Fixed allowlist of identifiers; never run SQL supplied by a user.
-                rows=conn.execute(f'SELECT {key}, substr({label},1,240), {stamp}, {count or "NULL"} FROM {table} ORDER BY {stamp} DESC LIMIT 5000').fetchall()
+                rows=conn.execute(f'SELECT {key}, substr({label},1,240), {stamp}, {count or "NULL"} FROM {table} ORDER BY {stamp} DESC LIMIT 5001').fetchall()
             guard()
+            # One sentinel row distinguishes an exact-size source from an
+            # incomplete bounded scan. Never score or return the sentinel.
+            capped=len(rows)>5000
+            search_truncated |= capped
+            rows=rows[:5000]
             for ref,text,ts,n in rows:
                 guard()
                 candidate=_words(text or '')
@@ -133,7 +139,7 @@ def _recall(directory,query,*,limit,seconds,engine,budget):
                 results.append({'database':name,'table':table,'id':str(ref),'label':str(text),
                                 'timestamp':ts,'count':n,'lexical_score':score,'fhrr_similarity':similarity,'match':match,
                                 'historical_verification':'EFFECT_RECORDED' if table=='verified_experiences' else 'UNKNOWN','execution_authorized':False})
-            sources.append({'table':table,'status':'READ','scanned':len(rows),'possibly_truncated':len(rows)==5000})
+            sources.append({'table':table,'status':'READ','scanned':len(rows),'possibly_truncated':capped})
         except (sqlite3.Error,OSError) as exc:
             guard()
             sources.append({'table':table,'status':'UNAVAILABLE','error':type(exc).__name__})
@@ -156,7 +162,7 @@ def _recall(directory,query,*,limit,seconds,engine,budget):
     guard()
     return {'status':'OBSERVED' if any(s['status']=='READ' for s in sources) else 'UNAVAILABLE',
             'matches':selected,'sources':sources,'candidate_count':len(results),
-            'approximate_truncated':approximate_truncated,'search_truncated':False,'execution_authorized':False}
+            'approximate_truncated':approximate_truncated,'search_truncated':search_truncated,'execution_authorized':False}
 
 def read_record(directory,table,record_id,*,seconds=2.0,budget=None):
     try:

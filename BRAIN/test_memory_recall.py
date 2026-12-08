@@ -292,3 +292,25 @@ def test_experience_abstraction_respects_task_cancellation(tmp_path,monkeypatch)
     assert r['status']=='CANCELLED_OR_EXPIRED' and 'stages' not in r
     assert not r['execution_authorized'] and path.read_bytes()==before
     opened.assert_called_once()
+
+
+def test_memory_recall_reports_bounded_search_without_claiming_absence(tmp_path):
+    path=setup_hmem(tmp_path)
+    with closing(sqlite3.connect(path)) as conn,conn:
+        conn.execute('DELETE FROM hmem_nodes')
+        conn.executemany('INSERT INTO hmem_nodes VALUES (?,?,?,?)',
+            [('old','raridade',0,'{}')]+[(str(i),'fixture',i,'{}') for i in range(1,5000)])
+    before=path.read_bytes()
+    full=recall(tmp_path,'raridade')
+    source=next(s for s in full['sources'] if s['table']=='hmem_nodes')
+    assert source['scanned']==5000 and not source['possibly_truncated']
+    assert not full['search_truncated'] and [r['id'] for r in full['matches']]==['old']
+    assert path.read_bytes()==before
+    with closing(sqlite3.connect(path)) as conn,conn:
+        conn.execute('INSERT INTO hmem_nodes VALUES (?,?,?,?)',('new','fixture',5000,'{}'))
+    before=path.read_bytes()
+    limited=recall(tmp_path,'raridade')
+    source=next(s for s in limited['sources'] if s['table']=='hmem_nodes')
+    assert source['scanned']==5000 and source['possibly_truncated']
+    assert limited['search_truncated'] and limited['matches']==[]
+    assert not limited['execution_authorized'] and path.read_bytes()==before
