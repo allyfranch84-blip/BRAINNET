@@ -1,0 +1,138 @@
+{
+  "schema": "brainnet.k05d3.annotation_js_diagnostic.v1",
+  "source": "open-mmlab/mmtracking",
+  "source_revision": "e79491ec8f0b8c86fda947fbaaa824c66ab2a991",
+  "protocol": {
+    "width": 640,
+    "height": 480,
+    "fps": 25,
+    "strides": [
+      1,
+      5,
+      10
+    ],
+    "iou_threshold": 0.5,
+    "center_distance_threshold": 0.2,
+    "clipping": "clip annotation to image bounds, no reordering",
+    "metrics": "pairwise links only; shared observed annotation ID is oracle, not algorithm input"
+  },
+  "sequences": [
+    {
+      "sequence": "TUD-Campus",
+      "source_blob": "182d09a1683b0e87349b00661d9cdcc1ffaf39df",
+      "frames": 71,
+      "annotation_count": 359,
+      "clipped": 19,
+      "excluded": 0,
+      "strides": [
+        {
+          "stride": 1,
+          "pairs": 70,
+          "iou_unique": {
+            "tp": 327,
+            "fp": 0,
+            "fn": 24
+          },
+          "nearest_center": {
+            "tp": 349,
+            "fp": 2,
+            "fn": 2
+          },
+          "ambiguous_edges": 43
+        },
+        {
+          "stride": 5,
+          "pairs": 66,
+          "iou_unique": {
+            "tp": 28,
+            "fp": 24,
+            "fn": 291
+          },
+          "nearest_center": {
+            "tp": 207,
+            "fp": 106,
+            "fn": 112
+          },
+          "ambiguous_edges": 53
+        },
+        {
+          "stride": 10,
+          "pairs": 61,
+          "iou_unique": {
+            "tp": 0,
+            "fp": 34,
+            "fn": 280
+          },
+          "nearest_center": {
+            "tp": 58,
+            "fp": 193,
+            "fn": 222
+          },
+          "ambiguous_edges": 4
+        }
+      ]
+    },
+    {
+      "sequence": "TUD-Stadtmitte",
+      "source_blob": "c3bd759ab1f75943e199b0792fa5bd804e353973",
+      "frames": 179,
+      "annotation_count": 1156,
+      "clipped": 37,
+      "excluded": 0,
+      "strides": [
+        {
+          "stride": 1,
+          "pairs": 178,
+          "iou_unique": {
+            "tp": 1030,
+            "fp": 0,
+            "fn": 116
+          },
+          "nearest_center": {
+            "tp": 1146,
+            "fp": 0,
+            "fn": 0
+          },
+          "ambiguous_edges": 237
+        },
+        {
+          "stride": 5,
+          "pairs": 174,
+          "iou_unique": {
+            "tp": 902,
+            "fp": 0,
+            "fn": 204
+          },
+          "nearest_center": {
+            "tp": 1087,
+            "fp": 19,
+            "fn": 19
+          },
+          "ambiguous_edges": 243
+        },
+        {
+          "stride": 10,
+          "pairs": 169,
+          "iou_unique": {
+            "tp": 467,
+            "fp": 40,
+            "fn": 589
+          },
+          "nearest_center": {
+            "tp": 928,
+            "fp": 128,
+            "fn": 128
+          },
+          "ambiguous_edges": 122
+        }
+      ]
+    }
+  ],
+  "execution": "JavaScript reimplementation of fixed geometric rules; source blob IDs checked via GitHub connector, no independent byte-level hash recomputation",
+  "actual_python_replay_executed": false,
+  "real_detector_calls": 0,
+  "real_video_decoded": false,
+  "annotation_truth_verified": false,
+  "production_promoted": false,
+  "action_authorized": false
+}
