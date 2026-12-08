@@ -116,3 +116,103 @@ def test_scope_switch_during_reconstruction(stored,monkeypatch):
     monkeypatch.setenv('BRAINNET_WAVES_MULTIMODAL_RECALL','1')
     r=reconstruct_chat(host,'janela',default_path=stored,scope_available=lambda s:True)
     assert r['status']=='UNAVAILABLE' and 'reconstruction' not in r
+
+
+def _task_budget():
+    import time
+    from threading import Event
+    from adaptive_resource_controller import SharedTaskBudget, ExecutionLimits
+    return SharedTaskBudget('episode-test','BALANCED',time.monotonic()+60,Event(),
+                            ExecutionLimits(1,0,0,0))
+
+
+def test_cancelled_task_never_opens_reader(stored,monkeypatch):
+    from adaptive_resource_controller import current_task_budget
+    host=SimpleNamespace(_kernel=SimpleNamespace(),_active_workspace_chat='chat')
+    budget=_task_budget()
+    budget.cancellation_event.set()
+    def forbidden(*args,**kwargs):
+        pytest.fail('cancelled task attempted database read')
+    monkeypatch.setattr(ScopedEpisodeReader,'__init__',forbidden)
+    token=current_task_budget.set(budget)
+    try:
+        r=reconstruct_chat(host,'janela',default_path=stored,scope_available=lambda s:True)
+        assert r['status']=='BUDGET_EXHAUSTED' and 'reconstruction' not in r
+    finally:
+        current_task_budget.reset(token)
+
+
+def test_cancel_after_recall_skips_reconstruction(stored,monkeypatch):
+    import shared_episode_recall as shared
+    import wave_multimodal_recall as multimodal
+    from adaptive_resource_controller import current_task_budget
+    host=SimpleNamespace(_kernel=SimpleNamespace(),_active_workspace_chat='chat')
+    budget=_task_budget()
+    original=shared.recall_shared_episode
+    def cancel(*args,**kwargs):
+        result=original(*args,**kwargs)
+        budget.cancellation_event.set()
+        return result
+    def forbidden(*args,**kwargs):
+        pytest.fail('cancelled task attempted reconstruction')
+    monkeypatch.setattr(shared,'recall_shared_episode',cancel)
+    monkeypatch.setattr(multimodal,'reconstruct_views',forbidden)
+    monkeypatch.setenv('BRAINNET_WAVES_MULTIMODAL_RECALL','1')
+    token=current_task_budget.set(budget)
+    try:
+        r=reconstruct_chat(host,'janela',default_path=stored,scope_available=lambda s:True)
+        assert r['status']=='BUDGET_EXHAUSTED' and 'Stored proposal' not in r['reply']
+    finally:
+        current_task_budget.reset(token)
+
+
+def test_cancel_during_reconstruction_discards_payload(stored,monkeypatch):
+    from adaptive_resource_controller import current_task_budget
+    host=SimpleNamespace(_kernel=SimpleNamespace(),_active_workspace_chat='chat')
+    budget=_task_budget()
+    original=ScopedEpisodeReader.read_reconstruction_record
+    def cancel(self,eid):
+        result=original(self,eid)
+        budget.cancellation_event.set()
+        return result
+    monkeypatch.setattr(ScopedEpisodeReader,'read_reconstruction_record',cancel)
+    monkeypatch.setenv('BRAINNET_WAVES_MULTIMODAL_RECALL','1')
+    token=current_task_budget.set(budget)
+    try:
+        r=reconstruct_chat(host,'janela',default_path=stored,scope_available=lambda s:True)
+        assert r['status']=='BUDGET_EXHAUSTED'
+        assert 'reconstruction' not in r and 'visual' not in r
+    finally:
+        current_task_budget.reset(token)
+
+
+def test_scope_revalidated_before_delivery(stored,monkeypatch):
+    host=SimpleNamespace(_kernel=SimpleNamespace(),_active_workspace_chat='chat')
+    calls=[]
+    def scope_available(scope):
+        calls.append(scope)
+        return len(calls)<4
+    monkeypatch.setenv('BRAINNET_WAVES_MULTIMODAL_RECALL','1')
+    before=hashlib.sha256(stored.read_bytes()).digest()
+    r=reconstruct_chat(host,'janela',default_path=stored,scope_available=scope_available)
+    assert calls==['chat']*4 and r['status']=='UNAVAILABLE'
+    assert 'reconstruction' not in r and 'Stored proposal' not in r['reply']
+    assert hashlib.sha256(stored.read_bytes()).digest()==before
+
+
+def test_changed_task_context_discards_reconstruction(stored,monkeypatch):
+    from adaptive_resource_controller import current_task_budget
+    host=SimpleNamespace(_kernel=SimpleNamespace(),_active_workspace_chat='chat')
+    original=ScopedEpisodeReader.read_reconstruction_record
+    def switch(self,eid):
+        result=original(self,eid)
+        current_task_budget.set(_task_budget())
+        return result
+    monkeypatch.setattr(ScopedEpisodeReader,'read_reconstruction_record',switch)
+    monkeypatch.setenv('BRAINNET_WAVES_MULTIMODAL_RECALL','1')
+    token=current_task_budget.set(_task_budget())
+    try:
+        r=reconstruct_chat(host,'janela',default_path=stored,scope_available=lambda s:True)
+        assert r['status']=='UNAVAILABLE' and 'reconstruction' not in r
+    finally:
+        current_task_budget.reset(token)

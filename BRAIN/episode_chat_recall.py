@@ -123,10 +123,37 @@ def reconstruct_chat(host, argument, *, default_path, scope_available):
     scope = getattr(host,'_active_workspace_chat',None)
     if not isinstance(scope,str) or not scope:
         return _reply('TARGET_REQUIRED','Selecione uma conversa ativa antes de recuperar um episódio.')
+    from adaptive_resource_controller import current_task_budget, BudgetExhausted
+    budget = current_task_budget.get()
+
+    def check():
+        if current_task_budget.get() is not budget:
+            raise ValueError('TASK_CONTEXT_CHANGED')
+        if budget is not None:
+            budget.check_active()
+        if getattr(host,'_active_workspace_chat',None) != scope or not scope_available(scope):
+            raise ValueError('CHAT_SCOPE_CHANGED')
+        if budget is not None:
+            budget.check_active()
+
+    def budget_failure():
+        return _reply('BUDGET_EXHAUSTED','Recuperação cancelada ou prazo atingido. Nenhuma evidência recuperada foi entregue.')
+
+    def deliver(response):
+        # Revalidate after realization as well as after the database read.
+        # Host/UI delivery still requires its own scoped lifecycle checks.
+        try:
+            with lock if lock is not None else nullcontext():
+                check()
+                return response
+        except BudgetExhausted:
+            return budget_failure()
+        except Exception:
+            return _reply('UNAVAILABLE','Escopo da conversa ou tarefa indisponível.')
+
     try:
         with lock if lock is not None else nullcontext():
-            if getattr(host,'_active_workspace_chat',None) != scope or not scope_available(scope):
-                return _reply('UNAVAILABLE','Escopo da conversa indisponível.')
+            check()
             memory = getattr(kernel,'_kiwix_hmem',None)
             path = Path(memory.db_path if memory is not None else default_path)
             if not path.is_file():
@@ -136,6 +163,7 @@ def reconstruct_chat(host, argument, *, default_path, scope_available):
             reader=ScopedEpisodeReader(path,scope)
             result = recall_shared_episode(reader,scope,cues,limit=8,
                                            expand_label_anchors=expand_labels)
+            check()
             reconstruction=None
             if os.getenv('BRAINNET_WAVES_MULTIMODAL_RECALL')=='1' and result['status']=='RECALLED_PROPOSALS':
                 from wave_multimodal_recall import reconstruct_views
@@ -143,8 +171,9 @@ def reconstruct_chat(host, argument, *, default_path, scope_available):
                     render_outline=os.getenv('BRAINNET_WAVES_MEMORY_OUTLINE')=='1',
                     include_timeline=os.getenv('BRAINNET_WAVES_EPISODE_TIMELINE')=='1',
                     include_acquisitions=os.getenv('BRAINNET_WAVES_AV_MEMORY')=='1')
-            if getattr(host,'_active_workspace_chat',None) != scope or not scope_available(scope):
-                return _reply('UNAVAILABLE','Escopo da conversa indisponível.')
+            check()
+    except BudgetExhausted:
+        return budget_failure()
     except Exception:
         return _reply('UNAVAILABLE','Não foi possível recuperar evidências consistentes da conversa ativa.')
     status=result['status']
@@ -152,7 +181,7 @@ def reconstruct_chat(host, argument, *, default_path, scope_available):
         messages={'AMBIGUOUS':'Mais de um episódio corresponde às pistas. Acrescente outra pista.',
                   'NO_MATCH':'Nenhum episódio indexado corresponde às pistas desta conversa.',
                   'SEARCH_INCOMPLETE':'A busca atingiu o limite de evidências; refine as pistas.'}
-        return _reply(status,messages.get(status,'Recuperação inconclusiva.'))
+        return deliver(_reply(status,messages.get(status,'Recuperação inconclusiva.')))
     ep=result['episode']; related=result['related']
     lines=['Episódio recuperado da conversa ativa; excertos e relações são registros/propostas, não fatos verificados.']
     if ep['multimodal']['conceptual']['status']=='CONFLICTING_PROPOSALS':
@@ -170,7 +199,7 @@ def reconstruct_chat(host, argument, *, default_path, scope_available):
                 lines.append('Unidade conceitual relacionada (proposta): '+row['unit_id'])
     if reconstruction is None:
         lines.append('Visual: não solicitado. Áudio: não reconstruído. Procedimentos: não solicitados. Nenhuma ação executada.')
-        return _reply(status,'\n'.join(lines))
+        return deliver(_reply(status,'\n'.join(lines)))
     lines.append('Reconstrução multimodal: '+reconstruction['status']+'.')
     outline=reconstruction.pop('outline',None)
     if outline is not None:
@@ -191,6 +220,10 @@ def reconstruct_chat(host, argument, *, default_path, scope_available):
     acquisitions=reconstruction.get('acquisitions')
     if acquisitions is not None:
         lines.append('Métricas de aquisição vinculadas: '+acquisitions['status']+' ('+str(len(acquisitions['records']))+'). Sem áudio bruto, pixels ou sincronização verificada.')
+        if acquisitions['status']=='STORED_ACQUISITIONS':
+            paired=sum(len(record['events'])==2 for record in acquisitions['records'])
+            partial=len(acquisitions['records'])-paired
+            lines.append(f'Amostras vinculadas: {paired} pares sequenciais, {partial} somente visuais; áudio do mix do sistema, não atribuído à janela.')
     lines.append('Áudio: não reconstruído. Modalidades são proveniência de propostas. Nenhuma ação executada.')
-    return {**_reply(status,'\n'.join(lines)), 'reconstruction':reconstruction,
-            **({'visual':outline} if outline is not None else {})}
+    return deliver({**_reply(status,'\n'.join(lines)), 'reconstruction':reconstruction,
+                    **({'visual':outline} if outline is not None else {})})

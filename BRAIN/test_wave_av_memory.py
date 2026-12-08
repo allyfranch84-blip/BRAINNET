@@ -84,6 +84,8 @@ def test_chat_read_opt_in_never_captures(stored,monkeypatch):
     r=reconstruct_chat(host,'janela',**kwargs)
     assert r['reconstruction']['acquisitions']['status']=='STORED_ACQUISITIONS'
     assert not r['dispatched'] and 'Métricas de aquisição vinculadas' in r['reply']
+    assert '1 pares sequenciais, 0 somente visuais' in r['reply']
+    assert 'não atribuído à janela' in r['reply']
     assert hashlib.sha256(stored.read_bytes()).digest()==before
 
 
