@@ -270,3 +270,29 @@ def test_component_candidate_cannot_use_unrelated_copular_verb():
     row=replace(candidate('motor','has_part','rotor'),source_span='motor é um instrumento.')
     with pytest.raises(PlanError,match='NO_REUSABLE_SOURCE_RELATIONS'):
         memory_plan('motor',(row,))
+
+
+@pytest.mark.parametrize('predicate,description',[
+    ('is_a','estrutura complexa de peças e materiais'),
+    ('has_part','estrutura de peças e materiais'),
+])
+def test_moac_expansion_preserves_descriptions_but_spends_budget_on_concepts(predicate,description):
+    from unittest.mock import Mock
+    rows=(
+        candidate('motor','is_a',description if predicate=='is_a' else 'instrumento'),
+        candidate('motor','has_part',description if predicate=='has_part' else 'rotor'),
+    )
+    if predicate=='has_part':
+        rows+=(candidate('motor','has_part','rotor'),)
+    recall=Mock(side_effect=lambda name:(candidate('rotor','is_a','componente',source=2),)
+                if name=='rotor' else ())
+    plan,refs,urls,meta=expand_memory_plan('motor',rows,recall,
+                                         max_lookups=1 if predicate=='is_a' else 2)
+    text,spans=realize(plan)
+    assert description in text
+    assert any(r['object']==canonical(description) for r in refs)
+    assert description not in [c.args[0] for c in recall.call_args_list]
+    assert 'rotor' in [c.args[0] for c in recall.call_args_list]
+    assert meta['descriptive_links_skipped']>=1 and meta['related_concepts']==1
+    assert urls==['https://pt.wikipedia.org/?oldid=1','https://pt.wikipedia.org/?oldid=2']
+    assert verify_realization(plan,text,spans) and not meta['identity_verified']

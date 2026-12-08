@@ -452,7 +452,7 @@ def expand_memory_plan(topic,candidates,recall,check=lambda:None,*,max_lookups=8
     Matching a name is not proof of cross-source identity. Do not infer
     causality or merge subjects. No model, network, or memory writes here.
     """
-    from moac_semantic import canonical
+    from moac_semantic import canonical,public_value_kind
     from collections import deque
     if not 0<=max_lookups<=8 or not 0<=max_depth<=2:
         raise ValueError("INVALID_EXPANSION_BUDGET")
@@ -469,14 +469,22 @@ def expand_memory_plan(topic,candidates,recall,check=lambda:None,*,max_lookups=8
     queue=deque()
     associations=[]
     lookup_count=0
+    descriptive_links_skipped=0
 
     def enqueue(rows,depth,parent):
+        nonlocal descriptive_links_skipped
         if depth>max_depth:
             return
         for r in rows:
             if r["predicate"] not in ("is_a","has_part"):
                 continue
             target=canonical(r["object"])
+            # Use the same existing conceptual-role gate as acquisition.
+            # Descriptive evidence stays in the answer, but is not an entity
+            # lookup target. This preserves bounded retrieval slots.
+            if public_value_kind(r["predicate"],target) not in ("category","component"):
+                descriptive_links_skipped+=1
+                continue
             if re.fullmatch(r"[^\W\d_]+(?:[- ][^\W\d_]+){0,5}",target) and len(target)<=60 and target not in visited:
                 queue.append((target,depth,parent,r["predicate"]))
 
@@ -541,6 +549,7 @@ def expand_memory_plan(topic,candidates,recall,check=lambda:None,*,max_lookups=8
     check()
     return expanded,refs,sorted(source_urls),{
         "lookups":lookup_count,"related_concepts":len(associations),
+        "descriptive_links_skipped":descriptive_links_skipped,
         "associations":associations,"identity_verified":False,
         "claims":sum(len(cs) for _,cs in expanded.sections)}
 
