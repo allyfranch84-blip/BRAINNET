@@ -1307,15 +1307,24 @@ class BrainnetBridge:
                 return {'reply':'Não foi possível salvar a configuração.','logs':[],'status':'UNAVAILABLE'}
             return {'reply':'Seleção automática de modelo ativada. O modelo será escolhido entre os disponíveis por tarefa.','logs':[],'status':'CONFIGURED'}
         if normalized == '/modelo listar' or normalized.startswith('/modelo usar '):
+            import time
+            from adaptive_resource_controller import current_task_budget, BudgetExhausted
+            budget=current_task_budget.get()
+            if budget is not None:budget.check_active()
             try:
                 from inference_backend import _local_endpoint, local_http_opener
                 url = _local_endpoint(OLLAMA_GENERATE_URL.removesuffix('/api/generate')) + '/api/tags'
-                with local_http_opener()(url, timeout=3) as response:
+                timeout=min(3,max(.001,budget.deadline_monotonic-time.monotonic())) if budget is not None else 3
+                with local_http_opener()(url, timeout=timeout) as response:
                     data = json.loads(response.read(1024*1024).decode('utf-8'))
+                if budget is not None:budget.check_active()
                 from model_role import catalog_roles
                 roles=catalog_roles(data.get('models',[]))
                 models=sorted(roles)
+            except BudgetExhausted:
+                raise
             except Exception as exc:
+                if budget is not None:budget.check_active()
                 return {'reply':f'Catálogo do Ollama indisponível ({type(exc).__name__}); nenhum modelo selecionado.', 'logs':[], 'status':'UNAVAILABLE'}
             if normalized == '/modelo listar':
                 labels={'EMBEDDING_ONLY':'embeddings, não conversa','TEXT_GENERATION':'texto (família/metadados)','VISION_TEXT':'visão/texto (família/metadados)','NO_COMPLETION':'sem geração declarada','UNKNOWN':'capacidade não verificada'}
@@ -1327,7 +1336,9 @@ class BrainnetBridge:
             if roles[requested] in ('EMBEDDING_ONLY','NO_COMPLETION'):
                 return {'reply':'O modelo '+requested+' não é gerador de texto para conversação. Preserve-o como especialista de embeddings, quando aplicável. Seleção anterior mantida.',
                         'logs':[],'status':'MODEL_ROLE_MISMATCH','model_role':roles[requested]}
-            cfg = _load_app_config(); cfg['conversation_model'] = requested; cfg['conversation_auto_model']=False; _save_app_config(cfg)
+            cfg = _load_app_config()
+            if budget is not None:budget.check_active()
+            cfg['conversation_model'] = requested; cfg['conversation_auto_model']=False; _save_app_config(cfg)
             if _load_app_config().get('conversation_model') != requested or _load_app_config().get('conversation_auto_model') is not False:
                 return {'reply':'Não foi possível salvar o modelo.', 'logs':[], 'status':'UNAVAILABLE'}
             return {'reply':f'Modelo {requested} selecionado para conversação nas próximas tarefas; compatibilidade de geração não foi verificada.', 'logs':[], 'status':'CONFIGURED', 'model':requested}
@@ -2350,14 +2361,19 @@ class BrainnetBridge:
                 state=supervisor.status()
                 return {'status':state['state'],'reply':f"Inferência: {state['backend']} | {state['state']} | {state['endpoint']} | {state['model']} | reinícios: {state['restarts']} | {state['error'] or 'sem erro registrado'}",'logs':[],'dispatched':False}
             from assistant_prompts import MODELO_PARSER
+            from adaptive_resource_controller import current_task_budget, BudgetExhausted
+            budget=current_task_budget.get()
+            if budget is not None:budget.check_active()
             from inference_backend import _local_endpoint, local_http_opener
             import json
             endpoint = OLLAMA_GENERATE_URL.removesuffix('/api/generate')
             model = os.getenv('BRAINNET_MOTOR_MODEL', MODELO_PARSER)
             try:
                 endpoint = _local_endpoint(endpoint)
-                with local_http_opener()(endpoint+'/api/tags', timeout=3) as response:
+                timeout=min(3,max(.001,budget.deadline_monotonic-time.monotonic())) if budget is not None else 3
+                with local_http_opener()(endpoint+'/api/tags', timeout=timeout) as response:
                     catalog=json.loads(response.read(1024*1024))
+                if budget is not None:budget.check_active()
                 from model_role import catalog_roles, generation_candidates
                 roles=catalog_roles(catalog.get('models',[]))
                 selected_role=roles.get(model)
@@ -2369,7 +2385,10 @@ class BrainnetBridge:
                         'reply':f'Ollama: catálogo acessível em {endpoint}. Modelo {model}: {detail}. Inferência não testada. Modelos identificados: {", ".join(sorted(roles)) or "nenhum"}.',
                         'logs':[],'dispatched':False,'selected_role':selected_role,
                         'catalog_observed':True,'inference_verified':False}
+            except BudgetExhausted:
+                raise
             except Exception as exc:
+                if budget is not None:budget.check_active()
                 return {'status':'UNAVAILABLE','reply':f'Ollama indisponível em {endpoint} ({type(exc).__name__}). Modelo: {model}. Movimento básico continua disponível.','logs':[]}
         if p_norm == '/kernel status':
             kernel = self._kernel

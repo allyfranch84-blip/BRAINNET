@@ -439,3 +439,57 @@ def test_c1_fallback_motor_status_distinguishes_catalog_from_inference(monkeypat
     assert result['dispatched'] is False and 'Inferência não testada' in result['reply']
     opener.assert_called_once_with(endpoint+'/api/tags',timeout=3)
     ns['_save_app_config'].assert_not_called()
+
+
+@pytest.mark.parametrize('kind',['manual','status'])
+@pytest.mark.parametrize('when',['before','response','error'])
+def test_c1_explicit_catalog_respects_task_budget(monkeypatch,kind,when):
+    import io,json,time,threading,inference_backend
+    from adaptive_resource_controller import SharedTaskBudget,ExecutionLimits,BudgetExhausted,current_task_budget
+    endpoint='http://127.0.0.1:11435'
+    cancel=threading.Event()
+    budget=SharedTaskBudget('manual-catalog-fixture','BALANCED',time.monotonic()+2,cancel,ExecutionLimits(1,0,0,0))
+    if when=='before':cancel.set()
+    def open_fixture(url,timeout):
+        assert url==endpoint+'/api/tags' and 0<timeout<=2
+        if when=='error':
+            cancel.set()
+            raise OSError('fixture')
+        class Response(io.BytesIO):
+            def read(self,*args):
+                data=super().read(*args)
+                cancel.set()
+                return data
+        return Response(json.dumps({'models':[{'name':'qwen2.5:1.5b'}]}).encode())
+    opener=Mock(side_effect=open_fixture)
+    monkeypatch.setattr(inference_backend,'local_http_opener',lambda:opener)
+    run,ns=_c1_local_catalog_consumer(kind,endpoint)
+    token=current_task_budget.set(budget)
+    try:
+        with pytest.raises(BudgetExhausted):run()
+    finally:current_task_budget.reset(token)
+    assert opener.call_count==(0 if when=='before' else 1)
+    ns['_save_app_config'].assert_not_called()
+
+
+def test_c1_manual_model_selection_never_writes_after_catalog_cancel(monkeypatch):
+    import io,json,time,threading,inference_backend
+    from adaptive_resource_controller import SharedTaskBudget,ExecutionLimits,BudgetExhausted,current_task_budget
+    cancel=threading.Event()
+    budget=SharedTaskBudget('manual-use-fixture','BALANCED',time.monotonic()+60,cancel,ExecutionLimits(1,0,0,0))
+    class Response(io.BytesIO):
+        def read(self,*args):
+            data=super().read(*args)
+            cancel.set()
+            return data
+    opener=Mock(return_value=Response(json.dumps({'models':[{'name':'qwen2.5:1.5b'}]}).encode()))
+    monkeypatch.setattr(inference_backend,'local_http_opener',lambda:opener)
+    _,ns=_c1_local_catalog_consumer('manual','http://127.0.0.1:11435')
+    ns['_load_app_config']=Mock(side_effect=AssertionError('no config read after cancellation'))
+    token=current_task_budget.set(budget)
+    try:
+        with pytest.raises(BudgetExhausted):
+            ns['_manual_capability_command'](NS(),'/modelo usar qwen2.5:1.5b','/modelo usar qwen2.5:1.5b')
+    finally:current_task_budget.reset(token)
+    ns['_load_app_config'].assert_not_called()
+    ns['_save_app_config'].assert_not_called()
