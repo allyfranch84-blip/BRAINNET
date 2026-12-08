@@ -15,3 +15,5 @@ Estado: candidato de revisão, não implantação. Base verde 08f219df92e45a9259
 - K05c detector: compatibilidade hospedada limitada, avaliação anotada independente pendente. K05d associação visual permanece laboratório; cascata rejeitada. K05d.9 otimiza representação equivalente, não concede autoridade nem demonstra precisão visual.
 - S03–S07, HN06–09 e AE: consumidores, persistência, REM, transferência, autonomia, qualidade de ponta a ponta e recursos do PC pendentes.
 - Roteamento e integração real com Kernel/H-MEM/MCOA requerem tarefas verificáveis, testes independentes, acordo dos donos dos contratos e aprovação. Não bloquear a unificação segura de arquivos por objetivos futuros, nem confundir unificação com implementação desses objetivos.
+
+K05d.10 integrada: reuso intrachamada de descritores idênticos, cinco testes adicionais; confirmar equivalência e ausência de efeitos operacionais na CI. Chat 2 solicitou congelamento da R01; não acumular novos experimentos antes da decisão de promoção.

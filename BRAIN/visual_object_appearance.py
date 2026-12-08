@@ -40,7 +40,8 @@ def compare_appearance(previous, current, previous_frame, current_frame, *,
                        authorized=False, spatial=False):
     """Fixed thresholds for a synthetic laboratory ablation, not confidence.
 
-    Caller must attest the receipts belong to these frames and scope. No
+    Caller must attest the receipts belong to these frames and scope and keep
+    both frames unchanged during this call. No
     association across invalid frames, unknown classes or ambiguous candidates.
     The result uses the existing pairwise receipt, with no raw descriptors.
     """
@@ -62,11 +63,21 @@ def compare_appearance(previous, current, previous_frame, current_frame, *,
             or previous_frame.size != current_frame.size):
         return rejected('FRAME_MISMATCH')
     a,b = previous['candidates'],current['candidates']
+    def descriptors(frame, rows):
+        # Call-local and frame-local reuse only. The caller must keep frames
+        # unchanged during comparison; no cache survives this invocation.
+        cache, output = {}, {}
+        for i, row in enumerate(rows):
+            if row['class_id'] not in CLASSES:
+                continue
+            box = tuple(row['box'])
+            if box not in cache:
+                cache[box] = _descriptor(frame, box, spatial=spatial)
+            output[i] = cache[box]
+        return output
     try:
-        da = {i:_descriptor(previous_frame,r['box'],spatial=spatial) for i,r in enumerate(a)
-              if r['class_id'] in CLASSES}
-        db = {j:_descriptor(current_frame,r['box'],spatial=spatial) for j,r in enumerate(b)
-              if r['class_id'] in CLASSES}
+        da = descriptors(previous_frame, a)
+        db = descriptors(current_frame, b)
     except (OSError, ValueError, TypeError):
         return rejected('APPEARANCE_UNAVAILABLE')
     def center(row):
