@@ -27,6 +27,24 @@ C1: ciclo objetivo/plano/execução/efeito/verificação e reobservação funcio
 
 Sem nova arquitetura, pesquisa ou otimização não indispensável antes da entrega dos relatórios. Preservar CI, autoridade, consentimento e isolamento. Sem reiniciar, modificar instalação/dados ou emitir pedidos independentes ao Codex. A publicação não aciona os chats automaticamente: cada um deve consultar a ordem e responder na sua interação. Não declarar aceitação por contagem de testes nem exigir pesquisa futura para fechar a missão.
 
+## ORDEM PRIORITÁRIA — quatro listas individuais de testes de aceitação (08/12/2026)
+
+**Pedido do operador: na próxima rodada, o supervisor deve apresentar quatro listas individuais de testes, uma por chat, para validar a versão única.** Esta entrega é uma lista executável de testes, distinta do relatório de pendências e atraso. Cada chat deve produzi-la em sua próxima interação, antes de iniciar melhorias não essenciais, e publicar no próprio docs/CHAT_N_LOG.md sob o título "LISTA INDIVIDUAL DE TESTES — FECHAMENTO DA VERSÃO ÚNICA". Não editar os logs dos outros.
+
+### Distribuição obrigatória
+- **Chat 1 — Kernel:** testes de compreensão de intenção, decomposição, planejamento, abertura/navegação em fixture autorizada, seleção de resultado, confirmação quando exigida, execução e verificação, cancelamento, mudança de contexto, recuperação de falha sem repetição incerta. Priorizar cenários 01–04, 07 e 09–11 da matriz.
+- **Chat 2 — memória e percepção:** testes de reconhecimento funcional, leitura UIA/visão e reobservação, identidade/contexto, recuperação de evidência, memória conceitual/episódica, persistência e reutilização de estratégia comprovada em nova sessão. Priorizar cenários 06, 08, 11–12.
+- **Chat 3 — inferência e veículo:** testes de seleção de modelo, resposta local, planejamento neural, recuperação semântica e realização MOAC em caminhos realmente consumidos, orçamento, contagem de tokens, falha/timeout e saída parcial; distinguir funções necessárias da pesquisa opcional (4x, HN, WAVES, AE). Registrar benchmark futuro separadamente, sem bloquear primeira missão por metas de pesquisa.
+- **Chat 4 — GUI e integração:** testes da interface real e integração ponta a ponta, matriz completa dos 12 cenários, rastreabilidade do resultado e estado, aceitação nativa em ambiente autorizado; identificar dependências dos testes de C1–3 por ID e evitar executá-los em duplicidade.
+
+### Formato obrigatório de cada lista
+Para cada teste registrar: ID único C1-T01/C2-T01/C3-T01/C4-T01 etc.; prioridade P0 (indispensável) ou P1 (posterior); capacidade; cenário original relacionado (01–12 ou complementar); instrução de entrada exata que o operador pode copiar e colar na BRAINNET, ou comando exato de diagnóstico/teste se não for conversacional; precondições e fixture/dados artificiais; passos; resultado esperado verificável; evidência a recolher sem dados privados; critério PASS/FAIL; modalidade (contrato, simulação, nativo hospedado ou nativo local); estado atual com SHA e evidência já existente, ou NOT_RUN/BLOCKED com motivo; dependências e responsável. Incluir casos positivos e negativos indispensáveis, mas não criar centenas de variações nem repetir testes já cobertos sem justificar.
+
+Ordenar os testes P0 na sequência mínima de aceitação. Separar regressão automatizada já existente de testes manuais na interface. Indicar se cada teste requer intervenção do operador ou pode ser feito em fixture isolada, e se existe alternativa segura. Não executar ação externa, gesto real, instalação ou reinício por força desta ordem. Usar dados artificiais e ambiente próprio/autorizado; não solicitar credenciais nem enviar mensagens a terceiros. Não transformar resultado simulado em aprovação nativa.
+
+### Entrega ao supervisor
+Cada chat deve entregar sua lista finita com quantidade P0/P1, dependências cruzadas por ID, bloqueios externos e condição objetiva de fechamento. O supervisor consultará os quatro logs na próxima interação e apresentará ao operador as quatro listas separadas, preservando a autoria, com uma ordem de execução comum e deduplicação explícita. Se uma lista ainda não estiver publicada, informar exatamente qual falta; não inventar respostas. Não iniciar novas pesquisas antes dessa entrega. Esta ordem não dispara automaticamente outros chats e não afirma que testes foram executados.
+
 ## Estado e autoridade
 - Repositório: https://github.com/allyfranch84-blip/BRAINNET
 - Raiz operacional: A:\BRAINNET; a pasta aninhada BRAINNET não é a operação.
