@@ -809,7 +809,7 @@ class BrainnetBridge:
             task_deadline=max(task_deadline,300)
         from cognitive_artifact_intent import artifact_intent
         artifact=artifact_intent(text)
-        if artifact and artifact.kind=='observed_visual':task_deadline=max(task_deadline,12)
+        if artifact and artifact.kind=='observed_visual':task_deadline=max(task_deadline,45)
         if artifact and artifact.kind=='conceptual_visual':
             from conversation_policy import visual_generation_limits
             extended_generation=visual_generation_limits(effective)
@@ -876,9 +876,14 @@ class BrainnetBridge:
                 if profile is not None:
                     profile['setup_and_events_ms'] = (handler_started-command_started)*1000-profile['preparation_ms']
                 from browser_task_plan import candidate_request,grounded_fast_path,deliberate
-                if artifact and artifact.kind=='observed_visual':
+                from operational_self import capability_query,report
+                if capability_query(text):
+                    result=report(self,self.get_conversation_status())
+                elif artifact and artifact.kind=='observed_visual':
                     from cognitive_artifact_intent import observed_visual_source
                     result=self._draw_situated_browser(observed_visual_source(text))
+                elif artifact is not None:
+                    result=self._send_command_impl(text)
                 elif long_reading_request:
                     from cognitive_long_reading import read_message
                     def read_infer(stage,prompt,schema,model):
@@ -1522,7 +1527,7 @@ class BrainnetBridge:
         reply=format_readout(label,result)
         if number is not None:
             reply+='\n\n## Inventário geométrico (não é inspeção de conteúdo)\n\n'+inventory.replace('Conteúdo visual e oclusão não inspecionados.','Oclusão e associação do texto às janelas não verificadas.')
-        return {'status':result['status'],'reply':reply,'visual_sample':result,
+        return {'status':result['status'],'reply':reply,'visual_sample':result,'sample_rect':tuple(rect),
                 'logs':[],'dispatched':False}
 
     def _foveal_readonly_command(self, text):
@@ -4271,7 +4276,32 @@ class BrainnetBridge:
         from adaptive_resource_controller import current_task_budget
         host=getattr(self,'_embedded_browser',None)
         context=situation(_shell_browser_for_command.get(),host,getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
-        return draw_observed_browser(host,context,budget=current_task_budget.get(),source=source)
+        if source=='browser' or (source=='screen' and context and context.get('kind')=='NATIVE_TAB' and context.get('status')=='LOADED'):
+            return draw_observed_browser(host,context,budget=current_task_budget.get(),source=source)
+        from browser_context_read import observed_monitor_number
+        from perceptual_present import read_foreground_display
+        from screen_visual_projection import render_sample
+        binding=None
+        if isinstance(source,str) and source.startswith('monitor:'):
+            number=int(source.split(':',1)[1])
+        elif source=='screen':
+            present=getattr(self._kernel,'perceptual_present',None)
+            binding=read_foreground_display()
+            number=binding['number'] if binding else observed_monitor_number(present.snapshot() if present else {})
+        else:number=None
+        if number is None:
+            return {'status':'TARGET_REQUIRED','reply':'Não confirmei qual monitor observar. Indique o monitor. Nenhum desenho inventado.',
+                    'logs':[],'dispatched':False}
+        result=self._read_visible_content(number=number,foreground_binding=binding) if binding else self._read_visible_content(number=number)
+        visual=render_sample(result.get('visual_sample'),result.get('sample_rect'),number)
+        if visual is None:
+            return {**result,'reply':'Não confirmei regiões de texto suficientes para reconstruir a amostra.\n\n'+result['reply']}
+        return {**result,'status':'VISUAL_READY','visual':visual,
+                'reply':'Representação geométrica da amostra OCR de DISPLAY'+str(number)+
+                        '. Os retângulos correspondem às regiões de texto reconhecidas, não a janelas ou controles confirmados. Não reproduzi pixels nem aparência completa.\n\n'+result['reply'],
+                'visual_representation_kind':'OCR_LAYOUT','goal_verified':False,
+                'observation_receipt':{'source':'OCR_MONITOR','model_calls':0,'window_attribution_verified':False,
+                    'render_observed':False,'action_authorized':False}}
 
     def _generate_explanatory_visual(self,text):
         from visual_scene import scene_prompt,parse_generated_visual,visual_failure_code,repair_visual_prompt,assembly_prompt
@@ -5494,6 +5524,9 @@ class BrainnetBridge:
                             residency_before=residents.get(selected)
             except Exception:
                 logger.warning('[CONVERSATION] Catálogo indisponível; modelo configurado mantido.')
+        if not structured_intent and not visual_generation and vehicle_stage in (None,'chat_direct','chat_quality'):
+            from operational_self import model_context
+            prompt=model_context(self,model)+'\n'+prompt
         if settings['profile'] == 'LIVRE':
             prompt = ('Responda de forma direta e completa; indique incertezas e não afirme ações ou fatos sem evidência.\n' + prompt)
         from cognitive_trace import purpose

@@ -35,6 +35,12 @@ def grounded_fast_path(text):
     # _send_command_impl. Do not ask the semantic model to reinterpret URLs
     # or transmit an unknown target. Validation errors belong to that same
     # consumer, not to a model fallback.
+    from operational_self import capability_query
+    from cognitive_artifact_intent import artifact_intent
+    from own_cursor import own_cursor_intent
+    from monitor_navigation import monitor_move_intent
+    from situated_web_intent import explicit_click_reference
+    if capability_query(text) or artifact_intent(text) is not None or own_cursor_intent(text) is not None or monitor_move_intent(text) is not None or explicit_click_reference(text) is not None:return True
     from browser_goal_planner import identify_goal
     try:
         if identify_goal(text) is not None:

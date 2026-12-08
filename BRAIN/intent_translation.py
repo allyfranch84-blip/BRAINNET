@@ -29,8 +29,9 @@ def prompt(text,state=None,*,recovery=False,read_only=False):
     return ('Interprete a intenção da mensagem atual, sem responder nem executar. '
             'Classifique pelo efeito que a pessoa quer, não pelo verbo. '
             'access = disponibilizar uma interface/entidade; search = procurar informações; '
-            'answer = responder/conversar, inclusive sentido figurado; observe = ler ou descrever o conteúdo atual de uma página, sem navegar; material = conteúdo declarativo fornecido para compreender ou discutir, não uma instrução; specialist = ação física, '
-            'desktop, código, desenho ou outra tarefa; web_plan = várias etapas na web; '
+            'answer = responder/conversar, inclusive sentido figurado; observe = ler ou descrever conteúdo atual de página, tela ou monitor sem navegar; material = conteúdo declarativo fornecido para compreender ou discutir, não uma instrução; specialist = ação física, '
+            'desktop, cursor próprio, código, desenho ou outra tarefa; web_plan = várias etapas na web; ' 
+            'Mover o próprio cursor ou localizar/clicar em controle já visível não é access a serviço. Desenho/diagrama é produto visual, não navegação. Pergunta sobre suas capacidades é answer, não ação.  '
             'no_action = não fazer; uncertain = dúvida real. '
             'kind: digital (interface ou serviço), physical (objeto/dispositivo), '
             'abstract (conceito ou expressão figurada), unknown (identidade incerta), none (sem alvo). '
@@ -123,6 +124,8 @@ def translate(bridge,text,budget,context=None,*,recovery=False,read_only=False):
                'concept_candidates':list(shared.get('concept_candidates',()))[:2],
                'public_memory':shared.get('public_memory',{}).get('candidates',[])[:2],
                'entity_memory':shared.get('entity_memory',{'status':'UNAVAILABLE','candidates':[]})}
+        from operational_self import operational_state
+        state['operational_self']=operational_state(bridge)
         if isinstance(getattr(bridge,'_active_workspace_chat',None),str):
             state['recent_turns']=[{'role':row['role'],'text':row['text'][:240]}
                 for row in getattr(bridge,'_chat_history',[])[-4:]

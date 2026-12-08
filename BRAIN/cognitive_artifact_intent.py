@@ -38,6 +38,12 @@ def observed_visual_source(text):
     """Resolve a deictic source, not an external drawing destination."""
     if not isinstance(text,str) or len(text)>240:return None
     q=normalize_creation_verb(text).strip().rstrip('.!')
+    words=q.split()
+    if words[:1] in (['desenhe'],['desenhar'],['ilustre'],['represente']):
+        rest=words[1:]
+        if rest[:1]==['o']:rest=rest[1:]
+        if len(rest)==2 and rest[0] in ('monitor','tela') and rest[1].isascii() and rest[1].isdigit() and len(rest[1])<=2 and 1<=int(rest[1])<=99:
+            return 'monitor:'+str(int(rest[1]))
     m=re.fullmatch(r'(?:por favor[, ]+)?(?:desenhe|desenhar|ilustre|represente)\s+(?:o que (?:esta|tem|ha|voce ve|voce esta vendo)|aquilo que (?:esta|voce ve|voce esta vendo))\s+(na tela|no navegador(?: interno)?|na pagina|nesta pagina|nesta aba|aqui)',q)
     if m:return 'screen' if m[1] in ('na tela','aqui') else 'browser'
     # Compose an existing visual output capability with a deictic source.
