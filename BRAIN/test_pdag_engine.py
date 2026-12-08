@@ -361,3 +361,77 @@ def test_both_trajectory_paths_pass_identity_to_existing_skill_validator():
     for call in calls:
         assert {kw.arg:ast.unparse(kw.value) for kw in call.keywords}=={
             "trajectory_id":"semantic_route_id","objective":"objetivo"}
+
+
+@pytest.mark.parametrize("mode",["observed","absent","compound","wrong_app","extra_step","no_budget","expired","revoked","native_error","bool_hwnd"])
+def test_final_trajectory_observation_uses_existing_resolver_and_not_step_receipts(monkeypatch,mode):
+    import ast
+    import asyncio
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from contextvars import ContextVar
+    import adaptive_resource_controller
+    from htn_planner import parse_objectives
+    tree=ast.parse(Path(__file__).with_name("causal_trajectory.py").read_text(encoding="utf-8-sig"))
+    fn=next(n for n in ast.walk(tree) if isinstance(n,ast.AsyncFunctionDef) and n.name=="_final_goal_observation")
+    env={"asyncio":asyncio,"require_action_allowed":Mock()}
+    exec(compile(ast.Module(body=[fn],type_ignores=[]),"final_observation","exec"),env)
+    budget=SimpleNamespace(check_active=Mock())
+    if mode=="expired":
+        budget.check_active.side_effect=RuntimeError("expired")
+    if mode=="revoked":
+        env["require_action_allowed"].side_effect=PermissionError("revoked")
+    current=ContextVar("fixture_budget",default=None if mode=="no_budget" else budget)
+    monkeypatch.setattr(adaptive_resource_controller,"current_task_budget",current)
+    reader=Mock(return_value=None if mode=="absent" else True if mode=="bool_hwnd" else 42)
+    if mode=="native_error":reader.side_effect=OSError("unavailable")
+    host=SimpleNamespace(resolver=SimpleNamespace(foreground_app_hwnd=reader))
+    goals=parse_objectives("abra notepad e escreva oi" if mode=="compound" else "abra notepad")
+    steps=[{"p":"OPEN_APP","app":"calc" if mode=="wrong_app" else "notepad","feedback":{"lambda_obs":1}}]
+    if mode=="extra_step":steps.append({"p":"TYPE","text":"oi","feedback":{"lambda_obs":1}})
+    coro=env[fn.name](host,goals,steps)
+    if mode in ("expired","revoked"):
+        with pytest.raises((RuntimeError,PermissionError)):asyncio.run(coro)
+        reader.assert_not_called()
+        return
+    r=asyncio.run(coro)
+    assert r["final_app_observed"]==(mode=="observed")
+    assert r["goal_state"]==("APP_TARGET_OBSERVED" if mode=="observed" else "GOAL_NOT_VERIFIED")
+    if mode in ("compound","wrong_app","extra_step","no_budget"):reader.assert_not_called()
+    else:
+        reader.assert_called_once_with("notepad")
+        assert budget.check_active.call_count==2
+        assert env["require_action_allowed"].call_count==2
+
+
+def test_trajectory_returns_distinct_final_observation_on_both_success_paths():
+    import ast
+    from pathlib import Path
+    tree=ast.parse(Path(__file__).with_name("causal_trajectory.py").read_text(encoding="utf-8-sig"))
+    fn=next(n for n in ast.walk(tree) if isinstance(n,ast.AsyncFunctionDef) and n.name=="executar_trajetoria_completa")
+    successes=[n.value for n in ast.walk(fn) if isinstance(n,ast.Return) and isinstance(n.value,ast.Dict)
+        and any(isinstance(key,ast.Constant) and key.value=="status" and isinstance(value,ast.Constant)
+                and value.value=="CONCLUIDO" for key,value in zip(n.value.keys,n.value.values))]
+    assert len(successes)==2
+    for d in successes:
+        assert any(key is None and ast.unparse(value)=="goal_observation" for key,value in zip(d.keys,d.values))
+        assert any(isinstance(key,ast.Constant) and key.value=="steps_observed" and isinstance(value,ast.Constant)
+                   and value.value is True for key,value in zip(d.keys,d.values))
+    assert sum(isinstance(n,ast.Call) and ast.unparse(n.func)=="self._final_goal_observation" for n in ast.walk(fn))==2
+
+
+@pytest.mark.parametrize("receipt,can_continue",[
+    ({"status":"CONCLUIDO"},False),
+    ({"status":"CONCLUIDO","goal_state":"APP_TARGET_OBSERVED","final_app_observed":True},True),
+    ({"status":"FALHA_REALIDADE","goal_state":"APP_TARGET_OBSERVED","final_app_observed":True},False),
+    ({"status":"CONCLUIDO","goal_state":"GOAL_NOT_VERIFIED","final_app_observed":False},False),
+    (None,False)])
+def test_compound_visual_continuation_requires_final_app_observation(receipt,can_continue):
+    import ast
+    from pathlib import Path
+    tree=ast.parse(Path(__file__).with_name("BRAINNET.py").read_text(encoding="utf-8-sig"))
+    guard=next(n for n in ast.walk(tree) if isinstance(n,ast.If)
+        and "res_abrir" in ast.unparse(n.test) and "APP_TARGET_OBSERVED" in ast.unparse(n.test))
+    assert bool(eval(compile(ast.Expression(guard.test),"visual_continuation","eval"),
+                     {"res_abrir":receipt})) is (not can_continue)
