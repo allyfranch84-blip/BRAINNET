@@ -364,10 +364,25 @@ class ConceptCortex:
 
     @staticmethod
     def instantiate_generic_opening(pdag, app):
-        if pdag is None or pdag.is_verified_demonstration("abrir_app_generico") is not True:
+        if pdag is None:
             return None
-        route = pdag.find_myelinated_path("trajectory:abrir_app_generico", exact_only=True)
-        if not route or route.get("meta_primitive") != "OPEN_APP" or route.get("slot_roles", {}).get("APP_ALVO") != "application":
+        # Bind validation and template to one durable exact-objective receipt.
+        # Historical evidence is not a grant to actuate in the current context.
+        route = pdag.find_objective_path("abrir_app_generico", teacher_only=True)
+        if not isinstance(route, dict):
+            return None
+        meta = route.get("__meta__")
+        if (not isinstance(meta, dict) or meta.get("teacher_verified") is not True
+                or meta.get("is_myelinated") is not True
+                or meta.get("source") != "exact_objective_read"
+                or meta.get("context_key") != "trajectory:abrir_app_generico"
+                or type(meta.get("route_version")) is not int or meta["route_version"] < 1
+                or not isinstance(meta.get("route_spec_sha256"), str)
+                or re.fullmatch(r"[0-9a-f]{64}", meta["route_spec_sha256"]) is None
+                or meta.get("execution_authorized") is not False
+                or meta.get("context_revalidation_required") is not True):
+            return None
+        if route.get("meta_primitive") != "OPEN_APP" or route.get("slot_roles", {}).get("APP_ALVO") != "application":
             return None
         steps = route.get("passos", [])
         core = [step for step in steps if step.get("acao") != "WAIT"]
