@@ -259,3 +259,63 @@ def test_c3_stream_cancellation_after_last_content_never_confirms_completion():
     event.set()
     with pytest.raises(InferenceCancelled):next(stream)
     assert not backend.cancel('c3-final')
+
+
+@pytest.mark.parametrize('metadata,expected', [
+    ({'details':{'family':'bert'}},'EMBEDDING_ONLY'),
+    ({'capabilities':['embedding']},'EMBEDDING_ONLY'),
+    ({'capabilities':['tools']},'NO_COMPLETION'),
+])
+def test_c3_supervisor_uses_catalog_role_for_renamed_encoder(metadata,expected):
+    from inference_supervisor import InferenceSupervisor
+    from unittest.mock import Mock
+    supervisor=InferenceSupervisor()
+    supervisor.model='renamed'
+    supervisor.kind='ollama'
+    row={'name':'renamed:latest',**metadata}
+    version={'version':'fixture'}
+    catalog={'models':[row]}
+    supervisor._json=Mock(side_effect=[version,catalog,{'models':[]}])
+    receipt=supervisor.preflight(probe=True)
+    assert receipt['selected_installed'] is True
+    assert receipt['selected_role']==expected
+    assert receipt['inference']=='BLOCKED_MODEL_ROLE'
+    assert [c.args[0] for c in supervisor._json.call_args_list]==['/api/version','/api/tags','/api/ps']
+    supervisor._json=Mock(side_effect=[version,catalog])
+    with pytest.raises(RuntimeError,match='no text generation'):
+        supervisor._attach_ollama()
+    supervisor._alive=Mock(return_value=True)
+    supervisor._json=Mock(side_effect=[version,catalog])
+    with pytest.raises(RuntimeError,match='no text generation'):
+        supervisor._warmup()
+    assert [c.args[0] for c in supervisor._json.call_args_list]==['/api/version','/api/tags']
+
+
+def test_c3_supervisor_preserves_existing_text_alias_attach():
+    from inference_supervisor import InferenceSupervisor
+    from unittest.mock import Mock
+    supervisor=InferenceSupervisor()
+    supervisor.model='renamed'
+    supervisor.kind='ollama'
+    supervisor._json=Mock(side_effect=[{'version':'fixture'},
+        {'models':[{'name':'renamed:latest','capabilities':['completion']}]}])
+    supervisor._attach_ollama()
+    assert supervisor.state=='AVAILABLE'
+    assert supervisor._json.call_count==2
+
+
+def test_c3_supervisor_rejects_duplicate_catalog_identity():
+    from inference_supervisor import InferenceSupervisor
+    from unittest.mock import Mock
+    supervisor=InferenceSupervisor()
+    supervisor.model='renamed'
+    supervisor.kind='ollama'
+    supervisor._json=Mock(side_effect=[{'version':'fixture'},
+        {'models':[{'name':'renamed','capabilities':['embedding']},
+                   {'name':'renamed','capabilities':['completion']}]}])
+    with pytest.raises(ValueError,match='ambíguo'):
+        supervisor._attach_ollama()
+
+
+def test_c3_catalog_malformed_family_is_not_generation_evidence():
+    assert role('alias',{'details':{'family':['bert']}})=='UNKNOWN'

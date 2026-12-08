@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.request import urlopen, Request
 from urllib.parse import urlsplit
 import psutil
-from model_role import generation_blocked
+from model_role import generation_blocked, catalog_roles
 
 LOG=logging.getLogger(__name__)
 
@@ -43,22 +43,42 @@ class InferenceSupervisor:
         port=urlsplit(self.endpoint).port
         return not any(c.status=='LISTEN' and c.laddr and c.laddr.port==port for c in psutil.net_connections(kind='tcp'))
 
+    @staticmethod
+    def _catalog_model_roles(rows):
+        if not isinstance(rows, list):
+            raise ValueError('Catálogo Ollama inválido')
+        roles = catalog_roles(rows)
+        if len(roles) != len(rows) or any(not name.strip() for name in roles):
+            raise ValueError('Catálogo Ollama inválido ou ambíguo')
+        return roles
+
+    def _selected_catalog_name(self, roles):
+        if self.model in roles:
+            return self.model
+        if ':' not in self.model.rsplit('/',1)[-1] and self.model+':latest' in roles:
+            return self.model+':latest'
+        return None
+
+    def _require_catalog_generator(self, roles):
+        name = self._selected_catalog_name(roles)
+        if name is None:
+            raise RuntimeError('Configured local model not installed')
+        if roles[name] in ('EMBEDDING_ONLY','NO_COMPLETION'):
+            raise RuntimeError('Configured model has no text generation capability in catalog')
+        return name
+
     def _ollama_catalog(self):
         version = self._json('/api/version').get('version')
         rows = self._json('/api/tags').get('models')
-        if not isinstance(version, str) or not version.strip() or not isinstance(rows, list):
+        if not isinstance(version, str) or not version.strip():
             raise ValueError('Resposta incompatível com a API Ollama')
-        names = [row['name'] for row in rows if isinstance(row, dict) and isinstance(row.get('name'), str)]
-        if len(names) != len(rows):
-            raise ValueError('Catálogo Ollama inválido')
-        return version, names
+        return version, self._catalog_model_roles(rows)
 
     def _attach_ollama(self):
         if generation_blocked(self.model):
             raise RuntimeError('Configured model is embedding-only, not a text generator')
-        _, names = self._ollama_catalog()
-        if self.model not in names and self.model + ':latest' not in names:
-            raise RuntimeError('Configured local model not installed')
+        _, roles = self._ollama_catalog()
+        self._require_catalog_generator(roles)
         self.state = 'AVAILABLE'
         self.error = None
 
@@ -70,7 +90,7 @@ class InferenceSupervisor:
         default = Path.home() / '.ollama' / 'models'
         store = Path(os.environ.get('OLLAMA_MODELS') or default)
         report = {'endpoint': self.endpoint, 'selected_model': self.model, 'version': None,
-                  'models': None, 'selected_installed': None, 'resident': None,
+                  'models': None, 'selected_installed': None, 'selected_role': None, 'resident': None,
                   'inference': 'NOT_TESTED', 'vulkan': 'UNVERIFIED', 'errors': {},
                   'expected_store_exists': expected.is_dir(), 'disk_free_bytes': {}}
         try:
@@ -85,9 +105,11 @@ class InferenceSupervisor:
             except OSError as exc:
                 report['errors'][drive] = type(exc).__name__
         try:
-            report['version'], names = self._ollama_catalog()
-            report['models'] = names
-            report['selected_installed'] = self.model in names or self.model + ':latest' in names
+            report['version'], roles = self._ollama_catalog()
+            report['models'] = list(roles)
+            selected = self._selected_catalog_name(roles)
+            report['selected_installed'] = selected is not None
+            report['selected_role'] = roles.get(selected)
         except (OSError, ValueError, AttributeError) as exc:
             report['errors']['server'] = str(exc)
             return report
@@ -98,9 +120,10 @@ class InferenceSupervisor:
             report['resident'] = [{k: row.get(k) for k in ('name','size','size_vram','expires_at')} for row in rows]
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             report['errors']['resident'] = str(exc)
-        if probe and report['selected_installed'] and generation_blocked(self.model):
+        if probe and report['selected_installed'] and (generation_blocked(self.model)
+                or report['selected_role'] in ('EMBEDDING_ONLY','NO_COMPLETION')):
             report['inference'] = 'BLOCKED_MODEL_ROLE'
-            report['errors']['generation'] = 'Configured model is embedding-only, not a text generator'
+            report['errors']['generation'] = 'Configured model has no text generation capability in catalog'
             return report
         if probe and report['selected_installed']:
             started = time.monotonic()
@@ -165,10 +188,8 @@ class InferenceSupervisor:
         else:
             raise RuntimeError('Server readiness timeout')
         if self.kind=='ollama':
-            models=self._json('/api/tags').get('models',[])
-            names={m.get('name') for m in models}
-            if self.model not in names and self.model+':latest' not in names:
-                raise RuntimeError('Configured local model not installed')
+            roles=self._catalog_model_roles(self._json('/api/tags').get('models'))
+            self._require_catalog_generator(roles)
             result=self._json('/api/generate',{'model':self.model,'prompt':'Responda apenas OK',
                 'stream':False,'options':{'num_ctx':4096,'num_predict':8,'temperature':0}},timeout=60)
             if result.get('done') is not True or not str(result.get('response','')).strip():

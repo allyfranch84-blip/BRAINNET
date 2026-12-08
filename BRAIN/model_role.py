@@ -18,7 +18,8 @@ def role(name,metadata=None):
     m=metadata if isinstance(metadata,dict) else {}
     details=m.get('details') if isinstance(m.get('details'),dict) else {}
     families=details.get('families')
-    if details.get('family') in ENCODER_FAMILIES or isinstance(families,list) and any(f in ENCODER_FAMILIES for f in families if isinstance(f,str)):
+    family=details.get('family')
+    if isinstance(family,str) and family in ENCODER_FAMILIES or isinstance(families,list) and any(f in ENCODER_FAMILIES for f in families if isinstance(f,str)):
         return 'EMBEDDING_ONLY'
     caps=m.get('capabilities')
     if isinstance(caps,list) and caps and all(isinstance(c,str) for c in caps):
