@@ -1,0 +1,1929 @@
+{
+  "schema": "brainnet.r01.hosted_s02_selective.v1",
+  "commit": "040a854bff711f1a249ec0dacf48b0dabc1cb239",
+  "model": "intfloat/multilingual-e5-small",
+  "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+  "artifact_hashes": {
+    "config.json": "69137736cab8b8903a07fe8afaafdda25aac55415a12a55d1bffa9f581abf959",
+    "model.safetensors": "1a55775f53449dac10a2bcbc312469fac40b96d53198c407081a831f81c98477",
+    "tokenizer.json": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+    "tokenizer_config.json": "a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b",
+    "special_tokens_map.json": "d05497f1da52c5e09554c0cd874037a083e1dc1b9cfd48034d1c717f1afc07a7",
+    "sentencepiece.bpe.model": "cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865"
+  },
+  "fixture_sha256": "eb3afd8ce6ce1691bb5d3d7139a5233bdfd23e52c39d3a457a88a0049a68e10f",
+  "device": "cpu",
+  "threads": 2,
+  "torch": "2.8.0+cpu",
+  "transformers": "4.55.4",
+  "numpy": "2.2.6",
+  "embedding_dim": 384,
+  "download_and_hash_seconds": 11.619821272000003,
+  "setup_seconds": 1.9462064089999984,
+  "extraction_seconds": 0.5596573769999793,
+  "extraction_batch_seconds": [
+    0.03728643499999862,
+    0.034340257000010865,
+    0.028283479999998917,
+    0.03149066599999628,
+    0.029314386999999442,
+    0.03298478800000737,
+    0.03141407599999013,
+    0.03168996099999788,
+    0.04376868800000011,
+    0.04217791199999965,
+    0.029503238000003762,
+    0.028172660999999266,
+    0.03966122799999994,
+    0.04999791299999856,
+    0.03687454899998954,
+    0.03269713799998897
+  ],
+  "evaluation_seconds": 0.5805423119999915,
+  "process_peak_rss_bytes": 1021902848,
+  "calibration": {
+    "schema": "brainnet.selective_retrieval_calibration.v1",
+    "encoder_id": "intfloat/multilingual-e5-small@614241f622f53c4eeff9890bdc4f31cfecc418b3",
+    "top_k": 2,
+    "fit_split": "validation",
+    "evaluation_split": "test",
+    "selection_objective": "exact_count_then_fewer_negative_false_accepts_then_positive_exact_then_higher_floor",
+    "source_group_disjoint": true,
+    "methods": {
+      "lexical": {
+        "floor": 0.2,
+        "validation": {
+          "cases": 8,
+          "exact": 5,
+          "positive_count": 4,
+          "positive_exact": 1,
+          "positive_abstentions": 1,
+          "negative_count": 4,
+          "negative_false_accepts": 0,
+          "accepted": 3,
+          "coverage": 0.375,
+          "tp": 3,
+          "fp": 0,
+          "fn": 3,
+          "details": [
+            {
+              "id": "csv-1",
+              "positive": true,
+              "selected_ids": [
+                1
+              ],
+              "status": "CANDIDATES",
+              "exact": true,
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "csv-2",
+              "positive": true,
+              "selected_ids": [
+                2
+              ],
+              "status": "CANDIDATES",
+              "exact": false,
+              "tp": 1,
+              "fp": 0,
+              "fn": 1
+            },
+            {
+              "id": "csv-3",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "csv-4",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "statistics-1",
+              "positive": true,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": false,
+              "tp": 0,
+              "fp": 0,
+              "fn": 1
+            },
+            {
+              "id": "statistics-2",
+              "positive": true,
+              "selected_ids": [
+                3
+              ],
+              "status": "CANDIDATES",
+              "exact": false,
+              "tp": 1,
+              "fp": 0,
+              "fn": 1
+            },
+            {
+              "id": "statistics-3",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "statistics-4",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            }
+          ]
+        },
+        "validation_candidate_count": 12,
+        "fixed_k_validation": {
+          "cases": 8,
+          "exact": 0,
+          "positive_count": 4,
+          "positive_exact": 0,
+          "positive_abstentions": 0,
+          "negative_count": 4,
+          "negative_false_accepts": 4,
+          "accepted": 8,
+          "coverage": 1,
+          "tp": 4,
+          "fp": 12,
+          "fn": 2,
+          "details": [
+            {
+              "id": "csv-1",
+              "positive": true,
+              "selected_ids": [
+                1,
+                2
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 0
+            },
+            {
+              "id": "csv-2",
+              "positive": true,
+              "selected_ids": [
+                2,
+                1
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 1
+            },
+            {
+              "id": "csv-3",
+              "positive": false,
+              "selected_ids": [
+                1,
+                4
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "csv-4",
+              "positive": false,
+              "selected_ids": [
+                1,
+                3
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "statistics-1",
+              "positive": true,
+              "selected_ids": [
+                1,
+                2
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 0
+            },
+            {
+              "id": "statistics-2",
+              "positive": true,
+              "selected_ids": [
+                3,
+                1
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 1
+            },
+            {
+              "id": "statistics-3",
+              "positive": false,
+              "selected_ids": [
+                1,
+                3
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "statistics-4",
+              "positive": false,
+              "selected_ids": [
+                1,
+                3
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            }
+          ]
+        },
+        "test": {
+          "cases": 8,
+          "exact": 2,
+          "positive_count": 4,
+          "positive_exact": 0,
+          "positive_abstentions": 3,
+          "negative_count": 4,
+          "negative_false_accepts": 2,
+          "accepted": 3,
+          "coverage": 0.375,
+          "tp": 1,
+          "fp": 3,
+          "fn": 5,
+          "details": [
+            {
+              "id": "pathlib-1",
+              "positive": true,
+              "selected_ids": [
+                2,
+                1
+              ],
+              "status": "CANDIDATES",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 0
+            },
+            {
+              "id": "pathlib-2",
+              "positive": true,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": false,
+              "tp": 0,
+              "fp": 0,
+              "fn": 2
+            },
+            {
+              "id": "pathlib-3",
+              "positive": false,
+              "selected_ids": [
+                1
+              ],
+              "status": "CANDIDATES",
+              "exact": false,
+              "tp": 0,
+              "fp": 1,
+              "fn": 0
+            },
+            {
+              "id": "pathlib-4",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "collections-1",
+              "positive": true,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": false,
+              "tp": 0,
+              "fp": 0,
+              "fn": 1
+            },
+            {
+              "id": "collections-2",
+              "positive": true,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": false,
+              "tp": 0,
+              "fp": 0,
+              "fn": 2
+            },
+            {
+              "id": "collections-3",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "collections-4",
+              "positive": false,
+              "selected_ids": [
+                1
+              ],
+              "status": "CANDIDATES",
+              "exact": false,
+              "tp": 0,
+              "fp": 1,
+              "fn": 0
+            }
+          ]
+        },
+        "fixed_k_test": {
+          "cases": 8,
+          "exact": 0,
+          "positive_count": 4,
+          "positive_exact": 0,
+          "positive_abstentions": 0,
+          "negative_count": 4,
+          "negative_false_accepts": 4,
+          "accepted": 8,
+          "coverage": 1,
+          "tp": 3,
+          "fp": 13,
+          "fn": 3,
+          "details": [
+            {
+              "id": "pathlib-1",
+              "positive": true,
+              "selected_ids": [
+                2,
+                1
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 0
+            },
+            {
+              "id": "pathlib-2",
+              "positive": true,
+              "selected_ids": [
+                2,
+                1
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 1
+            },
+            {
+              "id": "pathlib-3",
+              "positive": false,
+              "selected_ids": [
+                1,
+                2
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "pathlib-4",
+              "positive": false,
+              "selected_ids": [
+                2,
+                1
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "collections-1",
+              "positive": true,
+              "selected_ids": [
+                1,
+                2
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 0
+            },
+            {
+              "id": "collections-2",
+              "positive": true,
+              "selected_ids": [
+                4,
+                1
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 2
+            },
+            {
+              "id": "collections-3",
+              "positive": false,
+              "selected_ids": [
+                1,
+                2
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "collections-4",
+              "positive": false,
+              "selected_ids": [
+                1,
+                4
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            }
+          ]
+        }
+      },
+      "bm25": {
+        "floor": 2.2749915566404195,
+        "validation": {
+          "cases": 8,
+          "exact": 6,
+          "positive_count": 4,
+          "positive_exact": 2,
+          "positive_abstentions": 0,
+          "negative_count": 4,
+          "negative_false_accepts": 0,
+          "accepted": 4,
+          "coverage": 0.5,
+          "tp": 4,
+          "fp": 0,
+          "fn": 2,
+          "details": [
+            {
+              "id": "csv-1",
+              "positive": true,
+              "selected_ids": [
+                1
+              ],
+              "status": "CANDIDATES",
+              "exact": true,
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "csv-2",
+              "positive": true,
+              "selected_ids": [
+                2
+              ],
+              "status": "CANDIDATES",
+              "exact": false,
+              "tp": 1,
+              "fp": 0,
+              "fn": 1
+            },
+            {
+              "id": "csv-3",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "csv-4",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "statistics-1",
+              "positive": true,
+              "selected_ids": [
+                1
+              ],
+              "status": "CANDIDATES",
+              "exact": true,
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "statistics-2",
+              "positive": true,
+              "selected_ids": [
+                3
+              ],
+              "status": "CANDIDATES",
+              "exact": false,
+              "tp": 1,
+              "fp": 0,
+              "fn": 1
+            },
+            {
+              "id": "statistics-3",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "statistics-4",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            }
+          ]
+        },
+        "validation_candidate_count": 18,
+        "fixed_k_validation": {
+          "cases": 8,
+          "exact": 1,
+          "positive_count": 4,
+          "positive_exact": 1,
+          "positive_abstentions": 0,
+          "negative_count": 4,
+          "negative_false_accepts": 4,
+          "accepted": 8,
+          "coverage": 1,
+          "tp": 5,
+          "fp": 11,
+          "fn": 1,
+          "details": [
+            {
+              "id": "csv-1",
+              "positive": true,
+              "selected_ids": [
+                1,
+                4
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 0
+            },
+            {
+              "id": "csv-2",
+              "positive": true,
+              "selected_ids": [
+                2,
+                1
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 1
+            },
+            {
+              "id": "csv-3",
+              "positive": false,
+              "selected_ids": [
+                4,
+                1
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "csv-4",
+              "positive": false,
+              "selected_ids": [
+                1,
+                3
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "statistics-1",
+              "positive": true,
+              "selected_ids": [
+                1,
+                2
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 0
+            },
+            {
+              "id": "statistics-2",
+              "positive": true,
+              "selected_ids": [
+                3,
+                4
+              ],
+              "status": "FIXED_K",
+              "exact": true,
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "statistics-3",
+              "positive": false,
+              "selected_ids": [
+                3,
+                1
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "statistics-4",
+              "positive": false,
+              "selected_ids": [
+                4,
+                1
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            }
+          ]
+        },
+        "test": {
+          "cases": 8,
+          "exact": 3,
+          "positive_count": 4,
+          "positive_exact": 1,
+          "positive_abstentions": 1,
+          "negative_count": 4,
+          "negative_false_accepts": 2,
+          "accepted": 5,
+          "coverage": 0.625,
+          "tp": 3,
+          "fp": 5,
+          "fn": 3,
+          "details": [
+            {
+              "id": "pathlib-1",
+              "positive": true,
+              "selected_ids": [
+                2,
+                1
+              ],
+              "status": "CANDIDATES",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 0
+            },
+            {
+              "id": "pathlib-2",
+              "positive": true,
+              "selected_ids": [
+                2,
+                3
+              ],
+              "status": "CANDIDATES",
+              "exact": true,
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "pathlib-3",
+              "positive": false,
+              "selected_ids": [
+                1
+              ],
+              "status": "CANDIDATES",
+              "exact": false,
+              "tp": 0,
+              "fp": 1,
+              "fn": 0
+            },
+            {
+              "id": "pathlib-4",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "collections-1",
+              "positive": true,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": false,
+              "tp": 0,
+              "fp": 0,
+              "fn": 1
+            },
+            {
+              "id": "collections-2",
+              "positive": true,
+              "selected_ids": [
+                4
+              ],
+              "status": "CANDIDATES",
+              "exact": false,
+              "tp": 0,
+              "fp": 1,
+              "fn": 2
+            },
+            {
+              "id": "collections-3",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "collections-4",
+              "positive": false,
+              "selected_ids": [
+                1,
+                4
+              ],
+              "status": "CANDIDATES",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            }
+          ]
+        },
+        "fixed_k_test": {
+          "cases": 8,
+          "exact": 1,
+          "positive_count": 4,
+          "positive_exact": 1,
+          "positive_abstentions": 0,
+          "negative_count": 4,
+          "negative_false_accepts": 4,
+          "accepted": 8,
+          "coverage": 1,
+          "tp": 5,
+          "fp": 11,
+          "fn": 1,
+          "details": [
+            {
+              "id": "pathlib-1",
+              "positive": true,
+              "selected_ids": [
+                2,
+                1
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 0
+            },
+            {
+              "id": "pathlib-2",
+              "positive": true,
+              "selected_ids": [
+                2,
+                3
+              ],
+              "status": "FIXED_K",
+              "exact": true,
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "pathlib-3",
+              "positive": false,
+              "selected_ids": [
+                1,
+                4
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "pathlib-4",
+              "positive": false,
+              "selected_ids": [
+                2,
+                3
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "collections-1",
+              "positive": true,
+              "selected_ids": [
+                3,
+                1
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 0
+            },
+            {
+              "id": "collections-2",
+              "positive": true,
+              "selected_ids": [
+                4,
+                2
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 1
+            },
+            {
+              "id": "collections-3",
+              "positive": false,
+              "selected_ids": [
+                1,
+                2
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "collections-4",
+              "positive": false,
+              "selected_ids": [
+                1,
+                4
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            }
+          ]
+        }
+      },
+      "trigram_cosine": {
+        "floor": 0.31980107453341566,
+        "validation": {
+          "cases": 8,
+          "exact": 6,
+          "positive_count": 4,
+          "positive_exact": 2,
+          "positive_abstentions": 1,
+          "negative_count": 4,
+          "negative_false_accepts": 0,
+          "accepted": 3,
+          "coverage": 0.375,
+          "tp": 3,
+          "fp": 1,
+          "fn": 3,
+          "details": [
+            {
+              "id": "csv-1",
+              "positive": true,
+              "selected_ids": [
+                1
+              ],
+              "status": "CANDIDATES",
+              "exact": true,
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "csv-2",
+              "positive": true,
+              "selected_ids": [
+                2,
+                1
+              ],
+              "status": "CANDIDATES",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 1
+            },
+            {
+              "id": "csv-3",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "csv-4",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "statistics-1",
+              "positive": true,
+              "selected_ids": [
+                1
+              ],
+              "status": "CANDIDATES",
+              "exact": true,
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "statistics-2",
+              "positive": true,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": false,
+              "tp": 0,
+              "fp": 0,
+              "fn": 2
+            },
+            {
+              "id": "statistics-3",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "statistics-4",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            }
+          ]
+        },
+        "validation_candidate_count": 29,
+        "fixed_k_validation": {
+          "cases": 8,
+          "exact": 1,
+          "positive_count": 4,
+          "positive_exact": 1,
+          "positive_abstentions": 0,
+          "negative_count": 4,
+          "negative_false_accepts": 4,
+          "accepted": 8,
+          "coverage": 1,
+          "tp": 5,
+          "fp": 11,
+          "fn": 1,
+          "details": [
+            {
+              "id": "csv-1",
+              "positive": true,
+              "selected_ids": [
+                1,
+                2
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 0
+            },
+            {
+              "id": "csv-2",
+              "positive": true,
+              "selected_ids": [
+                2,
+                1
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 1
+            },
+            {
+              "id": "csv-3",
+              "positive": false,
+              "selected_ids": [
+                2,
+                1
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "csv-4",
+              "positive": false,
+              "selected_ids": [
+                3,
+                1
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "statistics-1",
+              "positive": true,
+              "selected_ids": [
+                1,
+                2
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 0
+            },
+            {
+              "id": "statistics-2",
+              "positive": true,
+              "selected_ids": [
+                3,
+                4
+              ],
+              "status": "FIXED_K",
+              "exact": true,
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "statistics-3",
+              "positive": false,
+              "selected_ids": [
+                1,
+                2
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "statistics-4",
+              "positive": false,
+              "selected_ids": [
+                2,
+                1
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            }
+          ]
+        },
+        "test": {
+          "cases": 8,
+          "exact": 4,
+          "positive_count": 4,
+          "positive_exact": 1,
+          "positive_abstentions": 2,
+          "negative_count": 4,
+          "negative_false_accepts": 1,
+          "accepted": 3,
+          "coverage": 0.375,
+          "tp": 1,
+          "fp": 2,
+          "fn": 5,
+          "details": [
+            {
+              "id": "pathlib-1",
+              "positive": true,
+              "selected_ids": [
+                1
+              ],
+              "status": "CANDIDATES",
+              "exact": true,
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "pathlib-2",
+              "positive": true,
+              "selected_ids": [
+                1
+              ],
+              "status": "CANDIDATES",
+              "exact": false,
+              "tp": 0,
+              "fp": 1,
+              "fn": 2
+            },
+            {
+              "id": "pathlib-3",
+              "positive": false,
+              "selected_ids": [
+                1
+              ],
+              "status": "CANDIDATES",
+              "exact": false,
+              "tp": 0,
+              "fp": 1,
+              "fn": 0
+            },
+            {
+              "id": "pathlib-4",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "collections-1",
+              "positive": true,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": false,
+              "tp": 0,
+              "fp": 0,
+              "fn": 1
+            },
+            {
+              "id": "collections-2",
+              "positive": true,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": false,
+              "tp": 0,
+              "fp": 0,
+              "fn": 2
+            },
+            {
+              "id": "collections-3",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "collections-4",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            }
+          ]
+        },
+        "fixed_k_test": {
+          "cases": 8,
+          "exact": 0,
+          "positive_count": 4,
+          "positive_exact": 0,
+          "positive_abstentions": 0,
+          "negative_count": 4,
+          "negative_false_accepts": 4,
+          "accepted": 8,
+          "coverage": 1,
+          "tp": 3,
+          "fp": 13,
+          "fn": 3,
+          "details": [
+            {
+              "id": "pathlib-1",
+              "positive": true,
+              "selected_ids": [
+                1,
+                2
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 0
+            },
+            {
+              "id": "pathlib-2",
+              "positive": true,
+              "selected_ids": [
+                1,
+                2
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 1
+            },
+            {
+              "id": "pathlib-3",
+              "positive": false,
+              "selected_ids": [
+                1,
+                4
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "pathlib-4",
+              "positive": false,
+              "selected_ids": [
+                4,
+                2
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "collections-1",
+              "positive": true,
+              "selected_ids": [
+                3,
+                4
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 1
+            },
+            {
+              "id": "collections-2",
+              "positive": true,
+              "selected_ids": [
+                1,
+                2
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 1
+            },
+            {
+              "id": "collections-3",
+              "positive": false,
+              "selected_ids": [
+                2,
+                4
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "collections-4",
+              "positive": false,
+              "selected_ids": [
+                4,
+                1
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            }
+          ]
+        }
+      },
+      "neural": {
+        "floor": 0.8594172921701513,
+        "validation": {
+          "cases": 8,
+          "exact": 6,
+          "positive_count": 4,
+          "positive_exact": 2,
+          "positive_abstentions": 2,
+          "negative_count": 4,
+          "negative_false_accepts": 0,
+          "accepted": 2,
+          "coverage": 0.25,
+          "tp": 3,
+          "fp": 0,
+          "fn": 3,
+          "details": [
+            {
+              "id": "csv-1",
+              "positive": true,
+              "selected_ids": [
+                1
+              ],
+              "status": "CANDIDATES",
+              "exact": true,
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "csv-2",
+              "positive": true,
+              "selected_ids": [
+                2,
+                3
+              ],
+              "status": "CANDIDATES",
+              "exact": true,
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "csv-3",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "csv-4",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "statistics-1",
+              "positive": true,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": false,
+              "tp": 0,
+              "fp": 0,
+              "fn": 1
+            },
+            {
+              "id": "statistics-2",
+              "positive": true,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": false,
+              "tp": 0,
+              "fp": 0,
+              "fn": 2
+            },
+            {
+              "id": "statistics-3",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "statistics-4",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            }
+          ]
+        },
+        "validation_candidate_count": 33,
+        "fixed_k_validation": {
+          "cases": 8,
+          "exact": 2,
+          "positive_count": 4,
+          "positive_exact": 2,
+          "positive_abstentions": 0,
+          "negative_count": 4,
+          "negative_false_accepts": 4,
+          "accepted": 8,
+          "coverage": 1,
+          "tp": 6,
+          "fp": 10,
+          "fn": 0,
+          "details": [
+            {
+              "id": "csv-1",
+              "positive": true,
+              "selected_ids": [
+                1,
+                2
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 0
+            },
+            {
+              "id": "csv-2",
+              "positive": true,
+              "selected_ids": [
+                2,
+                3
+              ],
+              "status": "FIXED_K",
+              "exact": true,
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "csv-3",
+              "positive": false,
+              "selected_ids": [
+                4,
+                2
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "csv-4",
+              "positive": false,
+              "selected_ids": [
+                3,
+                1
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "statistics-1",
+              "positive": true,
+              "selected_ids": [
+                1,
+                2
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 0
+            },
+            {
+              "id": "statistics-2",
+              "positive": true,
+              "selected_ids": [
+                4,
+                3
+              ],
+              "status": "FIXED_K",
+              "exact": true,
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "statistics-3",
+              "positive": false,
+              "selected_ids": [
+                3,
+                4
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "statistics-4",
+              "positive": false,
+              "selected_ids": [
+                2,
+                4
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            }
+          ]
+        },
+        "test": {
+          "cases": 8,
+          "exact": 4,
+          "positive_count": 4,
+          "positive_exact": 1,
+          "positive_abstentions": 0,
+          "negative_count": 4,
+          "negative_false_accepts": 1,
+          "accepted": 5,
+          "coverage": 0.625,
+          "tp": 4,
+          "fp": 6,
+          "fn": 2,
+          "details": [
+            {
+              "id": "pathlib-1",
+              "positive": true,
+              "selected_ids": [
+                1,
+                4
+              ],
+              "status": "CANDIDATES",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 0
+            },
+            {
+              "id": "pathlib-2",
+              "positive": true,
+              "selected_ids": [
+                3,
+                2
+              ],
+              "status": "CANDIDATES",
+              "exact": true,
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "pathlib-3",
+              "positive": false,
+              "selected_ids": [
+                1,
+                4
+              ],
+              "status": "CANDIDATES",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "pathlib-4",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "collections-1",
+              "positive": true,
+              "selected_ids": [
+                4,
+                3
+              ],
+              "status": "CANDIDATES",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 1
+            },
+            {
+              "id": "collections-2",
+              "positive": true,
+              "selected_ids": [
+                4,
+                2
+              ],
+              "status": "CANDIDATES",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 1
+            },
+            {
+              "id": "collections-3",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "collections-4",
+              "positive": false,
+              "selected_ids": [],
+              "status": "ABSTAIN_BELOW_FLOOR",
+              "exact": true,
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            }
+          ]
+        },
+        "fixed_k_test": {
+          "cases": 8,
+          "exact": 1,
+          "positive_count": 4,
+          "positive_exact": 1,
+          "positive_abstentions": 0,
+          "negative_count": 4,
+          "negative_false_accepts": 4,
+          "accepted": 8,
+          "coverage": 1,
+          "tp": 4,
+          "fp": 12,
+          "fn": 2,
+          "details": [
+            {
+              "id": "pathlib-1",
+              "positive": true,
+              "selected_ids": [
+                1,
+                4
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 0
+            },
+            {
+              "id": "pathlib-2",
+              "positive": true,
+              "selected_ids": [
+                3,
+                2
+              ],
+              "status": "FIXED_K",
+              "exact": true,
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            {
+              "id": "pathlib-3",
+              "positive": false,
+              "selected_ids": [
+                1,
+                4
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "pathlib-4",
+              "positive": false,
+              "selected_ids": [
+                4,
+                1
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "collections-1",
+              "positive": true,
+              "selected_ids": [
+                4,
+                3
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 1
+            },
+            {
+              "id": "collections-2",
+              "positive": true,
+              "selected_ids": [
+                4,
+                2
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 1,
+              "fp": 1,
+              "fn": 1
+            },
+            {
+              "id": "collections-3",
+              "positive": false,
+              "selected_ids": [
+                2,
+                4
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            },
+            {
+              "id": "collections-4",
+              "positive": false,
+              "selected_ids": [
+                1,
+                4
+              ],
+              "status": "FIXED_K",
+              "exact": false,
+              "tp": 0,
+              "fp": 2,
+              "fn": 0
+            }
+          ]
+        }
+      }
+    },
+    "independent_test_verified": false,
+    "calibration_generalizes": false,
+    "facts_verified": false,
+    "automatic_promotion": false,
+    "action_authorized": false
+  },
+  "independent_test": false,
+  "facts_verified": false,
+  "quality_verified": false,
+  "automatic_promotion": false,
+  "action_authorized": false,
+  "provenance": {
+    "run_id": 47974219000,
+    "job_id": 147167519938,
+    "artifact_id": 16128239033,
+    "artifact_zip_sha256_reported": "bec134c8a37680a528dd53e440e91767c1c234a022a369c7ec9d105061eb3dbb",
+    "source": "Complete JSON emitted by successful hosted job; ZIP metadata inspected, not independently downloaded."
+  },
+  "posthoc_reject_all_control": {
+    "validation": {
+      "cases": 8,
+      "exact": 4,
+      "positive_exact": 0,
+      "positive_abstentions": 4,
+      "negative_false_accepts": 0,
+      "accepted": 0,
+      "coverage": 0,
+      "tp": 0,
+      "fp": 0,
+      "fn": 6
+    },
+    "test": {
+      "cases": 8,
+      "exact": 4,
+      "positive_exact": 0,
+      "positive_abstentions": 4,
+      "negative_false_accepts": 0,
+      "accepted": 0,
+      "coverage": 0,
+      "tp": 0,
+      "fp": 0,
+      "fn": 6
+    },
+    "deltas": {
+      "lexical": {
+        "validation_exact_delta": 1,
+        "test_exact_delta": -2
+      },
+      "bm25": {
+        "validation_exact_delta": 2,
+        "test_exact_delta": -1
+      },
+      "trigram_cosine": {
+        "validation_exact_delta": 2,
+        "test_exact_delta": 0
+      },
+      "neural": {
+        "validation_exact_delta": 2,
+        "test_exact_delta": 0
+      }
+    },
+    "method": "Derived directly from positive/negative counts in frozen report, no model calls or retuning."
+  },
+  "decision": "Neural arm increases relevant-block recall but exact selection ties reject-all and trigram control on test. No operational floor or routing promotion."
+}
