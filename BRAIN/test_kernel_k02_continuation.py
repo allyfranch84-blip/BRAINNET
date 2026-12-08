@@ -429,3 +429,35 @@ def test_pointer_adapter_rechecks_real_budget_after_native_path(boundary):
     with authorization_scope(cancel),pytest.raises(BudgetExhausted):
         click_observed_link(host,CTX,TARGET,budget=budget,operation=viewport)
     assert host.call.call_count==(1 if boundary=='start' else 2)
+
+
+@pytest.mark.parametrize('elapsed,verified',[(11.9,True),(12.,False),(12.1,False)])
+def test_destination_read_respects_observation_deadline(grant,monkeypatch,elapsed,verified):
+    import browser_link_grounding as links
+    import browser_task_continuation as continuation
+    b,p,host=fixture(grant)
+    now=[time.monotonic()]
+    grant.deadline_monotonic=now[0]+60
+    # Only the observation clock is controlled; the registered grant remains real.
+    monkeypatch.setattr(continuation,'time',NS(monotonic=lambda:now[0]))
+    monkeypatch.setattr(links,'resolve_visible_link',Mock(return_value={'status':'OBSERVED','target':TARGET}))
+    def native_click(*args,**kwargs):
+        bind(grant)
+        grant.claim_native('pointer_job_start','tab',payload(grant,mode='pointer_path',points=[[10,10],[20,20]]))
+        grant.claim_native('pointer_job_start','tab',payload(grant,mode='pointer_event',gesture='click_esquerdo',x=20,y=20,expected_link=DEST))
+        assert grant.note_native_click_dispatch('tab',URL,2,DEST,2)
+        return {'status':'BROWSER_REQUESTED'}
+    click=Mock(side_effect=native_click)
+    monkeypatch.setattr(links,'click_observed_link',click)
+    def read(action):
+        assert action=='active_context'
+        now[0]+=elapsed
+        return {'ok':True,'scope':'INTERNAL_BROWSER','tab_id':'tab','generation':3,'url':DEST,'status':'LOADED'}
+    host.call.side_effect=read
+    r=follow_verified_result(b,p,CTX,{'value':1,'rank_scope':'all'},grant)
+    assert r['destination_verified'] is verified
+    assert r['native_dispatch_observed'] is True
+    if not verified:
+        assert r['status']=='PARTIAL' and r['code']=='DESTINATION_TIMEOUT'
+    click.assert_called_once()
+    host.call.assert_called_once_with('active_context')

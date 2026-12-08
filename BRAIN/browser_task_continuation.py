@@ -155,6 +155,8 @@ def follow_verified_result(bridge,plan,context,step,grant):
         # A native read can return after revocation, chat switch or plan replacement.
         # Its historical result cannot certify the current task in that case.
         _check(bridge,plan,grant)
+        if time.monotonic()>=end:
+            return reply('PARTIAL','Prazo de observação do destino encerrado; não repeti.',code='DESTINATION_TIMEOUT',native_dispatch_observed=True)
         if not live.get('ok') or live.get('scope')!='INTERNAL_BROWSER' or live.get('tab_id')!=grant.tab_id:
             return reply('TARGET_CHANGED','Aba perdeu o contexto após o gesto.')
         generation=live.get('generation')
@@ -165,5 +167,5 @@ def follow_verified_result(bridge,plan,context,step,grant):
             return reply('PARTIAL','Destino diferente do link observado; não repeti.')
         if type(generation) is not int or generation<context['generation']:
             return reply('TARGET_CHANGED','Geração do documento inválida.')
-        grant.cancellation_event.wait(.15)
-    return reply('PARTIAL','Carregamento não confirmado; não repeti.')
+        grant.cancellation_event.wait(min(.15,max(0.,end-time.monotonic())))
+    return reply('PARTIAL','Carregamento não confirmado; não repeti.',code='DESTINATION_TIMEOUT',native_dispatch_observed=True)
