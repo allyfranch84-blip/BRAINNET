@@ -677,6 +677,9 @@ class MyelinatedPDAGEngine:
         if trajectory_id is None and objective is None:
             with closing(sqlite3.connect(self.db_path, timeout=5)) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
+                if conn.execute("SELECT 1 FROM pdag_nodes WHERE context_key=? AND is_active=0",
+                                (route_key,)).fetchone():
+                    return
                 if conn.execute("SELECT 1 FROM causal_blackbox WHERE context_key=? AND lambda_obs=0 LIMIT 1",
                                 (route_key,)).fetchone():
                     return
@@ -699,6 +702,9 @@ class MyelinatedPDAGEngine:
                 return
             with closing(sqlite3.connect(self.db_path,timeout=.25)) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
+                if conn.execute("SELECT 1 FROM pdag_nodes WHERE context_key=? AND is_active=0",
+                                (route_key,)).fetchone():
+                    return
                 last_failure=conn.execute(
                     "SELECT MAX(timestamp) FROM causal_blackbox WHERE context_key=? AND lambda_obs=0",
                     (route_key,)).fetchone()[0]
