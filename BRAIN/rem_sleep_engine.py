@@ -271,34 +271,28 @@ class REMSleepEngine:
     # --------------------------------------------------------------------------
 
     def recycle_hd_web_memory(self, min_salience: float = 0.38) -> Dict[str, int]:
-        """
-        [RECICLAGEM SELETIVA HIPERDIMENSIONAL]:
-        Remove lixo transitório, páginas rasas e ruído web de baixa densidade semântica,
-        consolidando apenas o conhecimento relevante no toro C^10.000.
-        """
-        recycled = 0
-        consolidated = 0
-        with sqlite3.connect(self.db_path) as conn:
-            cur = conn.cursor()
-            cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='hd_web_memory';")
-            if cur.fetchone():
-                # 1. Descarta lixo/ruído de baixa densidade que nunca foi reutilizado
-                cur.execute(
-                    "DELETE FROM hd_web_memory WHERE is_consolidated = 0 AND salience_score < ? AND access_count <= 1;",
-                    (min_salience,)
-                )
-                recycled = cur.rowcount
+        """Consolidate eligible legacy web evidence; do not delete source rows.
 
-                # 2. Consolida memórias densas ou recorrentes
-                cur.execute(
-                    "UPDATE hd_web_memory SET is_consolidated = 1 WHERE salience_score >= ? OR access_count >= 2;",
+        Salience and access frequency are retrieval signals, not proof that
+        a source is worthless or that its claims are true. Preserve the
+        existing report key for callers and count only newly consolidated rows.
+        """
+        if (type(min_salience) not in (int, float) or not math.isfinite(min_salience)
+                or not 0 <= min_salience <= 1):
+            raise ValueError("invalid web salience threshold")
+        consolidated = 0
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            table = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='hd_web_memory'"
+            ).fetchone()
+            if table is not None:
+                cursor = conn.execute(
+                    "UPDATE hd_web_memory SET is_consolidated = 1 "
+                    "WHERE is_consolidated = 0 AND (salience_score >= ? OR access_count >= 2)",
                     (min_salience,)
                 )
-                consolidated = cur.rowcount
-                conn.commit()
-                if recycled > 0:
-                    conn.execute("VACUUM;")
-        return {"lixo_removido": recycled, "memorias_consolidadas": consolidated}
+                consolidated = cursor.rowcount
+        return {"lixo_removido": 0, "memorias_consolidadas": consolidated}
 
     def execute_full_rem_cycle(self) -> Dict[str, Any]:
         """Orquestra o ciclo completo de manutencao do sono."""

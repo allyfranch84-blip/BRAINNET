@@ -312,3 +312,48 @@ def test_rem_export_refuses_missing_or_invalid_route_receipt(pdag,tmp_path,monke
     monkeypatch.setattr(pdag,"find_objective_path",changed)
     assert export(pdag,tmp_path)==[]
     assert list(tmp_path.iterdir())==[]
+
+
+def _recycle_legacy_web(db_path, threshold=.38):
+    # Execute exact production method without loading Win32 on Linux.
+    import math
+    path=Path(__file__).with_name("rem_sleep_engine.py")
+    cls=next(n for n in ast.parse(path.read_text(encoding="utf-8-sig")).body
+             if isinstance(n,ast.ClassDef) and n.name=="REMSleepEngine")
+    fn=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=="recycle_hd_web_memory")
+    env=dict(Dict=dict, math=math, sqlite3=sqlite3, closing=closing)
+    exec(compile(ast.Module(body=[fn],type_ignores=[]),str(path),"exec"),env)
+    return env[fn.name](SimpleNamespace(db_path=str(db_path)),threshold)
+
+
+def test_rem_web_consolidation_preserves_all_source_rows_and_is_idempotent(tmp_path):
+    path=tmp_path/"legacy.db"
+    rows=[(1,0,.1,0,"rare source"),(2,0,.38,0,"salient source"),
+          (3,0,.1,2,"reused source"),(4,1,.9,5,"already consolidated"),
+          (5,0,None,0,"unknown salience")]
+    with closing(sqlite3.connect(path)) as con,con:
+        con.execute("CREATE TABLE hd_web_memory(id INTEGER PRIMARY KEY,is_consolidated INTEGER,salience_score REAL,access_count INTEGER,source TEXT)")
+        con.executemany("INSERT INTO hd_web_memory VALUES(?,?,?,?,?)",rows)
+    assert _recycle_legacy_web(path)=={"lixo_removido":0,"memorias_consolidadas":2}
+    assert _recycle_legacy_web(path)=={"lixo_removido":0,"memorias_consolidadas":0}
+    with closing(sqlite3.connect(path)) as con:
+        actual=con.execute("SELECT * FROM hd_web_memory ORDER BY id").fetchall()
+    expected=[(r[0],1 if r[0] in (2,3) else r[1],*r[2:]) for r in rows]
+    assert actual==expected
+
+
+def test_rem_web_consolidation_does_not_create_missing_table(tmp_path):
+    path=tmp_path/"legacy.db"
+    with closing(sqlite3.connect(path)) as con,con:
+        con.execute("CREATE TABLE other(value TEXT)")
+    assert _recycle_legacy_web(path)=={"lixo_removido":0,"memorias_consolidadas":0}
+    with closing(sqlite3.connect(path)) as con:
+        assert con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()==[("other",)]
+
+
+@pytest.mark.parametrize("threshold",[True,float("nan"),float("inf"),-.01,1.01,".38"])
+def test_rem_web_consolidation_rejects_invalid_threshold_before_opening_db(tmp_path,threshold):
+    path=tmp_path/"not-created.db"
+    with pytest.raises(ValueError,match="invalid web salience"):
+        _recycle_legacy_web(path,threshold)
+    assert not path.exists()
