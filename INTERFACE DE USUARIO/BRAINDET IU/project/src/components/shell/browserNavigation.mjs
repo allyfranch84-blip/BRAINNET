@@ -38,3 +38,11 @@ export function chatSearchTarget(draft){
  if(value.startsWith('/'))throw Error('Use Enviar para comandos da BRAINNET.');
  return value?'https://www.google.com/search?q='+encodeURIComponent(value):'https://www.google.com/';
 }
+
+// Presentation-only fence: an older response cannot replace a newer request's
+// state, and cleanup invalidates all receipts from the previous view lifetime.
+// Does not cancel, authorize or reorder native operations.
+export function createReceiptFence(){
+ let generation=0;
+ return {issue:()=>++generation,current:ticket=>ticket===generation,invalidate:()=>{generation++;}};
+}

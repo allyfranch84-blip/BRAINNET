@@ -1,11 +1,13 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {addressTarget,fixedSites} from './browserNavigation.mjs';
+import {addressTarget,fixedSites,createReceiptFence} from './browserNavigation.mjs';
 import DocumentReader from './DocumentReader';
 import PerceptionMap from './PerceptionMap';
 let revision=0;
 
 export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recentSites=[],onVisit,onClearRecent,chatOpen=false,onToggleChat,nativePeek=false,overlayMessages=[],onSendChat,pendingChat=false}){
  const area=useRef(null),alive=useRef(true);
+ const fence=useRef(null);
+ if(!fence.current)fence.current=createReceiptFence();
  const peekRef=useRef(null);
  peekRef.current=nativePeek?overlayMessages.slice(-2).map(m=>({role:m.role,text:String(m.text||'').slice(0,900)})):null;
  const overlayPayload=()=>({native_overlay:peekRef.current,overlay_revision:++revision});
@@ -35,19 +37,24 @@ export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recen
  };
  const loadedUrl=useRef('');
  const dirty=useRef(false),busy=useRef(false),lastRect=useRef(''),lastUrl=useRef(tab.url||'');
- const apply=r=>{
-   if(!alive.current||r?.stale)return;
-   if(!r?.ok){setError(r?.error||'Host indisponível.');return;}
+ const apply=(r,ticket,read=false)=>{
+   if(!alive.current||!fence.current.current(ticket)||r?.stale)return false;
+   if(!r?.ok){
+     if(read)setState({status:'UNAVAILABLE',error:r?.error||'Host indisponível.'});
+     else setError(r?.error||'Host indisponível.');
+     return false;
+   }
    setState(r);
    if(r.status==='LOADED'&&r.url&&loadedUrl.current!==r.url){loadedUrl.current=r.url;onVisit?.(r.url);}
    if(r.url){
      if(!dirty.current&&!busy.current)setAddress(r.url);
      if(r.url!==lastUrl.current){lastUrl.current=r.url;try{onTitle(tab.id,new URL(r.url).hostname,r.url)}catch{}}
    }
+   return true;
  };
  useLayoutEffect(()=>{
    alive.current=true;
-   if(!target)return ()=>{alive.current=false;};
+   if(!target)return ()=>{alive.current=false;fence.current.invalidate();};
    let live=true,frame=0,polling=false;
    const show=()=>{
      if(!live||!area.current||busy.current)return;
@@ -57,7 +64,10 @@ export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recen
      const sig=JSON.stringify([rect,w,h,window.devicePixelRatio]);
      if(sig===lastRect.current)return;
      lastRect.current=sig;
-     kernel.call('browser_tab','show',tab.id,{url:target,rect,revision:++revision,...overlayPayload()}).then(r=>{if(live)apply(r)});
+     const ticket=fence.current.issue();
+     kernel.call('browser_tab','show',tab.id,{url:target,rect,revision:++revision,...overlayPayload()})
+       .then(r=>{if(live)apply(r,ticket,true)})
+       .catch(()=>{if(live)apply({ok:false,error:'Ponte do navegador indisponível.'},ticket,true)});
    };
    const schedule=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(show)};
    const observer=new ResizeObserver(schedule);
@@ -66,13 +76,15 @@ export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recen
    const poll=setInterval(async()=>{
      if(!live||polling||busy.current)return;
      polling=true;
+     const ticket=fence.current.issue();
      try{const r=await kernel.call('browser_tab','status',tab.id,overlayPayload());
-       if(live&&r?.ok){apply(r);if(r.visible===false&&r.status!=='UNAVAILABLE'){lastRect.current='';schedule();}}}
+       if(live&&apply(r,ticket,true)&&r.visible===false&&r.status!=='UNAVAILABLE'){lastRect.current='';schedule();}}
+     catch{if(live)apply({ok:false,error:'Consulta do navegador indisponível.'},ticket,true);}
      finally{polling=false;}
    },1200);
    lastRect.current='';schedule();
    return ()=>{
-     live=false;alive.current=false;observer.disconnect();clearInterval(poll);cancelAnimationFrame(frame);
+     live=false;alive.current=false;fence.current.invalidate();observer.disconnect();clearInterval(poll);cancelAnimationFrame(frame);
      window.removeEventListener('resize',schedule);
      kernel.call('browser_tab','hide',tab.id,{revision:++revision});
    };
@@ -80,10 +92,12 @@ export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recen
  const command=async(action,payload={})=>{
    if(busy.current)return;
    busy.current=true;setError('');
+   const ticket=fence.current.issue();
    try{const r=await kernel.call('browser_tab',action,tab.id,payload);
-       if(alive.current&&r?.ok&&action==='navigate'){dirty.current=false;setAddress(payload.url);}
-       apply(r);
-   }finally{busy.current=false;}
+       if(alive.current&&fence.current.current(ticket)&&r?.ok&&!r.stale&&action==='navigate'){dirty.current=false;setAddress(payload.url);}
+       apply(r,ticket);
+   }catch{if(alive.current&&fence.current.current(ticket))setError('Comando não confirmado pela ponte.');}
+   finally{busy.current=false;}
  };
  const submit=value=>{
    setError('');
