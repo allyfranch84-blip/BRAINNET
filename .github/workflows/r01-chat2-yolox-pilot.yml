@@ -1,7 +1,7 @@
 name: R01 Chat 2 YOLOX compatibility pilot
 on:
   push:
-    branches: [review/neuro-chat2-r01]
+    branches: [review/moac-semantic-expansion-s01]
     paths:
       - BRAIN/lab_r01_yolox_hosted.py
       - .github/workflows/r01-chat2-yolox-pilot.yml
