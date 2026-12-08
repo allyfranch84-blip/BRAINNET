@@ -972,6 +972,26 @@ class CausalTrajectoryEngine:
             return {"goal_state": "APP_TARGET_OBSERVED", "final_app_observed": True}
         return empty
 
+    @staticmethod
+    def _route_reinforcement_eligible(objective, route_key, steps, observation):
+        """An unknown goal outcome is neither positive nor negative evidence."""
+        if (observation.get("goal_state") != "APP_TARGET_OBSERVED"
+                or observation.get("final_app_observed") is not True
+                or not steps or not all(p.get("feedback", {}).get("lambda_obs") == 1 for p in steps)):
+            return False
+        goals = parse_objectives(objective)
+        if len(goals) != 1 or goals[0].get("kind") != "OPEN_APP":
+            return False
+        target = goals[0].get("roles", {}).get("APP_ALVO")
+        if not isinstance(target, str) or not target:
+            return False
+        # Do not reinforce an objective with suffixes discarded by the parser.
+        forms = {f"{verb} {article}{target}" for verb in
+                 ("abra", "abre", "abrir", "inicie", "execute")
+                 for article in ("", "o ", "a ")}
+        return (" ".join(objective.casefold().split()) in forms
+                and route_key == trajectory_storage_key(objective))
+
     @authorized_trajectory
     async def executar_trajetoria_completa(
         self,
@@ -1057,16 +1077,22 @@ class CausalTrajectoryEngine:
                             raise RuntimeError(resultado["failure_reason"])
                     goal_observation = await self._final_goal_observation(goals, passos_mielinizados, is_background=is_background)
                     elapsed_ms = (time.perf_counter_ns() - t0) / 1_000_000.0
-                    self.pdag.record_execution(
-                        route_key, objetivo, {"passos": passos_mielinizados, "tempo_total_ms": elapsed_ms},
-                        reinforcement=1.0, vsa_engine=self.vsa,
-                    )
-                    await asyncio.to_thread(self.pdag.validate_semantic_skill, route_key, passos_mielinizados,
-                                            trajectory_id=semantic_route_id, objective=objetivo)
+                    learn = self._route_reinforcement_eligible(
+                        objetivo, route_key, passos_mielinizados, goal_observation)
+                    if learn:
+                        require_action_allowed("EXECUTE", is_background)
+                        self.pdag.record_execution(
+                            route_key, objetivo, {"passos": passos_mielinizados, "tempo_total_ms": elapsed_ms,
+                                                 "goal_observation": "APP_TARGET_OBSERVED"},
+                            reinforcement=1.0, vsa_engine=self.vsa,
+                        )
+                        await asyncio.to_thread(self.pdag.validate_semantic_skill, route_key, passos_mielinizados,
+                                                trajectory_id=semantic_route_id, objective=objetivo)
                     return {
                         "status": "CONCLUIDO",
                         "monologo": ["Reflexo neuromotor: passos observados pelo verificador factual."],
                         **goal_observation, "steps_observed": True,
+                        "learning_state": "ROUTE_REINFORCEMENT_REQUESTED" if learn else "STEP_EVIDENCE_ONLY",
                         "rota_mielinizada": habito.get("__meta__", {}).get("is_myelinated", True), "sucesso_real": True,
                         "passos_concluidos": f"{len(passos_mielinizados)}/{len(passos_mielinizados)}",
                         "tempo_total_ms": round(elapsed_ms, 2),
@@ -1160,32 +1186,32 @@ class CausalTrajectoryEngine:
             await asyncio.sleep(0.3)
 
         goal_observation = await self._final_goal_observation(goals, passos, is_background=is_background)
-        # 4. Mielinização com Recompensa Afetiva
-        self.pdag.record_execution(
-            context_key=chave_pdag,
-            intent=objetivo,
-            pipeline={"passos": passos},
-            reinforcement=0.85,
-            vsa_engine=self.vsa,
-        )
-        # Salva a rota no P-DAG Sintático (GHRR)
-        if (getattr(self, "syntactic_pdag", None) is not None
+        # Step transitions remain independently recorded. Do not reward an
+        # unverified objective or punish merely missing final evidence.
+        learn = self._route_reinforcement_eligible(objetivo, chave_pdag, passos, goal_observation)
+        if learn:
+            require_action_allowed("EXECUTE", is_background)
+            self.pdag.record_execution(
+                context_key=chave_pdag, intent=objetivo,
+                pipeline={"passos": passos, "goal_observation": "APP_TARGET_OBSERVED"},
+                reinforcement=0.85, vsa_engine=self.vsa,
+            )
+        if (learn and getattr(self, "syntactic_pdag", None) is not None
                 and 0 < len(objetivo.lower().strip()) < 40):
             try:
                 self.syntactic_pdag.store_route(f"trajectory:ghrr:{objetivo.lower().strip()}", objetivo, passos)
             except Exception as e:
                 logger.warning(f"[GHRR]: Falha ao salvar rota sintática: {e}")
-        
-        v_sucesso = self.vsa.bind(self.vsa.text_to_hypervector(objetivo), self.vsa.text_to_hypervector("__SOMATIC_RELIEF_REWARD__"))
-        await asyncio.to_thread(self.pdag.validate_semantic_skill, chave_pdag, passos,
-                                trajectory_id=semantic_route_id, objective=objetivo)
-        # A template/source route is not the same concrete objective. Do not
-        # promote it using this trajectory's evidence without a binding proof.
-        self.vsa.register_cleanup(f"TRAJ_{int(time.time())}", v_sucesso)
+        if learn:
+            v_sucesso = self.vsa.bind(self.vsa.text_to_hypervector(objetivo), self.vsa.text_to_hypervector("__SOMATIC_RELIEF_REWARD__"))
+            await asyncio.to_thread(self.pdag.validate_semantic_skill, chave_pdag, passos,
+                                    trajectory_id=semantic_route_id, objective=objetivo)
+            self.vsa.register_cleanup(f"TRAJ_{int(time.time())}", v_sucesso)
 
         return {
             "status": "CONCLUIDO",
             **goal_observation, "steps_observed": True,
+            "learning_state": "ROUTE_REINFORCEMENT_REQUESTED" if learn else "STEP_EVIDENCE_ONLY",
             "monologo": monologo,
             "rota_mielinizada": False, "sucesso_real": True,
             "passos_concluidos": f"{len(passos)}/{len(passos)}",

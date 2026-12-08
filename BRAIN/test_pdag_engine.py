@@ -313,8 +313,8 @@ def test_real_trajectory_uses_shared_storage_key_and_no_truncated_ghrr():
     provider=SimpleNamespace(syntactic_pdag=Mock())
     for guard in (read,write):
         expr=ast.Expression(guard.test)
-        assert eval(compile(expr,"ghrr_guard","eval"),{"self":provider,"objetivo":"rota teste"}) is True
-        assert eval(compile(expr,"ghrr_guard","eval"),{"self":provider,"objetivo":"x"*40+" outro"}) is False
+        assert eval(compile(expr,"ghrr_guard","eval"),{"self":provider,"objetivo":"rota teste","learn":True}) is True
+        assert eval(compile(expr,"ghrr_guard","eval"),{"self":provider,"objetivo":"x"*40+" outro","learn":True}) is False
         assert "[:40]" not in ast.unparse(guard)
 
 
@@ -435,3 +435,61 @@ def test_compound_visual_continuation_requires_final_app_observation(receipt,can
         and "res_abrir" in ast.unparse(n.test) and "APP_TARGET_OBSERVED" in ast.unparse(n.test))
     assert bool(eval(compile(ast.Expression(guard.test),"visual_continuation","eval"),
                      {"res_abrir":receipt})) is (not can_continue)
+
+
+@pytest.mark.parametrize("mode",["observed","unknown","compound","suffix","wrong_key","bad_step","false_flag"])
+def test_route_reinforcement_requires_bounded_final_evidence(mode):
+    import ast
+    from pathlib import Path
+    from htn_planner import parse_objectives
+    from pdag_engine import trajectory_storage_key
+    tree=ast.parse(Path(__file__).with_name("causal_trajectory.py").read_text(encoding="utf-8-sig"))
+    fn=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef)
+            and n.name=="_route_reinforcement_eligible")
+    fn.decorator_list=[]
+    env={"parse_objectives":parse_objectives,"trajectory_storage_key":trajectory_storage_key}
+    exec(compile(ast.Module(body=[fn],type_ignores=[]),"route_learning","exec"),env)
+    objective={"compound":"abra notepad e escreva oi",
+               "suffix":"abra notepad e salve o arquivo"}.get(mode,"abra notepad")
+    key=trajectory_storage_key(objective) if mode!="wrong_key" else "trajectory:other"
+    observation={"goal_state":"GOAL_NOT_VERIFIED" if mode=="unknown" else "APP_TARGET_OBSERVED",
+                 "final_app_observed":mode not in ("unknown","false_flag")}
+    steps=[{"p":"OPEN_APP","app":"notepad","feedback":{"lambda_obs":0 if mode=="bad_step" else 1}}]
+    assert env[fn.name](objective,key,steps,observation)==(mode=="observed")
+
+
+def test_both_trajectory_paths_gate_positive_learning_and_keep_failure_recording():
+    import ast
+    from pathlib import Path
+    tree=ast.parse(Path(__file__).with_name("causal_trajectory.py").read_text(encoding="utf-8-sig"))
+    fn=next(n for n in ast.walk(tree) if isinstance(n,ast.AsyncFunctionDef)
+            and n.name=="executar_trajetoria_completa")
+    parents={child:parent for parent in ast.walk(fn) for child in ast.iter_child_nodes(parent)}
+    positive,negative,other=0,0,0
+    for call in ast.walk(fn):
+        if not isinstance(call,ast.Call):
+            continue
+        name=ast.unparse(call.func)
+        if name=="self.pdag.record_execution":
+            reward=next(kw.value.value for kw in call.keywords if kw.arg=="reinforcement")
+            if reward==0:
+                negative+=1
+                continue
+            positive+=1
+        elif name in ("self.syntactic_pdag.store_route","self.vsa.register_cleanup") or (
+                name=="asyncio.to_thread" and call.args
+                and ast.unparse(call.args[0])=="self.pdag.validate_semantic_skill"):
+            other+=1
+        else:
+            continue
+        node=call
+        guarded=False
+        while node in parents:
+            node=parents[node]
+            if isinstance(node,ast.If) and any(isinstance(x,ast.Name) and x.id=="learn"
+                    for x in ast.walk(node.test)):
+                guarded=True
+        assert guarded
+    assert (positive,negative,other)==(2,2,4)
+    assert sum(isinstance(n,ast.Call) and ast.unparse(n.func)=="self._route_reinforcement_eligible"
+               for n in ast.walk(fn))==2
