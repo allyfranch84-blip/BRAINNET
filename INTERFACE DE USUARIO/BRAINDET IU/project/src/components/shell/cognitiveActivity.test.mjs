@@ -119,3 +119,23 @@ test("ordinary and long responses share the same exact trace identity boundary",
   if(bad)assert.equal(longResultFields(bad,0).cognitiveTrace,undefined);
  }
 });
+
+import {neuralCostReceipt} from "./cognitiveActivity.mjs";
+test("cost receipt distinguishes complete zero, partial, tool-only and invalid aggregates",()=>{
+ const full={schema:"brainnet.neural_cost.v1",inference_operations:1,untracked_inference_reservations:0,tool_operations:2,input_reported_operations:1,output_reported_operations:1,input_subtotal:0,output_subtotal:0,unconfirmed_operations:0,complete:true,total_tokens:0};
+ assert.deepEqual(neuralCostReceipt(full),full);
+ const partial={...full,output_reported_operations:0,output_subtotal:null,unconfirmed_operations:1,complete:false,total_tokens:null};
+ assert.deepEqual(neuralCostReceipt(partial),partial);
+ const untracked={...full,untracked_inference_reservations:1,complete:false,total_tokens:null};
+ assert.deepEqual(neuralCostReceipt(untracked),untracked);
+ const toolOnly={...full,inference_operations:0,input_reported_operations:0,output_reported_operations:0,input_subtotal:null,output_subtotal:null,complete:false,total_tokens:null};
+ assert.deepEqual(neuralCostReceipt(toolOnly),toolOnly);
+ for(const value of [null,undefined,{...full,schema:"v2"},{...full,input_subtotal:false},{...full,output_subtotal:-1},{...full,total_tokens:1},{...full,complete:false},{...full,input_reported_operations:2},{...partial,total_tokens:0},{...toolOnly,total_tokens:0},{...full,unconfirmed_operations:1}])assert.equal(neuralCostReceipt(value),undefined);
+ const trace={schema:"OC.1",task_id:"a",budget:{token_usage:{reported:0}}};
+ const result={cognitive_trace:trace,task_budget:{task_id:"a",neural_cost:full},reply:"ok",long_task_id:"draft"};
+ assert.deepEqual(correlatedResultTrace(result).budget.neural_cost,full);
+ assert.deepEqual(longResultFields(result,0).cognitiveTrace.budget.neural_cost,full);
+ assert.equal(correlatedResultTrace({...result,task_budget:{task_id:"b",neural_cost:full}}),undefined);
+ assert.equal(correlatedResultTrace({...result,task_budget:{task_id:"a"},cognitive_trace:{...trace,budget:{neural_cost:full}}}).budget.neural_cost,undefined);
+ assert.equal(trace.budget.neural_cost,undefined);
+});

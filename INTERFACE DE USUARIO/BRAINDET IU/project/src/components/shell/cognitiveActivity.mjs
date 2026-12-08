@@ -54,10 +54,36 @@ export function reportedTokenCount(value){
 
 // The actual send_command producer binds OC.1 to task_budget.task_id.
 // Never attach a foreign task's trajectory to either response format.
+// Read the actual task budget receipt, never estimate missing token counts.
+// A malformed aggregate is unavailable rather than a claimed total.
+export function neuralCostReceipt(value){
+ if(value?.schema!=="brainnet.neural_cost.v1"||typeof value.complete!=="boolean")return undefined;
+ const keys=["inference_operations","untracked_inference_reservations","tool_operations","input_reported_operations","output_reported_operations","unconfirmed_operations"];
+ if(keys.some(k=>reportedTokenCount(value[k])===undefined))return undefined;
+ const n=value.inference_operations,i=value.input_reported_operations,o=value.output_reported_operations;
+ if(i>n||o>n||value.unconfirmed_operations>n)return undefined;
+ for(const [count,key] of [[i,"input_subtotal"],[o,"output_subtotal"]]){
+  if(count===0?value[key]!==null:reportedTokenCount(value[key])===undefined)return undefined;
+ }
+ const complete=n>0&&value.untracked_inference_reservations===0&&value.unconfirmed_operations===0&&i===n&&o===n;
+ if(value.complete!==complete)return undefined;
+ if(complete){
+  if(reportedTokenCount(value.total_tokens)===undefined||value.total_tokens!==value.input_subtotal+value.output_subtotal)return undefined;
+ }else if(value.total_tokens!==null)return undefined;
+ return {schema:value.schema,...Object.fromEntries(keys.map(k=>[k,value[k]])),
+  input_subtotal:value.input_subtotal,output_subtotal:value.output_subtotal,complete,total_tokens:value.total_tokens};
+}
+
 export function correlatedResultTrace(result){
  const taskId=result?.task_budget?.task_id;
  const trace=result?.cognitive_trace;
- return typeof taskId==="string"&&taskId&&trace?.task_id===taskId&&trace.schema==="OC.1"?trace:undefined;
+ if(typeof taskId!=="string"||!taskId||trace?.task_id!==taskId||trace.schema!=="OC.1")return undefined;
+ const cost=neuralCostReceipt(result.task_budget.neural_cost);
+ // Discard an unvalidated aggregate already present in a trace; the
+ // correlated task budget is the source of truth for this projection.
+ if(!cost&&!Object.prototype.hasOwnProperty.call(trace.budget||{},"neural_cost"))return trace;
+ const {neural_cost:ignored,...budget}=trace.budget||{};
+ return {...trace,budget:{...budget,...(cost?{neural_cost:cost}:{})}};
 }
 
 // Use the current call receipt, not the preceding generation's telemetry.

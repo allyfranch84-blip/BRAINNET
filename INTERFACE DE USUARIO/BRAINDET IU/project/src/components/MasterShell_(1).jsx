@@ -49,7 +49,7 @@ import "./shell/p51.css";
 import RichText from "./shell/RichText";
 import ProgressiveReply from "./shell/ProgressiveReply";
 import {acceptStream,visibleStreamText,finalSeed,PREVIEW_MARKER} from "./shell/moacStream.mjs";
-import {taskEventTarget,reportedTokenCount,longResultFields,correlatedResultTrace} from "./shell/cognitiveActivity.mjs";
+import {taskEventTarget,reportedTokenCount,longResultFields,correlatedResultTrace,neuralCostReceipt} from "./shell/cognitiveActivity.mjs";
 import BrowserDockLayout from "./shell/BrowserDockLayout";
 import StructuredVisual from "./shell/StructuredVisual";
 import BrowserPane from "./shell/BrowserPane";
@@ -1059,12 +1059,13 @@ function ReasoningPanel({ events, stream, trace }) {
   const rows=Array.isArray(trace?.events)?trace.events:(events||[]);
   if (!rows.length && !stream?.thinking) return null;
   const last = trace?.budget?{budget:trace.budget}:((events||[]).slice().reverse().find(event=>event.budget) || {});
+  const cost=neuralCostReceipt(last.budget?.neural_cost);
   const summaries=rows.filter(event=>typeof event.summary==='string' && event.summary.trim());
   const native=rows.filter(event=>event.native_thinking==='RECEIVED');
   async function copyTrace(){
     try{
       await navigator.clipboard.writeText(JSON.stringify({schema:'OC.1',task_id:trace?.task_id??events?.[0]?.task_id,
-        dropped:trace?.dropped??null,events:rows.map(({kind,state,source,summary,stage,model,backend,timestamp,duration_ms,input_tokens,output_tokens,error_type,result_status,native_thinking,native_thinking_chars})=>({kind,state,source,summary,stage,model,backend,timestamp,duration_ms,input_tokens:reportedTokenCount(input_tokens),output_tokens:reportedTokenCount(output_tokens),error_type,result_status,native_thinking,native_thinking_chars})),budget:last.budget?{inference_calls_used:last.budget.inference_calls_used,token_usage:last.budget.token_usage}:undefined},null,2));
+        dropped:trace?.dropped??null,events:rows.map(({kind,state,source,summary,stage,model,backend,timestamp,duration_ms,input_tokens,output_tokens,error_type,result_status,native_thinking,native_thinking_chars})=>({kind,state,source,summary,stage,model,backend,timestamp,duration_ms,input_tokens:reportedTokenCount(input_tokens),output_tokens:reportedTokenCount(output_tokens),error_type,result_status,native_thinking,native_thinking_chars})),budget:last.budget?{inference_calls_used:last.budget.inference_calls_used,token_usage:last.budget.token_usage,neural_cost:cost}:undefined},null,2));
       setCopyStatus('Copiado');
     }catch{setCopyStatus('Não foi possível copiar');}
   }
@@ -1093,7 +1094,8 @@ function ReasoningPanel({ events, stream, trace }) {
         {event.kind==='inference_completed' && <span> · Entrada: {reportedTokenCount(event.input_tokens)??'não reportada'} · Saída: {reportedTokenCount(event.output_tokens)??'não reportada'} tokens</span>}
         <span> · fonte: {event.source}</span>
       </div>)}
-      {last.budget && <p>Inferências: {last.budget.inference_calls_used ?? 'Não disponível'} · tokens de saída reportados: {reportedTokenCount(last.budget.token_usage?.reported) ?? 'Não disponível'} · reserva estimada de saída: {reportedTokenCount(last.budget.token_usage?.estimated) ?? 'Não disponível'}</p>}
+      {last.budget && <p>Inferências: {last.budget.inference_calls_used ?? 'Não disponível'} · subtotal de saída reportado: {reportedTokenCount(last.budget.token_usage?.reported) ?? 'Não disponível'} · reserva estimada de saída: {reportedTokenCount(last.budget.token_usage?.estimated) ?? 'Não disponível'}</p>}
+      {cost ? <p>Custo neural reportado nesta tarefa: entrada {cost.input_subtotal ?? 'não reportada'} ({cost.input_reported_operations}/{cost.inference_operations} operações) · saída {cost.output_subtotal ?? 'não reportada'} ({cost.output_reported_operations}/{cost.inference_operations} operações) · total {cost.complete ? cost.total_tokens : 'desconhecido'} · reservas sem recibo: {cost.untracked_inference_reservations} · operações sem confirmação: {cost.unconfirmed_operations} · ferramentas: {cost.tool_operations}</p> : last.budget && <p>Total de tokens neurais: não disponível.</p>}
     </details>
   </details>;
 }
