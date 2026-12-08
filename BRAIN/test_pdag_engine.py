@@ -962,3 +962,28 @@ def test_deactivation_downgrades_linked_concept_without_deleting_history(pdag):
         assert conn.execute("SELECT route_key FROM concept_skill_routes WHERE concept_id='inactive'").fetchone()==(key,)
         assert conn.execute("SELECT pipeline_spec FROM pdag_nodes WHERE context_key=?",(key,)).fetchone()==original
     assert pdag.find_objective_path("rota teste",teacher_only=True) is None
+
+
+@pytest.mark.parametrize("legacy",[False,True])
+def test_inactive_route_cannot_revalidate_linked_skill_from_transition(pdag,legacy):
+    import json
+    import sqlite3
+    objective="rota teste"
+    key="trajectory:"+objective
+    _record_verified_fixture(pdag,key,objective)
+    with closing(sqlite3.connect(pdag.db_path)) as conn, conn:
+        conn.execute("INSERT INTO concepts (id,definicao,status_habilidade) VALUES ('inactive_validation','fixture',2)")
+        conn.execute("INSERT INTO concept_skill_routes VALUES ('inactive_validation',?)",(key,))
+    pdag.deactivate_route(key)
+    step={"acao":"WAIT","feedback":{"lambda_obs":1,"ncd_real":.4}}
+    pdag.record_transition("before","action","after",1,.4,"fixture",
+        execution_id="inactive-step",intent=objective,
+        steps_json=json.dumps({"executed_step":{"acao":"WAIT"}}),
+        trajectory_id="inactive-traj",step_index=0,step_count=1)
+    assert pdag.flush_pending_writes(5.)
+    kwargs={} if legacy else {"trajectory_id":"inactive-traj","objective":objective}
+    assert pdag.validate_semantic_skill(key,[step],**kwargs) is not True
+    with closing(sqlite3.connect(pdag.db_path)) as conn:
+        assert conn.execute("SELECT status_habilidade FROM concepts WHERE id='inactive_validation'").fetchone()==(1,)
+        assert conn.execute("SELECT COUNT(*) FROM transitions WHERE trajectory_id='inactive-traj'").fetchone()==(1,)
+    assert pdag.route_versions(key)[-1]["is_active"] is False
