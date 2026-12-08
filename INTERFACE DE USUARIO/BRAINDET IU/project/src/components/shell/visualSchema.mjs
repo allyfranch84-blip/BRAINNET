@@ -6,6 +6,12 @@ const rect=v=>Array.isArray(v)&&v.length===4&&v.every(x=>Number.isInteger(x)&&Ma
 export function validVisual(v){
   if(!v||v.version!==1||!str(v.title))return false;
   if(v.type==='scene')return !!validScene(v);
+  if(v.type==='perceptual_map'){
+    const {cols,rows}=v;
+    if(!Number.isInteger(cols)||!Number.isInteger(rows)||cols<2||cols>48||rows<2||rows>48)return false;
+    const hex=(s,n)=>typeof s==='string'&&s.length===n&&/^[0-9a-f]+$/.test(s);
+    return hex(v.color,cols*rows*6)&&hex(v.contrast,cols*rows*2)&&hex(v.edges,cols*rows*2)&&hex(v.spectrum,24*24*2);
+  }
   if(v.type==='bar_chart')return str(v.unit,24)&&list(v.data,1,12)&&v.data.every(x=>str(x.label,72)&&typeof x.value==='number'&&Number.isFinite(x.value)&&x.value>=0&&x.value<=1e12);
   if(v.type==='line_chart')return str(v.unit,24)&&list(v.data,2,40)&&new Set(v.data.map(x=>x.label)).size===v.data.length&&v.data.some(x=>x.value!==null)&&v.data.every(x=>str(x.label,72)&&(x.value===null||(typeof x.value==='number'&&Number.isFinite(x.value)&&Math.abs(x.value)<=1e16)))&&(v.source===undefined||str(v.source,180));
   if(v.type==='simulation'){

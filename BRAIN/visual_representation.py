@@ -32,6 +32,9 @@ def validate_visual(data):
     if kind=='scene':
         from visual_scene import validate_scene
         return validate_scene(data)
+    if kind=='perceptual_map':
+        from visual_feature_scan import validate_map
+        return validate_map(data)
     if kind=='simulation':
         from visual_simulation import simulation_spec
         return simulation_spec(data.get('model'),data.get('params'))
@@ -170,7 +173,7 @@ def parse_visual(command):
               'edges':[{'from':str(i-1),'to':str(i)} for i in range(1,len(nodes))]}
     elif kind=='json':
         data=json.loads(body)
-        if not isinstance(data,dict) or data.get('type')=='monitor_layout':
+        if not isinstance(data,dict) or data.get('type') in ('monitor_layout','perceptual_map'):
             raise ValueError('Mapa observado só pode vir do sensor; JSON aceita gráfico ou diagrama.')
     else:
         raise ValueError('Formato visual desconhecido.')
@@ -183,6 +186,8 @@ def visual_text(spec):
     title=esc(spec['title'])
     if spec['type']=='scene':
         return title+'\n\nIlustração conceitual: '+', '.join(esc(a[3]) for a in spec['shapes'] if a[0]=='text')+'.'
+    if spec['type']=='perceptual_map':
+        return title+' — amostra de pixels reduzida, filtros e espectro espacial; não é identificação semântica.'
     if spec['type']=='simulation':
         from visual_simulation import simulation_result
         values=simulation_result(spec)

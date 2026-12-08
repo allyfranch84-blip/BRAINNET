@@ -1311,16 +1311,21 @@ class BrainnetBridge:
                 url = OLLAMA_GENERATE_URL.removesuffix('/api/generate') + '/api/tags'
                 with urllib.request.urlopen(url, timeout=3) as response:
                     data = json.loads(response.read(1024*1024).decode('utf-8'))
-                models = sorted({item['name'] for item in data.get('models', [])
-                                 if isinstance(item, dict) and isinstance(item.get('name'), str)})
+                from model_role import catalog_roles
+                roles=catalog_roles(data.get('models',[]))
+                models=sorted(roles)
             except Exception as exc:
                 return {'reply':f'Catálogo do Ollama indisponível ({type(exc).__name__}); nenhum modelo selecionado.', 'logs':[], 'status':'UNAVAILABLE'}
             if normalized == '/modelo listar':
-                return {'reply':'Modelos informados pelo Ollama: '+(', '.join(models) if models else 'nenhum'),
-                        'logs':[], 'status':'AVAILABLE', 'models':models}
+                labels={'EMBEDDING_ONLY':'embeddings, não conversa','TEXT_GENERATION':'texto (família/metadados)','VISION_TEXT':'visão/texto (família/metadados)','NO_COMPLETION':'sem geração declarada','UNKNOWN':'capacidade não verificada'}
+                return {'reply':'Modelos informados pelo Ollama:\n'+'\n'.join('- '+name+' — '+labels[roles[name]] for name in models),
+                        'logs':[], 'status':'AVAILABLE', 'models':models,'model_roles':roles}
             requested = text.split(None, 2)[2].strip()
             if requested not in models:
                 return {'reply':'Modelo não encontrado no catálogo atual; seleção não alterada.', 'logs':[], 'status':'NOT_FOUND'}
+            if roles[requested] in ('EMBEDDING_ONLY','NO_COMPLETION'):
+                return {'reply':'O modelo '+requested+' não é gerador de texto para conversação. Preserve-o como especialista de embeddings, quando aplicável. Seleção anterior mantida.',
+                        'logs':[],'status':'MODEL_ROLE_MISMATCH','model_role':roles[requested]}
             cfg = _load_app_config(); cfg['conversation_model'] = requested; cfg['conversation_auto_model']=False; _save_app_config(cfg)
             if _load_app_config().get('conversation_model') != requested or _load_app_config().get('conversation_auto_model') is not False:
                 return {'reply':'Não foi possível salvar o modelo.', 'logs':[], 'status':'UNAVAILABLE'}
@@ -1479,7 +1484,7 @@ class BrainnetBridge:
                 'research_origin':'wikipedia_extracts',
                 'goal_verified':False,'logs':[],'dispatched':False}
 
-    def _read_visible_content(self, *, number=None, app_name=None, foreground_binding=None, on_frame=None):
+    def _read_visible_content(self, *, number=None, app_name=None, foreground_binding=None, on_frame=None, include_visual_map=False):
         from adaptive_resource_controller import current_task_budget
         from foveal_readout import monitor_rect, resolve_window, sample_visible_text, format_readout
         import psutil
@@ -1532,20 +1537,37 @@ class BrainnetBridge:
                 except Exception:return False
         if rect is None:
             return {'status':'UNAVAILABLE','reply':'Geometria física do alvo não confirmada.','logs':[],'dispatched':False}
+        scan={}
+        def observe_frame(frame):
+            # One existing authorized frame; lightweight CPU features, no second capture.
+            if number is not None:
+                from visual_feature_scan import scan_frame
+                try:
+                    budget.check_active()
+                    scan.update(scan_frame(frame,number))
+                except Exception as exc:
+                    scan['failure']=type(exc).__name__
+            if on_frame is not None:on_frame(frame)
         try:
             budget.check_active()
             self._kernel.get_foveal_attention()
             result=sample_visible_text(self._kernel.vision,rect,revalidate=valid,
                 cancelled=budget.cancellation_event.is_set,
                 deadline_seconds=max(.001,min(20,budget.deadline_monotonic-time.monotonic())),authorized=True,
-                preserve_historical=number is not None,on_frame=on_frame)
+                preserve_historical=number is not None,on_frame=observe_frame)
         except Exception as exc:
             return {'status':'UNAVAILABLE','reply':f'Leitura visual indisponível ({type(exc).__name__}).','logs':[],'dispatched':False}
         reply=format_readout(label,result)
         if number is not None:
             reply+='\n\n## Inventário geométrico (não é inspeção de conteúdo)\n\n'+inventory.replace('Conteúdo visual e oclusão não inspecionados.','Oclusão e associação do texto às janelas não verificadas.')
+        extra={}
+        if result['status'] in ('OBSERVED_SAMPLE','EMPTY_SAMPLE','PARTIAL') and scan.get('summary'):
+            info=scan['summary']
+            extra['visual_features']=info
+            if include_visual_map:extra['visual_map']=scan['visual']
+            reply+='\n\n**Abstração visual CPU:** '+str(info['edge_regions'])+' regiões de contorno candidatas; energia espectral baixa/média/alta: '+', '.join(str(round(v*100,1))+'%' for v in info['radial_power'])+'. Não identifica objetos nem funções.'
         return {'status':result['status'],'reply':reply,'visual_sample':result,'sample_rect':tuple(rect),
-                'logs':[],'dispatched':False}
+                'logs':[],'dispatched':False,**extra}
 
     def _foveal_readonly_command(self, text):
         """Explicit HWND/PID and text. Three seconds to focus the chosen window."""
@@ -2821,6 +2843,7 @@ class BrainnetBridge:
         from foveal_readout import screen_evidence
         evidence=screen_evidence(result.get('visual_sample'))
         if evidence is not None:
+            if result.get('visual_features'):evidence['visual_features']=result['visual_features']
             from browser_context_read import interpretation_prompt,parse_interpretation
             from adaptive_resource_controller import current_task_budget
             from inference_backend import InferenceError
@@ -4330,10 +4353,18 @@ class BrainnetBridge:
             return {'status':'TARGET_REQUIRED','reply':'Não confirmei qual monitor observar. Indique o monitor. Nenhum desenho inventado.',
                     'logs':[],'dispatched':False}
         frames=[]
-        capture_args={'number':number,'on_frame':lambda image:frames.append(image)}
+        capture_args={'number':number,'on_frame':lambda image:frames.append(image),'include_visual_map':True}
         if binding:capture_args['foreground_binding']=binding
         result=self._read_visible_content(**capture_args)
         sample=result.get('visual_sample') or {}
+        mapped=result.pop('visual_map',None)
+        if mapped is not None:
+            frames.clear()
+            return {**result,'status':'VISUAL_READY','visual':mapped,
+                    'reply':'Abstração de pixels de DISPLAY'+str(number)+' — mapas de cor, contraste, contornos e frequência espacial, calculados na CPU a partir do mesmo quadro. Não é uma fotografia, identificação de objetos ou interpretação semântica completa.\n\n'+result['reply'],
+                    'visual_representation_kind':'PIXEL_FEATURE_MAP','goal_verified':False,
+                    'observation_receipt':{'source':'CPU_PIXEL_FEATURES','model_calls':0,'pixel_fidelity_verified':False,
+                        'semantic_verified':False,'render_observed':False,'action_authorized':False}}
         reconstruction={'status':'FRAME_UNAVAILABLE'}
         if frames and sample.get('status') in ('OBSERVED_SAMPLE','EMPTY_SAMPLE','PARTIAL'):
             from screen_visual_projection import reconstruct_frame
@@ -5549,13 +5580,9 @@ class BrainnetBridge:
         if vehicle_stage in ('chat_benchmark_plan','chat_benchmark_direct'):
             from moac_benchmark import token_cap
             limits={**limits,'num_predict':token_cap(benchmark_limit),'num_ctx':4096,'timeout':90}
-        operation_id = budget.begin_inference(estimated_tokens=limits['num_predict'])
-        remaining = budget.deadline_monotonic - time.monotonic()
-        if remaining <= 0 or budget.cancellation_event.is_set():
-            budget.cancellation_event.set()
-            budget.finish_inference(operation_id)
-            raise BudgetExhausted('Prazo ou cancelamento antes da inferência')
+        budget.check_active()
         specialist_role='GENERAL'
+        model_roles={}
         residency_before=None
         if getattr(self._kernel,'minimal_mode',False) and settings.get('automatic') and not vehicle_model:
             from conversation_policy import choose_model
@@ -5563,7 +5590,9 @@ class BrainnetBridge:
                 with urllib.request.urlopen(OLLAMA_GENERATE_URL.removesuffix('/api/generate')+'/api/tags',
                         timeout=min(2,max(.001,budget.deadline_monotonic-time.monotonic()))) as response:
                     catalog=json.loads(response.read(1024*1024))
-                models=[row['name'] for row in catalog.get('models',[]) if isinstance(row,dict) and isinstance(row.get('name'),str)]
+                from model_role import catalog_roles
+                model_roles=catalog_roles(catalog.get('models',[]))
+                models=[name for name,role in model_roles.items() if role not in ('EMBEDDING_ONLY','NO_COMPLETION')]
                 model=choose_model(models,'BALANCED' if (visual_generation or structured_intent or vehicle_stage in ('plan','chat_quality','public_study','chat_discourse','cog01_extract','cog01_synthesis','ac01_extract','research_plan','research_explain','research_audit')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
                 # Only read-only conversation supplies the original question. Never
                 # route a structured motor proposal or a cold comparison by this hint.
@@ -5585,6 +5614,11 @@ class BrainnetBridge:
                             residency_before=residents.get(selected)
             except Exception:
                 logger.warning('[CONVERSATION] Catálogo indisponível; modelo configurado mantido.')
+        from model_role import generation_blocked
+        if not model or generation_blocked(model) or model_roles.get(model) in ('EMBEDDING_ONLY','NO_COMPLETION'):
+            raise ConfigurationError('Modelo de conversação incompatível: selecione um gerador de texto com /modelo usar ou /modelo auto.',budget.task_id)
+        budget.check_active()
+        operation_id=budget.begin_inference(estimated_tokens=limits['num_predict'])
         if not structured_intent and not visual_generation and vehicle_stage in (None,'chat_direct','chat_quality'):
             from operational_self import model_context
             prompt=model_context(self,model)+'\n'+prompt
@@ -7320,7 +7354,8 @@ class BrainnetBridge:
         model = cfg.get('conversation_model', 'qwen2.5:1.5b')
         if profile not in ('PADRAO', 'LIVRE'): profile = 'PADRAO'
         if not isinstance(model, str) or not model.strip(): model = 'qwen2.5:1.5b'
-        return {'ok': True, 'profile': profile, 'model': model, 'availability': 'UNKNOWN',
+        from model_role import role
+        return {'ok': True, 'profile': profile, 'model': model, 'model_role':role(model), 'availability': 'UNKNOWN',
                 'scope': 'conversational_inference_only', 'automatic': cfg.get('conversation_auto_model',True) is True}
 
     def set_effort_mode(self, mode: str) -> Dict[str, Any]:

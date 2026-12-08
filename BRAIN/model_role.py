@@ -1,0 +1,34 @@
+"""Conservative model capability classification; no model loading or network.
+
+Catalog evidence wins over names except for known non-generative encoders.
+An unknown role is not a verified generation capability.
+"""
+ENCODER_NAMES=frozenset(('all-minilm','nomic-embed-text','nomic-embed-text-v2-moe','mxbai-embed-large',
+                         'bge-m3','bge-large','snowflake-arctic-embed','snowflake-arctic-embed2',
+                         'embeddinggemma','qwen3-embedding'))
+ENCODER_FAMILIES=frozenset(('bert','nomic-bert','modernbert','jina-bert'))
+TEXT_NAMES=frozenset(('qwen2.5','qwen2.5-coder','qwen3','qwen2.5-abliterate'))
+
+def role(name,metadata=None):
+    if not isinstance(name,str) or not name.strip():return 'UNKNOWN'
+    stem=name.casefold().rsplit('/',1)[-1].split(':',1)[0]
+    if stem in ENCODER_NAMES:return 'EMBEDDING_ONLY'
+    m=metadata if isinstance(metadata,dict) else {}
+    details=m.get('details') if isinstance(m.get('details'),dict) else {}
+    families=details.get('families')
+    if details.get('family') in ENCODER_FAMILIES or isinstance(families,list) and any(f in ENCODER_FAMILIES for f in families if isinstance(f,str)):
+        return 'EMBEDDING_ONLY'
+    caps=m.get('capabilities')
+    if isinstance(caps,list) and caps and all(isinstance(c,str) for c in caps):
+        if 'completion' in caps:return 'VISION_TEXT' if 'vision' in caps else 'TEXT_GENERATION'
+        if 'embedding' in caps:return 'EMBEDDING_ONLY'
+        return 'NO_COMPLETION'
+    if stem in ('qwen2.5vl','qwen2.5-vl','qwen3-vl'):return 'VISION_TEXT'
+    if stem in TEXT_NAMES:return 'TEXT_GENERATION'
+    return 'UNKNOWN'
+
+def generation_blocked(name,metadata=None):
+    return role(name,metadata) in ('EMBEDDING_ONLY','NO_COMPLETION')
+
+def catalog_roles(rows):
+    return {r['name']:role(r['name'],r) for r in rows if isinstance(r,dict) and isinstance(r.get('name'),str)}

@@ -24,3 +24,9 @@ test('monitor map validates independent cursor positions',()=>{
  assert.equal(validVisual(v),true);
  assert.equal(validVisual({...v,cursors:[{...v.cursors[0],position:[900,900]}]}),false);
 });
+
+
+// K05a pixel maps are fixed-length hexadecimal data, never arbitrary CSS.
+const k05map={version:1,type:'perceptual_map',title:'DISPLAY1',cols:2,rows:2,
+ color:'000000'.repeat(4),contrast:'00'.repeat(4),edges:'00'.repeat(4),spectrum:'00'.repeat(576)};
+if(!validVisual(k05map)||validVisual({...k05map,color:'url(#bad)'.repeat(3)})||validVisual({...k05map,cols:49}))throw Error('perceptual map validation');

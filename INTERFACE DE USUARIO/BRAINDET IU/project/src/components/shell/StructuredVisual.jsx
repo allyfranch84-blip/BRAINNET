@@ -54,10 +54,26 @@ function Desktop({data}){
  </>;
 }
 
+function PixelMap({data}){
+ const [mode,setMode]=useState('color');
+ const labels={color:'Cor',contrast:'Contraste local',edges:'Contornos',spectrum:'Espectro 2D'};
+ const w=mode==='spectrum'?24:data.cols,h=mode==='spectrum'?24:data.rows;
+ const n=mode==='color'?6:2,hex=data[mode];
+ return <>
+   <div className="bn-visual-window-list">{Object.entries(labels).map(([key,label])=>
+     <button key={key} type="button" aria-pressed={mode===key} onClick={()=>setMode(key)}>{label}</button>)}</div>
+   <svg viewBox={'0 0 '+w+' '+h} className="bn-visual-svg" role="img" aria-label={labels[mode]+' — amostra calculada'} shapeRendering="crispEdges">
+     {Array.from({length:w*h},(_,i)=>{const value=hex.slice(i*n,(i+1)*n);
+       return <rect key={i} x={i%w} y={Math.floor(i/w)} width="1" height="1" fill={'#'+(n===6?value:value.repeat(3))}/>;})}
+   </svg>
+   <small>{mode==='spectrum'?'Magnitude de Fourier logarítmica, DC removido; centro = baixas frequências espaciais. Não identifica objetos.':'Mapa reduzido de um único quadro; não é captura integral nem identificação de objetos.'}</small>
+ </>;
+}
+
 export default function StructuredVisual({data}){
  if(!validVisual(data))return <small>Representação visual indisponível; consulte o texto da resposta.</small>;
  return <figure className="bn-structured-visual">
   <figcaption>{data.title}</figcaption>
-  {data.type==='scene'?<VisualScene data={data}/>:data.type==='simulation'?<Simulation data={data}/>:(data.type==='bar_chart'||data.type==='line_chart')?<InteractiveChart key={JSON.stringify(data)} data={data}/>:data.type==='diagram'?<Diagram data={data}/>:<Desktop data={data}/>}
+  {data.type==='perceptual_map'?<PixelMap data={data}/>:data.type==='scene'?<VisualScene data={data}/>:data.type==='simulation'?<Simulation data={data}/>:(data.type==='bar_chart'||data.type==='line_chart')?<InteractiveChart key={JSON.stringify(data)} data={data}/>:data.type==='diagram'?<Diagram data={data}/>:<Desktop data={data}/>}
  </figure>;
 }

@@ -14,7 +14,7 @@ def operational_state(bridge,model=None):
         'desktop_control_focus':cap('_translate_desktop_goal',shell and sensor('eye'),'Localizar e dar foco a controle nativo revalidado'),
         'browser_cursor':cap('_move_browser_cursor',browser,'Mover, clicar e rolar no navegador interno, com aba/alvo observados'),
         'browser_navigation':cap('_internal_browser_command',shell,'Abrir aba, navegar e pesquisar com verificação'),
-        'screen_observation':cap('_read_visible_content',sensor('perceptual_present') and vision,'Observar amostra OCR do monitor autorizado; inicialização visual sob demanda'),
+        'screen_observation':cap('_read_visible_content',sensor('perceptual_present') and vision,'Observar monitor autorizado por OCR, cor, contraste, contornos e frequências espaciais; inicialização sob demanda'),
         'interface_observation':cap('_read_contextual_browser',browser,'Observar DOM e controles da aba carregada'),
         'visual_diagram':cap('_generate_explanatory_visual',True,'Produzir diagramas e ilustrações vetoriais declarativas'),
         'observed_drawing':cap('_draw_situated_browser',browser or (sensor('perceptual_present') and vision),'Reconstruir estrutura observada da página ou amostra geométrica do monitor'),
@@ -23,7 +23,8 @@ def operational_state(bridge,model=None):
         'own_selector':cap('_select_own_shell_option',shell,'Identificar opção de controle registrado da interface própria e verificar estado; não clique físico'),
         'image_generation':{'status':'NO_VERIFIED_PROVIDER','effect':'Geração de foto ou imagem raster por IA sem provedor verificado'},
     }
-    return {'model':model if isinstance(model,str) and model else 'NOT_SELECTED','host':'BRAINNET',
+    from model_role import role
+    return {'model':model if isinstance(model,str) and model else 'NOT_SELECTED','model_role':role(model),'host':'BRAINNET',
             'profile':'minimal' if getattr(kernel,'minimal_mode',False) else 'other_or_unknown',
             'capabilities':caps,'action_authorized':False,'effect_verified':False}
 
@@ -55,7 +56,7 @@ def report(bridge,settings):
     s=operational_state(bridge,settings.get('model') if isinstance(settings,dict) else None)
     labels={'AVAILABLE_TO_REQUEST':'disponível para solicitar','REGISTERED_PRECONDITION_MISSING':'registrada; pré-condição ausente',
             'NOT_REGISTERED':'rota não registrada','NO_GENERAL_ADAPTER':'sem adaptador geral','NO_VERIFIED_PROVIDER':'sem provedor verificado'}
-    lines=['Sou um modelo de linguagem integrado ao ambiente BRAINNET. Modelo configurado: '+s['model']+
+    lines=[('O ambiente BRAINNET tem um encoder ou modelo sem geração configurado indevidamente para conversa. Modelo configurado: ' if s['model_role'] in ('EMBEDDING_ONLY','NO_COMPLETION') else 'Sou um modelo de linguagem integrado ao ambiente BRAINNET. Modelo configurado: ')+s['model']+
            ('. A seleção automática pode escolher outro modelo por tarefa.' if isinstance(settings,dict) and settings.get('automatic') else '.'),
            '\nCapacidades mediadas pelo Kernel (não são ações já executadas):']
     lines.extend('- '+v['effect']+' — '+labels[v['status']]+'.' for v in s['capabilities'].values())

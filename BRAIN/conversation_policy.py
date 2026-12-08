@@ -17,8 +17,12 @@ def choose_model(models, effort, configured):
         'BALANCED':('qwen3:4b-instruct','qwen2.5:7b','qwen2.5:1.5b'),
         'DEEP':('qwen3:4b-instruct','qwen2.5:7b','qwen2.5:1.5b'),
     }.get(effort,('qwen3:4b-instruct','qwen2.5:1.5b'))
-    available=set(models)
-    return next((name for name in order if name in available),configured)
+    from model_role import generation_blocked
+    available={name for name in models if not generation_blocked(name)}
+    # 0.5B is an economical last resort, not a claim of equivalent quality.
+    selected=next((name for name in (*order,'qwen2.5:0.5b') if name in available),None)
+    if selected:return selected
+    return None if generation_blocked(configured) else configured
 
 
 def conversation_seconds(effort):
