@@ -256,3 +256,19 @@ def test_bridge_rejects_unavailable_or_mismatched_rem_proposal(tmp_path,mode):
     r=_bridge_run_skill(k,"demo")
     assert r["ok"] is False and r["result"]["status"]=="PROPOSAL_UNAVAILABLE"
     assert "payload" not in r["result"]
+
+
+def test_existing_rem_consumer_rejects_penalized_route_and_preserves_export(pdag,tmp_path):
+    from skill_loader import DynamicSkillLoader
+    _record_verified_fixture(pdag,"trajectory:rota teste","rota teste")
+    assert export(pdag,tmp_path)==["rota_teste"]
+    path=tmp_path/"auto_rota_teste.py"
+    original=path.read_bytes()
+    loader=DynamicSkillLoader(tmp_path)
+    k=SimpleNamespace(skill_loader=loader,skill_registry=loader.registry,pdag=pdag)
+    assert pdag.apply_user_report_penalty("rota teste")["status"]=="PENALTY_APPLIED"
+    before=dump(pdag)
+    r=_bridge_run_skill(k,"rota_teste")
+    assert r["ok"] is False and r["result"]["status"]=="PROPOSAL_UNAVAILABLE"
+    assert "payload" not in r["result"]
+    assert path.read_bytes()==original and dump(pdag)==before
