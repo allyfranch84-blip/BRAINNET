@@ -6,6 +6,8 @@
 - A diretriz central define as cinco matrizes, o estado cognitivo compartilhado, o planejamento por lacunas, a divisão alma/controle/corpo, a assimilação de capacidades e os critérios obrigatórios contra teatro cognitivo. Usar esses critérios em cada entrega.
 - Não confundir narrativa, telemetria, representação visual, simulação, biblioteca ou código publicado com competência operacional demonstrada. Relatar evidências, consumidor real, escopo, limitações, custos e regressões. A diretriz não amplia autoridade nem revoga as restrições de segurança abaixo.
 
+- A seção 18 da Diretriz Central é normativa: aprendizagem contínua neuro-hiperdimensional, WAVES, criação supervisionada de especialistas e independência do corpo. Não autoriza autoimplantação, alterações de segurança ou atuação física.
+
 ## Diretórios e fontes de verdade
 - Projeto executado pelo usuário: `A:\BRAINNET`.
 - Raiz oficial versionada e operacional: `A:\BRAINNET`.

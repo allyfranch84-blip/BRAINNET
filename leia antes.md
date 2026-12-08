@@ -5,6 +5,8 @@
 > Referência técnica: P62.2, commit 044444b7da9005216b5355a16eb3f6bf56e9b9e4.
 > A continuidade histórica integral permanece em arquivo local privado, conforme registro da P62.2; não foi reintroduzida no Git público.
 
+> Diretriz adicional HN: a seção 18 de [diretriz central.md](diretriz%20central.md) estabelece aprendizagem neuro-hiperdimensional contínua, desenvolvimento supervisionado de redes próprias e adaptação a diferentes corpos, sem ampliar autoridade. Consulte-a em todas as entregas.
+
 ## 0. Como usar este documento
 
 Este arquivo não é um changelog isolado. É a descrição de identidade, arquitetura, contratos, estado demonstrado, decisões históricas e próximos experimentos da BRAINNET.
