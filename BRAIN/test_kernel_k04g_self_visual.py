@@ -77,7 +77,7 @@ def fixture(monkeypatch,current='AUTO'):
 def test_already_selected_no_effect(monkeypatch):
     b,budget=fixture(monkeypatch,'DEEP')
     result=select_observed_option(b,'Clique em Reasoning high',budget)
-    assert result['own_selection']['status']=='ALREADY_SELECTED'
+    assert result['own_selection']['status']=='ALREADY_SELECTED' and not result['dispatched']
     b.set_effort_mode.assert_not_called()
 
 def test_registered_controller_effect_readback(monkeypatch):
@@ -85,7 +85,7 @@ def test_registered_controller_effect_readback(monkeypatch):
     b.get_effort_mode.side_effect=[{'ok':True,'mode':'AUTO'},{'ok':True,'mode':'DEEP'}]
     with authorization_scope(Event()):
         result=select_observed_option(b,'Clique em Reasoning high',budget)
-    assert result['status']=='EFFECT_VERIFIED' and not result['own_selection']['physical_click']
+    assert result['status']=='EFFECT_VERIFIED' and result['dispatched'] and not result['own_selection']['physical_click']
     b.set_effort_mode.assert_called_once_with('DEEP')
     assert b._window.evaluate_js.call_count==2
 
@@ -101,3 +101,13 @@ def test_ui_backend_disagreement_no_write(monkeypatch):
     with authorization_scope(Event()):
         assert select_observed_option(b,'Clique em Reasoning high',budget)['status']=='TARGET_CHANGED'
     b.set_effort_mode.assert_not_called()
+
+
+def test_failed_controller_readback_is_attempt_not_no_dispatch(monkeypatch):
+    b,budget=fixture(monkeypatch)
+    b.get_effort_mode.side_effect=[{'ok':True,'mode':'AUTO'},{'ok':True,'mode':'AUTO'}]
+    with authorization_scope(Event()):
+        result=select_observed_option(b,'Clique em Reasoning high',budget)
+    assert result['status']=='GOAL_UNVERIFIED' and result['dispatched']
+    assert not result['own_selection']['state_verified']
+    b.set_effort_mode.assert_called_once()

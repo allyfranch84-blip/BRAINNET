@@ -50,8 +50,9 @@ def select_observed_option(bridge,text,budget):
     def observe():
         raw=w.evaluate_js(OBSERVE_SCRIPT)
         return candidate(json.loads(raw) if isinstance(raw,str) else raw,label)
+    attempted=False
     def reply(status,message,**kw):
-        return {'status':status,'reply':message,'logs':[],'dispatched':False,'goal_verified':False,**kw}
+        return {'status':status,'reply':message,'logs':[],'dispatched':attempted,'goal_verified':False,**kw}
     try:
         budget.check_active()
         match=observe()
@@ -76,6 +77,7 @@ def select_observed_option(bridge,text,budget):
         require_action_allowed('SELECT_OWN_REGISTERED_OPTION')
         if observe()!=match or read_foreground_display()!=before:
             return reply('TARGET_CHANGED','O seletor mudou antes da solicitação. Não alterei a preferência.')
+        attempted=True
         effect=write(desired)
         budget.check_active()
         after=read()
