@@ -95,6 +95,18 @@ jobs:
         run: |
           python -c "from pathlib import Path; import subprocess,sys; names={'pywin32','comtypes','uiautomation'}; data=Path('requirements.txt').read_bytes(); pins=[s.strip() for s in data.decode('utf-16' if data.startswith((bytes([255,254]),bytes([254,255]))) else 'utf-8-sig').splitlines() if s.split('==',1)[0].lower() in names]; assert len(pins)==len(names); subprocess.check_call([sys.executable,'-m','pip','install','--only-binary=:all:',*pins])"
           exit $LASTEXITCODE
+      - name: Explicit-window UIA read-only contracts (portable)
+        if: runner.os == 'Linux'
+        shell: pwsh
+        run: |
+          python -m pytest -q -p no:cacheprovider BRAIN/test_uia_chat_readonly.py --deselect=BRAIN/test_uia_chat_readonly.py::ReadonlyUIAContractTests::test_real_scanner_does_not_request_sensitive_uia_properties
+          exit $LASTEXITCODE
+      - name: Explicit-window UIA and property contracts (Windows mocks)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m pytest -q -p no:cacheprovider BRAIN/test_uia_chat_readonly.py BRAIN/test_uia_property_read.py
+          exit $LASTEXITCODE
       - name: Native UIA to H-MEM smoke (disposable fixture only)
         if: runner.os == 'Windows'
         shell: pwsh
