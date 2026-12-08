@@ -374,3 +374,58 @@ def test_existing_link_adapter_requires_dispatch_and_exact_destination(event,loc
     assert modes==['pointer_path','pointer_event']
     reads=[c for c in host.call.call_args_list if c.args[0]=='active_context']
     assert len(reads)==(0 if expected=='MOTOR_UNCONFIRMED' else 1)
+
+
+@pytest.mark.parametrize('mode',['pointer_path','pointer_event'])
+@pytest.mark.parametrize('boundary',['start','poll'])
+def test_pointer_adapter_discards_late_native_result(mode,boundary):
+    from browser_link_grounding import click_observed_link
+    now=[10.]
+    host=Mock()
+    modes=[]
+    polls=[]
+    events=[]
+    def call(action,key=None,data=None):
+        if action=='pointer_job_start':
+            current=data['mode']
+            modes.append(current)
+            events.append(data['cancel_event'])
+            if current==mode and boundary=='start':now[0]+=8
+            return {'ok':True,'request_id':current}
+        assert action=='pointer_job_poll'
+        current=data['request_id']
+        polls.append(current)
+        if current==mode and boundary=='poll':now[0]+=8
+        return ({'ok':True,'status':'PATH_OBSERVED','trajectory':[[20,20]]}
+                if current=='pointer_path' else {'ok':True,'status':'EVENT_DISPATCHED'})
+    host.call.side_effect=call
+    viewport=Mock(return_value={'ok':True,'url':URL,'width':100,'height':100})
+    with authorization_scope(threading.Event()):
+        r=click_observed_link(host,CTX,TARGET,operation=viewport,clock=lambda:now[0])
+    assert r['status']=='MOTOR_UNCONFIRMED'
+    assert modes==(['pointer_path'] if mode=='pointer_path' else ['pointer_path','pointer_event'])
+    assert polls==([m for m in modes if m!=mode] if boundary=='start' else modes)
+    assert events[-1].is_set()
+
+
+@pytest.mark.parametrize('boundary',['start','poll'])
+def test_pointer_adapter_rechecks_real_budget_after_native_path(boundary):
+    from adaptive_resource_controller import SharedTaskBudget, ExecutionLimits, BudgetExhausted
+    from browser_link_grounding import click_observed_link
+    cancel=threading.Event()
+    budget=SharedTaskBudget('pointer-fixture','BALANCED',time.monotonic()+60,cancel,
+                           ExecutionLimits(1,0,0,0))
+    host=Mock()
+    def call(action,key=None,data=None):
+        if action=='pointer_job_start':
+            assert data['mode']=='pointer_path'
+            if boundary=='start':cancel.set()
+            return {'ok':True,'request_id':'path'}
+        assert action=='pointer_job_poll'
+        cancel.set()
+        return {'ok':True,'status':'PATH_OBSERVED','trajectory':[[20,20]]}
+    host.call.side_effect=call
+    viewport=Mock(return_value={'ok':True,'url':URL,'width':100,'height':100})
+    with authorization_scope(cancel),pytest.raises(BudgetExhausted):
+        click_observed_link(host,CTX,TARGET,budget=budget,operation=viewport)
+    assert host.call.call_count==(1 if boundary=='start' else 2)

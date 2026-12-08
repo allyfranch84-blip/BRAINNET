@@ -299,18 +299,30 @@ def click_observed_link(host,context,target,*,budget=None,operation=run_local_op
     if task_grant is not None:
         task_grant.bind(context,target,point)
     def run(mode,data):
-        if budget is not None:budget.check_active()
-        if cancel.is_set():return {'ok':False,'status':'CANCELLED'}
-        r=host.call('pointer_job_start',key,{**expected,'mode':mode,**data,'cancel_event':cancel})
-        if not r.get('ok') or not isinstance(r.get('request_id'),str):return r
+        # Native startup and polling share one observation deadline.
         end=min(clock()+7,budget.deadline_monotonic) if budget is not None else clock()+7
-        while clock()<end:
+        def guard():
+            if budget is not None:budget.check_active()
             if cancel.is_set():return {'ok':False,'status':'CANCELLED'}
+            if clock()>=end:
+                cancel.set()
+                return {'ok':False,'status':'TIMEOUT'}
+            return None
+        stopped=guard()
+        if stopped is not None:return stopped
+        r=host.call('pointer_job_start',key,{**expected,'mode':mode,**data,'cancel_event':cancel})
+        stopped=guard()
+        if stopped is not None:return stopped
+        if not r.get('ok') or not isinstance(r.get('request_id'),str):return r
+        while True:
+            stopped=guard()
+            if stopped is not None:return stopped
             p=host.call('pointer_job_poll',key,{**expected,'request_id':r['request_id']})
+            # A late native result cannot certify this job or justify its dependent click.
+            stopped=guard()
+            if stopped is not None:return stopped
             if p.get('status')!='PENDING':return p
             cancel.wait(.08)
-        cancel.set()
-        return {'ok':False,'status':'TIMEOUT'}
     try:points=path_to_point(point,v.get('previous'))
     except ValueError:return reply('TARGET_REQUIRED','Trajetória não confirmada.')
     moved=run('pointer_path',{'points':points,'width':point['width'],'height':point['height']})
