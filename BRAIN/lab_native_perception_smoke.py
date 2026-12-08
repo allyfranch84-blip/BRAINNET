@@ -123,7 +123,12 @@ def run():
                 scanner=scan, provider_available=HAS_UIA_NATIVE,
                 index=ConceptualIndex(path,read_only=True),
                 check_active=lambda:None, scope_allowed=lambda:True)
-            assert stale['status']=='CONTEXT_CHANGED', stale
+            # The concept consumer deliberately coalesces initial identity
+            # errors with unavailable memory; the raw UIA receipt remains
+            # TARGET_INVALID. Do not confuse the generic refusal with success.
+            assert stale['status']=='CONTEXT_OR_MEMORY_UNAVAILABLE', stale
+            assert stale['identity_verified'] is False and stale['facts_verified'] is False
+            assert stale['goal_verified'] is False and stale['semantic_learning_blocked'] is True
             assert stale['action_authorized'] is False and stale['dispatched'] is False
             assert not stale.get('source_urls') and 'controle de interface' not in stale['reply']
             assert len(calls)==scan_count and logical_dump(path)==before
