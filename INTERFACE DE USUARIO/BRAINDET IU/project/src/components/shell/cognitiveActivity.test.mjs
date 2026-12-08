@@ -57,3 +57,20 @@ test("finished observation does not imply goal verification; foreign failure ign
  assert.equal(actual.id,"returning");
  assert.match(actual.detail,/não necessariamente verificado/);
 });
+
+import {taskEventTarget} from "./cognitiveActivity.mjs";
+test("Kernel task event ingress and actual GUI projection agree for every phase",()=>{
+ const expected={PROCESSING:"waiting",FINISHED:"returning",ERROR:"blocked",PENDING:"waiting",CANCEL_REQUESTED:"waiting",WAITING_AUTHORIZATION:"waiting",INCOMPLETE:"blocked"};
+ const start={phase:"PROCESSING",budget:{task_id:"a"}};
+ assert.equal(taskEventTarget(null,start),"a");
+ for(const [phase,id] of Object.entries(expected)){
+  const task={phase,budget:{task_id:"a"},result_status:phase==="FINISHED"?"CONVERSATION":undefined};
+  const accepted=taskEventTarget("a",task);
+  assert.equal(accepted,"a",phase);
+  assert.equal(describeActivity({pending:true,taskId:accepted,task}).id,id,phase);
+  if(phase!=="PROCESSING")assert.equal(taskEventTarget("b",task),null,phase);
+ }
+ assert.equal(taskEventTarget("a",{phase:"UNKNOWN",budget:{task_id:"a"}}),null);
+ assert.equal(taskEventTarget(null,{phase:"FINISHED",budget:{task_id:"a"}}),null);
+ assert.equal(taskEventTarget(null,{phase:"PROCESSING",budget:{task_id:1}}),null);
+});

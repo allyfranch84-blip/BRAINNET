@@ -49,6 +49,7 @@ import "./shell/p51.css";
 import RichText from "./shell/RichText";
 import ProgressiveReply from "./shell/ProgressiveReply";
 import {acceptStream,visibleStreamText,finalSeed,PREVIEW_MARKER} from "./shell/moacStream.mjs";
+import {taskEventTarget} from "./shell/cognitiveActivity.mjs";
 import BrowserDockLayout from "./shell/BrowserDockLayout";
 import StructuredVisual from "./shell/StructuredVisual";
 import BrowserPane from "./shell/BrowserPane";
@@ -1990,10 +1991,10 @@ export default function MasterShell() {
   useEffect(() => {
     const onTask = event => {
       const value = event.detail;
-      const id = value?.budget?.task_id;
-      if (!id || !['PROCESSING','FINISHED','ERROR','PENDING','CANCEL_REQUESTED'].includes(value.phase)) return;
-      if (value.phase === 'PROCESSING') activeTask.current = id;
-      if (activeTask.current === id) setTaskTelemetry(value);
+      const id = taskEventTarget(activeTask.current,value);
+      if (id===null) return;
+      activeTask.current=id;
+      setTaskTelemetry(value);
     };
     window.addEventListener('aios:task', onTask);
     return () => window.removeEventListener('aios:task', onTask);

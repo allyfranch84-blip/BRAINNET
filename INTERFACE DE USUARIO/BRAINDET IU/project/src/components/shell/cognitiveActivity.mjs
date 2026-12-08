@@ -39,3 +39,11 @@ export function describeActivity({pending,stopping,taskId,events,stream,task}={}
  if(last)return state("waiting","Atividade em andamento","Evento recebido; etapa cognitiva não classificada.");
  return state("waiting","Aguardando Kernel","A etapa cognitiva ainda não foi confirmada.");
 }
+
+// Actual aios:task phases emitted by BrainnetBridge.send_command. Only a
+// PROCESSING event can establish an active ID; terminal events are scoped.
+export function taskEventTarget(activeId,value){
+ const id=value?.budget?.task_id;
+ if(typeof id!=="string"||!id||!["PROCESSING","FINISHED","ERROR","PENDING","CANCEL_REQUESTED","WAITING_AUTHORIZATION","INCOMPLETE"].includes(value.phase))return null;
+ return value.phase==="PROCESSING"||activeId===id?id:null;
+}
