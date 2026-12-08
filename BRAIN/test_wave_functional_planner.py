@@ -296,3 +296,59 @@ def test_moac_expansion_preserves_descriptions_but_spends_budget_on_concepts(pre
     assert meta['descriptive_links_skipped']>=1 and meta['related_concepts']==1
     assert urls==['https://pt.wikipedia.org/?oldid=1','https://pt.wikipedia.org/?oldid=2']
     assert verify_realization(plan,text,spans) and not meta['identity_verified']
+
+
+@pytest.mark.parametrize('number,bridge,target_verb',[
+    ('singular','serve para','tem como função'),
+    ('singular','tem a função de','tem como função'),
+    ('plural','servem para','têm como função'),
+    ('plural','têm a função de','têm como função'),
+])
+def test_function_frame_reuses_independent_evidence_in_existing_realizer(number,bridge,target_verb):
+    from moac_constructions import learn_portuguese_plan
+    from moac_semantic import source_candidates
+    plural=number=='plural'
+    def refs(name,verb,obj,revision):
+        surface=name+'s' if plural else name
+        rows,_=source_candidates([{'title':name,'extract':f'{surface} {verb} {obj}.',
+            'url':f'https://pt.wikipedia.org/?oldid={revision}'}],'candidate:fixture')
+        assert len(rows)==1
+        return memory_plan(name,rows)
+    plan,target_refs,_=refs('Bateria',target_verb,'armazenar energia',51)
+    _,a,_=refs('Lâmpada',bridge,'iluminar ambientes',52)
+    _,b,_=refs('Bomba',bridge,'transportar água',53)
+    assert not learn_portuguese_plan(plan,target_refs,'fixture',training_refs=a)[0]
+    learned,receipt=learn_portuguese_plan(plan,target_refs,'fixture',training_refs=a+b)
+    assert learned=={(0,0):bridge}
+    assert receipt['used'][0]['support']==2
+    assert set(receipt['used'][0]['evidence'])=={a[0]['url'],b[0]['url']}
+    text,spans=realize(plan,learned=learned)
+    assert bridge in text and 'armazenar energia' in text
+    assert verify_realization(plan,text,spans,learned=learned)
+    assert not receipt['grammar_verified']
+
+
+def test_function_construction_reaches_daily_chat_without_neural_call(monkeypatch):
+    from unittest.mock import Mock
+    from test_moac_chat_vehicle import setup_bridge
+    b=setup_bridge(monkeypatch)
+    focus=b._get_moac_focus()
+    for subject,body,revision,scope in [
+        ('Lâmpada','Lâmpada serve para iluminar ambientes.',61,'v2-chat'),
+        ('Bomba','Bomba serve para transportar água.',62,'v2-chat'),
+        ('Bateria','Bateria é um dispositivo. Bateria tem como função armazenar energia.',63,'v2-chat'),
+        ('Torneira','Torneira serve para controlar água.',64,'other'),
+    ]:
+        focus.observe_task({'status':'SOURCES_FOUND','reply':body,'research_origin':'wikipedia_extracts',
+            'sources':[{'title':subject,'extract':body,'url':f'https://pt.wikipedia.org/?oldid={revision}'}]},
+            {'task_id':f'function-frame-{revision}','inflight':0,'inference_calls_used':0},
+            chat_scope=scope)
+    b._readonly_research=Mock(side_effect=AssertionError('network'))
+    b._budgeted_conversation=Mock(side_effect=AssertionError('LLM'))
+    result=b.send_command('O que é uma bateria?')
+    assert result['status']=='VEHICLE_READY'
+    assert 'Bateria serve para armazenar energia.' in result['reply']
+    assert result['task_budget']['inference_calls_used']==0
+    used=result['chat_vehicle']['language_learning']['used']
+    assert any(x['bridge']=='serve para' and x['support']==2 for x in used)
+    assert all('64' not in ref for x in used for ref in x['evidence'])

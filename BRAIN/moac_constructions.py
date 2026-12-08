@@ -276,12 +276,15 @@ def realize_composed(node,language,operators,leaf_writer):
 # The live Portuguese realizer only admits finite, gender-invariant
 # alternatives already compatible with the current predicate contract.
 # This is a safety guard, not the source of learned evidence.
+# Reuse the acquisition/realization contract for gender-invariant functions.
+from moac_semantic import PUBLIC_FUNCTION_VERBS
+
 PT_SAFE={
     ("is_a","singular"):{"é"},("is_a","plural"):{"são"},
     ("has_part","singular"):{"possui","contém"},
     ("has_part","plural"):{"possuem","contêm"},
-    ("has_function","singular"):{"tem como função"},
-    ("has_function","plural"):{"têm como função"},
+    ("has_function","singular"):set(PUBLIC_FUNCTION_VERBS[0]),
+    ("has_function","plural"):set(PUBLIC_FUNCTION_VERBS[1]),
 }
 
 
