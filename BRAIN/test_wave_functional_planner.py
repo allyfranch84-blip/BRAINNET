@@ -404,3 +404,37 @@ def test_memory_realizer_rejects_inconsistent_object_surface_without_mutating_so
     assert plan.sections[0][1][0].object=="um rotor"
     assert refs[0]["object"]=="rotor"
     assert refs[0]["span"]==original.source_span
+
+
+@pytest.mark.parametrize('predicate,claimed,span',[
+    ('is_a','máquina','motor é um instrumento.'),
+    ('has_part','rotor','motor possui um eixo.'),
+    ('has_part','rotor','motor possui um eixo (rotor).'),
+    ('has_function','armazenar energia','motor serve para produzir movimento.'),
+    ('has_function','armazenar energia','motor serve para não armazenar energia.'),
+    ('has_part','rotor','motor possui um eixo. outro motor possui rotor.'),
+])
+def test_c3_realizer_requires_object_supported_by_same_clause(predicate,claimed,span):
+    from moac_vehicle import PlanError
+    row=replace(candidate('motor',predicate,claimed),source_span=span)
+    with pytest.raises(PlanError,match='NO_REUSABLE_SOURCE_RELATIONS'):
+        memory_plan('motor',(row,))
+
+
+@pytest.mark.parametrize('title,span,expected',[
+    ('Motor','Motor é um tipo de máquina.',{'máquina'}),
+    ('Motor','Motor é uma máquina que transforma energia.',{'máquina'}),
+    ('Motor','Motor possui um rotor e um eixo.',{'rotor','eixo'}),
+    ('Motor','Motor é composto por dois componentes: rotor e eixo.',{'rotor','eixo'}),
+    ('Motor','Motor serve para produzir movimento.',{'produzir movimento'}),
+])
+def test_c3_same_clause_object_gate_preserves_acquired_relations(title,span,expected):
+    from moac_semantic import source_candidates
+    rows,_=source_candidates([{'title':title,'extract':span,
+        'url':'https://pt.wikipedia.org/?oldid=81'}],'candidate:fixture')
+    assert {r.relation.object for r in rows}==expected
+    plan,refs,urls=memory_plan(title,rows)
+    text,spans=realize(plan)
+    assert {r['object'] for r in refs}==expected
+    assert len(refs)==len(spans) and verify_realization(plan,text,spans)
+    assert all(r['span']==span for r in refs)

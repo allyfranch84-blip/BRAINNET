@@ -199,6 +199,37 @@ def _public_parts(obj,enumerated=False):
     if any(public_value_kind('has_part',n)!='component' for n in names):return ()
     return tuple(names)
 
+def public_complement_objects(predicate, complement, verb):
+    """Objects supported by an already identified public-source clause.
+
+    Reuse acquisition's bounded list and classification grammar. An exact
+    complement also supports legacy direct relations without reclassifying
+    their conceptual role. No semantic equivalence or factual promotion.
+    """
+    tail=complement.strip()
+    if tail.endswith("."):
+        tail=tail[:-1].rstrip()
+    if not tail or any(ch in tail for ch in ".!?\n\r"):
+        return ()
+    if predicate=="has_function":
+        return (tail,)
+    if predicate=="has_part":
+        if ":" in tail:
+            prefix,items=tail.split(":",1)
+            if not prefix.strip() or len(prefix)>100 or ";" in prefix:
+                return ()
+            return _public_parts(items.strip(),enumerated=True)
+        parts=_public_parts(tail)
+        return parts or (tail,)
+    if predicate=="is_a":
+        wrapper=re.fullmatch(r"(?:o termo usado|o termo utilizado|a expressão usada|a expressão utilizada) para se referir a (.+)",tail,re.I)
+        if wrapper:
+            tail=wrapper.group(1)
+        head=_public_class(tail,verb)
+        return (tail,) if head is None or head==tail else (tail,head)
+    return ()
+
+
 def source_candidates(rows, scope):
     """Bounded, attributable extraction from retrieved article records only.
 

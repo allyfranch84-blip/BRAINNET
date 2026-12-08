@@ -259,7 +259,7 @@ def memory_plan(topic,candidates):
     """
     from moac_semantic import (canonical,PUBLIC_URL,source_plain,source_forms,
                                public_source_forms,PUBLIC_FUNCTION_PATTERN,PUBLIC_FUNCTION_VERBS,
-                               PUBLIC_PART_PATTERN,PUBLIC_PART_VERBS)
+                               PUBLIC_PART_PATTERN,PUBLIC_PART_VERBS,public_complement_objects)
     topic_key=canonical(topic)
     buckets=OrderedDict()
     refs=[];seen=set();urls=set()
@@ -300,6 +300,12 @@ def memory_plan(topic,candidates):
             verb=r"(?:é|são)"
         m=re.search(r"\b("+subject+r")\s+("+verb+r")\b",plain,re.I)
         if not m:continue
+        # Evidence must contain the claimed object in this clause, not just
+        # its subject and verb. Reuse the original bounded extraction grammar
+        # for lists and shortened definitions.
+        if r.object not in {canonical(obj) for obj in
+                            public_complement_objects(r.predicate,plain[m.end():],m[2])}:
+            continue
         subj=m[1]
         num="plural" if m[2].casefold() in ("são","possuem","contêm","consistem em","são compostas por","são compostos por",*PUBLIC_FUNCTION_VERBS[1]) else "singular"
         heading={"is_a":"Definição","has_part":"Componentes","has_function":"Função"}[r.predicate]
