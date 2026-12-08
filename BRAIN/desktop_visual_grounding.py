@@ -85,7 +85,8 @@ def locate(window,monitors,plan,vision,budget,*,capture=None,owner=None,valid=No
                 'relativo à imagem inteira, description curta. Não proponha ação. Objetivo: '+
                 json.dumps({'target':plan['target'],'role':plan['target_role']},ensure_ascii=False))
         schema=SCHEMA
-        if memory is not None:
+        semantic=memory is not None or concept!='other'
+        if semantic:
             schema={**SCHEMA,'required':SCHEMA['required']+['concept','context','relations','absence'],
                     'properties':{**SCHEMA['properties'],
                       'concept':{'type':'string','enum':list(CONCEPTS)},
@@ -105,7 +106,7 @@ def locate(window,monitors,plan,vision,budget,*,capture=None,owner=None,valid=No
         if remaining<8:return result('VISUAL_BUDGET_INSUFFICIENT')
         stage='INFERENCE'
         budget.reserve('visual')
-        tokens=256 if memory is not None else 192
+        tokens=256 if semantic else 192
         operation=budget.begin_inference(estimated_tokens=tokens)
         inference_timeout=min(35,remaining-6)
         inference_started=time.monotonic()
@@ -118,7 +119,8 @@ def locate(window,monitors,plan,vision,budget,*,capture=None,owner=None,valid=No
         budget.check_active()
         stage='VALIDATION'
         annotation={}
-        if memory is not None and isinstance(raw,dict):
+        if semantic:
+            if not isinstance(raw,dict) or set(raw)!=set(schema['required']):return result('VISUAL_CONCEPT_UNCONFIRMED')
             predicted_concept=raw.get('concept')
             context=raw.get('context');relations=raw.get('relations');absence=raw.get('absence')
             if raw.get('found') is False and absence in ABSENCE:

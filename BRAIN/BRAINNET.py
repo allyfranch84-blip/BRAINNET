@@ -3184,7 +3184,7 @@ class BrainnetBridge:
         topology=self._get_global_proprioception().snapshot()
         return answer(query,snapshot,topology)
 
-    def _visual_desktop_target(self,target,monitors,plan,receipt,budget,*,baseline=None):
+    def _visual_desktop_target(self,target,monitors,plan,receipt,budget,*,baseline=None,known_functions=None):
         """Visual grounding and owned marker placement, never a physical click."""
         from desktop_visual_grounding import locate,revalidate,bind_native_field
         from situated_desktop_intent import native_control
@@ -3234,6 +3234,29 @@ class BrainnetBridge:
         if not revalidate(target,observation):
             return reply('TARGET_CHANGED','A região visual mudou antes do movimento. Não executei entrada.',situated_stage='VISUAL_REVALIDATION')
         native=bind_native_field(target,observation)
+        requested=plan.get('target_concept') or 'other'
+        if requested!='other':
+            if observation.get('concept')!=requested:
+                return reply('TARGET_REQUIRED','A hipótese visual não confirmou a função solicitada. Não movi o cursor.',situated_stage='FUNCTIONAL_GROUNDING')
+            if native is not None:
+                rid=tuple(native.get('runtime_id') or ())
+                known=(known_functions or {}).get(rid)
+                if known and known['concept'] not in ('text_entry','unknown',requested):
+                    return reply('TARGET_REQUIRED','A visão e a estrutura nativa discordam sobre a função do objeto. Não executei entrada.',situated_stage='FUNCTIONAL_CONFLICT')
+                # Reuse the common scene graph to represent the two observations.
+                from ui_scene_graph import build_scene_graph
+                from uuid import uuid4
+                registration=uuid4().hex
+                scene=build_scene_graph(app={'hwnd':target.get('hwnd'),'pid':target.get('pid'),'process_started':target.get('started')},
+                    frame={'registration_id':registration,'coordinate_space':'screen_physical','window_rect':target['rect']},
+                    uia=[{'runtime_id':rid,'rect':native['rect'],'control_type':native['type'],'is_enabled':True,'is_offscreen':False}],
+                    visual=[{'role':'textbox' if native['type']=='EditControl' else native['type'],
+                             'bbox':observation['box'],'coordinate_space':'screen_physical','registration_id':registration,
+                             'state':{'concept':requested}}])
+                receipt['functional_fusion']={'observation_id':scene.observation_id,'sources':['VISION','UIA'],
+                    'concept':requested,'region_compatible':True,
+                    'same_node':any(len(node.evidence)>1 for node in scene.elements),
+                    'semantic_verified':False,'action_authorized':False}
         if native is not None and native_control(target,native).get('status')=='TARGET_OBSERVED':
             receipt['control_verified']=True
             receipt['observed_control_type']=native['type']
@@ -3363,9 +3386,15 @@ class BrainnetBridge:
             if not same_geometry(target):
                 return incomplete('TARGET_CHANGED','A janela observada mudou antes da inspeção.')
             receipt['window_verified']=True
+            functions={};known_functions={}
+            requested=plan.get('target_concept') or 'other'
             if repaired_control is not None:
                 control=repaired_control
                 receipt['translation']='PERCEPTION_ASSISTED'
+                if requested!='other':
+                    from situated_scene_context import native_functional_context
+                    functions=native_functional_context(target,rows,controls)
+                    known_functions={tuple(controls[k]['runtime_id']):v for k,v in functions.items()}
             else:
                 eye=getattr(self._kernel,'eye',None)
                 if eye is None:return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline)
@@ -3376,8 +3405,30 @@ class BrainnetBridge:
                 controls=candidates(rows,target,monitors,plan['monitor'],action,plan['target_role'])
                 if not controls:
                     return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline)
-                from situated_scene_context import scene_context
+                from situated_scene_context import scene_context,native_functional_context,functional_prompt_context,observe_missing_button_labels
                 context=scene_context(target,rows,controls)
+                if requested!='other' and plan['target_role']=='text_entry':
+                    functions=native_functional_context(target,rows,controls)
+                    if (not any(f['concept']==requested for f in functions.values())
+                            and any(f['unlabelled_buttons'] for f in functions.values())):
+                        # Reuse the existing lazy vision engine; no persistent observer.
+                        try:
+                            budget.check_active()
+                            if getattr(self._kernel,'vision',None) is None:self._kernel.get_foveal_attention()
+                            vision=getattr(self._kernel,'vision',None)
+                            if vision is not None:
+                                labels=observe_missing_button_labels(target,rows,functions,vision,budget)
+                                functions=native_functional_context(target,rows,controls,ocr_labels=labels)
+                        except BudgetExhausted:raise
+                        except Exception:pass
+                    known_functions={tuple(controls[k]['runtime_id']):v for k,v in functions.items()}
+                    if context is not None:context['functional_objects']=functional_prompt_context(functions)
+                    supported={k:c for k,c in controls.items() if functions.get(k,{}).get('concept')==requested}
+                    receipt['functional_candidates']={'observed':len(controls),'supported':len(supported),
+                        'hypotheses':functional_prompt_context(functions),'semantic_verified':False}
+                    if not supported:
+                        return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline,known_functions=known_functions)
+                    controls=supported
                 if context is not None:
                     receipt['scene_observation']={'id':context['observation_id'],'counts':context['counts'],
                                                   'partial':context['partial'],'source':context['source']}
@@ -3385,7 +3436,13 @@ class BrainnetBridge:
                                 len(context['nodes']),len(context['relations']),context['partial'])
                 control=parse_control(infer(prompt_control(plan,target,controls,scene_context=context)),controls,plan['target_role'])
             if control is None:
-                return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline)
+                return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline,known_functions=known_functions)
+            if requested!='other':
+                grounded=known_functions.get(tuple(control.get('runtime_id') or ()))
+                if not grounded or grounded['concept']!=requested:
+                    return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline,known_functions=known_functions)
+                receipt['functional_fusion']={'concept':requested,'sources':grounded['sources'],
+                    'evidence':grounded['evidence'],'semantic_verified':False,'action_authorized':False}
             if not matches_role(control,plan['target_role']):
                 return incomplete('TARGET_REQUIRED','O controle candidato não possui a função solicitada. Não movi o cursor.','SITUATED_AFFORDANCE_MISMATCH')
             control={**control,'target_role':plan['target_role']}
@@ -3404,7 +3461,7 @@ class BrainnetBridge:
             if live.get('status')!='TARGET_OBSERVED':
                 if live.get('status')=='TARGET_CHANGED':
                     return incomplete('TARGET_CHANGED','A janela ou controle mudou antes da ação.')
-                return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline)
+                return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline,known_functions=known_functions)
             receipt['control_verified']=True
             movement=self._move_desktop_cursor('point',control['point'])
             if movement.get('status')!='EFFECT_VERIFIED':
