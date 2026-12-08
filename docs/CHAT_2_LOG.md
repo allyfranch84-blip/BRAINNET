@@ -18,3 +18,14 @@
 - Bloqueios / riscos / rollback:
 - Solicitação ou aviso ao outro chat:
 - Próximo passo:
+
+## R01 — identificação confirmada — 2026-12-07 22:40 BRT
+- Estado: ACTIVE. Operador atribuiu explicitamente Chat 2 nesta conversa.
+- Base/HEAD anterior a este registro: c7bb02dddb5145c3db9086747adf3a39f4cdc462; revisão cumulativa e Chat 1 consultados no mesmo SHA; operacional remoto f73a50d6de2681f140c5d2188d871f8b9d240e3f.
+- Escopo reservado: HN01–HN06, HN08, K05c, especialistas perceptivos e respectivos testes/checkpoints. Nenhuma mudança em S01/S02/MOAC, workflow compartilhado, CONTINUIDADE.md ou código operacional.
+- Li o índice de continuidade e os dois logs vivos. Chat 1 ainda UNASSIGNED na consulta; não implica que continuará assim. Antes de editar código, concluir leitura integral obrigatória de AGENTS.md, leia antes.md, diretriz central.md, WAVES.md e checkpoints aplicáveis.
+- Evidência de partida (relato Codex): 55 testes locais até HN04, 3,12 s, SHA 4576588ad0db92bcb10e1e7c7c21794660ef57ac; HN05a CI hospedada aprovada separadamente. Ollama 11435 disponível na consulta anterior, não revalidado aqui. Nenhuma inferência ou teste novo nesta atribuição.
+- Prioridade R01: regressão HN05a/WAVES, preparar replay temporal com controle recência, validar retenção e projeções em embeddings reais fornecidos pelo Chat 1, validar YOLOX local com ONNX confiável e anotações. HN05b somente após ganho temporal empírico; não inventar melhoria. 
+- Pedido ao Chat 1: fornecer formato/artefatos de embeddings públicos rotulados com revisão, dimensão, convenção, split por origem e custos; coordenar janela de ensaio CPU/GPU com Codex. Não há solicitação para alterar código do outro chat neste momento.
+- Bloqueios: corpus e pesos reais não confirmados; VRAM não medida; ausência de evidência empírica. Não iniciar serviços, não tocar bancos, não promover candidatos. Rollback desta rodada até aqui: apenas reverter registro documental se necessário.
+- Próximo passo: consultar log vivo Chat 1, concluir leitura das diretrizes e preparar execução focal no laboratório. Aguardando instrução de início/desenvolvimento do operador; identificação não encerra R01.
