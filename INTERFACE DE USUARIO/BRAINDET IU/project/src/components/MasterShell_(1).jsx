@@ -49,7 +49,7 @@ import "./shell/p51.css";
 import RichText from "./shell/RichText";
 import ProgressiveReply from "./shell/ProgressiveReply";
 import {acceptStream,visibleStreamText,finalSeed,PREVIEW_MARKER} from "./shell/moacStream.mjs";
-import {taskEventTarget} from "./shell/cognitiveActivity.mjs";
+import {taskEventTarget,reportedTokenCount} from "./shell/cognitiveActivity.mjs";
 import BrowserDockLayout from "./shell/BrowserDockLayout";
 import StructuredVisual from "./shell/StructuredVisual";
 import BrowserPane from "./shell/BrowserPane";
@@ -1064,7 +1064,7 @@ function ReasoningPanel({ events, stream, trace }) {
   async function copyTrace(){
     try{
       await navigator.clipboard.writeText(JSON.stringify({schema:'OC.1',task_id:trace?.task_id??events?.[0]?.task_id,
-        dropped:trace?.dropped??null,events:rows.map(({kind,state,source,summary,stage,model,backend,timestamp,duration_ms,output_tokens,error_type,result_status,native_thinking,native_thinking_chars})=>({kind,state,source,summary,stage,model,backend,timestamp,duration_ms,output_tokens,error_type,result_status,native_thinking,native_thinking_chars})),budget:last.budget?{inference_calls_used:last.budget.inference_calls_used,token_usage:last.budget.token_usage}:undefined},null,2));
+        dropped:trace?.dropped??null,events:rows.map(({kind,state,source,summary,stage,model,backend,timestamp,duration_ms,input_tokens,output_tokens,error_type,result_status,native_thinking,native_thinking_chars})=>({kind,state,source,summary,stage,model,backend,timestamp,duration_ms,input_tokens:reportedTokenCount(input_tokens),output_tokens:reportedTokenCount(output_tokens),error_type,result_status,native_thinking,native_thinking_chars})),budget:last.budget?{inference_calls_used:last.budget.inference_calls_used,token_usage:last.budget.token_usage}:undefined},null,2));
       setCopyStatus('Copiado');
     }catch{setCopyStatus('Não foi possível copiar');}
   }
@@ -1090,9 +1090,10 @@ function ReasoningPanel({ events, stream, trace }) {
         {event.model && <span> · {event.backend}: {event.model}</span>}
         {event.error_type && <span> · {event.error_type}</span>}
         {typeof event.duration_ms === 'number' && <span> · {event.duration_ms} ms</span>}
+        {event.kind==='inference_completed' && <span> · Entrada: {reportedTokenCount(event.input_tokens)??'não reportada'} · Saída: {reportedTokenCount(event.output_tokens)??'não reportada'} tokens</span>}
         <span> · fonte: {event.source}</span>
       </div>)}
-      {last.budget && <p>Inferências: {last.budget.inference_calls_used ?? 'Não disponível'} · tokens reportados: {last.budget.token_usage?.reported ?? 'Não disponível'} · estimados: {last.budget.token_usage?.estimated ?? 'Não disponível'}</p>}
+      {last.budget && <p>Inferências: {last.budget.inference_calls_used ?? 'Não disponível'} · tokens de saída reportados: {reportedTokenCount(last.budget.token_usage?.reported) ?? 'Não disponível'} · reserva estimada de saída: {reportedTokenCount(last.budget.token_usage?.estimated) ?? 'Não disponível'}</p>}
     </details>
   </details>;
 }

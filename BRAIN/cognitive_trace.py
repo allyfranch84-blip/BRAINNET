@@ -53,6 +53,11 @@ def append(trace,event):
     for key in ('timestamp','duration_ms','output_tokens','native_thinking_chars'):
         value=event.get(key)
         if type(value) in (int,float):row[key]=value
+    # Retain explicit token receipts only; no inference from text length.
+    for key in ('input_tokens','output_tokens'):
+        value=event.get(key)
+        if type(value) is int and value>=0:row[key]=value
+        else:row.pop(key,None)
     if len(trace['events'])>=MAX_EVENTS:
         # Keep the opening decision and latest observations.
         trace['events'].pop(1);trace['dropped']+=1

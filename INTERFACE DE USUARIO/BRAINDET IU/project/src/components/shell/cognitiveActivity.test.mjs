@@ -74,3 +74,9 @@ test("Kernel task event ingress and actual GUI projection agree for every phase"
  assert.equal(taskEventTarget(null,{phase:"FINISHED",budget:{task_id:"a"}}),null);
  assert.equal(taskEventTarget(null,{phase:"PROCESSING",budget:{task_id:1}}),null);
 });
+
+import {reportedTokenCount} from "./cognitiveActivity.mjs";
+test("telemetry preserves zero and distinguishes unknown counts",()=>{
+ for(const n of [0,7,123])assert.equal(reportedTokenCount(n),n);
+ for(const n of [null,undefined,false,true,-1,1.5,"7",NaN,Infinity,Number.MAX_SAFE_INTEGER+1])assert.equal(reportedTokenCount(n),undefined);
+});

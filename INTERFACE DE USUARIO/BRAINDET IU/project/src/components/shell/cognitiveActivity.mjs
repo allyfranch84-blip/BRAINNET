@@ -47,3 +47,7 @@ export function taskEventTarget(activeId,value){
  if(typeof id!=="string"||!id||!["PROCESSING","FINISHED","ERROR","PENDING","CANCEL_REQUESTED","WAITING_AUTHORIZATION","INCOMPLETE"].includes(value.phase))return null;
  return value.phase==="PROCESSING"||activeId===id?id:null;
 }
+
+export function reportedTokenCount(value){
+ return Number.isSafeInteger(value)&&value>=0?value:undefined;
+}

@@ -31,3 +31,17 @@ def test_inference_purpose_is_explicit_not_generated():
     assert purpose('research_audit')[0]=='research_audit'
     assert purpose(None,False,True)[0]=='visual'
     assert purpose('unknown')[1]=='Inferência sem finalidade específica registrada.'
+
+
+def test_token_receipts_keep_input_output_independent_and_unknown_absent():
+    trace,token=begin('counts')
+    try:
+        for value in (0,12,None,True,-1,1.5,'12'):
+            record({'task_id':'counts','kind':'inference_completed','input_tokens':value,'output_tokens':7,'prompt':'private'})
+        record({'task_id':'counts','kind':'inference_completed','input_tokens':5,'output_tokens':False})
+        record({'task_id':'foreign','input_tokens':999})
+    finally:end(token)
+    rows=snapshot(trace)['events']
+    assert [row.get('input_tokens') for row in rows]==[0,12,None,None,None,None,None,5]
+    assert [row.get('output_tokens') for row in rows]==[7]*7+[None]
+    assert all('prompt' not in row for row in rows)
