@@ -52,3 +52,19 @@ def test_capture_race_still_discards():
     r=run(v,revalidate=lambda:next(checks),preserve_historical=True)
     assert r['status']=='TARGET_CHANGED' and not r['rows']
     v.extrair_texto_e_coordenadas.assert_not_called()
+
+
+def test_object_label_does_not_override_explicit_internal_browser_scope():
+    b=NS(_kernel=NS(perceptual_present=NS(snapshot=lambda:{'windows':[{'hwnd':7,'pid':8,'started':1.,'app':'ChatGPT.exe','minimized':False,'owned':False}], 'channels':{'windows':{'status':'OBSERVED'}}})))
+    assert scoped_desktop_request(b,'No navegador interno, clique em ChatGPT') is None
+
+@pytest.mark.parametrize('action',['focus_field','interact_control'])
+def test_scoped_positioning_does_not_authorize_focus(monkeypatch,action):
+    b,focus,rows=integrated_bridge(monkeypatch)
+    b._budgeted_conversation.side_effect=[NS(text=json.dumps({'action':action,'window':'w0','monitor':'','target':'barra de chat','target_role':'text_entry','target_concept':'message_composer'}),finish_reason='stop')]
+    method=bridge_method(monkeypatch,'_translate_desktop_goal')
+    token=current_task_budget.set(Mock(deadline_monotonic=time.monotonic()+60))
+    try:out=method(b,'No Unseen, posicione seu cursor na barra de chat.',scope_only=True)
+    finally:current_task_budget.reset(token)
+    assert out['code']=='SCOPED_CONTROL_UNRESOLVED'
+    b._move_desktop_cursor.assert_not_called();focus.assert_not_called()

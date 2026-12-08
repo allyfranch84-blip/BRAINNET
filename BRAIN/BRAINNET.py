@@ -3375,10 +3375,10 @@ class BrainnetBridge:
                             return reply('TARGET_REQUIRED','Identifiquei '+target['app']+' e inspecionei seus controles, mas a tradução ainda não confirmou uma ação e um alvo únicos. Não executei entrada.',situated_stage='GROUNDING',code='SITUATED_GOAL_UNCONFIRMED')
             if not plan:return reply('TARGET_REQUIRED','Ainda não confirmei a interpretação do objetivo situado (saída estruturada inválida). Não executei nenhuma ação.',code='SITUATED_GOAL_UNCONFIRMED',situated_stage='INTENT')
             action=plan['action']
-            from control_surface_routing import locate_request
+            from control_surface_routing import locate_request,scoped_prefix,scoped_effect_matches
             if scope_only:
-                named=mentioned_windows(text,windows)
-                if action not in ('locate_control','focus_field','move_to_control','interact_control') or plan.get('window') not in named or len(named)!=1:
+                named=mentioned_windows(scoped_prefix(text),windows)
+                if action not in ('locate_control','focus_field','move_to_control','interact_control') or plan.get('window') not in named or len(named)!=1 or not scoped_effect_matches(text,action):
                     return reply('TARGET_REQUIRED','Não confirmei uma ação e um controle na única janela explicitamente indicada. Não transferi o pedido a outro ambiente.',code='SCOPED_CONTROL_UNRESOLVED')
             if locate_request(text) and action!='locate_control':
                 return reply('TARGET_REQUIRED','O pedido é de localização, mas a proposta não foi exclusivamente de leitura. Não movi o cursor.',code='LOCATE_EFFECT_MISMATCH')
