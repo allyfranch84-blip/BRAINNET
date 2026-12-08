@@ -11,7 +11,9 @@ from uia_chat_readonly import chat_reply, scan_explicit_window
 
 class ReadonlyUIAContractTests(unittest.TestCase):
     def setUp(self):
-        self.window = {'hwnd': 42, 'pid': 2341, 'started': 12345.125, 'rect': (10, 20, 400, 300)}
+        # Keep the synthetic target distinct from the runner's own process.
+        self.pid = 2341 if os.getpid() != 2341 else 2343
+        self.window = {'hwnd': 42, 'pid': self.pid, 'started': 12345.125, 'rect': (10, 20, 400, 300)}
         self.inspector = Mock(return_value=self.window)
         self.scanner = Mock(return_value=[
             {'name': 'segredo', 'automation_id': 'hidden-identifier',
@@ -19,14 +21,14 @@ class ReadonlyUIAContractTests(unittest.TestCase):
             {'name': 'outro segredo', 'control_type': 'ButtonControl', 'rect': None},
         ])
 
-    def read(self, *, inspector=None, scanner=None, available=True, hwnd=42, pid=2341):
+    def read(self, *, inspector=None, scanner=None, available=True, hwnd=42, pid=None):
         return scan_explicit_window(
-            hwnd, pid, scanner=scanner or self.scanner, inspector=inspector or self.inspector,
+            hwnd, self.pid if pid is None else pid, scanner=scanner or self.scanner, inspector=inspector or self.inspector,
             provider_available=available)
 
     def test_valid_observation_is_bounded_read_only_and_redacted(self):
         result = self.read()
-        self.assertEqual(result['status'], 'OBSERVED')
+        self.assertEqual(result['status'], 'OBSERVED', result)
         self.assertEqual(result['control_count'], 2)
         self.assertEqual(result['types'][0]['type'], 'EditControl')
         self.scanner.assert_called_once_with(42, max_controls=100, include_sensitive=False)
@@ -44,12 +46,22 @@ class ReadonlyUIAContractTests(unittest.TestCase):
         self.assertEqual(self.inspector.call_args_list[1].args, (42,))
 
     def test_no_target_or_wrong_pid_refuses_before_uia(self):
-        for hwnd, pid in [(0, 2341), (-1, 2341), (42, 0), (42, -1), (True, 2341), (42, False),
-                          (42, 9999), (2 ** (8 * struct.calcsize('P')), 2341), (42, 2 ** 32)]:
+        for hwnd, pid in [(0, self.pid), (-1, self.pid), (42, 0), (42, -1), (True, self.pid), (42, False),
+                          (42, 9999), (2 ** (8 * struct.calcsize('P')), self.pid), (42, 2 ** 32)]:
             with self.subTest(hwnd=hwnd, pid=pid):
                 result = self.read(hwnd=hwnd, pid=pid)
                 self.assertEqual(result['status'], 'TARGET_INVALID')
         self.scanner.assert_not_called()
+
+    def test_fixture_remains_valid_when_runner_pid_equals_old_literal(self):
+        with patch('uia_chat_readonly.os.getpid', return_value=2341):
+            self.setUp()
+            self.assertNotEqual(self.pid, 2341)
+            result = self.read()
+            self.assertEqual(result['status'], 'OBSERVED', result)
+            rejected = self.read(pid=2341)
+            self.assertEqual(rejected['status'], 'TARGET_INVALID', rejected)
+            self.scanner.assert_called_once()
 
     def test_self_process_is_rejected(self):
         result = self.read(pid=os.getpid())
@@ -150,7 +162,7 @@ class ReadonlyUIAContractTests(unittest.TestCase):
                 access.append('automation_id')
                 return 'private'
             ControlTypeName = 'ButtonControl'
-            ProcessId = 2341
+            ProcessId = self.pid
             IsEnabled = True
             IsOffscreen = False
             BoundingRectangle = SimpleNamespace(left=1, top=2, right=10, bottom=20)
