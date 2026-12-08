@@ -65,3 +65,69 @@ def test_ocr_semantic_prompt_receives_pixel_features():
     info=scan_frame(Image.new('RGB',(60,40)),1)['summary']
     p=interpretation_prompt('O que está na tela?',{'source':'OCR_MONITOR','blocks':[{'id':'1','text':'texto','rect':[0,0,10,10]}],'visual_features':info})
     assert 'pixel_features' in p and 'frequências' in p and 'não identidade' in p
+
+
+def test_encoder_identity_does_not_claim_llm():
+    from conversation_router import local_conversation
+    r=local_conversation('Quem é você?',model_settings={'model':'all-minilm:latest'})
+    assert 'não é gerador de texto' in r['reply'] and 'all-minilm' in r['reply']
+
+def test_feature_only_capture_does_not_need_ocr():
+    from test_kernel_k04c_screen_evidence import vision,run
+    from unittest.mock import Mock
+    v=vision()
+    cb=Mock(return_value=True)
+    r=run(v,on_frame=cb,frame_only=True)
+    assert r['status']=='FRAME_OBSERVED' and r['ocr_calls']==0
+    v.capture_screen_region.assert_called_once()
+    v.extrair_texto_e_coordenadas.assert_not_called()
+
+def test_failed_feature_only_falls_back_to_existing_ocr():
+    from test_kernel_k04c_screen_evidence import vision,run
+    v=vision()
+    r=run(v,on_frame=lambda frame:False,frame_only=True)
+    assert r['status']=='OBSERVED_SAMPLE' and r['ocr_calls']>0
+
+def test_feature_only_context_change_discard():
+    from test_kernel_k04c_screen_evidence import vision,run
+    v=vision()
+    checks=iter([True,True,False])
+    r=run(v,on_frame=lambda frame:True,frame_only=True,revalidate=lambda:next(checks))
+    assert r['status']=='TARGET_CHANGED'
+    v.extrair_texto_e_coordenadas.assert_not_called()
+
+def test_manual_selection_rejects_encoder_without_writing():
+    import ast
+    import re
+    import json
+    import urllib.request
+    from pathlib import Path
+    from unittest.mock import Mock
+    from types import SimpleNamespace as NS
+    tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8-sig'))
+    cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='BrainnetBridge')
+    fn=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=='_manual_capability_command')
+    response=Mock()
+    response.__enter__=Mock(return_value=response);response.__exit__=Mock(return_value=False)
+    response.read.return_value=json.dumps({'models':[{'name':'all-minilm:latest'},{'name':'alias:latest','details':{'family':'bert'}}]}).encode()
+    save=Mock(side_effect=AssertionError('no config write'))
+    scope={'re':re,'json':json,'urllib':NS(request=NS(urlopen=Mock(return_value=response))),
+           'OLLAMA_GENERATE_URL':'http://127.0.0.1:11435/api/generate','_save_app_config':save}
+    exec(compile(ast.Module(body=[fn],type_ignores=[]),'kernel_selector','exec'),scope)
+    for name in ('all-minilm:latest','alias:latest'):
+        command='/modelo usar '+name
+        result=scope[fn.name](NS(),command,command)
+        assert result['status']=='MODEL_ROLE_MISMATCH'
+    save.assert_not_called()
+
+def test_kernel_draw_consumes_pixel_map_before_model(monkeypatch):
+    from test_kernel_k04d_functional_scene import bridge_method
+    from unittest.mock import Mock
+    from types import SimpleNamespace as NS
+    v=scan_frame(Image.new('RGB',(80,40),'red'),1)
+    b=NS(_kernel=NS(),_read_visible_content=Mock(return_value={'status':'FRAME_OBSERVED','reply':'frame fixture',
+            'visual_map':v['visual'],'visual_features':v['summary'],'visual_sample':{'status':'FRAME_OBSERVED'}}))
+    out=bridge_method(monkeypatch,'_draw_situated_browser')(b,'monitor:1')
+    assert out['visual']==v['visual'] and out['visual_representation_kind']=='PIXEL_FEATURE_MAP'
+    assert out['observation_receipt']['model_calls']==0 and not out['goal_verified']
+    assert b._read_visible_content.call_args.kwargs['include_visual_map'] is True

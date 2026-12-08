@@ -72,7 +72,7 @@ def _coverage(rects):
 
 
 def sample_visible_text(vision, rect, *, revalidate, cancelled=lambda:False, clock=time.monotonic,
-                        deadline_seconds=12, max_regions=8, authorized=False, preserve_historical=False, on_frame=None):
+                        deadline_seconds=12, max_regions=8, authorized=False, preserve_historical=False, on_frame=None, frame_only=False):
     if authorized is not True:
         raise PermissionError('EXPLICIT_CAPTURE_AUTHORIZATION_REQUIRED')
     if (len(rect)!=4 or any(type(n) is not int for n in rect) or rect[2]<=rect[0] or rect[3]<=rect[1]
@@ -114,7 +114,12 @@ def sample_visible_text(vision, rect, *, revalidate, cancelled=lambda:False, clo
         return result('UNAVAILABLE',reason='CAPTURE_FAILED')
     if on_frame is not None:
         # Only the already validated, explicitly requested frame; never a new capture.
-        on_frame(frame)
+        feature_ready=on_frame(frame)
+        if frame_only is True and feature_ready is True:
+            if cancelled():return result('CANCELLED',discard=True)
+            if not revalidate():return result('TARGET_CHANGED',discard=True,reason='CONTEXT_CHANGED_AFTER_FEATURES')
+            if clock()>=deadline:return result('BUDGET_EXHAUSTED',discard=True)
+            return result('FRAME_OBSERVED',reason='FEATURE_MAP_WITHOUT_OCR')
     # Crop from the same transient pixels. No new screenshots during OCR.
     def changed():
         if preserve_historical is True and rows:
@@ -173,6 +178,7 @@ def format_readout(label,result):
     lines=[f'## Leitura visual — {label}',
            f"Amostra OCR: {result['status']}; {result['regions']} regiões de um quadro; {result['pixels']} pixels capturados, {result.get('ocr_pixels',0)} processados por OCR. Cobertura amostrada: {result.get('coverage_percent',0)}%. Não é uma leitura integral nem comprova quais janelas possuem o texto."]
     if result.get('reason'):lines.append('Diagnóstico: '+result['reason']+'.')
+    if result['status']=='FRAME_OBSERVED':lines.append('Quadro validado para abstração de pixels; OCR não solicitado nesta etapa.')
     if result['status']=='HISTORICAL_SAMPLE':lines.append('O foco ou contexto mudou após a captura. Estes fragmentos pertencem ao quadro anterior; não descrevem a tela atual nem autorizam qualquer gesto.')
     if result.get('duplicates_suppressed'):lines.append('Fragmentos coincidentes na mesma região suprimidos: '+str(result['duplicates_suppressed'])+'.')
     if result.get('rows_truncated'):lines.append('Limite de fragmentos atingido; a listagem é parcial.')

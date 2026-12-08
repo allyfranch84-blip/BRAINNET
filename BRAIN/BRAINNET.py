@@ -1548,20 +1548,21 @@ class BrainnetBridge:
                 except Exception as exc:
                     scan['failure']=type(exc).__name__
             if on_frame is not None:on_frame(frame)
+            return bool(scan.get('visual'))
         try:
             budget.check_active()
             self._kernel.get_foveal_attention()
             result=sample_visible_text(self._kernel.vision,rect,revalidate=valid,
                 cancelled=budget.cancellation_event.is_set,
                 deadline_seconds=max(.001,min(20,budget.deadline_monotonic-time.monotonic())),authorized=True,
-                preserve_historical=number is not None,on_frame=observe_frame)
+                preserve_historical=number is not None,on_frame=observe_frame,frame_only=include_visual_map)
         except Exception as exc:
             return {'status':'UNAVAILABLE','reply':f'Leitura visual indisponível ({type(exc).__name__}).','logs':[],'dispatched':False}
         reply=format_readout(label,result)
         if number is not None:
             reply+='\n\n## Inventário geométrico (não é inspeção de conteúdo)\n\n'+inventory.replace('Conteúdo visual e oclusão não inspecionados.','Oclusão e associação do texto às janelas não verificadas.')
         extra={}
-        if result['status'] in ('OBSERVED_SAMPLE','EMPTY_SAMPLE','PARTIAL') and scan.get('summary'):
+        if result['status'] in ('FRAME_OBSERVED','OBSERVED_SAMPLE','EMPTY_SAMPLE','PARTIAL') and scan.get('summary'):
             info=scan['summary']
             extra['visual_features']=info
             if include_visual_map:extra['visual_map']=scan['visual']
