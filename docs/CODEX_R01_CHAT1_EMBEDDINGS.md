@@ -1,0 +1,24 @@
+# R01 Chat 1 — ordem focal Codex: obter embeddings reais e transferir ao Chat 2
+
+## Objetivo imediato
+Destravar a execução empírica S02/HN01–03. Relato mais recente: 61/61 testes HN05a incluída em 3,49 s, Windows Python 3.12.10 no SHA 92fcfadf69e81cc00e3fc099012e243634143e6f; E5 revisão identificada, pesos/inferência pendentes. A edição de CONTINUIDADE.md no clone antigo não está publicada; não copiar por cima da versão coordenada c7bb02d. Chat 1 registra as evidências no Git. Esta ordem reduz o escopo da missão anterior, não cancela S01/YOLOX/HN04–05.
+
+## Execução (Codex)
+1. Ler integralmente diretriz central.md, AGENTS.md, leia antes.md e WAVES.md. Trabalhar em clone descartável da branch review/semantic-chat1-r01, confirmar SHA, não tocar a operação A:\BRAINNET. Consultar logs vivos dos dois chats. Não iniciar/reiniciar servidor ou mudar ambiente operacional.
+2. Priorizar E5 Small CPU. Revisão relatada: 614241f622f53c4eeff9890bdc4f31cfecc418b3, revalidar em https://huggingface.co/intfloat/multilingual-e5-small . Em venv/cache descartável, obter apenas arquivos necessários de configuração, tokenizador e safetensors da revisão fixada (não código remoto, pickle ou pesos alternativos), conferir origem/licença e SHA256 de cada arquivo; se houver LFS SHA256 oficial, comparar. Não afirmar verificação independente sem referência oficial. Usar CPU, local_files_only=True, trust_remote_code=False, use_safetensors=True. Se indisponível, devolver erro concreto, não vetor sintético.
+3. Corpus inicial versionado: docs/fixtures/R01_SEMANTIC_PILOT_PT.json. 30 frases originais controladas, 6 rótulos, 12 metric_train, 6 prototype_train, 6 validation_eval, 6 test_eval. É piloto de inferência real, não amostra independente nem teste verdadeiramente cego; não ajustar parâmetros por seus resultados e não alegar generalização. Um corpus externo por fontes independentes ainda será necessário.
+4. Carregar uma vez LocalMeanEncoder de BRAIN/semantic_vehicle_retrieval.py (adicionar BRAIN ao sys.path apenas no script descartável). Para classificação E5, usar prefixo passage: idêntico em TODAS as amostras: chamar encoder("controle descartado", lista de textos) em lotes de até 8 e descartar primeira linha de cada chamada. Para recuperação S02, usar query:/passage: normalmente; não comparar vetores produzidos por convenções incompatíveis como se fossem o mesmo espaço. Conferir formato, dimensão, finitude, norma não nula; exportar float32 convertido para números JSON, sem NaN. Não inventar embeddings.
+5. Medir tempo de carga, tempo de cada lote e tempo total, memória RSS, configuração CPU e dimensão. Produzir JSON único conforme abaixo. Guardar fora do repositório operacional. Informar caminho e SHA256, ou publicar somente o artefato piloto público em branch do Chat 1 se houver autorização e sem pesos/segredos. Se possível, produzir segundo artefato MiniLM com modelo/digest distintos, usando instância Ollama já autorizada e endpoint de embedding compatível verificado; não presumir formato e não iniciar servidor. Não misturar os dois espaços. E5 tem prioridade, MiniLM não bloqueia entrega.
+6. Retornar primeiro relatório curto com SHA, hashes, revisão, dependências, quantidade de embeddings válidos, dimensão, tempos, RAM, caminho/sha256 do artefato, falhas. Não iniciar benchmark S01 até concluir esta entrega ou registrar bloqueio. Coordenar janelas com Chat 2.
+
+## Contrato de entrega ao Chat 2
+JSON UTF-8 schema brainnet.r01.embeddings.v1:
+- corpus: path, sha256, provenance, pilot=true (para fixture fornecida).
+- model: id, revision_or_digest, artifact_hashes, embedding_dim, pooling, prefix, normalization, device, versions. Se Ollama, incluir digest completo verificado e endpoint local, sem tokens de acesso.
+- metrics: load_seconds, extraction_seconds, batch_seconds, rss_peak_bytes (null se não medido), sample_count.
+- samples: lista de {id,label,split,source_group,embedding}; manter IDs/labels/splits do corpus, exatamente um vetor por amostra, todos na mesma dimensão e convenção, sem texto privado.
+- Não preencher números não medidos. Exportar cada modelo separadamente. Chat 2 transforma em listas {id,label,embedding} para compare_adapters e define outro conjunto para HN02, sem misturar avaliação com treino. HN04/05 exige episódios temporais próprios; o piloto não contém timestamps e não pode demonstrar vantagem temporal.
+- Revisão/digest de projeção HN e métricas retornam ao Chat 1. Nenhuma alteração nos módulos HN/WAVES por Chat 1; Chat 2 é responsável por execução e avaliação HN.
+
+## Continuidade
+Após evidência real do encoder, preparar S01: tokenizer Qwen2.5 fixado, corpus público com referências e orçamento factual suficiente, comparar modelos existentes sequencialmente, medir entrada/saída, tempo e qualidade independente. Não declarar 4× a partir de contagem de tokens. S03 permanece condicionada. Esta ordem é documentação, não comprovação de execução, nem instalação.
