@@ -493,3 +493,38 @@ def test_c1_manual_model_selection_never_writes_after_catalog_cancel(monkeypatch
     finally:current_task_budget.reset(token)
     ns['_load_app_config'].assert_not_called()
     ns['_save_app_config'].assert_not_called()
+
+
+@pytest.mark.parametrize('boundary',['context','backend','event'])
+def test_c1_inference_preparation_does_not_leave_running_reservation(monkeypatch,boundary):
+    import time,threading,operational_self
+    from adaptive_resource_controller import SharedTaskBudget,ExecutionLimits,BudgetExhausted
+    from inference_backend import InferenceTimeout
+    method=next(n for n in ast.walk(source()) if isinstance(n,ast.FunctionDef)
+                and n.name=='_budgeted_conversation')
+    # Execute the actual preparation and reservation/try boundary, stopping
+    # before the request path. Exercise real shared budget bookkeeping.
+    start=next(i for i,n in enumerate(method.body) if isinstance(n,ast.If)
+               and ast.unparse(n.test)=="not structured_intent and (not visual_generation) and (vehicle_stage in (None, 'chat_direct', 'chat_quality'))")
+    stop=next(i for i in range(start,len(method.body)) if isinstance(method.body[i],ast.Try))
+    guarded=method.body[stop]
+    guarded.body=guarded.body[:2]
+    budget=SharedTaskBudget('prepare-fixture','BALANCED',time.monotonic()+60,threading.Event(),ExecutionLimits(1,1,0,100))
+    def failure(*args,**kwargs):raise RuntimeError('fixture failure')
+    monkeypatch.setattr(operational_self,'model_context',failure if boundary=='context' else lambda *_:'fixture')
+    backend=Mock(side_effect=failure if boundary=='backend' else lambda *_:NS())
+    event=Mock(side_effect=failure if boundary=='event' else lambda *_:None)
+    ns=dict(budget=budget,limits={'num_predict':25},structured_intent=False,visual_generation=False,
+            vehicle_stage=None,settings={'profile':'PADRAO'},self=NS(_push_event=event),prompt='question',
+            model='fixture',specialist_role='GENERAL',residency_before=None,HTTPInferenceBackend=backend,
+            OLLAMA_GENERATE_URL='http://127.0.0.1:11435/api/generate',time=time,return_result=True,
+            BudgetExhausted=BudgetExhausted,InferenceTimeout=InferenceTimeout)
+    with pytest.raises(RuntimeError,match='fixture failure'):
+        exec(compile(ast.Module(body=method.body[start:stop+1],type_ignores=[]),
+                     'prepare_reservation','exec'),ns)
+    operations=list(budget._operations.values())
+    if boundary=='event':
+        assert len(operations)==1 and operations[0]['status']=='REMOTE_UNCONFIRMED'
+        assert budget.inference_calls_used==1
+    else:
+        assert operations==[] and budget.inference_calls_used==0

@@ -5741,7 +5741,6 @@ class BrainnetBridge:
         if not model or generation_blocked(model) or model_roles.get(model) in ('EMBEDDING_ONLY','NO_COMPLETION'):
             raise ConfigurationError('Modelo de conversação incompatível: selecione um gerador de texto com /modelo usar ou /modelo auto.',budget.task_id)
         budget.check_active()
-        operation_id=budget.begin_inference(estimated_tokens=limits['num_predict'])
         if not structured_intent and not visual_generation and vehicle_stage in (None,'chat_direct','chat_quality'):
             from operational_self import model_context
             prompt=model_context(self,model)+'\n'+prompt
@@ -5749,18 +5748,21 @@ class BrainnetBridge:
             prompt = ('Responda de forma direta e completa; indique incertezas e não afirme ações ou fatos sem evidência.\n' + prompt)
         from cognitive_trace import purpose
         cognitive_stage,cognitive_purpose=purpose(vehicle_stage,structured_intent,visual_generation)
-        budget.record_inference('ollama', model, 'INFERENCE_RUNNING')
-        self._push_event('aios:reasoning', {'task_id': budget.task_id, 'source': 'BrainnetBridge._budgeted_conversation',
-                         'timestamp': time.time(), 'state': 'INFERENCE_RUNNING', 'kind': 'model_selected',
-                         'model': model, 'backend': 'ollama', 'native_thinking': 'UNKNOWN',
-                         'specialist_role':specialist_role,'residency_before':residency_before,
-                         'stage':cognitive_stage,'summary':cognitive_purpose})
         backend = HTTPInferenceBackend(OLLAMA_GENERATE_URL.removesuffix('/api/generate'), model, 'ollama')
         inference_started = time.perf_counter()
         message_id = None
         sequence = 0
         chunks = []
+        # Preparation failures cannot leave a reserved inference running.
+        # From reservation onward, all fallible setup belongs to the same try.
+        operation_id=budget.begin_inference(estimated_tokens=limits['num_predict'])
         try:
+            budget.record_inference('ollama', model, 'INFERENCE_RUNNING')
+            self._push_event('aios:reasoning', {'task_id': budget.task_id, 'source': 'BrainnetBridge._budgeted_conversation',
+                             'timestamp': time.time(), 'state': 'INFERENCE_RUNNING', 'kind': 'model_selected',
+                             'model': model, 'backend': 'ollama', 'native_thinking': 'UNKNOWN',
+                             'specialist_role':specialist_role,'residency_before':residency_before,
+                             'stage':cognitive_stage,'summary':cognitive_purpose})
             from conversation_policy import conversation_seconds
             timeout=extended['timeout'] if extended else (conversation_seconds(budget.reasoning_mode) if getattr(self._kernel,'minimal_mode',False) else limits['timeout'])
             remaining=budget.deadline_monotonic-time.monotonic()
@@ -5962,13 +5964,13 @@ class BrainnetBridge:
             if not isinstance(result.text, str) or not result.text.strip():
                 raise InvalidResponse('Modelo retornou resposta textual vazia', budget.task_id)
         except Exception as exc:
+            budget.finish_inference(operation_id, confirmed=False)
+            budget.record_inference('ollama', model, 'INFERENCE_FAILED')
             if message_id:
                 self._push_event('aios:stream', {'task_id':budget.task_id, 'message_id':message_id,
                     'sequence':sequence, 'channel':'OPERATIONAL', 'text':'',
                     'state':'CANCEL_REQUESTED' if budget.cancellation_event.is_set() else 'ERROR',
                     'error_type':type(exc).__name__, 'source':'HTTPInferenceBackend', 'timestamp':time.time()})
-            budget.finish_inference(operation_id, confirmed=False)
-            budget.record_inference('ollama', model, 'INFERENCE_FAILED')
             self._push_event('aios:reasoning', {'task_id': budget.task_id, 'source': 'BrainnetBridge._budgeted_conversation',
                              'timestamp': time.time(), 'state': 'INFERENCE_FAILED', 'kind': 'inference_error',
                              'error_type': type(exc).__name__,'stage':cognitive_stage,
