@@ -96,3 +96,58 @@ def test_ordinary_spatial_updates_preserve_current_uia():
     time[0]=10.1
     present.publish('spatial',{'foreground':41},10.,10.1)
     assert present.snapshot()['channels']['uia']['status']=='OBSERVED'
+
+
+import unittest
+from unittest.mock import Mock
+from uia_chat_readonly import scan_explicit_window
+
+
+class ExplicitUIAFreshnessTests(unittest.TestCase):
+    def test_late_scan_does_not_return_raw_or_summary_evidence(self):
+        now=[10.]
+        window={'hwnd':42,'pid':2341,'started':123.0,'rect':(0,0,100,100)}
+        def scan(*a,**kw):
+            now[0]=15.01
+            return [{'control_type':'EditControl','rect':(1,1,9,9)}]
+        r=scan_explicit_window(42,2341,scanner=scan,provider_available=True,
+                               inspector=lambda _:window,clock=lambda:now[0],keep_rows=True)
+        self.assertEqual(r['status'],'OBSERVATION_EXPIRED')
+        self.assertIsNone(r['control_count'])
+        self.assertNotIn('rows',r)
+        self.assertFalse(r['execution_authorized'])
+
+    def test_late_revalidation_does_not_return_evidence(self):
+        now=[10.]
+        window={'hwnd':42,'pid':2341,'started':123.0,'rect':(0,0,100,100)}
+        count=[0]
+        def inspect(_):
+            count[0]+=1
+            if count[0]==2:now[0]=16.
+            return window
+        r=scan_explicit_window(42,2341,scanner=lambda *a,**k:[{'control_type':'EditControl'}],
+            provider_available=True,inspector=inspect,clock=lambda:now[0],keep_rows=True)
+        self.assertEqual(r['status'],'OBSERVATION_EXPIRED')
+        self.assertNotIn('rows',r)
+        self.assertEqual(r['examples'],[])
+
+    def test_initial_inspection_expiry_prevents_scan(self):
+        now=[10.]
+        scan=Mock()
+        def inspect(_):
+            now[0]=16.
+            return {'hwnd':42,'pid':2341,'started':123.0,'rect':(0,0,100,100)}
+        r=scan_explicit_window(42,2341,scanner=scan,provider_available=True,
+            inspector=inspect,clock=lambda:now[0])
+        self.assertEqual(r['status'],'OBSERVATION_EXPIRED')
+        scan.assert_not_called()
+
+    def test_binding_rejects_numeric_aliases_and_invalid_lifetimes(self):
+        from uia_chat_readonly import window_binding
+        window={'hwnd':42,'pid':2341,'started':123.,'rect':(0,0,100,100)}
+        self.assertEqual(window_binding(window),window)
+        for change in ({'hwnd':42.0},{'pid':2341.0},{'started':True},
+                       {'started':float('inf')},{'started':0},{'hwnd':-1}):
+            with self.subTest(change=change):
+                self.assertIsNone(window_binding({**window,**change}))
+
