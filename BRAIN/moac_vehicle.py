@@ -532,10 +532,13 @@ def expand_memory_plan(topic,candidates,recall,check=lambda:None,*,max_lookups=8
                     selected_keys.add(key)
         if not selected:
             continue
-        selected_refs=[r for r in child_refs if any(
-            q.predicate==r["predicate"] and canonical(q.object)==canonical(r["object"])
-            for q in selected)]
-        if not selected_refs:
+        # Preserve only the evidence of the claims actually admitted into
+        # this bounded section. Equal object/predicate does not identify a claim.
+        selected_signatures={(q.subject,q.number,q.predicate,q.object) for q in selected}
+        selected_refs=[r for r in child_refs if (
+            _fragment(r["subject_surface"],90,"memory.subject"),r["number"],r["predicate"],
+            _fragment(r["object_surface"],160,"memory.object")) in selected_signatures]
+        if len(selected_refs)!=len(selected):
             continue
         sections.append((heading,tuple(selected)))
         headings.add(heading.casefold())

@@ -356,3 +356,25 @@ def test_function_construction_reuses_scoped_memory_in_portable_realization():
     used=receipt['used']
     assert any(x['bridge']=='serve para' and x['support']==2 for x in used)
     assert all('64' not in ref for x in used for ref in x['evidence'])
+
+
+def test_expansion_reference_is_bound_to_actual_selected_claim_not_just_object():
+    rows=(candidate('motor','is_a','instrumento'),candidate('motor','has_part','bateria'))
+    child=(candidate('bateria','is_a','componente',source=2),)+tuple(
+        candidate('bateria','has_part',name,source=2)
+        for name in ('polo','terminal','eletrodo','separador','eletrólito'))
+    # Same relation object, but a different observed subject surface/number.
+    # It is the seventh child claim, beyond the six-claim section limit.
+    omitted=replace(candidate('bateria','has_part','polo',source=99),
+                    subject_surface='baterias',source_span='baterias possuem polo.')
+    child_plan,child_refs,_=memory_plan('bateria',child+(omitted,))
+    assert len(child_refs)==7
+    plan,refs,urls,meta=expand_memory_plan('motor',rows,
+        lambda name: child+(omitted,) if name=='bateria' else (),max_depth=1)
+    text,spans=realize(plan)
+    assert meta['related_concepts']==1
+    assert len(refs)==len(spans)==8
+    assert all(r['url']!='https://pt.wikipedia.org/?oldid=99' for r in refs)
+    assert urls==['https://pt.wikipedia.org/?oldid=1','https://pt.wikipedia.org/?oldid=2']
+    assert 'baterias possuem' not in text.casefold()
+    assert verify_realization(plan,text,spans)
