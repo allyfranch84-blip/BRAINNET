@@ -39,4 +39,7 @@ def discovery_conflict(text):
     """Veto converting an existing-control effect into a service query.
     Not a positive motor trigger. Compound/report language remains unexecuted."""
     tokens=set(normalized_words(text))
-    return bool(tokens&CONTROL_CUES or locate_request(text))
+    from situated_web_intent import NAVIGATION_CUES
+    # Polysemous verbs such as 'coloque' also express opening a service.
+    # Do not veto them without distinct control evidence.
+    return bool(tokens & (CONTROL_CUES-NAVIGATION_CUES) or locate_request(text))
