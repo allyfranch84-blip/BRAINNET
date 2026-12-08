@@ -174,3 +174,34 @@ def test_expansion_rechecks_budget_after_final_parse(monkeypatch):
     monkeypatch.setattr(vehicle,'parse_plan',parse)
     with pytest.raises(BudgetExpired):
         expand_memory_plan('motor',root('motor','rotor','eixo'),lambda name: (),check,max_lookups=0)
+
+
+@pytest.mark.parametrize('subject,verb,number', [
+    ('Bateria','tem como função','singular'),
+    ('Bateria','tem a função de','singular'),
+    ('Bateria','serve para','singular'),
+    ('Baterias','têm como função','plural'),
+    ('Baterias','têm a função de','plural'),
+    ('Baterias','servem para','plural'),
+])
+def test_public_function_extraction_reaches_existing_moac_realizer(subject,verb,number):
+    from moac_semantic import source_candidates
+    span=f'{subject} {verb} armazenar energia.'
+    rows,_=source_candidates([{'title':'Bateria','extract':span,
+        'url':'https://pt.wikipedia.org/?oldid=42'}],'candidate:fixture')
+    assert len(rows)==1 and rows[0].relation.predicate=='has_function'
+    plan,refs,urls=memory_plan('bateria',rows)
+    claim=plan.sections[0][1][0]
+    assert (claim.number,claim.predicate,claim.object)==(number,'has_function','armazenar energia')
+    assert refs[0]['span']==span and refs[0]['url']==urls[0]
+    text,spans=realize(plan)
+    assert verify_realization(plan,text,spans)
+    assert ('têm como função' if number=='plural' else 'tem como função') in text
+
+
+def test_function_candidate_cannot_use_copular_evidence_as_function_verb():
+    from moac_vehicle import PlanError
+    row=candidate('bateria','has_function','armazenar energia')
+    row=replace(row,source_span='bateria é uma ferramenta.')
+    with pytest.raises(PlanError,match='NO_REUSABLE_SOURCE_RELATIONS'):
+        memory_plan('bateria',(row,))

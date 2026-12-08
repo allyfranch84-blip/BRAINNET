@@ -257,7 +257,8 @@ def memory_plan(topic,candidates):
     Preserve the source subject/number where explicit; reject unsupported
     morphology rather than invent it. Source text is evidence, not certainty.
     """
-    from moac_semantic import canonical,PUBLIC_URL,source_plain,source_forms
+    from moac_semantic import (canonical,PUBLIC_URL,source_plain,source_forms,
+                               PUBLIC_FUNCTION_PATTERN,PUBLIC_FUNCTION_VERBS)
     buckets=OrderedDict()
     refs=[];seen=set();urls=set()
     for c in candidates:
@@ -273,10 +274,12 @@ def memory_plan(topic,candidates):
         # Preserve an explicit synonymous subject with its grammatical number.
         subject=r"(?:(?:um|uma|o|a|os|as|uns|umas) )?"+form+r"(?: ou "+form+r")?"
         verb=r"(?:é composta por|é composto por|são compostas por|são compostos por|possui|possuem|contém|contêm|consiste em|consistem em|é|são|tem como função|têm como função)"
+        if r.predicate=="has_function":
+            verb="(?:"+PUBLIC_FUNCTION_PATTERN+")"
         m=re.search(r"\b("+subject+r")\s+("+verb+r")\b",source_plain(c.source_span),re.I)
         if not m:continue
         subj=m[1]
-        num="plural" if m[2].casefold() in ("são","possuem","contêm","consistem em","são compostas por","são compostos por","têm como função") else "singular"
+        num="plural" if m[2].casefold() in ("são","possuem","contêm","consistem em","são compostas por","são compostos por",*PUBLIC_FUNCTION_VERBS[1]) else "singular"
         heading={"is_a":"Definição","has_part":"Componentes","has_function":"Função"}[r.predicate]
         q={"subject":subj,"number":num,"predicate":r.predicate,"object":c.object_surface,"connector":"none"}
         key=(canonical(subj),r.predicate,canonical(c.object_surface))

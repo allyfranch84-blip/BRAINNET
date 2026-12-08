@@ -12,6 +12,10 @@ from abstract_understanding import Relation, PREDICATES
 MAX_TEXT=4096
 MAX_CANDIDATES=8
 MAX_PUBLIC_SOURCES=4
+# One lexical contract for public function extraction and procedural realization.
+PUBLIC_FUNCTION_VERBS=(("tem como função","tem a função de","serve para"),
+                       ("têm como função","têm a função de","servem para"))
+PUBLIC_FUNCTION_PATTERN="|".join(re.escape(v) for group in PUBLIC_FUNCTION_VERBS for v in group)
 WORD=r"[^\W\d_]{1,32}"
 SUBJECT=rf"{WORD}(?: {WORD}){{0,5}}?"
 COMPLEMENT=rf"{WORD}(?: {WORD}){{0,31}}"
@@ -268,7 +272,7 @@ def source_candidates(rows, scope):
                     for name in names:append(sid,"has_part",name,span,title,url,alias)
                 else:counters["unsupported"]+=1
                 continue
-            function=re.fullmatch(rf"({SUBJECT}) (?:tem como função|tem a função de|têm como função|têm a função de|serve para|servem para) (.+)",plain,re.I)
+            function=re.fullmatch(rf"({SUBJECT}) (?:{PUBLIC_FUNCTION_PATTERN}) (.+)",plain,re.I)
             if function and source_subject_matches(function.group(1),forms):
                 obj=function.group(2)
                 if public_value_kind('has_function',obj)=='function':
