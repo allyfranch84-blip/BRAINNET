@@ -79,13 +79,25 @@ def _select_ranked(ranked, top_k, floor):
 
 
 def calibrate_classical_pilot(rows, *, top_k=2):
-    """Bounded classical-only lab; fit score floors on validation, never test.
+    """Preserve the classical-only comparison contract."""
+    return calibrate_retrieval_pilot(rows, top_k=top_k)
+
+
+def calibrate_retrieval_pilot(rows, *, top_k=2, encode=None, encoder_id=None):
+    """Bounded laboratory; fit score floors on validation, never test.
 
     Source group separation is a caller-supplied property, not proof of
     independence. A floor is not confidence or semantic verification.
     """
     if not isinstance(rows, list) or not 2 <= len(rows) <= 64:
         raise ValueError("INVALID_CALIBRATION_ROWS")
+    methods = ("lexical", "bm25", "trigram_cosine")
+    if encode is not None:
+        if not callable(encode) or not isinstance(encoder_id, str) or not encoder_id.strip():
+            raise ValueError("INVALID_CALIBRATION_ENCODER")
+        methods += ("neural",)
+    elif encoder_id is not None:
+        raise ValueError("INVALID_CALIBRATION_ENCODER")
     seen, groups = set(), {}
     splits = {"validation": [], "test": []}
     for row in rows:
@@ -111,10 +123,14 @@ def calibrate_classical_pilot(rows, *, top_k=2):
         scored = []
         for row, required in values:
             receipt = compare(row["case"], top_k=top_k, classical_controls=True,
-                              allow_unanswerable=True)
+                              allow_unanswerable=True, encode=encode, encoder_id=encoder_id)
             ranks = {"lexical": receipt["lexical"]["ranked"]}
             ranks.update({name: receipt["classical_controls"][name]["ranked"]
                           for name in ("bm25", "trigram_cosine")})
+            if encode is not None:
+                if receipt["status"] != "COMPARISON_AVAILABLE" or receipt["neural"] is None:
+                    raise ValueError("CALIBRATION_ENCODER_UNAVAILABLE")
+                ranks["neural"] = receipt["neural"]["ranked"]
             scored.append((row["id"], required, ranks))
         return scored
 
@@ -145,7 +161,7 @@ def calibrate_classical_pilot(rows, *, top_k=2):
 
     validation = score(splits["validation"])
     frozen = {}
-    for method in ("lexical", "bm25", "trigram_cosine"):
+    for method in methods:
         values = sorted({r["score"] for _, _, ranks in validation for r in ranks[method]})
         # Include the explicit reject-all alternative. No test-derived cutoffs.
         candidates = values + [math.nextafter(values[-1], math.inf)]
@@ -162,7 +178,9 @@ def calibrate_classical_pilot(rows, *, top_k=2):
     for method, record in frozen.items():
         record["test"] = measure(test, method, record["floor"])
         record["fixed_k_test"] = measure(test, method, None)
-    return {"schema": "brainnet.selective_classical_calibration.v1",
+    return {"schema": ("brainnet.selective_retrieval_calibration.v1" if encode is not None
+                       else "brainnet.selective_classical_calibration.v1"),
+            "encoder_id": encoder_id,
             "top_k": top_k, "fit_split": "validation", "evaluation_split": "test",
             "selection_objective": "exact_count_then_fewer_negative_false_accepts_then_positive_exact_then_higher_floor",
             "source_group_disjoint": True, "methods": frozen,
