@@ -1,0 +1,42 @@
+name: R01 S02 hosted CPU pilot
+on:
+  push:
+    branches: [review/moac-semantic-expansion-s01]
+    paths:
+      - '.github/workflows/r01-s02-cpu-pilot.yml'
+      - 'BRAIN/lab_s02_hosted_pilot.py'
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      HF_HUB_DISABLE_XET: '1'
+      TOKENIZERS_PARALLELISM: 'false'
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install CPU-only lab dependencies
+        run: |
+          python -m pip install --only-binary=:all: --index-url https://download.pytorch.org/whl/cpu torch==2.8.0
+          python -m pip install --only-binary=:all: transformers==4.55.4 huggingface_hub==0.34.4 numpy==2.2.6 sentencepiece==0.2.1
+      - name: Verify weights and run public fixture
+        env:
+          HF_HOME: ${{ runner.temp }}/r01-hf
+        run: python -B BRAIN/lab_s02_hosted_pilot.py r01-s02-result.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: r01-s02-result
+          path: r01-s02-result.json
+          retention-days: 7
+          if-no-files-found: error
