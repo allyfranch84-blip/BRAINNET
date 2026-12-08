@@ -203,3 +203,57 @@ def test_existing_kernel_procedure_proposal_boundary(pdag,monkeypatch,mode):
             "trajectory:abrir teste",original,expected_intent="abrir teste")
         assert budget.check_active.call_count==2
     if mode=="ready":assert not r["procedural_proposal"]["execution_authorized"]
+
+
+@pytest.mark.parametrize("kind",["myelinated","teacher","taught"])
+def test_objective_reader_preserves_exact_existing_route_types(pdag,kind):
+    key="trajectory:rota teste"
+    if kind=="teacher":
+        _record_verified_fixture(pdag,key,"rota teste")
+    elif kind=="taught":
+        pdag.record_human_demonstration(key,"rota teste",{"passos":[{"acao":"CLICK"}]})
+    else:
+        for _ in range(4):
+            pdag.record_execution(key,"rota teste",{"passos":[{"acao":"WAIT"}]},.85)
+    assert pdag.flush_pending_writes(5.)
+    result=pdag.find_objective_path("rota teste")
+    assert result and result["__meta__"]["context_key"]==key
+    assert result["__meta__"]["teacher_verified"]==(kind=="teacher")
+    assert result["__meta__"]["is_myelinated"]==(kind!="taught")
+    assert result["__meta__"]["execution_authorized"] is False
+    assert result["__meta__"]["context_revalidation_required"] is True
+    assert bool(pdag.find_objective_path("rota teste",teacher_only=True))==(kind=="teacher")
+
+
+@pytest.mark.parametrize("mode",["ready","mismatch","long","structured","legacy_provider","retracted"])
+def test_trajectory_existing_fast_path_uses_exact_reader(pdag,mode):
+    """Real checked-in selection fragment, real SQLite; no execution."""
+    import ast
+    from pathlib import Path
+    from types import SimpleNamespace as NS
+    from unittest.mock import Mock
+    objective="rota teste" if mode!="long" else "x"*40+" final"
+    key="trajectory:"+objective[:40]
+    _record_verified_fixture(pdag,key,"outro objetivo" if mode=="mismatch" else objective)
+    if mode=="retracted":pdag.deactivate_route(key)
+    tree=ast.parse(Path(__file__).with_name("causal_trajectory.py").read_text(encoding="utf-8-sig"))
+    method=next(n for n in ast.walk(tree) if isinstance(n,ast.AsyncFunctionDef)
+                and n.name=="executar_trajetoria_completa")
+    body=method.body
+    start=next(i for i,n in enumerate(body) if isinstance(n,ast.Assign)
+        and any(isinstance(t,ast.Name) and t.id=="goals" for t in n.targets))
+    end=next(i for i,n in enumerate(body[start:],start) if isinstance(n,ast.If)
+        and ast.unparse(n.test).startswith("habito and"))
+    wrapper=ast.parse("def run(self,objetivo):\n    pass\n    return habito")
+    wrapper.body[0].body=body[start:end]+wrapper.body[0].body[1:]
+    read=Mock(wraps=pdag.find_objective_path)
+    forbidden=Mock(side_effect=AssertionError("legacy approximate read"))
+    provider=NS(find_myelinated_path=forbidden,find_taught_path=forbidden)
+    if mode!="legacy_provider":provider.find_objective_path=read
+    env={"parse_objectives":lambda _: ["fresh"] if mode=="structured" else []}
+    exec(compile(ast.fix_missing_locations(wrapper),"trajectory_selection","exec"),env)
+    result=env["run"](NS(pdag=provider),objective)
+    assert bool(result)==(mode=="ready")
+    forbidden.assert_not_called()
+    if mode in ("structured","legacy_provider"):read.assert_not_called()
+    else:read.assert_called_once_with(objective)

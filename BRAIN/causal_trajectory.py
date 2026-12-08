@@ -954,16 +954,17 @@ class CausalTrajectoryEngine:
         semantic_route_id = str(uuid.uuid4())
         chave_pdag = f"trajectory:{objetivo.lower().strip()[:40]}"
 
-        # 1. Fast-path mielinizado (Sistema 1)
-        habito = self.pdag.find_myelinated_path(chave_pdag, vsa_engine=self.vsa)
-        if not habito:
-            reader = getattr(self.pdag, "find_taught_path", None)
-            captured = reader(chave_pdag) if callable(reader) else None
-            if isinstance(captured, dict):
-                habito = captured
+        # 1. Reuse the same exact-objective reader as the proposal consumer.
+        # Structured goals still require fresh bindings. No approximate or
+        # truncated-key replay, including if an older provider lacks the API.
         goals = parse_objectives(objetivo)
-        if goals:
-            habito = None  # Compose fresh bindings; never replay an old message/query payload.
+        habito = None
+        if not goals:
+            reader = getattr(self.pdag, "find_objective_path", None)
+            if callable(reader):
+                captured = reader(objetivo)
+                if isinstance(captured, dict):
+                    habito = captured
         if habito and habito.get("meta_primitive") == "OPEN_APP":
             return {"status": "NEED_BINDING", "sucesso_real": False, "rota_mielinizada": False,
                     "passos_concluidos": "0/0", "detalhes": [], "monologo": ["Informe APP_ALVO: abra <nome do aplicativo>."],
