@@ -310,11 +310,19 @@ class HTTPInferenceBackend(InferenceBackend):
                             if done:
                                 terminal = {'finish_reason': data.get('done_reason') if self.kind == 'ollama' else
                                             (data.get('choices', [{}])[0].get('finish_reason') if chat else data.get('stop_type')),
-                                            'output_tokens': data.get('eval_count') if self.kind == 'ollama' else None}
+                                            'output_tokens': data.get('eval_count') if self.kind == 'ollama' else None,
+                                            'input_tokens': data.get('prompt_eval_count') if self.kind == 'ollama' else None}
+                                for key in ('input_tokens','output_tokens'):
+                                    value=terminal[key]
+                                    if type(value) is not int or value < 0:
+                                        terminal[key]=None
                                 break
                         if not done:
                             raise InvalidResponse("Streaming terminou sem marcador de conclusao", rid)
-                        if structured: yield {'channel':'OPERATIONAL','state':'COMPLETED','text':'',**terminal}
+                        # The consumer may cancel while processing the final content.
+                        self._check(rid, event, deadline)
+                        if structured: yield {'channel':'OPERATIONAL','state':'COMPLETED','text':'',
+                                              'input_tokens':None,'output_tokens':None,**terminal}
                     else:
                         self._check(rid, event, deadline)
                         try:

@@ -223,3 +223,39 @@ def test_c3_supervisor_probe_encoder_reports_blocked_without_generation():
     assert out['selected_installed'] is True
     assert out['inference']=='BLOCKED_MODEL_ROLE'
     assert [c.args[0] for c in supervisor._json.call_args_list]==['/api/version','/api/tags','/api/ps']
+
+
+@pytest.mark.parametrize('counts,expected', [
+    ({'prompt_eval_count':128,'eval_count':7},(128,7)),
+    ({'prompt_eval_count':0,'eval_count':0},(0,0)),
+    ({'prompt_eval_count':True,'eval_count':-1},(None,None)),
+    ({'prompt_eval_count':3.5,'eval_count':'7'},(None,None)),
+    ({},(None,None)),
+])
+def test_c3_stream_terminal_receipt_preserves_only_reported_token_counts(counts,expected):
+    import io,json
+    from unittest.mock import Mock
+    from inference_backend import HTTPInferenceBackend, InferenceRequest
+    packet={'response':'fixture','done':True,'done_reason':'stop',**counts}
+    opener=Mock(return_value=io.BytesIO((json.dumps(packet)+'\n').encode()))
+    backend=HTTPInferenceBackend('http://127.0.0.1:11435','qwen2.5:1.5b','ollama',opener=opener)
+    rows=list(backend.stream_events(InferenceRequest(prompt='fixture',request_id='c3-counts')))
+    assert rows[0]=={'channel':'CONTENT','text':'fixture'}
+    assert rows[1]['state']=='COMPLETED'
+    assert (rows[1]['input_tokens'],rows[1]['output_tokens'])==expected
+    assert not backend.cancel('c3-counts')
+
+
+def test_c3_stream_cancellation_after_last_content_never_confirms_completion():
+    import io,json,threading
+    from unittest.mock import Mock
+    from inference_backend import HTTPInferenceBackend, InferenceRequest, InferenceCancelled
+    event=threading.Event()
+    packet={'response':'fixture','done':True,'done_reason':'stop','prompt_eval_count':12,'eval_count':1}
+    opener=Mock(return_value=io.BytesIO((json.dumps(packet)+'\n').encode()))
+    backend=HTTPInferenceBackend('http://127.0.0.1:11435','qwen2.5:1.5b','ollama',opener=opener)
+    stream=backend.stream_events(InferenceRequest(prompt='fixture',request_id='c3-final',cancellation_event=event))
+    assert next(stream)=={'channel':'CONTENT','text':'fixture'}
+    event.set()
+    with pytest.raises(InferenceCancelled):next(stream)
+    assert not backend.cancel('c3-final')
