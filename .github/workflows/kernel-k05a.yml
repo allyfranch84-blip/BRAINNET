@@ -89,6 +89,19 @@ jobs:
           python -c "import json,sys; from pathlib import Path; sys.path.insert(0,'BRAIN'); from lab_r01_perceptual_cascade import replay; root=Path('docs'); actual=replay(root); expected=json.loads((root/'HN_R01_CASCADE_COUNTERFACTUAL.json').read_text(encoding='utf-8')); assert actual==expected; print(json.dumps(actual,allow_nan=False))"
           exit $LASTEXITCODE
 
+      - name: Install existing native UIA dependencies (Windows fixture)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -c "from pathlib import Path; import subprocess,sys; names={'pywin32','comtypes','uiautomation'}; data=Path('requirements.txt').read_bytes(); pins=[s.strip() for s in data.decode('utf-16' if data.startswith((bytes([255,254]),bytes([254,255]))) else 'utf-8-sig').splitlines() if s.split('==',1)[0].lower() in names]; assert len(pins)==len(names); subprocess.check_call([sys.executable,'-m','pip','install','--only-binary=:all:',*pins])"
+          exit $LASTEXITCODE
+      - name: Native UIA to H-MEM smoke (disposable fixture only)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -B BRAIN/lab_native_perception_smoke.py
+          exit $LASTEXITCODE
+
   gui:
     runs-on: ubuntu-latest
     timeout-minutes: 10
