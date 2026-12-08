@@ -1023,7 +1023,8 @@ class CausalTrajectoryEngine:
                         route_key, objetivo, {"passos": passos_mielinizados, "tempo_total_ms": elapsed_ms},
                         reinforcement=1.0, vsa_engine=self.vsa,
                     )
-                    await asyncio.to_thread(self.pdag.validate_semantic_skill, route_key, passos_mielinizados)
+                    await asyncio.to_thread(self.pdag.validate_semantic_skill, route_key, passos_mielinizados,
+                                            trajectory_id=semantic_route_id, objective=objetivo)
                     return {
                         "status": "CONCLUIDO",
                         "monologo": ["Reflexo neuromotor executado e confirmado pelo verificador factual."],
@@ -1136,9 +1137,10 @@ class CausalTrajectoryEngine:
                 logger.warning(f"[GHRR]: Falha ao salvar rota sintática: {e}")
         
         v_sucesso = self.vsa.bind(self.vsa.text_to_hypervector(objetivo), self.vsa.text_to_hypervector("__SOMATIC_RELIEF_REWARD__"))
-        await asyncio.to_thread(self.pdag.validate_semantic_skill, chave_pdag, passos)
-        if decomposicao.get("source_route_key"):
-            await asyncio.to_thread(self.pdag.validate_semantic_skill, decomposicao["source_route_key"], passos)
+        await asyncio.to_thread(self.pdag.validate_semantic_skill, chave_pdag, passos,
+                                trajectory_id=semantic_route_id, objective=objetivo)
+        # A template/source route is not the same concrete objective. Do not
+        # promote it using this trajectory's evidence without a binding proof.
         self.vsa.register_cleanup(f"TRAJ_{int(time.time())}", v_sucesso)
 
         return {

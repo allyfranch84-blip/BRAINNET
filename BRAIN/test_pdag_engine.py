@@ -316,3 +316,48 @@ def test_real_trajectory_uses_shared_storage_key_and_no_truncated_ghrr():
         assert eval(compile(expr,"ghrr_guard","eval"),{"self":provider,"objetivo":"rota teste"}) is True
         assert eval(compile(expr,"ghrr_guard","eval"),{"self":provider,"objetivo":"x"*40+" outro"}) is False
         assert "[:40]" not in ast.unparse(guard)
+
+
+@pytest.mark.parametrize("mode",["complete","missing","duplicate","wrong_objective",
+    "wrong_step","wrong_ncd","wrong_count","other_route","not_observed"])
+def test_semantic_skill_executor_requires_persisted_transition_evidence(pdag,mode):
+    import sqlite3
+    import json
+    from pdag_engine import trajectory_storage_key
+    objective="rota teste"
+    key=trajectory_storage_key(objective)
+    with closing(sqlite3.connect(pdag.db_path)) as conn, conn:
+        conn.execute("INSERT INTO concepts (id,definicao,status_habilidade) VALUES ('teste','fixture',1)")
+        conn.execute("INSERT INTO concept_skill_routes VALUES ('teste',?)",(key,))
+    steps=[{"acao":"WAIT","feedback":{"lambda_obs":1,"ncd_real":.3}},
+           {"acao":"WAIT","feedback":{"lambda_obs":1,"ncd_real":.4}}]
+    for i,step in enumerate(steps):
+        if mode=="missing" and i==1:continue
+        for repeat in range(2 if mode=="duplicate" and i==1 else 1):
+            pdag.record_transition("before","action","after",1,
+                .1 if mode=="wrong_ncd" and i==1 else step["feedback"]["ncd_real"],"fixture",
+                execution_id=f"fixture-{i}-{repeat}",intent="other" if mode=="wrong_objective" else objective,
+                steps_json=json.dumps({"executed_step":{"acao":"CLICK" if mode=="wrong_step" else "WAIT"}}),
+                trajectory_id="fixture-traj",step_index=i,step_count=3 if mode=="wrong_count" else 2)
+    assert pdag.flush_pending_writes(5.)
+    if mode=="not_observed":
+        with closing(sqlite3.connect(pdag.db_path)) as conn, conn:
+            conn.execute("UPDATE transitions SET source='synthetic' WHERE trajectory_id='fixture-traj'")
+    pdag.validate_semantic_skill(key,steps,trajectory_id="fixture-traj",
+                                 objective="other" if mode=="other_route" else objective)
+    with closing(sqlite3.connect(pdag.db_path)) as conn:
+        assert conn.execute("SELECT status_habilidade FROM concepts WHERE id='teste'").fetchone()[0]==(2 if mode=="complete" else 1)
+
+
+def test_both_trajectory_paths_pass_identity_to_existing_skill_validator():
+    import ast
+    from pathlib import Path
+    tree=ast.parse(Path(__file__).with_name("causal_trajectory.py").read_text(encoding="utf-8-sig"))
+    method=next(n for n in ast.walk(tree) if isinstance(n,ast.AsyncFunctionDef)
+                and n.name=="executar_trajetoria_completa")
+    calls=[n for n in ast.walk(method) if isinstance(n,ast.Call) and n.args
+           and ast.unparse(n.args[0])=="self.pdag.validate_semantic_skill"]
+    assert len(calls)==2
+    for call in calls:
+        assert {kw.arg:ast.unparse(kw.value) for kw in call.keywords}=={
+            "trajectory_id":"semantic_route_id","objective":"objetivo"}

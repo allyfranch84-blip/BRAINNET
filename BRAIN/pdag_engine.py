@@ -635,16 +635,66 @@ class MyelinatedPDAGEngine:
                 conn.execute("INSERT OR IGNORE INTO concept_skill_routes VALUES (?, ?)", (name, route_key))
                 conn.execute("UPDATE concepts SET status_habilidade = MAX(status_habilidade, 1) WHERE id = ?", (name,))
 
-    def validate_semantic_skill(self, route_key, steps):
-        # Human confirmation and process-only opening are not measured visual validation.
+    def validate_semantic_skill(self, route_key, steps, *, trajectory_id=None, objective=None):
+        """Validate linked skill evidence; not proof of global goal completion.
+
+        The trajectory executor supplies its exact identity. Require one
+        persisted observed transition for each step, matching the actual
+        step and objective. Legacy explicit callers retain their contract.
+        """
         feedbacks = [step.get("feedback", {}) for step in steps]
         if not feedbacks or not all(f.get("lambda_obs") == 1 for f in feedbacks):
             return
         if not any(isinstance(f.get("ncd_real"), (int, float)) and np.isfinite(f["ncd_real"])
                    and f["ncd_real"] > 0.20 for f in feedbacks):
             return
-        with closing(sqlite3.connect(self.db_path, timeout=5)) as conn, conn:
-            conn.execute("UPDATE concepts SET status_habilidade = 2 WHERE id IN (SELECT concept_id FROM concept_skill_routes WHERE route_key = ?)", (route_key,))
+        if trajectory_id is None and objective is None:
+            with closing(sqlite3.connect(self.db_path, timeout=5)) as conn, conn:
+                conn.execute("UPDATE concepts SET status_habilidade = 2 WHERE id IN (SELECT concept_id FROM concept_skill_routes WHERE route_key = ?)", (route_key,))
+            return
+        if (not isinstance(trajectory_id,str) or not 1<=len(trajectory_id)<=80
+                or not isinstance(objective,str) or not objective.strip()
+                or route_key!=trajectory_storage_key(objective)
+                or not 1<=len(steps)<=100):
+            return
+        # Most executions have no linked semantic skill. Avoid waiting for
+        # the writer or taking a write lock in that common case.
+        try:
+            from pathlib import Path
+            uri=Path(self.db_path).as_uri()+'?mode=ro'
+            with closing(sqlite3.connect(uri,uri=True,timeout=.25)) as conn:
+                if not conn.execute("SELECT 1 FROM concept_skill_routes WHERE route_key=? LIMIT 1",(route_key,)).fetchone():
+                    return
+            if not self.flush_pending_writes(.5):
+                return
+            with closing(sqlite3.connect(self.db_path,timeout=.25)) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                rows=conn.execute(
+                    "SELECT step_index,step_count,intent,lambda_obs,ncd,steps_json,execution_id "
+                    "FROM transitions WHERE trajectory_id=? AND source='observed' "
+                    "ORDER BY step_index,id LIMIT 101",(trajectory_id,)).fetchall()
+                if len(rows)!=len(steps):
+                    return
+                ids=set()
+                for i,(row,step,feedback) in enumerate(zip(rows,steps,feedbacks)):
+                    index,count,intent,observed,ncd,spec,execution_id=row
+                    if (index!=i or count!=len(steps) or intent!=objective
+                            or observed!=1 or not isinstance(execution_id,str)
+                            or not execution_id or execution_id in ids
+                            or type(ncd) not in (int,float) or not 0<=ncd<=1
+                            or type(feedback.get("ncd_real")) not in (int,float)
+                            or not np.isfinite(feedback["ncd_real"])
+                            or abs(ncd-feedback["ncd_real"])>1e-9):
+                        return
+                    ids.add(execution_id)
+                    stored=json.loads(spec)
+                    current={k:v for k,v in step.items() if k not in ("feedback","prior_feedback")}
+                    if not isinstance(stored,dict) or stored.get("executed_step")!=current:
+                        return
+                conn.execute("UPDATE concepts SET status_habilidade = 2 WHERE id IN (SELECT concept_id FROM concept_skill_routes WHERE route_key = ?)", (route_key,))
+        except (sqlite3.Error,ValueError,TypeError,AttributeError,OverflowError):
+            # Lack of durable evidence never changes a measured action result.
+            logger.debug("Persisted semantic skill evidence unavailable",exc_info=True)
 
     @observe_memory("pdag_recall", result_kind="recall", callback=True)
     def find_objective_path(self, objective, *, teacher_only=False):
