@@ -5980,7 +5980,8 @@ class BrainnetBridge:
                 _conversation_finish_reason.set('timeout_partial')
                 return ''.join(chunks).strip()+'\n\n⚠️ Resposta parcial: prazo atingido; conclusão não confirmada.'
             raise
-        budget.finish_inference(operation_id, reported_tokens=getattr(result, 'output_tokens', None))
+        budget.finish_inference(operation_id, reported_tokens=getattr(result, 'output_tokens', None),
+                                reported_input_tokens=getattr(result, 'input_tokens', None))
         if budget.cancellation_event.is_set() or time.monotonic() >= budget.deadline_monotonic:
             budget.cancellation_event.set()
             budget.record_inference('ollama', model, 'CANCEL_REQUESTED')
@@ -7026,7 +7027,8 @@ class BrainnetBridge:
                     return {'status':'UNAVAILABLE','reply':f'Interpretação motora indisponível ({type(exc).__name__}: {str(exc)[:180]}). Endpoint {OLLAMA_GENERATE_URL}. Nenhuma ação executada.',
                             'logs':[], 'dispatched':False}
             else:
-                budget.finish_inference(operation, reported_tokens=result.output_tokens)
+                budget.finish_inference(operation, reported_tokens=result.output_tokens,
+                                        reported_input_tokens=getattr(result,'input_tokens',None))
                 budget.check_active()
                 budget.record_inference(supervisor.kind if supervisor is not None else 'ollama', model, 'INFERENCE_FINISHED')
         source_label = {'SEMANTIC_MODEL':'modelo semântico', 'VERIFIED_SESSION_CACHE':'memória da sessão',

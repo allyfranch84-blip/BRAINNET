@@ -110,7 +110,7 @@ class SharedTaskBudget:
         with self._lock:
             self.reserve('inference', estimated_tokens=estimated_tokens)
             operation_id = uuid.uuid4().hex
-            self._operations[operation_id] = {'kind': 'inference', 'status': 'RUNNING', 'started': time.monotonic(), 'estimated_tokens': estimated_tokens}
+            self._operations[operation_id] = {'kind': 'inference', 'status': 'RUNNING', 'started': time.monotonic(), 'estimated_tokens': estimated_tokens, 'input_tokens': None, 'output_tokens': None}
             return operation_id
 
     def check_active(self):
@@ -203,15 +203,39 @@ class SharedTaskBudget:
             if operation_id in self._operations and self._operations[operation_id]['status'] == 'RUNNING':
                 self._operations[operation_id]['status'] = 'CANCEL_REQUESTED_UNCONFIRMED'
 
-    def finish_inference(self, operation_id, *, reported_tokens=None, confirmed=True):
+    def finish_inference(self, operation_id, *, reported_tokens=None, reported_input_tokens=None, confirmed=True):
         with self._lock:
             operation = self._operations[operation_id]
             if operation['status'] == 'FINISHED':
                 return
+            # Allow late confirmation of an unconfirmed remote operation without
+            # counting a token receipt twice. First valid count for each field wins.
+            if operation['kind'] == 'inference':
+                for key,value in (('input_tokens',reported_input_tokens),('output_tokens',reported_tokens)):
+                    if operation.get(key) is None and type(value) is int and value >= 0:
+                        operation[key]=value
+                        if key=='output_tokens':
+                            self.token_usage['reported'] = (self.token_usage['reported'] or 0) + value
             operation['status'] = 'FINISHED' if confirmed else 'REMOTE_UNCONFIRMED'
             operation['elapsed_s'] = time.monotonic() - operation['started']
-            if isinstance(reported_tokens, int) and not isinstance(reported_tokens, bool) and reported_tokens >= 0:
-                self.token_usage['reported'] = (self.token_usage['reported'] or 0) + reported_tokens
+
+    def _neural_cost(self):
+        """Called under lock. Report observed subtotals, never infer missing tokens."""
+        rows=[op for op in self._operations.values() if op['kind']=='inference']
+        tools=sum(op['kind']=='tool' for op in self._operations.values())
+        untracked=max(0,self.inference_calls_used-len(rows))
+        inputs=[op['input_tokens'] for op in rows if op.get('input_tokens') is not None]
+        outputs=[op['output_tokens'] for op in rows if op.get('output_tokens') is not None]
+        complete=bool(rows) and not untracked and all(
+            op['status']=='FINISHED' and op.get('input_tokens') is not None and
+            op.get('output_tokens') is not None for op in rows)
+        return {'schema':'brainnet.neural_cost.v1','inference_operations':len(rows),
+                'untracked_inference_reservations':untracked,'tool_operations':tools,
+                'input_reported_operations':len(inputs),'output_reported_operations':len(outputs),
+                'input_subtotal':sum(inputs) if inputs else None,
+                'output_subtotal':sum(outputs) if outputs else None,
+                'unconfirmed_operations':sum(op['status']!='FINISHED' for op in rows),
+                'complete':complete,'total_tokens':sum(inputs)+sum(outputs) if complete else None}
 
     def reserve(self, operation, *, estimated_tokens=0):
         fields = {'planning': ('planning_steps_used', self.limits.planning_steps),
@@ -244,7 +268,7 @@ class SharedTaskBudget:
                     'planning_steps_used': self.planning_steps_used,
                     'inference_calls_used': self.inference_calls_used,
                     'visual_iterations_used': self.visual_iterations_used,
-                    'token_usage': dict(self.token_usage), 'task_state': self.task_state,
+                    'token_usage': dict(self.token_usage), 'neural_cost': self._neural_cost(), 'task_state': self.task_state,
                     'selected_model': self.selected_model, 'backend': self.backend,
                     'reservation_failure': dict(self._reservation_failure) if self._reservation_failure else None,
                     'inflight': sum(op['status'] != 'FINISHED' for op in self._operations.values()),

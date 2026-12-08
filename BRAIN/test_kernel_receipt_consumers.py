@@ -532,3 +532,79 @@ def test_c1_inference_preparation_does_not_leave_running_reservation(monkeypatch
         assert budget.inference_calls_used==1
     else:
         assert operations==[] and budget.inference_calls_used==0
+
+
+def _c1_cost_budget():
+    import time,threading
+    from adaptive_resource_controller import SharedTaskBudget,ExecutionLimits
+    return SharedTaskBudget('cost-fixture','BALANCED',time.monotonic()+60,threading.Event(),ExecutionLimits(1,5,0,500))
+
+
+def test_c1_cost_complete_only_when_every_neural_receipt_is_complete():
+    b=_c1_cost_budget()
+    a=b.begin_inference(estimated_tokens=40)
+    c=b.begin_inference(estimated_tokens=40)
+    b.finish_inference(a,reported_tokens=0,reported_input_tokens=12)
+    b.finish_inference(c,reported_tokens=7,reported_input_tokens=0)
+    tool=b.begin_tool('fixture-source')
+    b.finish_inference(tool,reported_tokens=999,reported_input_tokens=999)
+    s=b.snapshot()
+    assert s['token_usage']=={'estimated':80,'reported':7}
+    cost=s['neural_cost']
+    assert cost['complete'] and cost['total_tokens']==19
+    assert cost['input_subtotal']==12 and cost['output_subtotal']==7
+    assert cost['input_reported_operations']==cost['output_reported_operations']==2
+    assert cost['tool_operations']==1 and cost['inference_operations']==2
+    assert s['operations'][a]['output_tokens']==0 and s['operations'][c]['input_tokens']==0
+
+
+def test_c1_cost_unconfirmed_receipts_never_double_count():
+    b=_c1_cost_budget()
+    op=b.begin_inference(estimated_tokens=50)
+    b.finish_inference(op,reported_tokens=8,confirmed=False)
+    b.finish_inference(op,reported_tokens=9,reported_input_tokens=14,confirmed=False)
+    assert b.snapshot()['neural_cost']['total_tokens'] is None
+    assert b.snapshot()['neural_cost']['unconfirmed_operations']==1
+    b.finish_inference(op,reported_tokens=8,reported_input_tokens=14)
+    b.finish_inference(op,reported_tokens=999,reported_input_tokens=999)
+    s=b.snapshot()
+    assert s['token_usage']['reported']==8
+    assert s['neural_cost']['complete'] and s['neural_cost']['total_tokens']==22
+    assert s['inflight']==0
+
+
+@pytest.mark.parametrize('bad',[None,True,-1,'5',2.5])
+def test_c1_cost_unknown_is_not_zero(bad):
+    b=_c1_cost_budget()
+    op=b.begin_inference(estimated_tokens=20)
+    b.finish_inference(op,reported_tokens=0,reported_input_tokens=bad)
+    s=b.snapshot()
+    assert s['token_usage']['reported']==0
+    assert s['neural_cost']['output_subtotal']==0
+    assert s['neural_cost']['input_subtotal'] is None
+    assert not s['neural_cost']['complete'] and s['neural_cost']['total_tokens'] is None
+
+
+def test_c1_cost_untracked_reservation_and_running_op_are_incomplete():
+    b=_c1_cost_budget()
+    op=b.begin_inference(estimated_tokens=10)
+    assert b.snapshot()['neural_cost']['unconfirmed_operations']==1
+    b.finish_inference(op,reported_tokens=1,reported_input_tokens=2)
+    b.reserve('inference',estimated_tokens=10)
+    cost=b.snapshot()['neural_cost']
+    assert cost['untracked_inference_reservations']==1
+    assert not cost['complete'] and cost['total_tokens'] is None
+
+
+def test_c1_kernel_finalizers_forward_both_reported_counts():
+    nodes=[n for n in ast.walk(source()) if isinstance(n,ast.Call)
+           and isinstance(n.func,ast.Attribute) and n.func.attr=='finish_inference'
+           and any(k.arg=='reported_tokens' for k in n.keywords)]
+    assert len(nodes)==2
+    for n in nodes:
+        b=_c1_cost_budget()
+        op=b.begin_inference(estimated_tokens=25)
+        ns={'budget':b,'operation':op,'operation_id':op,'result':NS(input_tokens=18,output_tokens=4)}
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[ast.Expr(value=n)],type_ignores=[])),
+                     'cost_consumer','exec'),ns)
+        assert b.snapshot()['neural_cost']['total_tokens']==22
