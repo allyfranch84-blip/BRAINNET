@@ -293,7 +293,9 @@ def test_c1_manual_and_status_catalog_use_local_transport(monkeypatch,kind):
     monkeypatch.setattr(inference_backend,'local_http_opener',factory)
     run,ns=_c1_local_catalog_consumer(kind,endpoint)
     out=run()
-    assert out['status']==('AVAILABLE' if kind=='manual' else 'READY')
+    assert out['status']=='AVAILABLE'
+    if kind=='status':
+        assert out['catalog_observed'] and not out['inference_verified'] and not out['dispatched']
     factory.assert_called_once_with()
     opener.assert_called_once_with(endpoint+'/api/tags',timeout=3)
     ns['urllib'].request.urlopen.assert_not_called()
@@ -414,3 +416,26 @@ def test_c1_memory_concept_uses_task_budget_with_real_history(tmp_path,monkeypat
         assert out['status']=='OBSERVED' and out['concept']['stages']==['Disponibilizar janela']
         assert out['concept']['goal_verified'] is False
     assert path.read_bytes()==before
+
+
+@pytest.mark.parametrize('rows,expected,role',[
+    ([{'name':'fixture:latest','capabilities':['embedding']}],'UNAVAILABLE','EMBEDDING_ONLY'),
+    ([{'name':'fixture:latest','capabilities':['tools']}],'UNAVAILABLE','NO_COMPLETION'),
+    ([{'name':'fixture:latest','capabilities':['completion']},{'name':'fixture:latest','capabilities':['embedding']}],'UNAVAILABLE',None),
+    ([{'name':'fixture:latest'}],'AVAILABLE','UNKNOWN'),
+    ([{'name':'fixture:latest','capabilities':['completion']}],'AVAILABLE','TEXT_GENERATION'),
+    ([], 'UNAVAILABLE',None),
+])
+def test_c1_fallback_motor_status_distinguishes_catalog_from_inference(monkeypatch,rows,expected,role):
+    import io,json,inference_backend
+    endpoint='http://127.0.0.1:11435'
+    monkeypatch.setenv('BRAINNET_MOTOR_MODEL','fixture:latest')
+    opener=Mock(return_value=io.BytesIO(json.dumps({'models':rows}).encode()))
+    monkeypatch.setattr(inference_backend,'local_http_opener',lambda:opener)
+    run,ns=_c1_local_catalog_consumer('status',endpoint)
+    result=run()
+    assert result['status']==expected and result['selected_role']==role
+    assert result['catalog_observed'] is True and result['inference_verified'] is False
+    assert result['dispatched'] is False and 'Inferência não testada' in result['reply']
+    opener.assert_called_once_with(endpoint+'/api/tags',timeout=3)
+    ns['_save_app_config'].assert_not_called()

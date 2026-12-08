@@ -2357,9 +2357,18 @@ class BrainnetBridge:
             try:
                 endpoint = _local_endpoint(endpoint)
                 with local_http_opener()(endpoint+'/api/tags', timeout=3) as response:
-                    models = [m.get('name') for m in json.load(response).get('models', [])]
-                ready = model in models
-                return {'status':'READY' if ready else 'UNAVAILABLE','reply':f'Ollama: conectado em {endpoint}. Modelo {model}: {"instalado" if ready else "não encontrado"}. Modelos locais: {", ".join(str(m) for m in models) or "nenhum"}.','logs':[]}
+                    catalog=json.loads(response.read(1024*1024))
+                from model_role import catalog_roles, generation_candidates
+                roles=catalog_roles(catalog.get('models',[]))
+                selected_role=roles.get(model)
+                eligible=model in generation_candidates(roles)
+                detail=('presente no catálogo, papel compatível ou desconhecido' if eligible else
+                        'papel incompatível com geração' if selected_role is not None else
+                        'identidade não confirmada no catálogo')
+                return {'status':'AVAILABLE' if eligible else 'UNAVAILABLE',
+                        'reply':f'Ollama: catálogo acessível em {endpoint}. Modelo {model}: {detail}. Inferência não testada. Modelos identificados: {", ".join(sorted(roles)) or "nenhum"}.',
+                        'logs':[],'dispatched':False,'selected_role':selected_role,
+                        'catalog_observed':True,'inference_verified':False}
             except Exception as exc:
                 return {'status':'UNAVAILABLE','reply':f'Ollama indisponível em {endpoint} ({type(exc).__name__}). Modelo: {model}. Movimento básico continua disponível.','logs':[]}
         if p_norm == '/kernel status':
