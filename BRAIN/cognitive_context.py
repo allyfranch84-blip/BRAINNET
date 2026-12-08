@@ -345,16 +345,29 @@ def shared_public_planning_memory(bridge, nominated, check=lambda: None):
     No private scope, source text, new database, inference or authority.
     At most two existing subjects and four candidates per subject. The
     caller's current budget is checked before and after each lookup.
+    An existing on-disk index can be read without initializing H-MEM.
     """
     import sqlite3
-    from moac_conceptual_memory import PUBLIC_SCOPE, normalized
+    from pathlib import Path
+    from moac_conceptual_memory import ConceptualIndex, PUBLIC_SCOPE, normalized
     from moac_vehicle import VERBS
     memory = getattr(getattr(bridge, '_kernel', None), '_kiwix_hmem', None)
     receipt = {'status': 'NOT_INITIALIZED', 'candidates': [],
                'identity_verified': False, 'facts_verified': False,
                'action_authorized': False}
+    # Reuse the same fixed store location as shared_public_entity_memory.
+    # The minimum profile can consult an existing index without creating an
+    # H-MEM engine, database, worker or migration.
     if memory is None:
-        return receipt
+        path = Path(__file__).resolve().with_name('hmem_memory.db')
+        if not path.is_file():
+            return receipt
+        recall = ConceptualIndex(path, read_only=True).recall_evidenced
+    else:
+        recall = getattr(memory, 'recall_concept', None)
+        if not callable(recall):
+            receipt['status'] = 'UNAVAILABLE'
+            return receipt
     subjects = []
     for proposal in nominated:
         subject = proposal.get('subject') if isinstance(proposal, dict) else None
@@ -371,8 +384,8 @@ def shared_public_planning_memory(bridge, nominated, check=lambda: None):
     for subject in subjects:
         check()
         try:
-            found = memory.recall_concept(PUBLIC_SCOPE, subject, role='subject',
-                                          limit=4, source_kind='public')
+            found = recall(PUBLIC_SCOPE, subject, role='subject',
+                           limit=4, source_kind='public')
         except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
             check()
             receipt.update(status='UNAVAILABLE', candidates=[])
@@ -385,6 +398,14 @@ def shared_public_planning_memory(bridge, nominated, check=lambda: None):
             receipt['status'] = 'TRUNCATED'
         for row in found.get('candidates', ())[:4]:
             roles = row.get('roles', {})
+            # The projected planning triples cannot express negation or
+            # conditions. Never silently turn these into positive premises.
+            if (row.get('scope') == PUBLIC_SCOPE and row.get('source_kind') == 'public'
+                    and roles.get('subject') == subject
+                    and (roles.get('polarity', 'positive') != 'positive'
+                         or 'qualifier' in roles)):
+                receipt.update(status='BLOCKED_EVIDENCE', candidates=[])
+                return receipt
             predicate, obj = roles.get('predicate'), roles.get('object')
             if (row.get('scope') != PUBLIC_SCOPE or row.get('source_kind') != 'public'
                     or row.get('kind') != 'relation' or roles.get('subject') != subject
