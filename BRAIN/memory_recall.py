@@ -193,6 +193,10 @@ def _read_record(directory,table,record_id,*,seconds,budget):
                 route_columns={'version','is_active','teacher_verified','is_myelinated'}<=columns
                 _guard(deadline,budget)
             extra=', version, is_active, teacher_verified, is_myelinated' if route_columns else ''
+            if table=='verified_experiences':
+                # Read the original receipt and its integrity fields in one
+                # row, with bounded materialization even on damaged storage.
+                extra=', substr(ghrr_blob,1,4097), length(ghrr_blob), ghrr_dim, substr(encoding,1,128), substr(checksum,1,65)'
             row=conn.execute(f'SELECT substr({label},1,240), {stamp}, substr({column},1,4000), length({column}){extra} FROM {table} WHERE {key}=?',(record_id,)).fetchone()
     except (sqlite3.Error,OSError):
         _guard(deadline,budget)
@@ -200,9 +204,23 @@ def _read_record(directory,table,record_id,*,seconds,budget):
     _guard(deadline,budget)
     if row is None:
         return {'status':'NOT_FOUND','execution_authorized':False}
+    if table=='verified_experiences':
+        from experience_journal import DIM, ENCODING
+        payload, size, blob, blob_size, dim, encoding, checksum = row[2:9]
+        valid=(isinstance(payload,str) and type(size) is int
+               and 0<size<=4000 and len(payload)==size
+               and isinstance(blob,bytes) and len(blob)==blob_size==DIM*16
+               and type(dim) is int and dim==DIM and encoding==ENCODING
+               and isinstance(checksum,str) and len(checksum)==64)
+        if (not valid or hashlib.sha256(payload.encode('utf-8')+blob).hexdigest()!=checksum):
+            return {'status':'INCONCLUSIVE','reason':'EXPERIENCE_INTEGRITY_UNCONFIRMED',
+                    'execution_authorized':False}
     result={'status':'OBSERVED','table':table,'id':record_id,'label':row[0],
             'timestamp':row[1],'payload':row[2],'truncated':(row[3] or 0)>4000,
             'historical_verification':'EFFECT_RECORDED' if table=='verified_experiences' else 'UNKNOWN','execution_authorized':False}
+    if table=='verified_experiences':
+        result['integrity_checked']=True
+        result['integrity_status']='CHECKSUM_MATCH'
     if table=='pdag_nodes':
         provenance={'status':'UNAVAILABLE','source_kind':'persisted_historical_record',
                     'source':record_id,'live_context_verified':False,'execution_authorized':False}

@@ -184,3 +184,43 @@ def test_truncated_procedural_payload_never_claims_full_digest(tmp_path):
     assert r['route_provenance']['route_version']==3
     assert r['route_provenance']['route_spec_sha256'] is None
     assert not r['route_provenance']['execution_authorized'] and path.read_bytes()==before
+
+
+def _stored_experience(tmp_path):
+    from experience_journal import ExperienceJournal
+    plan={'status':'execute','steps':[{'action':'open_app','target':'paint'}]}
+    result={'status':'EFFECT_VERIFIED','context_window':{'app':'mspaint.exe'}}
+    ident=ExperienceJournal(tmp_path).append('fixture',plan,result)
+    assert ident
+    return tmp_path/'experience_journal.db',ident
+
+
+def test_exact_experience_recall_checks_original_receipt(tmp_path):
+    from experience_journal import describe_experience
+    path,ident=_stored_experience(tmp_path)
+    before=path.read_bytes()
+    r=read_record(tmp_path,'verified_experiences',ident)
+    assert r['status']=='OBSERVED' and r['integrity_status']=='CHECKSUM_MATCH'
+    assert r['integrity_checked'] is True and not r['execution_authorized']
+    assert describe_experience(tmp_path,ident)['stages']==['Disponibilizar janela']
+    assert path.read_bytes()==before
+
+
+def test_damaged_experience_cannot_become_concept_card(tmp_path):
+    from experience_journal import describe_experience
+    cases=[('payload_json','{"effect_verified":true,"steps":[{"action":"open_app","target":"other"}]}'),
+           ('ghrr_blob',b'x'*4096),('ghrr_blob',b'x'*4097),('ghrr_dim',257),
+           ('encoding','unknown'),('checksum','0'*64),('payload_json','x'*5001)]
+    for i,(column,value) in enumerate(cases):
+        root=tmp_path/str(i)
+        root.mkdir()
+        path,ident=_stored_experience(root)
+        with closing(sqlite3.connect(path)) as conn,conn:
+            conn.execute(f'UPDATE verified_experiences SET {column}=? WHERE id=?',(value,ident))
+        before=path.read_bytes()
+        r=read_record(root,'verified_experiences',ident)
+        assert r['status']=='INCONCLUSIVE' and r['reason']=='EXPERIENCE_INTEGRITY_UNCONFIRMED',column
+        assert 'payload' not in r and not r['execution_authorized']
+        card=describe_experience(root,ident)
+        assert card['status']=='INCONCLUSIVE' and 'stages' not in card
+        assert not card['execution_authorized'] and path.read_bytes()==before
