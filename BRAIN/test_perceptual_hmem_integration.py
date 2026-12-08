@@ -498,3 +498,28 @@ def test_concept_reader_uses_shared_clock_during_scan(public_memory):
     assert r["status"]=="OBSERVATION_EXPIRED",r
     assert not r["action_authorized"] and not r.get("source_urls")
     assert dump(m)==before
+
+
+@pytest.mark.parametrize("mode",["absent","different_hwnd","different_pid"])
+def test_concept_reader_reports_native_context_loss_without_scan(public_memory,mode):
+    import os
+    from uia_chat_readonly import scan_explicit_concept
+    m,index=public_memory
+    before=dump(m)
+    pid=1 if os.getpid()!=1 else 2
+    binding=dict(hwnd=7,pid=pid,started=1.,rect=(0,0,100,100))
+    if mode=="absent":
+        binding=None
+    elif mode=="different_hwnd":
+        binding["hwnd"]=8
+    else:
+        binding["pid"]=pid+1
+    scanner=Mock(side_effect=AssertionError("lost context must not scan"))
+    r=scan_explicit_concept(7,pid,"button",scanner=scanner,provider_available=True,
+        index=index,check_active=lambda:None,scope_allowed=lambda:True,
+        inspector=lambda _:binding,clock=lambda:11.)
+    assert r["status"]=="CONTEXT_CHANGED",r
+    assert not r["action_authorized"] and not r["dispatched"]
+    assert not r.get("source_urls") and "controle de interface" not in r["reply"]
+    scanner.assert_not_called()
+    assert dump(m)==before
