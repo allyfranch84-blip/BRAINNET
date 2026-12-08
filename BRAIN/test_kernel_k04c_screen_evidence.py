@@ -105,3 +105,54 @@ def test_kernel_read_only_interpretation_consumes_real_sample(monkeypatch,case):
         assert out['screen_interpretation']['status']==status
         assert ('Mensagem observada.' in out['reply'])==(case=='valid')
         if case=='valid':assert out['screen_interpretation']['evidence_refs'][0]['rect'] is not None
+
+
+@pytest.mark.parametrize('expired',[False,True])
+def test_capture_completion_checks_before_features(expired):
+    v=vision(); state={'cancelled':False,'time':10.}
+    def capture(rect):
+        if expired:state['time']=12.
+        else:state['cancelled']=True
+        return Image.new('RGB',(1600,900))
+    v.capture_screen_region.side_effect=capture
+    cb=Mock(return_value=True)
+    r=run(v,on_frame=cb,frame_only=True,clock=lambda:state['time'],
+          deadline_seconds=1,cancelled=lambda:state['cancelled'])
+    assert r['status']==('BUDGET_EXHAUSTED' if expired else 'CANCELLED') and not r['rows']
+    cb.assert_not_called()
+    v.extrair_texto_e_coordenadas.assert_not_called()
+
+
+def test_feature_callback_context_change_never_falls_back_to_ocr():
+    v=vision(); state={'valid':True}
+    def features(frame):
+        state['valid']=False
+        return False
+    r=run(v,on_frame=features,revalidate=lambda:state['valid'],preserve_historical=True)
+    assert r['status']=='TARGET_CHANGED' and not r['rows']
+    v.extrair_texto_e_coordenadas.assert_not_called()
+
+
+@pytest.mark.parametrize('failure',[False,True])
+def test_final_ocr_over_deadline_never_delivers_rows(failure):
+    v=vision(); now=[10.]
+    def ocr(image):
+        now[0]=12.
+        if failure:raise RuntimeError('fixture')
+        return [{'texto':'private fixture','x':5,'y':5,'w':100,'h':20,'confianca':.99}]
+    v.extrair_texto_e_coordenadas.side_effect=ocr
+    r=run(v,clock=lambda:now[0],deadline_seconds=1,max_regions=1)
+    assert r['status']=='BUDGET_EXHAUSTED' and r['rows']==[]
+    assert screen_evidence(r) is None and r['ocr_calls']==1
+
+
+def test_ocr_invalid_result_after_revocation_never_returns_partial():
+    v=vision(); state={'cancelled':False}
+    def ocr(image):
+        if v.extrair_texto_e_coordenadas.call_count==1:
+            return [{'texto':'fixture','x':5,'y':5,'w':100,'h':20,'confianca':.99}]
+        state['cancelled']=True
+        return None
+    v.extrair_texto_e_coordenadas.side_effect=ocr
+    r=run(v,cancelled=lambda:state['cancelled'],max_regions=2)
+    assert r['status']=='CANCELLED' and not r['rows']
