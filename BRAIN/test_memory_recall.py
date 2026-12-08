@@ -124,3 +124,63 @@ def test_kernel_memory_consumer_binds_existing_budget():
         assert any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name)
                    and n.func.id==name and any(kw.arg=='budget' and ast.unparse(kw.value)=='current_task_budget.get()'
                    for kw in n.keywords) for n in ast.walk(tree))
+
+
+def test_historical_pdag_receipt_matches_live_proposal_then_penalty(tmp_path):
+    import hashlib
+    from pdag_engine import MyelinatedPDAGEngine
+    from test_pdag_engine import _record_verified_fixture
+    path=tmp_path/'core1_pdag.db'
+    key='trajectory:rota teste'
+    pdag=MyelinatedPDAGEngine(str(path),max_nodes=10,dim=16)
+    try:
+        _record_verified_fixture(pdag,key,'rota teste')
+        def snapshot():
+            with closing(sqlite3.connect(path)) as con:return tuple(con.iterdump())
+        before=snapshot()
+        r=read_record(tmp_path,'pdag_nodes',key)
+        proposal=pdag.propose_verified_procedure(key,{'hwnd':1,'pid':2},expected_intent='rota teste')
+        source=r['route_provenance']
+        assert source['status']=='OBSERVED' and source['stored_is_active']
+        assert source['stored_teacher_verified'] and source['stored_is_myelinated']
+        assert source['route_version']==proposal['route_version']
+        assert source['route_spec_sha256']==proposal['route_spec_sha256']==hashlib.sha256(r['payload'].encode('utf-8')).hexdigest()
+        assert not source['live_context_verified'] and not source['execution_authorized']
+        assert r['historical_verification']=='UNKNOWN' and snapshot()==before
+        assert pdag.apply_user_report_penalty('rota teste')['status']=='PENALTY_APPLIED'
+        after=snapshot()
+        r=read_record(tmp_path,'pdag_nodes',key)
+        source=r['route_provenance']
+        assert source['route_version']==proposal['route_version']+1
+        assert not source['stored_teacher_verified'] and not source['stored_is_myelinated']
+        assert pdag.propose_verified_procedure(key,{'hwnd':1,'pid':2},expected_intent='rota teste') is None
+        assert snapshot()==after
+    finally:pdag.close()
+    # Historical read works without an engine instance and its phase matrix.
+    assert read_record(tmp_path,'pdag_nodes',key)['route_provenance']==source
+
+
+def test_legacy_pdag_history_never_invents_version(tmp_path):
+    path=tmp_path/'core1_pdag.db'
+    with closing(sqlite3.connect(path)) as conn,conn:
+        conn.execute('CREATE TABLE pdag_nodes (context_key TEXT PRIMARY KEY,intent TEXT,last_active REAL,pipeline_spec TEXT)')
+        conn.execute("INSERT INTO pdag_nodes VALUES ('legacy','fixture',1,'{}')")
+    before=path.read_bytes()
+    r=read_record(tmp_path,'pdag_nodes','legacy')
+    assert r['status']=='OBSERVED' and r['payload']=='{}'
+    assert r['route_provenance']['status']=='UNAVAILABLE'
+    assert 'route_version' not in r['route_provenance'] and not r['execution_authorized']
+    assert path.read_bytes()==before
+
+
+def test_truncated_procedural_payload_never_claims_full_digest(tmp_path):
+    path=tmp_path/'core1_pdag.db'
+    with closing(sqlite3.connect(path)) as conn,conn:
+        conn.execute('CREATE TABLE pdag_nodes (context_key TEXT PRIMARY KEY,intent TEXT,last_active REAL,pipeline_spec TEXT,version INTEGER,is_active INTEGER,teacher_verified INTEGER,is_myelinated INTEGER)')
+        conn.execute("INSERT INTO pdag_nodes VALUES ('long','fixture',1,?,3,1,1,1)",('x'*5001,))
+    before=path.read_bytes()
+    r=read_record(tmp_path,'pdag_nodes','long')
+    assert r['status']=='OBSERVED' and r['truncated'] and len(r['payload'])==4000
+    assert r['route_provenance']['route_version']==3
+    assert r['route_provenance']['route_spec_sha256'] is None
+    assert not r['route_provenance']['execution_authorized'] and path.read_bytes()==before

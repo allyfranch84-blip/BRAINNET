@@ -4,6 +4,7 @@ Historical labels and routes are evidence of stored records, not live facts.
 """
 from contextlib import closing
 from pathlib import Path
+import hashlib
 import sqlite3
 import time
 import unicodedata
@@ -180,16 +181,39 @@ def _read_record(directory,table,record_id,*,seconds,budget):
     path=Path(directory)/name
     if not path.is_file():
         return {'status':'UNAVAILABLE','execution_authorized':False}
+    route_columns=False
     try:
         with closing(_open(path,deadline,budget)) as conn:
             column=payloads[table]
-            row=conn.execute(f'SELECT substr({label},1,240), {stamp}, substr({column},1,4000), length({column}) FROM {table} WHERE {key}=?',(record_id,)).fetchone()
+            if table=='pdag_nodes':
+                # Read the stored version and flags from the same snapshot as
+                # the historical payload. Old schemas remain readable.
+                conn.execute('BEGIN')
+                columns={r[1] for r in conn.execute('PRAGMA table_info(pdag_nodes)')}
+                route_columns={'version','is_active','teacher_verified','is_myelinated'}<=columns
+                _guard(deadline,budget)
+            extra=', version, is_active, teacher_verified, is_myelinated' if route_columns else ''
+            row=conn.execute(f'SELECT substr({label},1,240), {stamp}, substr({column},1,4000), length({column}){extra} FROM {table} WHERE {key}=?',(record_id,)).fetchone()
     except (sqlite3.Error,OSError):
         _guard(deadline,budget)
         return {'status':'UNAVAILABLE','execution_authorized':False}
     _guard(deadline,budget)
     if row is None:
         return {'status':'NOT_FOUND','execution_authorized':False}
-    return {'status':'OBSERVED','table':table,'id':record_id,'label':row[0],
+    result={'status':'OBSERVED','table':table,'id':record_id,'label':row[0],
             'timestamp':row[1],'payload':row[2],'truncated':(row[3] or 0)>4000,
             'historical_verification':'EFFECT_RECORDED' if table=='verified_experiences' else 'UNKNOWN','execution_authorized':False}
+    if table=='pdag_nodes':
+        provenance={'status':'UNAVAILABLE','source_kind':'persisted_historical_record',
+                    'source':record_id,'live_context_verified':False,'execution_authorized':False}
+        if (route_columns and type(row[4]) is int and row[4]>=1
+                and all(type(v) is int and v in (0,1) for v in row[5:8])):
+            provenance.update(status='OBSERVED',route_version=row[4],
+                              stored_is_active=bool(row[5]),stored_teacher_verified=bool(row[6]),
+                              stored_is_myelinated=bool(row[7]),route_spec_sha256=None)
+            # Never misrepresent a truncated payload as the full spec digest.
+            if isinstance(row[2],str) and not result['truncated'] and len(row[2])==row[3]:
+                provenance['route_spec_sha256']=hashlib.sha256(row[2].encode('utf-8')).hexdigest()
+        result['route_provenance']=provenance
+    _guard(deadline,budget)
+    return result
