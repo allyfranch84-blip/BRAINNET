@@ -76,6 +76,24 @@ def _control_type(row):
     return value if isinstance(value, str) and value in CONTROL_TYPES else "Unknown"
 
 
+def task_active(budget):
+    """Read-only observers use the already bound task, if any."""
+    from adaptive_resource_controller import current_task_budget
+    try:
+        return (current_task_budget.get() is budget
+                and (budget is None or budget.check_active() is not False))
+    except Exception:
+        return False
+
+
+def window_binding(value):
+    """Freeze the relevant native identity, without retaining mutable callbacks."""
+    if not isinstance(value,dict) or not _valid_rect(value.get('rect')):
+        return None
+    return {**{k:value.get(k) for k in ('hwnd','pid','started')},
+            'rect':tuple(value['rect'])}
+
+
 def scan_explicit_window(hwnd, pid, *, scanner, provider_available, inspector=None,
                          clock=time.perf_counter, keep_rows=False):
     """One bounded, explicitly selected read. Never returns UIA names or raw controls.
@@ -85,6 +103,8 @@ def scan_explicit_window(hwnd, pid, *, scanner, provider_available, inspector=No
     sides of the UIA call. This only validates an observation, not an action.
     keep_rows is for in-process fusion only; callers must not put names in chat.
     """
+    from adaptive_resource_controller import current_task_budget
+    budget = current_task_budget.get()
     started_at = clock()
     result = {"status": "TARGET_INVALID", "hwnd": hwnd, "pid": pid,
               "control_count": None, "types": [], "examples": [],
@@ -102,9 +122,11 @@ def scan_explicit_window(hwnd, pid, *, scanner, provider_available, inspector=No
         return done("TARGET_INVALID", "HWND/PID inválidos")
     if pid == os.getpid():
         return done("TARGET_INVALID", "A própria sessão da BRAINNET não é um alvo externo")
+    if not task_active(budget):
+        return done("UNAVAILABLE", "Tarefa de observação interrompida")
     inspect = inspector if inspector is not None else inspect_window
     try:
-        before = inspect(hwnd)
+        before = window_binding(inspect(hwnd))
     except Exception:
         return done("UNAVAILABLE", "Não foi possível inspecionar a janela")
     process_started = before.get("started") if isinstance(before, dict) else None
@@ -112,14 +134,20 @@ def scan_explicit_window(hwnd, pid, *, scanner, provider_available, inspector=No
             type(process_started) not in (int, float) or not math.isfinite(process_started) or
             process_started <= 0 or not _valid_rect(before.get("rect"))):
         return done("TARGET_INVALID", "Identidade ou geometria da janela não confirmada")
+    if not task_active(budget):
+        return done("UNAVAILABLE", "Tarefa de observação interrompida")
     if not provider_available:
         return done("PROVIDER_UNAVAILABLE", "Biblioteca UIA indisponível")
     try:
         rows = scanner(hwnd, max_controls=100, include_sensitive=False)
-        after = inspect(hwnd)
+        if not task_active(budget):
+            return done("UNAVAILABLE", "Tarefa de observação interrompida")
+        after = window_binding(inspect(hwnd))
     except Exception as exc:
         return done("UNAVAILABLE", "Leitura UIA indisponível: " + type(exc).__name__)
-    if not isinstance(after, dict) or any(after.get(k) != before.get(k) for k in ("hwnd", "pid", "started", "rect")):
+    if not task_active(budget):
+        return done("UNAVAILABLE", "Tarefa de observação interrompida")
+    if after != before:
         return done("CONTEXT_CHANGED", "Janela, processo ou geometria mudaram durante a leitura")
     if not isinstance(rows, list):
         return done("UNAVAILABLE", "Resposta UIA inválida")
@@ -139,8 +167,12 @@ def scan_explicit_window(hwnd, pid, *, scanner, provider_available, inspector=No
         rect = item.get("rect")
         safe_rect = list(rect) if _valid_rect(rect) else None
         result["examples"].append({"control_type": _control_type(item), "rect": safe_rect})
+    if not task_active(budget):
+        result.update(control_count=None, types=[], examples=[])
+        return done("UNAVAILABLE", "Tarefa de observação interrompida")
     if keep_rows is True:
         result["rows"] = rows
+        result["_window_binding"] = before
     return done("OBSERVED")
 
 
@@ -206,6 +238,7 @@ def scan_explicit_concept(hwnd,pid,kind,*,scanner,provider_available,index,
         scan=scan_explicit_window(hwnd,pid,scanner=scanner,provider_available=provider_available,
                                   inspector=checked_inspect,keep_rows=True)
         rows=scan.pop('rows',None)
+        scan.pop('_window_binding',None)
         if scan['status']!='OBSERVED':return done(scan['status'])
         if not isinstance(rows,list) or len(rows)>=100:return done('OBSERVATION_INCOMPLETE')
         def check():

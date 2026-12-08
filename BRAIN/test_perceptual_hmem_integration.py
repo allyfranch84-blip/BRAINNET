@@ -377,3 +377,70 @@ def test_partial_overlap_retains_concept_candidate(public_memory):
         started=1.,rect=(0,0,100,100)),clock=lambda:11.)
     assert r["status"]=="PERCEPTUAL_CONCEPT_READY"
     assert not r["action_authorized"]
+
+
+@pytest.mark.parametrize('boundary',['initial','scan','inspect_after'])
+def test_explicit_uia_read_discards_cancelled_task(boundary):
+    import time
+    from threading import Event
+    from adaptive_resource_controller import current_task_budget,SharedTaskBudget,ExecutionLimits
+    from uia_chat_readonly import scan_explicit_window
+    cancel=Event()
+    budget=SharedTaskBudget('uia-fixture','BALANCED',time.monotonic()+60,cancel,
+                            ExecutionLimits(1,0,0,0))
+    if boundary=='initial':cancel.set()
+    calls=[]
+    def inspect(hwnd):
+        calls.append(hwnd)
+        if boundary=='inspect_after' and len(calls)==2:cancel.set()
+        return dict(hwnd=7,pid=912345,started=1.,rect=(0,0,100,100))
+    def scan(*a,**kw):
+        if boundary=='scan':cancel.set()
+        return [dict(control_type='ButtonControl',rect=(10,10,40,40),name='PRIVATE_FIXTURE')]
+    scanner=Mock(side_effect=scan)
+    token=current_task_budget.set(budget)
+    try:
+        r=scan_explicit_window(7,912345,scanner=scanner,provider_available=True,
+                               inspector=inspect,keep_rows=True)
+        assert r['status']=='UNAVAILABLE' and r['examples']==[] and r['types']==[]
+        assert 'rows' not in r and '_window_binding' not in r
+        assert not r['execution_authorized'] and 'PRIVATE_FIXTURE' not in repr(r)
+        if boundary=='initial':
+            scanner.assert_not_called()
+            assert calls==[]
+        if boundary=='scan':assert calls==[7]
+    finally:current_task_budget.reset(token)
+
+
+def test_uia_native_binding_does_not_alias_mutable_inspector():
+    from uia_chat_readonly import scan_explicit_window
+    window=dict(hwnd=7,pid=912345,started=1.,rect=[0,0,100,100])
+    def scan(*a,**kw):
+        window['rect'][2]=120
+        return [dict(control_type='ButtonControl',rect=(10,10,40,40))]
+    r=scan_explicit_window(7,912345,scanner=scan,provider_available=True,
+                           inspector=lambda h:window,keep_rows=True)
+    assert r['status']=='CONTEXT_CHANGED' and 'rows' not in r
+
+
+@pytest.mark.parametrize('changed',[False,True])
+def test_world_consumer_reuses_native_geometry_and_rechecks_after_classification(changed,monkeypatch):
+    import ui_world_model as world
+    window=dict(hwnd=7,pid=912345,started=1.,rect=(0,0,100,100))
+    original=world.interpret_ui_world
+    def interpret(**kw):
+        assert kw['frame']['window_rect']==(0,0,100,100)
+        assert kw['app']['process_started']==1.
+        result=original(**kw)
+        if changed:window['started']=2.
+        return result
+    monkeypatch.setattr(world,'interpret_ui_world',interpret)
+    scanner=Mock(return_value=[dict(control_type='ButtonControl',rect=(10,10,40,40),
+                                   name='PRIVATE_FIXTURE',is_offscreen=False)])
+    r=world.observe_explicit_window_world(7,912345,scanner=scanner,
+        provider_available=True,inspector=lambda h:window,process_name='fixture.exe')
+    assert not r['action_authorized'] and '_window_binding' not in r and 'rows' not in r
+    assert 'PRIVATE_FIXTURE' not in r['reply']
+    scanner.assert_called_once_with(7,max_controls=100,include_sensitive=False)
+    if changed:assert r['status']=='CONTEXT_CHANGED' and 'graph' not in r
+    else:assert 'graph' in r and r['status'] in ('OBSERVED','INCONCLUSIVE')

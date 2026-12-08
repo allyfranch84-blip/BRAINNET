@@ -14,7 +14,7 @@ from ui_scene_graph import build_scene_graph
 from ui_semantic_memory import recall_instance
 from ui_site_profile import load_profiles
 from ui_vision_classifier import classify_graph
-from uia_chat_readonly import scan_explicit_window
+from uia_chat_readonly import scan_explicit_window, task_active, window_binding
 
 
 def _ocr_names(ocr) -> tuple:
@@ -112,21 +112,42 @@ def world_chat_reply(result: dict) -> str:
 def observe_explicit_window_world(hwnd, pid, *, scanner, provider_available, inspector=None,
                                   process_name=None, ocr=(), visual=(), profiles=None,
                                   memory_dir=None, learn_dir=None):
+    from adaptive_resource_controller import current_task_budget
+    from uia_chat_readonly import inspect_window
+    budget = current_task_budget.get()
+    inspect = inspector if inspector is not None else inspect_window
     scan = scan_explicit_window(hwnd, pid, scanner=scanner, provider_available=provider_available,
-                                inspector=inspector, keep_rows=True)
+                                inspector=inspect, keep_rows=True)
     rows = scan.pop('rows', None)
+    binding = scan.pop('_window_binding', None)
     result = {**scan, 'action_authorized': False, 'execution_authorized': False}
     if scan.get('status') != 'OBSERVED' or not isinstance(rows, list):
         result['reply'] = world_chat_reply({**result, 'status': scan.get('status'),
                                             'reason': scan.get('reason')})
         return result
+    def rejected(status):
+        out={'status':status,'hwnd':hwnd,'pid':pid,'action_authorized':False,
+             'execution_authorized':False,'reason':'Observação desatualizada ou tarefa interrompida'}
+        return {**out,'reply':world_chat_reply(out)}
+    def live():
+        if not task_active(budget):return 'UNAVAILABLE'
+        try:
+            if binding is None or window_binding(inspect(hwnd))!=binding:return 'CONTEXT_CHANGED'
+        except Exception:
+            return 'CONTEXT_CHANGED'
+        return None if task_active(budget) else 'UNAVAILABLE'
+    if not task_active(budget):return rejected('UNAVAILABLE')
+    if binding is None:return rejected('CONTEXT_CHANGED')
     world = interpret_ui_world(
-        app={'hwnd': hwnd, 'pid': pid, 'process_name': process_name},
-        frame={'coordinate_space': 'screen_physical', 'window_rect': None,
+        app={'hwnd': hwnd, 'pid': pid, 'process_name': process_name,
+             'process_started':binding['started']},
+        frame={'coordinate_space': 'screen_physical', 'window_rect': binding['rect'],
                'registration_id': 'explicit'},
         uia=rows, ocr=ocr, visual=visual, profiles=profiles, memory_dir=memory_dir,
         learn_dir=learn_dir,
     )
+    stale = live()
+    if stale is not None:return rejected(stale)
     merged = {**result, **world, 'hwnd': hwnd, 'pid': pid, 'control_count': scan.get('control_count'),
               'types': scan.get('types'), 'elapsed_ms': scan.get('elapsed_ms')}
     merged['reply'] = world_chat_reply(merged)
