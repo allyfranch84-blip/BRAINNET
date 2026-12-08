@@ -48,7 +48,7 @@ jobs:
       - name: Existing perceptual WAVES MOAC contract regression
         shell: pwsh
         run: |
-          python -m pytest -q -p no:cacheprovider BRAIN/test_wave_functional_recall.py BRAIN/test_wave_functional_planner.py BRAIN/test_wave_perceptual_attention.py BRAIN/test_wave_auxiliary_budget.py BRAIN/test_audio_perception.py BRAIN/test_wave_av_acquisition.py BRAIN/test_wave_av_memory.py BRAIN/test_wave_multimodal_recall.py BRAIN/test_wave_episode_timeline.py
+          python -m pytest -q -p no:cacheprovider BRAIN/test_wave_functional_recall.py BRAIN/test_wave_functional_planner.py BRAIN/test_wave_perceptual_attention.py BRAIN/test_wave_auxiliary_budget.py BRAIN/test_audio_perception.py BRAIN/test_wave_av_acquisition.py BRAIN/test_wave_av_memory.py BRAIN/test_wave_multimodal_recall.py BRAIN/test_wave_episode_timeline.py BRAIN/test_temporal_evidence.py BRAIN/test_wave_task_context.py BRAIN/test_wave_concurrency.py BRAIN/test_wave_receipt_quality.py
           exit $LASTEXITCODE
       - name: R01 classical selective calibration report
         shell: pwsh

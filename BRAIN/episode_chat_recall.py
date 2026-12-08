@@ -4,6 +4,7 @@ from pathlib import Path
 import sqlite3
 import os
 import json
+from time import monotonic
 
 ROLES = frozenset(('subject', 'object', 'subject_label', 'object_label'))
 USAGE = 'Use /memoria reconstruir porta ou /memoria reconstruir subject=porta :: object=eixo.'
@@ -151,6 +152,8 @@ def reconstruct_chat(host, argument, *, default_path, scope_available):
         except Exception:
             return _reply('UNAVAILABLE','Escopo da conversa ou tarefa indisponível.')
 
+    read_started=None
+    read_status='UNAVAILABLE'
     try:
         with lock if lock is not None else nullcontext():
             check()
@@ -160,6 +163,7 @@ def reconstruct_chat(host, argument, *, default_path, scope_available):
                 return _reply('UNAVAILABLE','Memória episódica indisponível; nenhum banco foi criado.')
             from shared_episode_recall import recall_shared_episode
             expand_labels = os.getenv('BRAINNET_WAVES_SUPRAMODAL_RECALL') == '1'
+            read_started=monotonic()
             reader=ScopedEpisodeReader(path,scope)
             result = recall_shared_episode(reader,scope,cues,limit=8,
                                            expand_label_anchors=expand_labels)
@@ -172,10 +176,24 @@ def reconstruct_chat(host, argument, *, default_path, scope_available):
                     include_timeline=os.getenv('BRAINNET_WAVES_EPISODE_TIMELINE')=='1',
                     include_acquisitions=os.getenv('BRAINNET_WAVES_AV_MEMORY')=='1')
             check()
+            read_status={'RECALLED_PROPOSALS':'OBSERVED','NO_MATCH':'EMPTY',
+                         'AMBIGUOUS':'PARTIAL','SEARCH_INCOMPLETE':'PARTIAL'}.get(result['status'],'UNAVAILABLE')
+            if reconstruction is not None and reconstruction['status']=='UNAVAILABLE':
+                read_status='PARTIAL'
     except BudgetExhausted:
+        read_status='CANCELLED'
         return budget_failure()
     except Exception:
         return _reply('UNAVAILABLE','Não foi possível recuperar evidências consistentes da conversa ativa.')
+    finally:
+        if read_started is not None:
+            # Host read/reconstruction envelope only, not sensory acquisition,
+            # facts, or confirmation that the GUI delivered the response.
+            try:
+                from temporal_evidence import publish_temporal
+                publish_temporal(kernel,'hmem_recall',read_status,read_started,monotonic())
+            except Exception:
+                pass
     status=result['status']
     if status != 'RECALLED_PROPOSALS':
         messages={'AMBIGUOUS':'Mais de um episódio corresponde às pistas. Acrescente outra pista.',
