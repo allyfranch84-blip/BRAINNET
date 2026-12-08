@@ -666,6 +666,48 @@ def chat_receipt(plan,text,spans,origin):
             "spans":spans,"origin":origin,"structural_verified":True,
             "facts_verified":False,"quality_verified":False}
 
+def _neural_cost_footer(budget):
+    """Read the existing task receipt; unknown counts never become zero."""
+    row=budget.get("neural_cost")
+    keys=("inference_operations","untracked_inference_reservations","tool_operations",
+          "input_reported_operations","output_reported_operations","unconfirmed_operations")
+    count=lambda x:type(x) is int and x>=0
+    if not isinstance(row,dict) or row.get("schema")!="brainnet.neural_cost.v1":
+        return None,None
+    if not all(count(row.get(k)) for k in keys) or type(row.get("complete")) is not bool:
+        return None,None
+    n=row["inference_operations"]
+    ni,no=row["input_reported_operations"],row["output_reported_operations"]
+    missing=row["untracked_inference_reservations"]
+    pending=row["unconfirmed_operations"]
+    inp,out=row.get("input_subtotal"),row.get("output_subtotal")
+    if (max(ni,no,pending)>n
+            or not (inp is None if ni==0 else count(inp))
+            or not (out is None if no==0 else count(out))):
+        return None,None
+    expected_complete=n>0 and missing==0 and pending==0 and ni==no==n
+    total=row.get("total_tokens")
+    if row["complete"]!=expected_complete:
+        return None,None
+    if expected_complete:
+        if not count(total) or total!=inp+out:
+            return None,None
+    elif total is not None:
+        return None,None
+    if "inference_calls_used" in budget:
+        used=budget["inference_calls_used"]
+        if not count(used) or used!=n+missing:
+            return None,None
+    def show(v):return str(v) if v is not None else "não informados"
+    message=(f"tokens de entrada reportados (subtotal) {show(inp)} ({ni}/{n} operações) · "
+             f"tokens de saída reportados (subtotal) {show(out)} ({no}/{n} operações) · "
+             f"reservas sem recibo {missing} · operações não confirmadas {pending} · "
+             f"ferramentas {row['tool_operations']} · ")
+    message+=(f"total de tokens neurais rastreados {total}" if expected_complete
+              else "custo total desconhecido")
+    return message,total if expected_complete else None
+
+
 def chat_footer(meta,budget,total_s):
     # Legacy reported is a subtotal of known output counts, not total cost.
     usage=budget.get("token_usage") or {}
@@ -673,13 +715,16 @@ def chat_footer(meta,budget,total_s):
     if type(reported) is not int or reported<0:
         reported=None
     model=budget.get("selected_model") or meta.get("model") or "nenhum"
+    cost_text,total_tokens=_neural_cost_footer(budget)
+    if cost_text is None:
+        cost_text=(f"tokens de saída reportados (subtotal) {reported if reported is not None else 'não informados'}"
+                   " · entrada e cobertura de contagem não informadas; custo total desconhecido")
     route=meta["path"]
     mode=meta["mode"]
     result=(f"\n\n---\nMOAC.V2.1 · modo {mode} · rota {route} · "
             f"{total_s*1000:.1f} ms no kernel · modelo {model} · "
             f"inferências {budget.get('inference_calls_used','?')} · "
-            f"tokens de saída reportados (subtotal) {reported if reported is not None else 'não informados'}"
-            f" · entrada e cobertura de contagem não informadas; custo total desconhecido"
+            f"{cost_text}"
             f" · {meta.get('words',0)} palavras.")
     if meta.get("planning_s") is not None:
         result+=f" Plano/recuperação {meta['planning_s']*1000:.2f} ms."
@@ -726,8 +771,12 @@ def chat_footer(meta,budget,total_s):
         result+=f" Ensaio V3.4B: {b['chars']}/{b['limit']} caracteres de corpo ({100*b['fill']:.1f}%); teto de saída do modelo {b['token_cap']} tokens; corte={b['truncated']}; faixa comparável de tamanho={b['size_eligible']}; qualidade não verificada."
         if b["chars"] and total_s>0:
             result+=f" Vazão ponta a ponta: {b['chars']/total_s:.1f} caracteres/s."
-        # The legacy subtotal has no coverage guarantee across model calls.
-        result+=" Razão caracteres/token omitida: cobertura de contagem desconhecida."
+        if total_tokens is not None and total_tokens>0:
+            result+=f" {b['chars']/total_tokens:.2f} caracteres por token neural rastreado (entrada + saída; qualidade não verificada)."
+        elif total_tokens==0:
+            result+=" Razão caracteres/token indefinida: total reportado zero."
+        else:
+            result+=" Razão caracteres/token omitida: cobertura de contagem desconhecida."
     if mode!="auto":
         result+=" Ensaio sem histórico, recuperação, pesquisa ou admissão no MOAC nesta rota. Não implica cache do modelo frio."
     return result

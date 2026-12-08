@@ -481,3 +481,57 @@ def test_daily_vehicle_footer_never_equates_legacy_subtotal_with_total(reported,
     assert "caracteres por token de saída reportado" not in text
     assert "400.0 caracteres/s" in text
     assert repr(budget)==before
+
+
+def _cost_footer_fixture():
+    return {"schema":"brainnet.neural_cost.v1","inference_operations":2,
+            "untracked_inference_reservations":0,"tool_operations":1,
+            "input_reported_operations":2,"output_reported_operations":2,
+            "unconfirmed_operations":0,"input_subtotal":60,"output_subtotal":20,
+            "complete":True,"total_tokens":80}
+
+
+def test_daily_vehicle_footer_complete_neural_cost_includes_input_and_output():
+    from moac_vehicle import chat_footer
+    budget={"neural_cost":_cost_footer_fixture(),"token_usage":{"reported":20},
+            "inference_calls_used":2}
+    meta={"path":"chat_benchmark_plan","mode":"auto","words":4,
+          "benchmark":{"chars":400,"limit":400,"fill":1.0,"token_cap":264,
+                       "truncated":False,"size_eligible":True}}
+    text=chat_footer(meta,budget,1.0)
+    assert "tokens de entrada reportados (subtotal) 60 (2/2 operações)" in text
+    assert "tokens de saída reportados (subtotal) 20 (2/2 operações)" in text
+    assert "total de tokens neurais rastreados 80" in text
+    assert "5.00 caracteres por token neural rastreado (entrada + saída" in text
+    assert "custo total desconhecido" not in text
+
+
+@pytest.mark.parametrize("change,used",[
+    ({"input_reported_operations":1,"input_subtotal":30,"complete":False,"total_tokens":None},2),
+    ({"untracked_inference_reservations":1,"complete":False,"total_tokens":None},3),
+    ({"unconfirmed_operations":1,"complete":False,"total_tokens":None},2),
+    ({"total_tokens":79},2),({"input_subtotal":True},2),({"complete":1},2),
+    ({"output_reported_operations":3},2),({},3),
+])
+def test_daily_vehicle_footer_rejects_partial_or_inconsistent_neural_total(change,used):
+    from moac_vehicle import chat_footer
+    receipt={**_cost_footer_fixture(),**change}
+    meta={"path":"chat_benchmark_plan","mode":"auto","words":4,
+          "benchmark":{"chars":400,"limit":400,"fill":1.0,"token_cap":264,
+                       "truncated":False,"size_eligible":True}}
+    text=chat_footer(meta,{"neural_cost":receipt,"token_usage":{"reported":20},
+                           "inference_calls_used":used},1.)
+    assert "custo total desconhecido" in text
+    assert "Razão caracteres/token omitida" in text
+    assert "total de tokens neurais rastreados" not in text
+
+
+def test_daily_vehicle_footer_complete_zero_never_divides():
+    from moac_vehicle import chat_footer
+    receipt={**_cost_footer_fixture(),"input_subtotal":0,"output_subtotal":0,"total_tokens":0}
+    meta={"path":"chat_benchmark_plan","mode":"auto","words":0",
+          "benchmark":{"chars":0,"limit":400,"fill":0.,"token_cap":264,
+                       "truncated":False,"size_eligible":False}}
+    text=chat_footer(meta,{"neural_cost":receipt,"inference_calls_used":2},1.)
+    assert "total de tokens neurais rastreados 0" in text
+    assert "Razão caracteres/token indefinida" in text
