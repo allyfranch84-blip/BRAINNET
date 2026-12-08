@@ -39,7 +39,7 @@ jobs:
         shell: pwsh
         run: |
           # The independent GPU benchmark script is not versioned in this checkout.
-          python -m pytest -q -p no:cacheprovider BRAIN/test_inference_backend.py --deselect=BRAIN/test_inference_backend.py::TestSupervisorAddendum::test_absent_gpu_counter_is_unknown
+          python -m pytest -q -p no:cacheprovider BRAIN/test_inference_backend.py BRAIN/test_inference_supervisor.py --deselect=BRAIN/test_inference_backend.py::TestSupervisorAddendum::test_absent_gpu_counter_is_unknown
           exit $LASTEXITCODE
       - name: Integration preflight real H-MEM scene bridge
         shell: pwsh
