@@ -215,3 +215,30 @@ def test_public_recall_never_creates_or_initializes_memory(monkeypatch, tmp_path
     before=path.read_bytes()
     assert bridge._moac_durable_public('recall','v2-chat','sinapse','candidate:test') == ()
     assert path.read_bytes()==before
+
+
+def test_function_construction_reaches_daily_chat_without_neural_call(monkeypatch):
+    from unittest.mock import Mock
+    b=setup_bridge(monkeypatch)
+    from moac_focus import CognitiveFocus
+    b._moac_focus=CognitiveFocus()
+    focus=b._get_moac_focus()
+    for subject,body,revision,scope in [
+        ('Lâmpada','Lâmpada serve para iluminar ambientes.',61,'v2-chat'),
+        ('Bomba','Bomba serve para transportar água.',62,'v2-chat'),
+        ('Bateria','Bateria é um dispositivo. Bateria tem como função armazenar energia.',63,'v2-chat'),
+        ('Torneira','Torneira serve para controlar água.',64,'other'),
+    ]:
+        focus.observe_task({'status':'SOURCES_FOUND','reply':body,'research_origin':'wikipedia_extracts',
+            'sources':[{'title':subject,'extract':body,'url':f'https://pt.wikipedia.org/?oldid={revision}'}]},
+            {'task_id':f'function-frame-{revision}','inflight':0,'inference_calls_used':0},
+            chat_scope=scope)
+    b._readonly_research=Mock(side_effect=AssertionError('network'))
+    b._budgeted_conversation=Mock(side_effect=AssertionError('LLM'))
+    result=b.send_command('O que é uma bateria?')
+    assert result['status']=='VEHICLE_READY'
+    assert 'Bateria serve para armazenar energia.' in result['reply']
+    assert result['task_budget']['inference_calls_used']==0
+    used=result['chat_vehicle']['language_learning']['used']
+    assert any(x['bridge']=='serve para' and x['support']==2 for x in used)
+    assert all('64' not in ref for x in used for ref in x['evidence'])

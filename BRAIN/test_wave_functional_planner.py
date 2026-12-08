@@ -328,11 +328,10 @@ def test_function_frame_reuses_independent_evidence_in_existing_realizer(number,
     assert not receipt['grammar_verified']
 
 
-def test_function_construction_reaches_daily_chat_without_neural_call(monkeypatch):
-    from unittest.mock import Mock
-    from test_moac_chat_vehicle import setup_bridge
-    b=setup_bridge(monkeypatch)
-    focus=b._get_moac_focus()
+def test_function_construction_reuses_scoped_memory_in_portable_realization():
+    from moac_focus import CognitiveFocus
+    from moac_constructions import learn_portuguese_plan
+    focus=CognitiveFocus()
     for subject,body,revision,scope in [
         ('Lâmpada','Lâmpada serve para iluminar ambientes.',61,'v2-chat'),
         ('Bomba','Bomba serve para transportar água.',62,'v2-chat'),
@@ -343,12 +342,17 @@ def test_function_construction_reaches_daily_chat_without_neural_call(monkeypatc
             'sources':[{'title':subject,'extract':body,'url':f'https://pt.wikipedia.org/?oldid={revision}'}]},
             {'task_id':f'function-frame-{revision}','inflight':0,'inference_calls_used':0},
             chat_scope=scope)
-    b._readonly_research=Mock(side_effect=AssertionError('network'))
-    b._budgeted_conversation=Mock(side_effect=AssertionError('LLM'))
-    result=b.send_command('O que é uma bateria?')
-    assert result['status']=='VEHICLE_READY'
-    assert 'Bateria serve para armazenar energia.' in result['reply']
-    assert result['task_budget']['inference_calls_used']==0
-    used=result['chat_vehicle']['language_learning']['used']
+    def recall(name):
+        return focus.recall_candidates(name,'v2-chat',include_origin=True)
+    plan,refs,_,_=expand_memory_plan('bateria',recall('bateria'),recall)
+    training=[]
+    for row in focus.public_construction_candidates('v2-chat'):
+        _,examples,_=memory_plan(row.relation.subject,(row,))
+        training.extend(examples)
+    learned,receipt=learn_portuguese_plan(plan,refs,'v2-chat',training_refs=training)
+    text,spans=realize(plan,learned=learned)
+    assert 'Bateria serve para armazenar energia.' in text
+    assert verify_realization(plan,text,spans,learned=learned)
+    used=receipt['used']
     assert any(x['bridge']=='serve para' and x['support']==2 for x in used)
     assert all('64' not in ref for x in used for ref in x['evidence'])
