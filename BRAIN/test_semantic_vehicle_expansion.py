@@ -271,3 +271,88 @@ def test_diagnostic_duplicate_key_does_not_create_hybrid():
     assert r["planner_selection_error"] == "DUPLICATE_SELECTION_KEY"
     assert r["hybrid"] is None and not r["comparison_complete"]
     assert r["baseline_complete"] and r["expansion_ratio"] is None
+
+
+def test_proposition_audit_partial_objective_and_unrelated_claims():
+    from semantic_vehicle_expansion import evaluate_proposition_coverage
+    objectives = [{"id":"definition","claims":[[1,0],[3,0]]}]
+    r = evaluate_proposition_coverage(fixture(), [1,2], objectives=objectives)
+    assert r["covered_required"] == 1 and r["required_recall"] == .5
+    assert r["missing_required_claims"] == [[3,0]]
+    assert r["outside_oracle_claims"] == [[2,0]]
+    assert r["annotated_relevance_precision"] == .5
+    assert r["objectives_complete"] == 0 and not r["acceptable_complete_selection"]
+    assert r["structural_verified"] and not r["semantic_verified"]
+
+
+def test_proposition_audit_optional_context_does_not_count_as_required():
+    from semantic_vehicle_expansion import evaluate_proposition_coverage
+    objectives = [{"id":"definition","claims":[[1,0]]},
+                  {"id":"material","claims":[[3,0]]}]
+    r = evaluate_proposition_coverage(fixture(), [3,1,2],
+                                     objectives=objectives, optional_claims=[[2,0]])
+    assert r["required_recall"] == r["annotated_relevance_precision"] == 1
+    assert r["all_objectives_complete"] and r["objectives_complete"] == 2
+    assert r["optional_emitted"] == 1 and not r["outside_oracle_claims"]
+    assert r["acceptable_complete_selection"] and not r["exact_required_selection"]
+
+
+def test_proposition_audit_abstention_is_not_structural_realization():
+    from semantic_vehicle_expansion import evaluate_proposition_coverage
+    case = fixture()
+    case["required_ids"] = []
+    r = evaluate_proposition_coverage(case, [], objectives=[])
+    assert r["acceptable_complete_selection"] and not r["negative_false_accept"]
+    assert r["required_recall"] is None and r["annotated_relevance_precision"] is None
+    assert not r["structural_verified"] and not r["all_objectives_complete"]
+    r = evaluate_proposition_coverage(case, [1], objectives=[])
+    assert r["negative_false_accept"] and r["outside_oracle_claims"] == [[1,0]]
+    assert not r["acceptable_complete_selection"]
+
+
+@pytest.mark.parametrize("objectives,optional", [
+    ([{"id":"a","claims":[[1,0],[1,0]]}], []),
+    ([{"id":"a","claims":[[1,0],[3,1]]}], []),
+    ([{"id":"a","claims":[[True,0],[3,0]]}], []),
+    ([{"id":"a","claims":[[1,0]]}], []),
+    ([{"id":"a","claims":[[1,0],[3,0]]}], [[3,0]]),
+    ([{"id":"a","claims":[[1,0]]},{"id":"a","claims":[[3,0]]}], []),
+])
+def test_proposition_audit_rejects_invalid_oracle(objectives, optional):
+    from semantic_vehicle_expansion import evaluate_proposition_coverage
+    with pytest.raises(ValueError):
+        evaluate_proposition_coverage(fixture(), [1,3], objectives=objectives,
+                                      optional_claims=optional)
+
+
+def test_proposition_audit_counts_shared_requirements_only_once():
+    from semantic_vehicle_expansion import evaluate_proposition_coverage
+    r = evaluate_proposition_coverage(fixture(), [1,3], objectives=[
+        {"id":"a","claims":[[1,0],[3,0]]}, {"id":"b","claims":[[3,0]]}])
+    assert r["required_claims"] == r["covered_required"] == 2
+    assert r["objectives_complete"] == 2
+    assert not r["facts_verified"] and not r["action_authorized"]
+
+
+def test_proposition_audit_reuses_realizer_and_rejects_invalid_selection():
+    from semantic_vehicle_expansion import evaluate_proposition_coverage
+    objectives = [{"id":"a","claims":[[1,0],[3,0]]}]
+    with pytest.raises(ValueError, match="INVALID_SELECTION_IDS"):
+        evaluate_proposition_coverage(fixture(), [1,1], objectives=objectives)
+
+
+@pytest.mark.parametrize("index", range(12))
+def test_r01_proposition_oracle_contract(index):
+    import json
+    from pathlib import Path
+    from semantic_vehicle_expansion import evaluate_proposition_coverage
+    root = Path(__file__).resolve().parents[1] / "docs" / "fixtures"
+    corpus = json.loads((root / "R01_S01_SOURCE_PILOT.json").read_text(encoding="utf-8"))
+    labels = json.loads((root / "R01_PROPOSITION_ORACLE.json").read_text(encoding="utf-8"))
+    row = corpus["cases"][index]
+    oracle = {r["id"]:r for r in labels["cases"]}[row["id"]]
+    r = evaluate_proposition_coverage(row["case"], row["case"]["required_ids"],
+        objectives=oracle["objectives"], optional_claims=oracle["optional_claims"])
+    assert r["acceptable_complete_selection"] and r["all_objectives_complete"]
+    assert r["required_recall"] == r["annotated_relevance_precision"] == 1
+    assert not r["facts_verified"] and not r["quality_verified"]

@@ -1,0 +1,377 @@
+{
+  "schema": "brainnet.r01.proposition_oracle.v1",
+  "source_fixture": "R01_S01_SOURCE_PILOT.json",
+  "source_blob": "d70cd8b79370db258fdb8055d0e534b8474b3269",
+  "provenance": "Post-hoc annotations by Chat 1 on previously inspected authored S01 cases. Required and optional references index existing flattened Plan claims. Outside oracle means not annotated as relevant, not factual falsity. Not independent or blind.",
+  "cases": [
+    {
+      "id": "hash-01",
+      "objectives": [
+        {
+          "id": "atualizacao",
+          "claims": [
+            [
+              1,
+              0
+            ]
+          ]
+        },
+        {
+          "id": "hexadecimal",
+          "claims": [
+            [
+              1,
+              2
+            ]
+          ]
+        }
+      ],
+      "optional_claims": [
+        [
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "hash-02",
+      "objectives": [
+        {
+          "id": "recurso_e_condicao",
+          "claims": [
+            [
+              2,
+              0
+            ],
+            [
+              2,
+              1
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "copy-01",
+      "objectives": [
+        {
+          "id": "conteudo",
+          "claims": [
+            [
+              3,
+              0
+            ]
+          ]
+        },
+        {
+          "id": "metadados",
+          "claims": [
+            [
+              3,
+              1
+            ],
+            [
+              3,
+              2
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "copy-02",
+      "objectives": [
+        {
+          "id": "arvore",
+          "claims": [
+            [
+              4,
+              0
+            ]
+          ]
+        },
+        {
+          "id": "funcao_padrao",
+          "claims": [
+            [
+              4,
+              1
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "zlib-01",
+      "objectives": [
+        {
+          "id": "nivel",
+          "claims": [
+            [
+              5,
+              0
+            ],
+            [
+              5,
+              1
+            ]
+          ]
+        },
+        {
+          "id": "janela",
+          "claims": [
+            [
+              5,
+              2
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "zlib-02",
+      "objectives": [
+        {
+          "id": "retorno",
+          "claims": [
+            [
+              6,
+              0
+            ]
+          ]
+        },
+        {
+          "id": "incremental",
+          "claims": [
+            [
+              6,
+              1
+            ]
+          ]
+        },
+        {
+          "id": "limitacao",
+          "claims": [
+            [
+              6,
+              2
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "cache-01",
+      "objectives": [
+        {
+          "id": "reuso",
+          "claims": [
+            [
+              7,
+              0
+            ]
+          ]
+        },
+        {
+          "id": "retencao",
+          "claims": [
+            [
+              7,
+              2
+            ]
+          ]
+        }
+      ],
+      "optional_claims": [
+        [
+          7,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "cache-02",
+      "objectives": [
+        {
+          "id": "contadores",
+          "claims": [
+            [
+              8,
+              0
+            ]
+          ]
+        },
+        {
+          "id": "limpeza",
+          "claims": [
+            [
+              8,
+              1
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "combined-01",
+      "objectives": [
+        {
+          "id": "copia_simples",
+          "claims": [
+            [
+              3,
+              0
+            ],
+            [
+              3,
+              1
+            ],
+            [
+              3,
+              2
+            ]
+          ]
+        },
+        {
+          "id": "recursiva",
+          "claims": [
+            [
+              4,
+              0
+            ],
+            [
+              4,
+              1
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "combined-02",
+      "objectives": [
+        {
+          "id": "hash",
+          "claims": [
+            [
+              1,
+              0
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              2
+            ]
+          ]
+        },
+        {
+          "id": "adler",
+          "claims": [
+            [
+              6,
+              0
+            ],
+            [
+              6,
+              1
+            ],
+            [
+              6,
+              2
+            ]
+          ]
+        }
+      ],
+      "optional_claims": []
+    },
+    {
+      "id": "combined-03",
+      "objectives": [
+        {
+          "id": "reuso",
+          "claims": [
+            [
+              7,
+              0
+            ]
+          ]
+        },
+        {
+          "id": "contadores",
+          "claims": [
+            [
+              8,
+              0
+            ]
+          ]
+        },
+        {
+          "id": "limpeza",
+          "claims": [
+            [
+              8,
+              1
+            ]
+          ]
+        }
+      ],
+      "optional_claims": [
+        [
+          7,
+          1
+        ],
+        [
+          7,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "combined-04",
+      "objectives": [
+        {
+          "id": "compressao",
+          "claims": [
+            [
+              5,
+              0
+            ],
+            [
+              5,
+              1
+            ],
+            [
+              5,
+              2
+            ]
+          ]
+        },
+        {
+          "id": "arvore",
+          "claims": [
+            [
+              4,
+              0
+            ]
+          ]
+        }
+      ],
+      "optional_claims": [
+        [
+          4,
+          1
+        ]
+      ]
+    }
+  ]
+}

@@ -110,6 +110,88 @@ def assemble(ids, blocks):
     return "\n\n".join(pieces), refs
 
 
+def evaluate_proposition_coverage(case, selected_ids, *, objectives, optional_claims=None):
+    """Laboratory oracle audit over existing MOAC plans, not entailment.
+
+    Each claim reference is [block_id, zero-based flattened claim index].
+    Each objective requires all its explicitly annotated claims. Optional
+    claims are acceptable context, not coverage. Other emitted claims are
+    outside the annotated relevance set, not necessarily false statements.
+    The oracle cannot select, rewrite or authorize a response.
+    """
+    _, blocks, required_blocks = prepare_case(case, allow_empty_required=True)
+    if selected_ids != []:
+        _validated_ids(selected_ids, blocks)
+    if not isinstance(objectives, list) or len(objectives) > 32:
+        raise ValueError("INVALID_OBJECTIVES")
+    universe = {(i, j) for i, (_, plan, _) in blocks.items()
+                for j in range(sum(len(cs) for _, cs in plan.sections))}
+
+    def claim_set(rows):
+        if not isinstance(rows, list) or len(rows) > len(universe):
+            raise ValueError("INVALID_CLAIM_REFERENCES")
+        refs = set()
+        for row in rows:
+            if (not isinstance(row, list) or len(row) != 2
+                    or any(type(v) is not int for v in row)
+                    or tuple(row) not in universe or tuple(row) in refs):
+                raise ValueError("INVALID_CLAIM_REFERENCES")
+            refs.add(tuple(row))
+        return refs
+
+    needed = set()
+    objective_sets = []
+    names = set()
+    for objective in objectives:
+        if (not isinstance(objective, dict) or set(objective) != {"id", "claims"}
+                or not isinstance(objective["id"], str)
+                or not objective["id"].strip() or len(objective["id"]) > 128
+                or objective["id"] in names):
+            raise ValueError("INVALID_OBJECTIVE")
+        refs = claim_set(objective["claims"])
+        if not refs:
+            raise ValueError("EMPTY_OBJECTIVE")
+        names.add(objective["id"])
+        objective_sets.append((objective["id"], refs))
+        needed.update(refs)
+    optional = claim_set([] if optional_claims is None else optional_claims)
+    if optional & needed or {i for i, _ in needed} != required_blocks:
+        raise ValueError("INCONSISTENT_PROPOSITION_ORACLE")
+    if not needed and optional:
+        raise ValueError("OPTIONAL_WITHOUT_OBJECTIVE")
+
+    selected = set(selected_ids)
+    offered = {ref for ref in universe if ref[0] in selected}
+    # Verify realization using the existing contract, without changing
+    # selection or rendering a new plan. Empty selection is abstention.
+    if selected_ids:
+        _, refs = assemble(selected_ids, blocks)
+        if len(refs) != len(offered):
+            raise ValueError("PROPOSITION_TRACE_MISMATCH")
+    def ordered(refs):
+        return [list(ref) for ref in sorted(refs)]
+    coverage = [{"id": name, "complete": refs <= offered,
+                 "missing": ordered(refs - offered)}
+                for name, refs in objective_sets]
+    relevant = offered & (needed | optional)
+    return {"schema": "brainnet.proposition_coverage.v1",
+            "selected_ids": list(selected_ids),
+            "required_claims": len(needed), "covered_required": len(needed & offered),
+            "required_recall": len(needed & offered) / len(needed) if needed else None,
+            "emitted_claims": len(offered), "optional_emitted": len(optional & offered),
+            "outside_oracle_claims": ordered(offered - needed - optional),
+            "missing_required_claims": ordered(needed - offered),
+            "annotated_relevance_precision": len(relevant) / len(offered) if offered else None,
+            "objectives": coverage, "objectives_complete": sum(r["complete"] for r in coverage),
+            "all_objectives_complete": bool(coverage) and all(r["complete"] for r in coverage),
+            "exact_required_selection": offered == needed,
+            "acceptable_complete_selection": needed <= offered <= (needed | optional),
+            "negative_false_accept": bool(offered) if not needed else None,
+            "structural_verified": bool(offered), "semantic_verified": False,
+            "facts_verified": False, "quality_verified": False,
+            "automatic_promotion": False, "action_authorized": False}
+
+
 def run_case(case, *, generate, count_tokens, planner_model, baseline_model,
              context_tokens=None, diagnostic_baseline_on_selection_failure=False):
     """generate(model,prompt,cap,json_output)->InferenceResult; no implicit retry.
