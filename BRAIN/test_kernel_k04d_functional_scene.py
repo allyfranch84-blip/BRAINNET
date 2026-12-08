@@ -169,3 +169,25 @@ def test_registered_visual_and_native_nodes_are_one_hypothesis():
     assert {e.source for e in graph.elements[0].evidence}=={'UIA','VISION'}
     assert graph.elements[0].to_dict()['action_authorized'] is False
     assert all(not e.verified for e in graph.elements[0].evidence)
+
+
+def test_visual_hypothesis_cannot_override_native_function_conflict(monkeypatch):
+    import desktop_visual_grounding as visual
+    import situated_desktop_intent as native
+    w,rows,c=fixture(name='Pesquisa',button='Buscar')
+    b=NS(_kernel=NS(vision=Mock(),eye=NS(scan_uia_properties=Mock(return_value=rows))))
+    b._move_desktop_cursor=Mock(side_effect=AssertionError('no motor'))
+    control=c['c0']
+    observation={'status':'VISUAL_CANDIDATE','box':control['rect'],'point':control['point'],
+                 'role':'text_entry','concept':'message_composer'}
+    monkeypatch.setattr(visual,'locate',Mock(return_value=observation))
+    monkeypatch.setattr(visual,'revalidate',lambda *a,**k:True)
+    monkeypatch.setattr(visual,'bind_native_field',lambda *a:control)
+    monkeypatch.setattr(native,'same_geometry',lambda _:True)
+    check=Mock(side_effect=AssertionError('conflict must precede action'))
+    monkeypatch.setattr(native,'native_control',check)
+    method=bridge_method(monkeypatch,'_visual_desktop_target')
+    plan={'action':'focus_field','target':'barra de chat','target_role':'text_entry','target_concept':'message_composer','monitor':''}
+    out=method(b,w,{'m0':{'rect':w['rect']}},plan,{},NS(check_active=lambda:None,deadline_monotonic=time.monotonic()+60))
+    assert out['status']=='TARGET_REQUIRED' and out['situated_stage']=='FUNCTIONAL_CONFLICT'
+    b._move_desktop_cursor.assert_not_called();check.assert_not_called()
