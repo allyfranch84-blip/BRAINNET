@@ -642,7 +642,8 @@ class MyelinatedPDAGEngine:
 
         The trajectory executor supplies its exact identity. Require one
         persisted observed transition for each step, matching the actual
-        step and objective. Legacy explicit callers retain their contract.
+        step and objective. Evidence must follow the latest recorded penalty.
+        Legacy callers without trajectory identity cannot revalidate a penalized route.
         True means a linked concept update committed, not that the entire
         task or durable route reinforcement has been verified.
         """
@@ -654,6 +655,10 @@ class MyelinatedPDAGEngine:
             return
         if trajectory_id is None and objective is None:
             with closing(sqlite3.connect(self.db_path, timeout=5)) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if conn.execute("SELECT 1 FROM causal_blackbox WHERE context_key=? AND lambda_obs=0 LIMIT 1",
+                                (route_key,)).fetchone():
+                    return
                 conn.execute("UPDATE concepts SET status_habilidade = 2 WHERE id IN (SELECT concept_id FROM concept_skill_routes WHERE route_key = ?)", (route_key,))
             return
         if (not isinstance(trajectory_id,str) or not 1<=len(trajectory_id)<=80
@@ -673,15 +678,26 @@ class MyelinatedPDAGEngine:
                 return
             with closing(sqlite3.connect(self.db_path,timeout=.25)) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
+                last_failure=conn.execute(
+                    "SELECT MAX(timestamp) FROM causal_blackbox WHERE context_key=? AND lambda_obs=0",
+                    (route_key,)).fetchone()[0]
+                if last_failure is not None and (type(last_failure) not in (int,float)
+                                                 or not np.isfinite(last_failure)):
+                    return
                 rows=conn.execute(
-                    "SELECT step_index,step_count,intent,lambda_obs,ncd,steps_json,execution_id "
+                    "SELECT step_index,step_count,intent,lambda_obs,ncd,steps_json,execution_id,timestamp "
                     "FROM transitions WHERE trajectory_id=? AND source='observed' "
                     "ORDER BY step_index,id LIMIT 101",(trajectory_id,)).fetchall()
                 if len(rows)!=len(steps):
                     return
                 ids=set()
                 for i,(row,step,feedback) in enumerate(zip(rows,steps,feedbacks)):
-                    index,count,intent,observed,ncd,spec,execution_id=row
+                    index,count,intent,observed,ncd,spec,execution_id,observed_at=row
+                    # Old successful steps remain historical evidence, not
+                    # evidence of recovery after a later explicit failure.
+                    if (type(observed_at) not in (int,float) or not np.isfinite(observed_at)
+                            or (last_failure is not None and observed_at<=last_failure)):
+                        return
                     if (index!=i or count!=len(steps) or intent!=objective
                             or observed!=1 or not isinstance(execution_id,str)
                             or not execution_id or execution_id in ids

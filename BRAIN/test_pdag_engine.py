@@ -773,3 +773,44 @@ def test_blackbox_marker_failure_does_not_hide_committed_penalty(pdag):
     assert report["penalty_state"]=="PENALTY_APPLIED"
     assert not report["somatic_marker_registered"]
     assert pdag.find_objective_path("rota teste") is None
+
+
+@pytest.mark.parametrize("timing",["before","equal","mixed","after","legacy"])
+def test_penalized_semantic_skill_requires_new_complete_trajectory(pdag,timing):
+    import json
+    import sqlite3
+    objective="rota teste"
+    key="trajectory:"+objective
+    _record_verified_fixture(pdag,key,objective)
+    with closing(sqlite3.connect(pdag.db_path)) as conn, conn:
+        conn.execute("INSERT INTO concepts (id,definicao,status_habilidade) VALUES ('retention','fixture',2)")
+        conn.execute("INSERT INTO concept_skill_routes VALUES ('retention',?)",(key,))
+    steps=[{"acao":"WAIT","feedback":{"lambda_obs":1,"ncd_real":.3}},
+           {"acao":"WAIT","feedback":{"lambda_obs":1,"ncd_real":.4}}]
+    for i,step in enumerate(steps):
+        pdag.record_transition("before","action","after",1,step["feedback"]["ncd_real"],"fixture",
+            execution_id=f"recovery-{i}",intent=objective,
+            steps_json=json.dumps({"executed_step":{"acao":"WAIT"}}),
+            trajectory_id="recovery-traj",step_index=i,step_count=2)
+    assert pdag.flush_pending_writes(5.)
+    receipt=pdag.apply_user_report_penalty(objective,"fixture")
+    assert receipt["status"]=="PENALTY_APPLIED"
+    with closing(sqlite3.connect(pdag.db_path)) as conn, conn:
+        penalty=conn.execute("SELECT timestamp FROM causal_blackbox WHERE snapshot_id=?",
+                             (receipt["snapshot_id"],)).fetchone()[0]
+        # Explicit fixture timestamps: do not depend on wall-clock sleeps.
+        offsets={"before":(-2,-1),"equal":(0,1),"mixed":(-1,1),
+                 "after":(1,2),"legacy":(1,2)}[timing]
+        for i,offset in enumerate(offsets):
+            conn.execute("UPDATE transitions SET timestamp=? WHERE trajectory_id=? AND step_index=?",
+                         (penalty+offset,"recovery-traj",i))
+        assert conn.execute("SELECT status_habilidade FROM concepts WHERE id='retention'").fetchone()==(1,)
+        history_before=conn.execute("SELECT * FROM transitions WHERE trajectory_id='recovery-traj' ORDER BY id").fetchall()
+    kwargs={} if timing=="legacy" else dict(trajectory_id="recovery-traj",objective=objective)
+    committed=pdag.validate_semantic_skill(key,steps,**kwargs)
+    assert (committed is True)==(timing=="after")
+    with closing(sqlite3.connect(pdag.db_path)) as conn:
+        assert conn.execute("SELECT status_habilidade FROM concepts WHERE id='retention'").fetchone()==(2 if timing=="after" else 1,)
+        assert conn.execute("SELECT * FROM transitions WHERE trajectory_id='recovery-traj' ORDER BY id").fetchall()==history_before
+    # Semantic evidence does not restore an invalidated executable route.
+    assert pdag.find_objective_path(objective,teacher_only=True) is None
