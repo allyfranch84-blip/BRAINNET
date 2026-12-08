@@ -131,3 +131,49 @@ def test_kernel_draw_consumes_pixel_map_before_model(monkeypatch):
     assert out['visual']==v['visual'] and out['visual_representation_kind']=='PIXEL_FEATURE_MAP'
     assert out['observation_receipt']['model_calls']==0 and not out['goal_verified']
     assert b._read_visible_content.call_args.kwargs['include_visual_map'] is True
+
+
+@pytest.mark.parametrize('name', ['all-minilm:latest','intfloat/multilingual-e5-small',
+                                  'multilingual-e5-base:latest','multilingual-e5-large',
+                                  'INTFLOAT/multilingual-e5-large-instruct:latest'])
+def test_c3_known_encoders_rejected_by_model_selection_and_backend(name):
+    from inference_backend import HTTPInferenceBackend, InferenceRequest, ConfigurationError
+    from unittest.mock import Mock
+    assert role(name)=='EMBEDDING_ONLY'
+    assert generation_blocked(name)
+    assert choose_model([name],'FAST',name) is None
+    for kind, endpoint in [('ollama','http://127.0.0.1:11435'),('llamacpp','http://127.0.0.1:8080')]:
+        opener=Mock(side_effect=AssertionError('encoder must not reach generation HTTP'))
+        backend=HTTPInferenceBackend(endpoint,name,kind,opener=opener)
+        req=InferenceRequest(prompt='fixture',messages=[{'role':'user','content':'fixture'}],request_id='c3-role')
+        for call in (backend.generate,backend.chat,lambda r:list(backend.stream(r)),
+                     lambda r:list(backend.stream_events(r,chat=True))):
+            with pytest.raises(ConfigurationError,match='embeddings') as error:
+                call(req)
+            assert error.value.request_id=='c3-role'
+            assert not backend.cancel('c3-role')
+        opener.assert_not_called()
+
+
+def test_c3_ollama_request_override_cannot_select_encoder():
+    from inference_backend import HTTPInferenceBackend, InferenceRequest, ConfigurationError
+    from unittest.mock import Mock
+    opener=Mock(side_effect=AssertionError('no inference'))
+    backend=HTTPInferenceBackend('http://127.0.0.1:11435','qwen2.5:1.5b','ollama',opener=opener)
+    with pytest.raises(ConfigurationError,match='embeddings'):
+        backend.generate(InferenceRequest(prompt='fixture',model='intfloat/multilingual-e5-small'))
+    opener.assert_not_called()
+
+
+def test_c3_unknown_alias_and_text_model_keep_existing_generation_contract():
+    import json
+    from inference_backend import HTTPInferenceBackend, InferenceRequest
+    from unittest.mock import MagicMock, Mock
+    for model in ('alias:latest','qwen2.5:1.5b'):
+        response=MagicMock()
+        response.__enter__.return_value=response
+        response.read.return_value=json.dumps({'response':'fixture','done':True,'done_reason':'stop'}).encode()
+        opener=Mock(return_value=response)
+        backend=HTTPInferenceBackend('http://127.0.0.1:11435',model,'ollama',opener=opener)
+        assert backend.generate(InferenceRequest(prompt='fixture')).text=='fixture'
+        opener.assert_called_once()

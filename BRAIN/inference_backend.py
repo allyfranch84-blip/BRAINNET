@@ -214,6 +214,11 @@ class HTTPInferenceBackend(InferenceBackend):
             raise ConfigurationError("Configure o modelo antes da inferencia", request.request_id or "")
         if self.kind == "llamacpp" and self.model and request.model and request.model != self.model:
             raise ModelUnavailable("Este adaptador esta vinculado a outro modelo", request.request_id or "")
+        # Reuse the same role guard as conversational model selection.
+        # Unknown aliases retain compatibility; only known non-generators fail here.
+        from model_role import generation_blocked
+        if generation_blocked(model):
+            raise ConfigurationError("Modelo de embeddings nao gera texto", request.request_id or "")
         if request.json_schema is not None:
             if not isinstance(request.json_schema,dict) or request.json_schema.get('type')!='object':
                 raise ConfigurationError("Esquema JSON invalido",request.request_id or "")

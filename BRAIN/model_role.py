@@ -5,7 +5,9 @@ An unknown role is not a verified generation capability.
 """
 ENCODER_NAMES=frozenset(('all-minilm','nomic-embed-text','nomic-embed-text-v2-moe','mxbai-embed-large',
                          'bge-m3','bge-large','snowflake-arctic-embed','snowflake-arctic-embed2',
-                         'embeddinggemma','qwen3-embedding'))
+                         'embeddinggemma','qwen3-embedding',
+                         'multilingual-e5-small','multilingual-e5-base','multilingual-e5-large',
+                         'multilingual-e5-large-instruct'))
 ENCODER_FAMILIES=frozenset(('bert','nomic-bert','modernbert','jina-bert'))
 TEXT_NAMES=frozenset(('qwen2.5','qwen2.5-coder','qwen3','qwen2.5-abliterate'))
 
