@@ -1,6 +1,14 @@
 # CONTINUIDADE — BRAINNET
 **Entrada única para a frente semântica/neuro-hiperdimensional.** Leia este arquivo no início de uma nova conversa, confirme HEADs e diffs reais; não presuma que a instalação local já foi atualizada. Este índice não substitui as diretrizes nem é prova de execução. Atualizar ao encerrar cada rodada, com evidência e pendências; manter histórico técnico nos checkpoints e Git, não transcrições integrais. Não inserir segredos, conversas privadas ou bancos pessoais.
 
+## Organização vigente — quatro chats (08/12/2026)
+
+A divisão de trabalho foi ampliada pelo operador de dois para quatro chats. O [mapa vigente de tarefas e propriedade](docs/FOUR_CHAT_INTEGRATION_MAP.md) substitui, para novas entregas, as distribuições de responsabilidade de duas frentes registradas historicamente abaixo. Não reverter nem apagar entregas antigas. A identidade de cada chat é atribuída pelo operador; este índice não autodesigna agentes.
+
+**Prioridade comum:** concluir a primeira missão K01–K05 com os 12 cenários da [matriz de aceitação](docs/KERNEL_MISSION_ACCEPTANCE.md). Integrar incrementos validados sem esperar o encerramento das quatro frentes; uma versão operacional, nenhuma arquitetura paralela.
+
+Logs vigentes: [Chat 1](docs/CHAT_1_LOG.md) · [Chat 2](docs/CHAT_2_LOG.md) · [Chat 3](docs/CHAT_3_LOG.md) · [Chat 4](docs/CHAT_4_LOG.md). HEADs históricos abaixo são referências, não o estado atual. Confirmar HEAD e CI na abertura e no fechamento de cada entrega.
+
 ## Estado e autoridade
 - Repositório: https://github.com/allyfranch84-blip/BRAINNET
 - Raiz operacional: A:\BRAINNET; a pasta aninhada BRAINNET não é a operação.
