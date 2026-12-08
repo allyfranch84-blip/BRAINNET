@@ -462,7 +462,7 @@ def test_route_reinforcement_requires_bounded_final_evidence(mode):
     assert env[fn.name](objective,key,steps,observation)==(mode=="observed")
 
 
-def test_both_trajectory_paths_gate_positive_learning_and_keep_failure_recording():
+def test_both_trajectory_paths_gate_positive_learning_and_use_failure_receipt():
     import ast
     from pathlib import Path
     tree=ast.parse(Path(__file__).with_name("causal_trajectory.py").read_text(encoding="utf-8-sig"))
@@ -494,7 +494,11 @@ def test_both_trajectory_paths_gate_positive_learning_and_keep_failure_recording
                     for x in ast.walk(node.test)):
                 guarded=True
         assert guarded
-    assert (positive,negative,other)==(2,2,4)
+    assert (positive,negative,other)==(2,0,4)
+    assert sum(isinstance(n,ast.Call) and ast.unparse(n.func)=="self._report_route_failure"
+               for n in ast.walk(fn))==2
+    assert not any(isinstance(n,ast.Call) and ast.unparse(n.func)=="self._executar_primitiva"
+                   for n in ast.walk(fn))
     assert sum(isinstance(n,ast.Call) and ast.unparse(n.func)=="self._route_reinforcement_eligible"
                for n in ast.walk(fn))==2
 
@@ -814,3 +818,86 @@ def test_penalized_semantic_skill_requires_new_complete_trajectory(pdag,timing):
         assert conn.execute("SELECT * FROM transitions WHERE trajectory_id='recovery-traj' ORDER BY id").fetchall()==history_before
     # Semantic evidence does not restore an invalidated executable route.
     assert pdag.find_objective_path(objective,teacher_only=True) is None
+
+
+
+@pytest.mark.parametrize("mode",["measured","exception","not_measured","bad_ncd","wrong_key","cancelled","no_blackbox"])
+def test_trajectory_negative_evidence_flows_to_existing_blackbox(pdag,mode):
+    import ast
+    import asyncio
+    import logging
+    import numpy as np
+    from pathlib import Path
+    from threading import Event
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from adaptive_resource_controller import current_task_budget,SharedTaskBudget,ExecutionLimits
+    from pdag_engine import trajectory_storage_key
+    objective="rota teste"
+    key=trajectory_storage_key(objective)
+    _record_verified_fixture(pdag,key,objective)
+    tree=ast.parse(Path(__file__).with_name("causal_trajectory.py").read_text(encoding="utf-8-sig"))
+    fn=next(n for n in ast.walk(tree) if isinstance(n,ast.AsyncFunctionDef)
+            and n.name=="_report_route_failure")
+    env=dict(np=np,asyncio=asyncio,trajectory_storage_key=trajectory_storage_key,
+             logger=logging.getLogger("failure_fixture"),require_action_allowed=Mock())
+    exec(compile(ast.Module(body=[fn],type_ignores=[]),"trajectory_failure","exec"),env)
+    def report(**kw):
+        result,_=_blackbox_report_fixture(pdag,kw["acao_executada"],kw["estado_observado"])
+        return result
+    reporter=Mock(side_effect=report)
+    engine=SimpleNamespace(blackbox=None if mode=="no_blackbox" else
+                           SimpleNamespace(registrar_falha_e_punir=reporter))
+    feedback={"status":"FAILED_FACTUAL","lambda_obs":0,"ncd_real":.1,
+              "verification_ms":2.,"execution_id":"fixture"}
+    if mode=="exception":feedback=None
+    elif mode=="not_measured":feedback.pop("verification_ms")
+    elif mode=="bad_ncd":feedback["ncd_real"]=float("nan")
+    cancel=Event()
+    if mode=="cancelled":cancel.set()
+    budget=SharedTaskBudget("failure-fixture","BALANCED",time.monotonic()+60,cancel,
+                            ExecutionLimits(1,0,0,0))
+    before=pdag.route_versions(key)
+    token=current_task_budget.set(budget)
+    try:
+        state=asyncio.run(env[fn.name](engine,objective,
+                    "trajectory:other" if mode=="wrong_key" else key,feedback))
+    finally:current_task_budget.reset(token)
+    if mode=="measured":
+        assert state=="PENALTY_APPLIED"
+        reporter.assert_called_once()
+        assert pdag.find_objective_path(objective,teacher_only=True) is None
+        assert pdag.route_versions(key)!=before
+    else:
+        assert state==("UNAVAILABLE" if mode in ("cancelled","no_blackbox") else "INSUFFICIENT_EVIDENCE")
+        reporter.assert_not_called()
+        assert pdag.route_versions(key)==before
+
+
+def test_unconfirmed_click_returns_recovery_required_without_second_dispatch():
+    import ast
+    import asyncio
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    tree=ast.parse(Path(__file__).with_name("causal_trajectory.py").read_text(encoding="utf-8-sig"))
+    fn=next(n for n in ast.walk(tree) if isinstance(n,ast.AsyncFunctionDef)
+            and n.name=="executar_trajetoria_completa")
+    loop=next(n for n in fn.body if isinstance(n,ast.For) and ast.unparse(n.target)=="(idx, p)")
+    failure=next(n for n in loop.body if isinstance(n,ast.If)
+                 and ast.unparse(n.test)=="resultado['lambda_obs'] != 1")
+    wrapper=ast.parse("async def branch(self,resultado,p,objetivo,chave_pdag,is_background,monologo,idx,passos,t0):\n    pass")
+    wrapper.body[0].body=[failure]
+    env=dict(time=time)
+    exec(compile(ast.fix_missing_locations(wrapper),"failed_step_branch","exec"),env)
+    host=SimpleNamespace(_report_route_failure=AsyncMock(return_value="INSUFFICIENT_EVIDENCE"),
+                         _executar_primitiva=AsyncMock())
+    step={"acao":"CLICK","target":"fixture","feedback":{"lambda_obs":0,"ncd_real":None}}
+    feedback={"lambda_obs":0,"failure_reason":"ACTION_EXCEPTION: fixture"}
+    r=asyncio.run(env["branch"](host,feedback,step,"rota teste","trajectory:rota teste",
+                                False,[],0,[step],time.perf_counter_ns()))
+    assert r["status"]=="FALHA_REALIDADE" and not r["sucesso_real"]
+    assert r["detalhes"]["recovery_state"]=="NEW_OBSERVATION_REQUIRED"
+    assert r["detalhes"]["penalty_state"]=="INSUFFICIENT_EVIDENCE"
+    host._report_route_failure.assert_awaited_once()
+    host._executar_primitiva.assert_not_called()

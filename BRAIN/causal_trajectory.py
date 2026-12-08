@@ -980,6 +980,47 @@ class CausalTrajectoryEngine:
         target = literal_open_target(objective, parse_objectives(objective))
         return target is not None and route_key == trajectory_storage_key(objective)
 
+    async def _report_route_failure(self, objective, route_key, feedback, *, is_background=False):
+        """Send only a measured negative step to the existing retention path.
+
+        A failed verification is not proof of the root cause or of the
+        absence of an effect. Never learn a route failure from an exception
+        without a completed measurement, or repeat an uncertain action.
+        """
+        if (not isinstance(feedback, dict) or route_key != trajectory_storage_key(objective)
+                or feedback.get("status") != "FAILED_FACTUAL"
+                or type(feedback.get("lambda_obs")) is not int or feedback["lambda_obs"] != 0
+                or type(feedback.get("ncd_real")) not in (int,float)
+                or not 0 <= feedback["ncd_real"] <= 1
+                or type(feedback.get("verification_ms")) not in (int,float)
+                or not np.isfinite(feedback["verification_ms"]) or feedback["verification_ms"] < 0
+                or not isinstance(feedback.get("execution_id"),str) or not feedback["execution_id"]):
+            return "INSUFFICIENT_EVIDENCE"
+        reporter = getattr(getattr(self,"blackbox",None),"registrar_falha_e_punir",None)
+        if not callable(reporter):
+            return "UNAVAILABLE"
+        from adaptive_resource_controller import current_task_budget
+        budget = current_task_budget.get()
+        def commit_report():
+            if current_task_budget.get() is not budget:
+                return "UNAVAILABLE"
+            if budget is not None:
+                budget.check_active()
+            require_action_allowed("EXECUTE",is_background)
+            report = reporter(intencao_original=objective,
+                acao_executada={"tipo":"TRAJECTORY_FAILED"},
+                estado_esperado={"step_verified":True},
+                estado_observado={"lambda_obs":0,"ncd_real":feedback["ncd_real"]},
+                motivo_punicao="Verificação do passo não satisfeita; causa não determinada.")
+            state = report.get("penalty_state") if isinstance(report,dict) else None
+            return state if state in ("PENALTY_APPLIED","NOT_FOUND","UNAVAILABLE",
+                                      "INSUFFICIENT_EVIDENCE") else "UNAVAILABLE"
+        try:
+            return await asyncio.to_thread(commit_report)
+        except Exception:
+            logger.debug("Route failure receipt unavailable",exc_info=True)
+            return "UNAVAILABLE"
+
     @authorized_trajectory
     async def executar_trajetoria_completa(
         self,
@@ -1042,6 +1083,7 @@ class CausalTrajectoryEngine:
                             passos_mielinizados = []
                             break
             if passos_mielinizados:
+                failed_feedback = None
                 try:
                     for semantic_index, p in enumerate(passos_mielinizados):
                         async def _acao_reflexa(passo=p):
@@ -1062,6 +1104,7 @@ class CausalTrajectoryEngine:
                             )
                         p["feedback"] = {key: resultado[key] for key in ("lambda_obs", "ncd_real", "expected_delta", "reward")}
                         if resultado["lambda_obs"] != 1:
+                            failed_feedback = resultado
                             raise RuntimeError(resultado["failure_reason"])
                     goal_observation = await self._final_goal_observation(goals, passos_mielinizados, objective=objetivo, is_background=is_background)
                     elapsed_ms = (time.perf_counter_ns() - t0) / 1_000_000.0
@@ -1089,17 +1132,17 @@ class CausalTrajectoryEngine:
                         "detalhes": passos_mielinizados
                     }
                 except Exception as ex:
-                    self.pdag.record_execution(
-                        route_key, objetivo, {"passos": passos_mielinizados, "failure_reason": str(ex)},
-                        reinforcement=0.0, vsa_engine=self.vsa,
-                    )
+                    penalty_state = await self._report_route_failure(
+                        objetivo,route_key,failed_feedback,is_background=is_background)
                     return {
                         "status": "FALHA_REALIDADE",
                         "monologo": ["Falha no fast-path mielinizado."],
                         "rota_mielinizada": True, "sucesso_real": False,
                         "passos_concluidos": "0/1",
                         "tempo_total_ms": round((time.perf_counter_ns() - t0) / 1_000_000.0, 2),
-                        "detalhes": {"failure_reason": f"FAST_PATH_EXCEPTION: {type(ex).__name__}: {ex}"}
+                        "detalhes": {"failure_reason": f"FAST_PATH_EXCEPTION: {type(ex).__name__}: {ex}",
+                                     "penalty_state":penalty_state,
+                                     "recovery_state":"NEW_OBSERVATION_REQUIRED"}
                     }
 
         # 2. Decomposição Probabilística
@@ -1133,32 +1176,11 @@ class CausalTrajectoryEngine:
                 key: resultado[key] for key in ("lambda_obs", "ncd_real", "expected_delta", "reward")
             }
 
-            if resultado["lambda_obs"] == 0 and p.get("p", p.get("acao")) == "CLICK" and p.get("target"):
-                try:
-                    await self._executar_primitiva("LOCATE_VISUAL", {"target": p["target"], "force_vlm": True,
-                                                                    "exclude_point": _last_clicked.get()})
-                    async def visual_action():
-                        return await self._executar_primitiva("CLICK", {"target": p["target"]})
-                    retry = await self.execute_subgoal(f"{chave_pdag}::visual_retry_{idx}", visual_action,
-                        contract=self._contract_for_action("CLICK"), click_target={"element": p["target"]},
-                        intent=objetivo, step=p, pipeline=passos, trajectory_id=semantic_route_id,
-                        step_index=idx, step_count=len(passos))
-                    p["prior_feedback"], p["visual_retry"] = p["feedback"], True
-                    p.pop("x", None)
-                    p.pop("y", None)
-                    resultado = retry
-                    p["feedback"] = {key: retry[key] for key in ("lambda_obs", "ncd_real", "expected_delta", "reward")}
-                except Exception as ex:
-                    logger.warning("[VISUAL]: Recuperacao limitada falhou: %s", ex, exc_info=True)
-
+            # An unconfirmed click may already have had an effect. Do not
+            # automatically choose another point and dispatch a second click.
             if resultado["lambda_obs"] != 1:
-                self.pdag.record_execution(
-                    context_key=chave_pdag,
-                    intent=objetivo,
-                    pipeline={"status": "FAILED_FACTUAL", "failure_reason": resultado["failure_reason"], "step": idx, "passos": passos},
-                    reinforcement=0.0,
-                    vsa_engine=self.vsa,
-                )
+                penalty_state = await self._report_route_failure(
+                    objetivo,chave_pdag,resultado,is_background=is_background)
                 return {
                     "status": "FALHA_REALIDADE",
                     "monologo": monologo,
@@ -1170,6 +1192,8 @@ class CausalTrajectoryEngine:
                         "failure_reason": resultado["failure_reason"],
                         "lambda_obs": 0,
                         "feedback": p["feedback"],
+                        "penalty_state":penalty_state,
+                        "recovery_state":"NEW_OBSERVATION_REQUIRED",
                     },
                 }
 
