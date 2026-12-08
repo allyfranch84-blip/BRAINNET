@@ -266,20 +266,32 @@ def scan_explicit_concept(hwnd,pid,kind,*,scanner,provider_available,index,
         before=identity()
         if not observation_fresh(start,clock()):
             raise ValueError('CONTEXT_CHANGED')
+        native_context_lost=False
         def checked_inspect(h):
-            current=identity()
-            if current!=before or not observation_fresh(start,clock()):
-                raise ValueError('CONTEXT_CHANGED')
-            return dict(hwnd=h,pid=pid,started=current['process_started'],
-                        rect=current['window_rect'])
+            nonlocal native_context_lost
+            try:
+                current=identity()
+                if current!=before:
+                    raise NativeContextLost()
+                if not observation_fresh(start,clock()):
+                    raise ValueError('CONTEXT_CHANGED')
+                return dict(hwnd=h,pid=pid,started=current['process_started'],
+                            rect=current['window_rect'])
+            except NativeContextLost:
+                native_context_lost=True
+                raise
         scan=scan_explicit_window(hwnd,pid,scanner=scanner,provider_available=provider_available,
                                   inspector=checked_inspect,keep_rows=True,clock=clock)
         rows=scan.pop('rows',None)
         scan.pop('_window_binding',None)
+        if native_context_lost:
+            return done('CONTEXT_CHANGED')
         if scan['status']!='OBSERVED':return done(scan['status'])
         if not isinstance(rows,list) or len(rows)>=100:return done('OBSERVATION_INCOMPLETE')
         def check():
-            if identity()!=before or not observation_fresh(start,clock()):
+            if identity()!=before:
+                raise NativeContextLost()
+            if not observation_fresh(start,clock()):
                 raise ValueError('CONTEXT_CHANGED')
         check()
         # Do not let a discarded invalid rectangle hide an ambiguous category.

@@ -523,3 +523,34 @@ def test_concept_reader_reports_native_context_loss_without_scan(public_memory,m
     assert not r.get("source_urls") and "controle de interface" not in r["reply"]
     scanner.assert_not_called()
     assert dump(m)==before
+
+
+@pytest.mark.parametrize("change",["absent","process_lifetime","geometry"])
+def test_concept_reader_preserves_confirmed_loss_during_acquisition(public_memory,change):
+    import os
+    from uia_chat_readonly import scan_explicit_concept
+    m,index=public_memory
+    before=dump(m)
+    index=Mock(wraps=index)
+    index.read_only=True
+    pid=1 if os.getpid()!=1 else 2
+    state=dict(binding=dict(hwnd=7,pid=pid,started=1.,rect=(0,0,100,100)))
+    def scan(*args,**kwargs):
+        if change=="absent":
+            state["binding"]=None
+        elif change=="process_lifetime":
+            state["binding"]["started"]=2.
+        else:
+            state["binding"]["rect"]=(0,0,120,100)
+        return [dict(control_type="ButtonControl",rect=(10,10,40,40),is_offscreen=False)]
+    scanner=Mock(side_effect=scan)
+    r=scan_explicit_concept(7,pid,"button",scanner=scanner,provider_available=True,
+        index=index,check_active=lambda:None,scope_allowed=lambda:True,
+        inspector=lambda _:state["binding"],clock=lambda:11.)
+    assert r["status"]=="CONTEXT_CHANGED",r
+    assert not r["action_authorized"] and not r["dispatched"]
+    assert not r.get("source_urls") and "controle de interface" not in r["reply"]
+    scanner.assert_called_once_with(7,max_controls=100,include_sensitive=False)
+    index.recall_evidenced.assert_not_called()
+    index.recall_public_evidence.assert_not_called()
+    assert dump(m)==before
