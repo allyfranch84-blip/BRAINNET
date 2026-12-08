@@ -123,10 +123,9 @@ def run():
                 scanner=scan, provider_available=HAS_UIA_NATIVE,
                 index=ConceptualIndex(path,read_only=True),
                 check_active=lambda:None, scope_allowed=lambda:True)
-            # The concept consumer deliberately coalesces initial identity
-            # errors with unavailable memory; the raw UIA receipt remains
-            # TARGET_INVALID. Do not confuse the generic refusal with success.
-            assert stale['status']=='CONTEXT_OR_MEMORY_UNAVAILABLE', stale
+            # C2 now distinguishes confirmed native identity loss from
+            # generic memory/inspection failure. Require the exact receipt.
+            assert stale['status']=='CONTEXT_CHANGED', stale
             assert stale['identity_verified'] is False and stale['facts_verified'] is False
             assert stale['goal_verified'] is False and stale['semantic_learning_blocked'] is True
             assert stale['action_authorized'] is False and stale['dispatched'] is False
