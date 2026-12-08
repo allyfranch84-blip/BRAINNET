@@ -444,3 +444,57 @@ def test_world_consumer_reuses_native_geometry_and_rechecks_after_classification
     scanner.assert_called_once_with(7,max_controls=100,include_sensitive=False)
     if changed:assert r['status']=='CONTEXT_CHANGED' and 'graph' not in r
     else:assert 'graph' in r and r['status'] in ('OBSERVED','INCONCLUSIVE')
+
+
+@pytest.mark.parametrize("bad_field",["hwnd","pid"])
+def test_concept_reader_refuses_noncanonical_native_identity(public_memory,bad_field):
+    import os
+    from uia_chat_readonly import scan_explicit_concept
+    _,index=public_memory
+    pid=1 if os.getpid()!=1 else 2
+    binding=dict(hwnd=7,pid=pid,started=1.,rect=(0,0,100,100))
+    binding[bad_field]=float(binding[bad_field])
+    scanner=Mock(side_effect=AssertionError("invalid identity must not scan"))
+    r=scan_explicit_concept(7,pid,"button",scanner=scanner,provider_available=True,
+        index=index,check_active=lambda:None,scope_allowed=lambda:True,
+        inspector=lambda _:binding,clock=lambda:11.)
+    assert r["status"]=="CONTEXT_OR_MEMORY_UNAVAILABLE",r
+    assert not r["action_authorized"] and not r.get("source_urls")
+    scanner.assert_not_called()
+
+
+def test_concept_reader_expired_initial_inspection_does_not_scan(public_memory):
+    import os
+    from uia_chat_readonly import scan_explicit_concept
+    _,index=public_memory
+    pid=1 if os.getpid()!=1 else 2
+    now=[10.]
+    def inspect(hwnd):
+        now[0]=16.
+        return dict(hwnd=hwnd,pid=pid,started=1.,rect=(0,0,100,100))
+    scanner=Mock(side_effect=AssertionError("expired observation must not scan"))
+    r=scan_explicit_concept(7,pid,"button",scanner=scanner,provider_available=True,
+        index=index,check_active=lambda:None,scope_allowed=lambda:True,
+        inspector=inspect,clock=lambda:now[0])
+    assert r["status"]=="CONTEXT_OR_MEMORY_UNAVAILABLE",r
+    assert not r["action_authorized"] and not r.get("source_urls")
+    scanner.assert_not_called()
+
+
+def test_concept_reader_uses_shared_clock_during_scan(public_memory):
+    import os
+    from uia_chat_readonly import scan_explicit_concept
+    m,index=public_memory
+    before=dump(m)
+    pid=1 if os.getpid()!=1 else 2
+    now=[10.]
+    def scan(*args,**kwargs):
+        now[0]=16.
+        return [dict(control_type="ButtonControl",rect=(10,10,40,40),is_offscreen=False)]
+    r=scan_explicit_concept(7,pid,"button",scanner=scan,provider_available=True,
+        index=index,check_active=lambda:None,scope_allowed=lambda:True,
+        inspector=lambda h:dict(hwnd=h,pid=pid,started=1.,rect=(0,0,100,100)),
+        clock=lambda:now[0])
+    assert r["status"]=="OBSERVATION_EXPIRED",r
+    assert not r["action_authorized"] and not r.get("source_urls")
+    assert dump(m)==before

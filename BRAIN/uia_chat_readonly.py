@@ -247,24 +247,25 @@ def scan_explicit_concept(hwnd,pid,kind,*,scanner,provider_available,index,
             raise ValueError('CONTEXT_CHANGED')
     def identity():
         active()
-        value=inspect(hwnd)
-        if (not isinstance(value,dict) or value.get('hwnd')!=hwnd or value.get('pid')!=pid
-                or type(value.get('started')) not in (int,float)
-                or not math.isfinite(value['started']) or value['started']<=0
-                or not _valid_rect(value.get('rect'))):
+        value=window_binding(inspect(hwnd))
+        active()
+        if (value is None or value['hwnd']!=hwnd or value['pid']!=pid):
             raise ValueError('CONTEXT_CHANGED')
         return dict(hwnd=hwnd,pid=pid,process_started=value['started'],
-                    window_rect=tuple(value['rect']))
+                    window_rect=value['rect'])
     try:
         start=clock()
         before=identity()
+        if not observation_fresh(start,clock()):
+            raise ValueError('CONTEXT_CHANGED')
         def checked_inspect(h):
             current=identity()
-            if current!=before:raise ValueError('CONTEXT_CHANGED')
+            if current!=before or not observation_fresh(start,clock()):
+                raise ValueError('CONTEXT_CHANGED')
             return dict(hwnd=h,pid=pid,started=current['process_started'],
                         rect=current['window_rect'])
         scan=scan_explicit_window(hwnd,pid,scanner=scanner,provider_available=provider_available,
-                                  inspector=checked_inspect,keep_rows=True)
+                                  inspector=checked_inspect,keep_rows=True,clock=clock)
         rows=scan.pop('rows',None)
         scan.pop('_window_binding',None)
         if scan['status']!='OBSERVED':return done(scan['status'])
