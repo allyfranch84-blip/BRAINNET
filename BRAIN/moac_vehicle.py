@@ -667,16 +667,19 @@ def chat_receipt(plan,text,spans,origin):
             "facts_verified":False,"quality_verified":False}
 
 def chat_footer(meta,budget,total_s):
-    # Count actual task calls/tokens, including a failed planning attempt.
+    # Legacy reported is a subtotal of known output counts, not total cost.
     usage=budget.get("token_usage") or {}
     reported=usage.get("reported")
+    if type(reported) is not int or reported<0:
+        reported=None
     model=budget.get("selected_model") or meta.get("model") or "nenhum"
     route=meta["path"]
     mode=meta["mode"]
     result=(f"\n\n---\nMOAC.V2.1 · modo {mode} · rota {route} · "
             f"{total_s*1000:.1f} ms no kernel · modelo {model} · "
             f"inferências {budget.get('inference_calls_used','?')} · "
-            f"tokens reportados {reported if reported is not None else 'não informados'}"
+            f"tokens de saída reportados (subtotal) {reported if reported is not None else 'não informados'}"
+            f" · entrada e cobertura de contagem não informadas; custo total desconhecido"
             f" · {meta.get('words',0)} palavras.")
     if meta.get("planning_s") is not None:
         result+=f" Plano/recuperação {meta['planning_s']*1000:.2f} ms."
@@ -723,8 +726,8 @@ def chat_footer(meta,budget,total_s):
         result+=f" Ensaio V3.4B: {b['chars']}/{b['limit']} caracteres de corpo ({100*b['fill']:.1f}%); teto de saída do modelo {b['token_cap']} tokens; corte={b['truncated']}; faixa comparável de tamanho={b['size_eligible']}; qualidade não verificada."
         if b["chars"] and total_s>0:
             result+=f" Vazão ponta a ponta: {b['chars']/total_s:.1f} caracteres/s."
-        if reported is not None and reported>0:
-            result+=f" {b['chars']/reported:.2f} caracteres por token de saída reportado."
+        # The legacy subtotal has no coverage guarantee across model calls.
+        result+=" Razão caracteres/token omitida: cobertura de contagem desconhecida."
     if mode!="auto":
         result+=" Ensaio sem histórico, recuperação, pesquisa ou admissão no MOAC nesta rota. Não implica cache do modelo frio."
     return result

@@ -461,3 +461,23 @@ def test_claim_subset_audit_distinguishes_partial_block_and_exact_required():
     assert not partial["all_objectives_complete"]
     with pytest.raises(ValueError, match="AMBIGUOUS_SELECTION_MODE"):
         evaluate_proposition_coverage(case, [1], selected_claims=[[1,0]], objectives=objectives)
+
+
+@pytest.mark.parametrize("reported,shown",[(None,"não informados"),(0,"0"),(23,"23"),
+                                             (True,"não informados"),(-1,"não informados"),
+                                             ("23","não informados")])
+def test_daily_vehicle_footer_never_equates_legacy_subtotal_with_total(reported,shown):
+    from moac_vehicle import chat_footer
+    meta={"path":"chat_benchmark_plan","mode":"auto","words":4,
+          "benchmark":{"chars":400,"limit":400,"fill":1.0,"token_cap":264,
+                       "truncated":False,"size_eligible":True}}
+    budget={"token_usage":{"reported":reported,"estimated":80},
+            "inference_calls_used":2,"selected_model":"fixture"}
+    before=repr(budget)
+    text=chat_footer(meta,budget,1.0)
+    assert "tokens de saída reportados (subtotal) "+shown+" ·" in text
+    assert "custo total desconhecido" in text
+    assert "Razão caracteres/token omitida" in text
+    assert "caracteres por token de saída reportado" not in text
+    assert "400.0 caracteres/s" in text
+    assert repr(budget)==before
