@@ -2151,7 +2151,7 @@ class BrainnetBridge:
             from memory_recall import recall
             query=prompt_raw[len('/memory recall '):].strip()
             try:
-                outcome=recall(Path(__file__).resolve().parent,query,engine=self._kernel.vsa)
+                outcome=recall(Path(__file__).resolve().parent,query,engine=self._kernel.vsa,budget=current_task_budget.get())
             except ValueError as exc:
                 return {'status':'ACTION_BLOCKED','reply':str(exc),'logs':[],'dispatched':False}
             lines=['Recuperação histórica somente leitura; sem autorização de execução.']
@@ -2162,7 +2162,9 @@ class BrainnetBridge:
             lines.append(f"Candidatos encontrados: {outcome['candidate_count']}; exibidos: {len(outcome['matches'])}.")
             if outcome['approximate_truncated']:
                 lines.append('Busca aproximada limitada pelo prazo.')
-            if not outcome['matches']:
+            if outcome.get('search_truncated'):
+                lines.append('Busca interrompida ou incompleta; ausência de correspondência não demonstrada.')
+            elif not outcome['matches']:
                 lines.append('Nenhum registro correspondente encontrado nas fontes consultadas.')
             for entry in outcome['sources']:
                 lines.append(f"{entry['table']}: {entry['status']} ({entry.get('scanned',0)} examinados)" + ('; limite atingido' if entry.get('possibly_truncated') else ''))
@@ -2187,7 +2189,7 @@ class BrainnetBridge:
             if len(args)!=2:
                 return {'status':'ACTION_BLOCKED','reply':'Use /memory read <tabela> <ID>.','logs':[],'dispatched':False}
             try:
-                outcome=read_record(Path(__file__).resolve().parent,*args)
+                outcome=read_record(Path(__file__).resolve().parent,*args,budget=current_task_budget.get())
             except ValueError as exc:
                 return {'status':'ACTION_BLOCKED','reply':str(exc),'logs':[],'dispatched':False}
             reply=f"Registro histórico: {outcome['status']}. Nenhuma ação executada."

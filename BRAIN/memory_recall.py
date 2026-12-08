@@ -23,46 +23,91 @@ def _words(value):
     folded=''.join(c for c in unicodedata.normalize('NFKD',str(value).casefold()) if not unicodedata.combining(c))
     return set(''.join(c if c.isalnum() else ' ' for c in folded).split())
 
-def _open(path,deadline):
-    conn=sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=.3)
-    conn.execute('PRAGMA query_only=ON')
-    conn.set_progress_handler(lambda:int(time.monotonic()>=deadline),1000)
-    return conn
+class _Interrupted(Exception):
+    pass
+
+
+def _stop_reason(deadline,budget):
+    if budget is not None:
+        try:
+            if budget.check_active() is False:
+                return 'CANCELLED_OR_EXPIRED'
+        except Exception:
+            return 'CANCELLED_OR_EXPIRED'
+    return 'INCONCLUSIVE' if time.monotonic()>=deadline else None
+
+
+def _guard(deadline,budget):
+    reason=_stop_reason(deadline,budget)
+    if reason:
+        raise _Interrupted(reason)
+
+
+def _deadline(seconds,budget):
+    local=time.monotonic()+seconds
+    return min(local,budget.deadline_monotonic) if budget is not None else local
+
+
+def _open(path,deadline,budget=None):
+    _guard(deadline,budget)
+    conn=sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,
+                         timeout=min(.3,max(0.,deadline-time.monotonic())))
+    try:
+        conn.execute('PRAGMA query_only=ON')
+        conn.set_progress_handler(lambda:int(_stop_reason(deadline,budget) is not None),1000)
+        return conn
+    except BaseException:
+        conn.close()
+        raise
 
 def _grams(tokens):
     return {word[i:i+3] for word in tokens for i in range(len(word)-2)}
 
-def _label_vector(engine,grams):
+def _label_vector(engine,grams,guard=lambda:None):
     # A deliberately small associative lexical representation, not an embedding
     # of meaning. No shared token cache or retained matrix is allocated.
     import numpy as np
     total=np.zeros(engine.dim,dtype=np.complex64)
     for gram in sorted(grams):
+        guard()
         total+=engine.generate_vector('recall:trigram:v1:'+gram)
     return np.exp(1j*np.angle(total)).astype(np.complex64)
 
-def recall(directory,query,*,limit=12,seconds=3.0,engine=None):
+def recall(directory,query,*,limit=12,seconds=3.0,engine=None,budget=None):
+    try:
+        return _recall(directory,query,limit=limit,seconds=seconds,engine=engine,budget=budget)
+    except _Interrupted as exc:
+        return {'status':str(exc),'matches':[],'sources':[],'candidate_count':0,
+                'approximate_truncated':False,'search_truncated':True,'execution_authorized':False}
+
+
+def _recall(directory,query,*,limit,seconds,engine,budget):
     if not isinstance(query,str) or not query.strip() or len(query)>200 or type(limit) is not int or not 1<=limit<=30:
         raise ValueError('Consulta inválida')
     tokens=_words(query)
     if not tokens:
         raise ValueError('Consulta sem termos')
-    deadline=time.monotonic()+seconds
+    deadline=_deadline(seconds,budget)
+    guard=lambda:_guard(deadline,budget)
+    guard()
     results=[]; sources=[]
     qgrams=_grams(tokens)
-    qvector=_label_vector(engine,qgrams) if engine is not None and qgrams else None
+    qvector=_label_vector(engine,qgrams,guard) if engine is not None and qgrams else None
     scores={}
     approximate_truncated=False
     for name,table,key,label,stamp,count in SOURCES:
+        guard()
         path=Path(directory)/name
         if not path.is_file():
             sources.append({'table':table,'status':'ABSENT'})
             continue
         try:
-            with closing(_open(path,deadline)) as conn:
+            with closing(_open(path,deadline,budget)) as conn:
                 # Fixed allowlist of identifiers; never run SQL supplied by a user.
                 rows=conn.execute(f'SELECT {key}, substr({label},1,240), {stamp}, {count or "NULL"} FROM {table} ORDER BY {stamp} DESC LIMIT 5000').fetchall()
+            guard()
             for ref,text,ts,n in rows:
+                guard()
                 candidate=_words(text or '')
                 overlap=len(tokens&candidate)
                 score=overlap/len(tokens)
@@ -74,13 +119,11 @@ def recall(directory,query,*,limit=12,seconds=3.0,engine=None):
                     grams=_grams(candidate)
                     if not grams & qgrams:
                         continue
-                    if time.monotonic()>=deadline:
-                        approximate_truncated=True
-                        continue
+                    guard()
                     cache_key=tuple(sorted(grams))
                     if cache_key not in scores:
                         import numpy as np
-                        vec=_label_vector(engine,grams)
+                        vec=_label_vector(engine,grams,guard)
                         scores[cache_key]=float(np.real(np.vdot(qvector,vec))/engine.dim)
                     similarity=scores[cache_key]
                     if similarity<0.10:
@@ -91,7 +134,9 @@ def recall(directory,query,*,limit=12,seconds=3.0,engine=None):
                                 'historical_verification':'EFFECT_RECORDED' if table=='verified_experiences' else 'UNKNOWN','execution_authorized':False})
             sources.append({'table':table,'status':'READ','scanned':len(rows),'possibly_truncated':len(rows)==5000})
         except (sqlite3.Error,OSError) as exc:
+            guard()
             sources.append({'table':table,'status':'UNAVAILABLE','error':type(exc).__name__})
+    guard()
     results.sort(key=lambda r:(r['lexical_score'],r['fhrr_similarity'] or 0,r['timestamp'] or 0),reverse=True)
     # In hybrid mode, leave room for different concepts and sources rather
     # than returning twelve identical process labels.
@@ -107,11 +152,19 @@ def recall(directory,query,*,limit=12,seconds=3.0,engine=None):
                 break
     else:
         selected=results[:limit]
+    guard()
     return {'status':'OBSERVED' if any(s['status']=='READ' for s in sources) else 'UNAVAILABLE',
             'matches':selected,'sources':sources,'candidate_count':len(results),
-            'approximate_truncated':approximate_truncated,'execution_authorized':False}
+            'approximate_truncated':approximate_truncated,'search_truncated':False,'execution_authorized':False}
 
-def read_record(directory,table,record_id,*,seconds=2.0):
+def read_record(directory,table,record_id,*,seconds=2.0,budget=None):
+    try:
+        return _read_record(directory,table,record_id,seconds=seconds,budget=budget)
+    except _Interrupted as exc:
+        return {'status':str(exc),'execution_authorized':False}
+
+
+def _read_record(directory,table,record_id,*,seconds,budget):
     """Read a single explicitly named record, with a bounded raw payload.
     Do not automatically add the returned payload to a motor/LLM prompt.
     """
@@ -122,15 +175,19 @@ def read_record(directory,table,record_id,*,seconds=2.0):
     if source is None or not isinstance(record_id,str) or not record_id or len(record_id)>256:
         raise ValueError('Fonte ou ID inválido')
     name,_,key,label,stamp,_=source
+    deadline=_deadline(seconds,budget)
+    _guard(deadline,budget)
     path=Path(directory)/name
     if not path.is_file():
         return {'status':'UNAVAILABLE','execution_authorized':False}
     try:
-        with closing(_open(path,time.monotonic()+seconds)) as conn:
+        with closing(_open(path,deadline,budget)) as conn:
             column=payloads[table]
             row=conn.execute(f'SELECT substr({label},1,240), {stamp}, substr({column},1,4000), length({column}) FROM {table} WHERE {key}=?',(record_id,)).fetchone()
     except (sqlite3.Error,OSError):
+        _guard(deadline,budget)
         return {'status':'UNAVAILABLE','execution_authorized':False}
+    _guard(deadline,budget)
     if row is None:
         return {'status':'NOT_FOUND','execution_authorized':False}
     return {'status':'OBSERVED','table':table,'id':record_id,'label':row[0],
