@@ -268,6 +268,10 @@ def memory_plan(topic,candidates):
         if c.source!="PUBLIC_SOURCE_UNVERIFIED" or not PUBLIC_URL.fullmatch(c.source_url) or r.negative:
             continue
         if topic_key not in (r.subject,c.source_alias) or r.predicate not in ("is_a","has_part","has_function"):continue
+        # The object surface must still denote the relation's stored object.
+        # A corrupt/legacy surface must not replace a claim silently.
+        if not isinstance(c.object_surface,str) or canonical(c.object_surface)!=r.object:
+            continue
         # Find the grammatical subject immediately before an explicit verb
         # of the observed relation. Article is optional; number is not guessed
         # from the object. For the singular source title, allow its regular plural.
@@ -281,13 +285,20 @@ def memory_plan(topic,candidates):
         form="(?:"+"|".join(forms)+")"
         # Preserve an explicit synonymous subject with its grammatical number.
         subject=r"(?:(?:um|uma|o|a|os|as|uns|umas) )?"+form+r"(?: ou "+form+r")?"
-        verb=r"(?:é composta por|é composto por|são compostas por|são compostos por|possui|possuem|contém|contêm|consiste em|consistem em|é|são|tem como função|têm como função)"
+        part_verb="(?:"+PUBLIC_PART_PATTERN+"|são compostas por|são compostos por|consistem em)"
+        function_verb="(?:"+PUBLIC_FUNCTION_PATTERN+")"
+        plain=source_plain(c.source_span)
         if r.predicate=="has_function":
-            verb="(?:"+PUBLIC_FUNCTION_PATTERN+")"
+            verb=function_verb
         elif r.predicate=="has_part":
-            # Preserve already supported plural forms from older receipts.
-            verb="(?:"+PUBLIC_PART_PATTERN+"|são compostas por|são compostos por|consistem em)"
-        m=re.search(r"\b("+subject+r")\s+("+verb+r")\b",source_plain(c.source_span),re.I)
+            verb=part_verb
+        else:
+            # Reject a legacy misclassified composition/function before the
+            # shorter copula can match its prefix; do not reinterpret it.
+            if re.search(r"\b"+subject+r"\s+(?:"+part_verb+"|"+function_verb+r")\b",plain,re.I):
+                continue
+            verb=r"(?:é|são)"
+        m=re.search(r"\b("+subject+r")\s+("+verb+r")\b",plain,re.I)
         if not m:continue
         subj=m[1]
         num="plural" if m[2].casefold() in ("são","possuem","contêm","consistem em","são compostas por","são compostos por",*PUBLIC_FUNCTION_VERBS[1]) else "singular"

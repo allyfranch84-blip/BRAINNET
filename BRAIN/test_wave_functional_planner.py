@@ -378,3 +378,29 @@ def test_expansion_reference_is_bound_to_actual_selected_claim_not_just_object()
     assert urls==['https://pt.wikipedia.org/?oldid=1','https://pt.wikipedia.org/?oldid=2']
     assert 'baterias possuem' not in text.casefold()
     assert verify_realization(plan,text,spans)
+
+
+@pytest.mark.parametrize("span",[
+    "motor possui um rotor.",
+    "motor é composto por um rotor.",
+    "motor é constituído por um rotor.",
+    "motor serve para mover objetos.",
+    "motor tem como função mover objetos.",
+])
+def test_memory_realizer_does_not_relabel_legacy_relation_from_incompatible_verb(span):
+    from moac_vehicle import PlanError
+    row=replace(candidate("motor","is_a","um rotor"),source_span=span)
+    with pytest.raises(PlanError,match="NO_REUSABLE_SOURCE_RELATIONS"):
+        memory_plan("motor",(row,))
+
+
+def test_memory_realizer_rejects_inconsistent_object_surface_without_mutating_source():
+    from moac_vehicle import PlanError
+    original=candidate("motor","has_part","um rotor")
+    altered=replace(original,object_surface="uma bateria")
+    with pytest.raises(PlanError,match="NO_REUSABLE_SOURCE_RELATIONS"):
+        memory_plan("motor",(altered,))
+    plan,refs,_=memory_plan("motor",(original,))
+    assert plan.sections[0][1][0].object=="um rotor"
+    assert refs[0]["object"]=="rotor"
+    assert refs[0]["span"]==original.source_span
