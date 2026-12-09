@@ -277,9 +277,19 @@ def scoped_composition(request):
     """
     import re
     if not isinstance(request,str) or len(request)>8300:return None
-    m=re.fullmatch(r'(?:por favor[,]?\s+)?(?P<scope>no|na|em)\s+(?P<field>[^\n\r:;?]{1,180}?)\s+(?P<verb>escreva|digite|insira|preencha)\s*[:：]?\s+(?P<payload>[\s\S]+)',request.strip(),re.I)
+    # Preserve both explicit subgoals: locate/focus the field, then insert.
+    compound=re.fullmatch(r'(?:por favor[,]?\s+)?(?:clique|clica|clicar|aperte|click|foque)\s+(?P<scope>no|na|em)\s+(?P<field>[^\n\r:;?]{1,180}?)\s+(?:e|depois|em seguida)\s+(?P<verb>escreva|digite|insira|preencha)\s*(?P<delimiter>[:：])?\s+(?P<payload>[\s\S]+)',request.strip(),re.I)
+    m=compound or re.fullmatch(r'(?:por favor[,]?\s+)?(?P<scope>no|na|em)\s+(?P<field>[^\n\r:;?]{1,180}?)\s+(?P<verb>escreva|digite|insira|preencha)\s*[:：]?\s+(?P<payload>[\s\S]+)',request.strip(),re.I)
     if not m:return None
-    reference=functional_field_request('clique '+m['scope']+' '+m['field'])
+    field=m['field']
+    if compound:
+        # A bare chat reference is a functional candidate, never a site identity.
+        if ' '.join(normalized_words(field)) in ('chat','conversa'):
+            field='campo de chat'
+        # Without a literal delimiter, do not swallow another action as text.
+        if not compound['delimiter'] and contextual_composition('escreva '+m['payload']) is None:
+            return None
+    reference=functional_field_request('clique '+m['scope']+' '+field)
     if reference is None:return None
     from browser_composer_goal import valid_composition_text
     payload=m['payload']
