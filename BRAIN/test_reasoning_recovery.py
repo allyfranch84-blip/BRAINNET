@@ -72,3 +72,26 @@ def test_archive_model_receipt_is_correlated_and_drops_raw_neural_text():
     assert stored['events'][0]['model']=='qwen3:4b-instruct'
     assert 'thinking' not in stored['events'][0] and 'prompt' not in stored['events'][0]
     assert archive_projection(trace,'b'*32) is None
+
+def test_semantic_effort_and_deep_text_model_routing():
+    from conversation_policy import prose_effort, prose_model, choose_model
+    models={'brainnet-qwen35:4b-q4':'TEXT_GENERATION','qwen3:4b-thinking':'TEXT_GENERATION'}
+    assert prose_effort('Como funciona um motor?', 'FAST')=='BALANCED'
+    assert prose_effort('Explique detalhadamente como funciona um painel solar.', 'FAST')=='DEEP'
+    assert prose_effort('Compare motores elétricos e térmicos.', 'FAST')=='DEEP'
+    assert prose_effort('clique no chat e escreva oi','FAST')=='FAST'
+    assert prose_model(models,'DEEP',None)=='qwen3:4b-thinking'
+    assert prose_model(models,'BALANCED',None)=='brainnet-qwen35:4b-q4'
+    assert prose_model({'brainnet-qwen35:4b-q4':'TEXT_GENERATION'},'DEEP',None)=='brainnet-qwen35:4b-q4'
+    assert choose_model(models,'DEEP',None)=='brainnet-qwen35:4b-q4'
+
+def test_explanatory_prompt_produces_markdown_and_bounded_optional_visual():
+    from moac_discourse import fallback_prompt
+    from visual_scene import extract_optional_visual
+    import json
+    prompt=fallback_prompt('Como funciona um painel solar?',[],True)
+    assert 'Markdown' in prompt and 'brainnet-viz' in prompt and 'Não invente dados' in prompt
+    diagram={'explanation':'Conversão de energia','visual':{'type':'diagram','title':'Efeito fotovoltaico','nodes':[{'id':'a','label':'Fótons'},{'id':'b','label':'Célula fotovoltaica'},{'id':'c','label':'Corrente contínua'}],'edges':[{'from':'a','to':'b'},{'from':'b','to':'c'}]}}
+    body,spec=extract_optional_visual('## Princípio\nExplicação.\n\n'+chr(96)*3+'brainnet-viz\n'+json.dumps(diagram)+'\n'+chr(96)*3)
+    assert body=='## Princípio\nExplicação.'
+    assert spec['type']=='diagram' and len(spec['edges'])==2
