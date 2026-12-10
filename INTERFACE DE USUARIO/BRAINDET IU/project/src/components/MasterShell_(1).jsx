@@ -1062,6 +1062,10 @@ function ReasoningPanel({ events, stream, trace }) {
   const cost=neuralCostReceipt(last.budget?.neural_cost);
   const summaries=rows.filter(event=>typeof event.summary==='string' && event.summary.trim());
   const native=rows.filter(event=>event.native_thinking==='RECEIVED');
+  const selected=rows.filter(event=>event.kind==='model_selected'&&typeof event.model==='string');
+  const completed=rows.filter(event=>event.kind==='inference_completed'&&typeof event.model==='string');
+  const models=selected.map(e=>e.model).filter((m,i,a)=>i===0||a[i-1]!==m);
+  const latest=summaries.at(-1);
   async function copyTrace(){
     try{
       await navigator.clipboard.writeText(JSON.stringify({schema:'OC.1',task_id:trace?.task_id??events?.[0]?.task_id,
@@ -1069,7 +1073,11 @@ function ReasoningPanel({ events, stream, trace }) {
       setCopyStatus('Copiado');
     }catch{setCopyStatus('Não foi possível copiar');}
   }
-  return <details className="mt-2 text-xs" style={{color:'var(--text)'}}>
+  return <div className="mt-2 text-xs" style={{color:'var(--text)'}}>
+    {models.length>0&&<div className="break-words" style={{color:'var(--cyan)'}}>Roteamento observado: {models.join(" → ")}</div>}
+    {completed.length>0&&<div>Última inferência concluída: {completed.at(-1).model}</div>}
+    {latest&&<div className="mt-1 whitespace-pre-wrap break-words" role="status">{latest.summary}</div>}
+    <details>
     <summary>Processamento cognitivo · {summaries.length} registros de decisão</summary>
     <div className="mt-2 space-y-2">
       {summaries.length ? summaries.map((event,index)=><div key={index} className="border-l pl-3" style={{borderColor:'var(--edge)'}}>
@@ -1097,7 +1105,7 @@ function ReasoningPanel({ events, stream, trace }) {
       {last.budget && <p>Inferências: {last.budget.inference_calls_used ?? 'Não disponível'} · subtotal de saída reportado: {reportedTokenCount(last.budget.token_usage?.reported) ?? 'Não disponível'} · reserva estimada de saída: {reportedTokenCount(last.budget.token_usage?.estimated) ?? 'Não disponível'}</p>}
       {cost ? <p>Custo neural reportado nesta tarefa: entrada {cost.input_subtotal ?? 'não reportada'} ({cost.input_reported_operations}/{cost.inference_operations} operações) · saída {cost.output_subtotal ?? 'não reportada'} ({cost.output_reported_operations}/{cost.inference_operations} operações) · total {cost.complete ? cost.total_tokens : 'desconhecido'} · reservas sem recibo: {cost.untracked_inference_reservations} · operações sem confirmação: {cost.unconfirmed_operations} · ferramentas: {cost.tool_operations}</p> : last.budget && <p>Total de tokens neurais: não disponível.</p>}
     </details>
-  </details>;
+  </details></div>;
 }
 
 function ResponseChoices({choice,pending,onSend}){
@@ -1157,9 +1165,11 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
   };
   const renderReply=m=>{
     const {body,receipt}=splitReceipt(m.text);
-    const footer=receipt?<details className="bn-model-receipt"><summary>Processamento · detalhes técnicos</summary><small>{receipt}</small></details>:null;
+    const model=receipt.match(/ · modelo ([^·]+?)(?= · |$)/)?.[1]?.trim();
+    const route=receipt.match(/ · rota ([^·]+?)(?= · |$)/)?.[1]?.trim();
+    const footer=receipt?<details className="bn-model-receipt"><summary>{model?"Modelo: "+model:"Processamento"}{route?" · "+route:""} · detalhes técnicos</summary><small>{receipt}</small></details>:null;
     const stream=streamByTask[m.taskId];
-    const recent=m.role==="ai"&&m===messages[messages.length-1]&&m.taskId===currentTaskId&&m.liveProgressive;
+    const recent=m.role==="ai"&&m===messages[messages.length-1]&&m.liveProgressive;
     const props={kernel,onOpenWeb:openBrowserTab,onNote:title=>onSend("/nota ler "+title)};
     if(!recent)return <><RichText text={body} {...props}/>{footer}</>;
     const last=lastLive.current;
@@ -1231,7 +1241,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
               </details>}
               {!peek && m.role === 'ai' && <ReasoningPanel events={reasoningByTask[m.taskId]} stream={streamByTask[m.taskId]} trace={m.cognitiveTrace} />}
               {m.longResumable && <button type="button" disabled={pending} onClick={() => onSend(`/continue ${m.longTaskId}`)}>Continuar geração</button>}
-              {m.role==="ai" && m===messages[messages.length-1] && m.resultStatus==="INCOMPLETE" && !m.longTaskId && <button type="button" className="bn-continue-response" disabled={pending||archive.busy} onClick={()=>onSend("/resposta continuar")}>Continuar resposta</button>}
+              {m.role==="ai" && m===messages[messages.length-1] && (m.resultStatus==="INCOMPLETE" || (m.resultStatus==="CANCELLED"&&m.text.endsWith("*Resposta interrompida pelo usuário; conteúdo parcial.*"))) && !m.longTaskId && <button type="button" className="bn-continue-response" disabled={pending||archive.busy} onClick={()=>onSend("/resposta continuar")}>Continuar resposta</button>}
               <div className="mt-1 flex items-center gap-2 text-[9px] opacity-40" style={MONO}>
                 <span>{m.timestamp ? new Date(m.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''}</span>
                 {Number.isFinite(m.durationMs) && <span>• {Math.round(m.durationMs)} ms · GUI↔kernel</span>}{m.resultStatus && <span>{m.resultStatus}</span>}
@@ -2302,7 +2312,7 @@ export default function MasterShell() {
         setMessages(previous => previous.some(message => message.id === id)
           ? previous.map(message => message.id === id ? { ...message, ...finalFields } : message)
           : [...previous, { id, role:'ai', timestamp:Date.now(), ...finalFields }]);
-      } else if (res?.reply) pushMessage({ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status, cognitiveTrace:correlatedResultTrace(res), liveProgressive:!!res.chat_vehicle, ...(res.visual?{visual:res.visual}:{}), ...(res.note_ref?{noteRef:res.note_ref}:{}), ...(res.document_evidence?{documentEvidence:res.document_evidence}:{}), ...(res.status==='RESPONSE_CHOICE_REQUIRED'&&res.response_choice?{responseChoice:res.response_choice}:{}) });
+      } else if (res?.reply) pushMessage({ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status, cognitiveTrace:correlatedResultTrace(res), liveProgressive:!!res.chat_vehicle||["CONVERSATION","INCOMPLETE"].includes(res.status), ...(res.visual?{visual:res.visual}:{}), ...(res.note_ref?{noteRef:res.note_ref}:{}), ...(res.document_evidence?{documentEvidence:res.document_evidence}:{}), ...(res.status==='RESPONSE_CHOICE_REQUIRED'&&res.response_choice?{responseChoice:res.response_choice}:{}) });
       if(res?.status==="BROWSER_CHOICE_REQUIRED"&&res.browser_choice&&["google","duckduckgo","youtube"].includes(res.browser_choice.engine)&&typeof res.browser_choice.query==="string"){
         setBrowserChoice({...res.browser_choice,chat:archive.id});
         if(!selected)setView("chat");
