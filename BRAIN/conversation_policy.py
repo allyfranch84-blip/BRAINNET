@@ -14,13 +14,13 @@ def public_question(text):
 def choose_model(models, effort, configured):
     order={
         'FAST':('qwen2.5:1.5b','qwen3:4b-instruct','qwen2.5:7b'),
-        'BALANCED':('qwen3:4b-instruct','qwen2.5:7b','qwen2.5:1.5b'),
-        'DEEP':('qwen3:4b-instruct','qwen2.5:7b','qwen2.5:1.5b'),
+        'BALANCED':('brainnet-qwen35:4b-q4','brainnet-qwen3:4b-q4','qwen3:4b-instruct','qwen2.5:7b','qwen2.5:1.5b'),
+        'DEEP':('brainnet-qwen35:9b-q4','brainnet-qwen35:4b-q4','brainnet-qwen3:4b-q4','qwen3:4b-instruct','qwen2.5:7b','qwen2.5:1.5b'),
     }.get(effort,('qwen3:4b-instruct','qwen2.5:1.5b'))
     from model_role import generation_candidates
     available=generation_candidates(models)
     # 0.5B is an economical last resort, not a claim of equivalent quality.
-    selected=next((name for name in (*order,'qwen2.5:0.5b') if name in available),None)
+    selected=next((name for name in (*order,'brainnet-qwen3:0.6b-q8','qwen2.5:0.5b') if name in available),None)
     if selected:return selected
     # The caller supplies the observed catalog, not a guess about installation.
     if not isinstance(configured,str) or not configured:
