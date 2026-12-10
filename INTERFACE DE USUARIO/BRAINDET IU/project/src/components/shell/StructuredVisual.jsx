@@ -26,26 +26,26 @@ function Diagram({data}){
  // silently removing edges or implying a sequential chain.
  const cyclic=visited!==nodes.length;
  const positions=new Map();
- const width=600;
+ const width=cyclic&&nodes.length>8?860:600;
  let height;
  if(cyclic){
-   height=Math.max(440,nodes.length*66);
+   height=Math.max(440,nodes.length*82);
    nodes.forEach((n,i)=>{const angle=2*Math.PI*i/nodes.length-Math.PI/2;
-     positions.set(n.id,{x:width/2+205*Math.cos(angle),y:height/2+(height/2-60)*Math.sin(angle)});});
+     positions.set(n.id,{x:width/2+(width/2-100)*Math.cos(angle),y:height/2+(height/2-60)*Math.sin(angle)});});
  }else{
    const rows=new Map();
    for(const n of nodes){const level=levels.get(n.id);if(!rows.has(level))rows.set(level,[]);rows.get(level).push(n);}
    const rowCount=Math.max(...levels.values())+1;
    const maxCols=Math.max(...[...rows.values()].map(row=>row.length));
    height=rowCount*116+30;
-   for(const [level,row] of rows)row.forEach((n,i)=>positions.set(n.id,{x:width*(i+1)/(row.length+1),y:65+level*116}));
+   for(const [level,row] of rows)row.forEach((n,i)=>positions.set(n.id,{x:width*(i+.5)/row.length,y:65+level*116}));
    // Dense siblings use the vertical fallback, preserving all links.
    if(maxCols>3){
      height=nodes.length*80+30;
      nodes.forEach((n,i)=>positions.set(n.id,{x:width/2,y:55+80*i}));
    }
  }
- const boxWidth=Math.min(176,width/(cyclic?3:Math.max(3,...nodes.map(n=>nodes.filter(m=>levels.get(m.id)===levels.get(n.id)).length)))-8);
+ const boxWidth=176;
  const boxHeight=54;
  function wrap(label){
    const chunks=[];
