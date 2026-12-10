@@ -62,7 +62,7 @@ class RealVisionEngine:
     com tensores enxutos para evitar estouro de tempo no Xeon + RX 580.
     """
 
-    __slots__ = ("snapshot_path", "_ocr", "_ocr_lock", "last_ocr_ms", "last_roi_ms")
+    __slots__ = ("snapshot_path", "_ocr", "_ocr_lock", "last_ocr_ms", "last_roi_ms", "last_visual_receipt")
 
     def __init__(self) -> None:
         self.snapshot_path = TEMP_DIR / "captura_visao.jpg"
@@ -70,6 +70,7 @@ class RealVisionEngine:
         self._ocr_lock = threading.Lock()
         self.last_ocr_ms = None
         self.last_roi_ms = None
+        self.last_visual_receipt = None
 
     def encontrar_regioes_de_interesse(self, img_pil: Image.Image) -> List[Dict]:
         """Atencao bottom-up em CPU; caixas na resolucao original, memoria limitada."""
@@ -320,6 +321,8 @@ class RealVisionEngine:
         """Consulta somente visual; nunca interpreta a resposta como codigo ou acao."""
         keep_alive = os.getenv("BRAINNET_VISION_KEEP_ALIVE", "5m").strip() or "5m"
         model = observation_model(task)
+        started=time.perf_counter()
+        self.last_visual_receipt={'task':task,'model':model,'status':'REQUESTED'}
         payload = {"model": model, "stream": False, "keep_alive": 0 if keep_alive == "0" else keep_alive, "format": schema,
                    "messages": [{"role": "user", "content": prompt,
                                  "images": [self._imagem_para_b64(image)]}],
@@ -338,6 +341,8 @@ class RealVisionEngine:
         result = json.loads(envelope.get("message", {}).get("content", ""))
         if not isinstance(result, dict):
             raise ValueError("Visao exige objeto JSON")
+        self.last_visual_receipt={'task':task,'model':model,'status':'RESPONSE_RECEIVED',
+            'elapsed_ms':round((time.perf_counter()-started)*1000,1),'facts_verified':False}
         return result
 
     def descrever_elemento_visual(self, img_roi: Image.Image) -> str:
@@ -417,6 +422,8 @@ class RealVisionEngine:
         img_b64 = self._imagem_para_b64(img_thumb)
 
         model = observation_model("describe")
+        started=time.perf_counter()
+        self.last_visual_receipt={'task':'describe','model':model,'status':'REQUESTED'}
         rotulo_monitor = f"Monitor de índice MSS {monitor_alvo} (numeração do Windows não confirmada)"
         prompt = (
             f"Voce e o olho computacional do BRAINNET analisando a tela do {rotulo_monitor} no Windows 11.\n"
@@ -435,11 +442,13 @@ class RealVisionEngine:
                 "num_predict": 220,     # Evita prolixidade e acelera geracao
                 "temperature": 0.2,
             },
-            "keep_alive": "15m",        # Mantem o modelo na memoria por 15 min evitando cold-starts
+            "keep_alive": os.getenv("BRAINNET_VISION_KEEP_ALIVE","120s"),
             "messages": [{"role": "user", "content": prompt, "images": [img_b64]}],
             "stream": False,
         }
 
+        if model.casefold().startswith(('qwen3','brainnet-qwen35')):
+            payload['think']=False
         try:
             req = urllib.request.Request(
                 OLLAMA_CHAT_URL,
@@ -450,15 +459,22 @@ class RealVisionEngine:
             with urllib.request.urlopen(req, timeout=130) as resp:
                 dados = json.loads(resp.read().decode("utf-8"))
                 conteudo = dados.get("message", {}).get("content", "").strip()
-                return conteudo or "Nenhum elemento visual pode ser identificado com clareza."
+                if dados.get('done') is not True or not conteudo:
+                    raise ValueError('Descrição visual sem resposta final')
+                self.last_visual_receipt={'task':'describe','model':model,'status':'RESPONSE_RECEIVED',
+                    'elapsed_ms':round((time.perf_counter()-started)*1000,1),'facts_verified':False}
+                return conteudo
 
         except urllib.error.HTTPError as e:
+            self.last_visual_receipt={'task':'describe','model':model,'status':'UNAVAILABLE','error':'HTTP_'+str(e.code)}
             logger.error(f"Erro HTTP do Ollama na visao: {e.code}")
             return f"Erro HTTP do Ollama ({e.code}). Verifique se o modelo '{model}' esta instalado."
         except urllib.error.URLError as e:
+            self.last_visual_receipt={'task':'describe','model':model,'status':'UNAVAILABLE','error':'CONNECTION'}
             logger.error(f"Timeout ou falha de conexao com Ollama: {e.reason}")
             return f"Falha na analise visual: Tempo limite excedido ({e.reason}). O modelo esta carregando tensores pesados."
         except Exception as ex:
+            self.last_visual_receipt={'task':'describe','model':model,'status':'UNAVAILABLE','error':type(ex).__name__}
             logger.error(f"Excecao inesperada na visao: {ex}")
             return f"Falha na analise visual: {ex}"
 
