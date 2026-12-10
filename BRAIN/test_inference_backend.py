@@ -363,6 +363,8 @@ class TestSupervisorAddendum(unittest.TestCase):
     def test_absent_gpu_counter_is_unknown(self):
         import importlib.util
         script = Path(__file__).resolve().parent.parent / 'llama_cpp_independent' / 'b12255' / 'benchmark_003c1.py'
+        if not script.is_file():
+            self.skipTest('Benchmark local b12255 não distribuído no checkout; verificar no Windows equipado.')
         spec = importlib.util.spec_from_file_location('benchmark_003c1', script)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
