@@ -157,3 +157,68 @@ class HDCProjector:
             return True
         except Exception:
             return False
+
+
+def rank_public_neighbors(topic, candidates, budget, *, opener=None):
+    """One bounded local encoder batch; ranks only nominated public concepts.
+
+    Does not add identities, assert facts, write weights or select actions.
+    The caller retains exact-source candidates when the encoder is unavailable.
+    """
+    import os
+    from assistant_prompts import OLLAMA_BASE_URL
+    from inference_backend import _local_endpoint, local_http_opener, validate_reported_ollama_model
+    from model_role import catalog_roles
+    from adaptive_resource_controller import BudgetExhausted
+    names=list(candidates[:8])
+    receipt={'status':'NOT_NEEDED','model':None,'ranked':names,'facts_verified':False}
+    if len(names)<3:return receipt
+    snapshot=budget.snapshot()
+    if (snapshot['remaining_s']<25 or snapshot['inflight']
+            or budget.limits.inference_calls-snapshot['inference_calls_used']<2
+            or budget.cancellation_event.is_set()):
+        return {**receipt,'status':'DEFERRED'}
+    try:
+        base=_local_endpoint(OLLAMA_BASE_URL)
+        open_local=opener or local_http_opener()
+        with open_local(base+'/api/tags',timeout=2) as response:
+            catalog=json.loads(response.read(1024*1024))
+        roles=catalog_roles(catalog.get('models',[]))
+        explicit=os.getenv('BRAINNET_EMBEDDING_MODEL','').strip()
+        order=(explicit,) if explicit else ('all-minilm:latest','qwen3-embedding:0.6b-q8','nomic-embed-text:latest')
+        model=next((m for m in order if roles.get(m)=='EMBEDDING_ONLY'),None)
+        if not model:return {**receipt,'status':'NO_ENCODER'}
+    except (OSError,ValueError,TypeError,AttributeError,RuntimeError):
+        return {**receipt,'status':'CATALOG_UNAVAILABLE'}
+    budget.check_active()
+    receipt['model']=model
+    op=budget.begin_inference(estimated_tokens=0)
+    confirmed=False
+    input_tokens=None
+    try:
+        payload={'model':model,'input':[topic,*names],'keep_alive':0,'options':{'num_gpu':0}}
+        req=urllib.request.Request(base+'/api/embed',data=json.dumps(payload).encode('utf-8'),
+                                   headers={'Content-Type':'application/json'})
+        with open_local(req,timeout=min(12,budget.snapshot()['remaining_s']-5)) as response:
+            data=json.loads(response.read(2*1024*1024))
+        confirmed=True
+        validate_reported_ollama_model(data,model)
+        n=data.get('prompt_eval_count')
+        if type(n) is int and n>=0:input_tokens=n
+        vectors=np.asarray(data.get('embeddings'),dtype=np.float32)
+        if vectors.ndim!=2 or vectors.shape[0]!=len(names)+1 or not 1<=vectors.shape[1]<=8192 or not np.isfinite(vectors).all():
+            raise ValueError('INVALID_EMBEDDINGS')
+        norms=np.linalg.norm(vectors,axis=1)
+        if not np.isfinite(norms).all() or np.any(norms<=1e-12):raise ValueError('INVALID_EMBEDDINGS')
+        unit=vectors/norms[:,None]
+        scores=unit[1:]@unit[0]
+        indices=sorted(range(len(names)),key=lambda i:(-float(scores[i]),i))
+        receipt.update(status='RANKED',ranked=[names[i] for i in indices],input_tokens=input_tokens)
+    except BudgetExhausted:
+        raise
+    except (OSError,ValueError,TypeError,AttributeError,RuntimeError):
+        receipt['status']='ENCODER_UNAVAILABLE' if confirmed else 'ENCODER_UNCONFIRMED'
+    finally:
+        budget.finish_inference(op,confirmed=confirmed,reported_input_tokens=input_tokens)
+    budget.check_active()
+    return receipt
