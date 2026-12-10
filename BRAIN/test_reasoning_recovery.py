@@ -107,7 +107,7 @@ def test_unfinished_optional_visual_does_not_replace_explanation():
 def test_automatic_thinking_is_bounded_without_changing_manual_limits():
     from conversation_policy import thinking_prose_limits,prose_recovery_model
     original={'num_predict':8192,'num_ctx':16384,'timeout':600}
-    assert thinking_prose_limits(original,'qwen3:4b-thinking','chat_quality',True)=={'num_predict':2048,'num_ctx':4096,'timeout':210}
+    assert thinking_prose_limits(original,'qwen3:4b-thinking','chat_quality',True)=={'num_predict':2048,'num_ctx':4096,'timeout':420}
     assert thinking_prose_limits(original,'qwen3:4b-thinking','chat_quality',False)==original
     assert thinking_prose_limits(original,'brainnet-qwen35:4b-q4','chat_quality',True)==original
     models={'qwen3:4b-thinking':'TEXT_GENERATION','brainnet-qwen35:4b-q4':'TEXT_GENERATION'}
@@ -126,3 +126,27 @@ def test_recovery_includes_installed_compact_reference_without_reordering():
     assert prose_recovery_model({compact:'TEXT_GENERATION'},compact) is None
     assert prose_recovery_model({failed:'TEXT_GENERATION',compact:'TEXT_GENERATION',preferred:'TEXT_GENERATION'},failed)==preferred
     assert prose_recovery_model({failed:'TEXT_GENERATION',compact:'UNKNOWN'},failed)==compact
+
+def test_prose_timeout_extends_without_changing_nonprose_or_tokens():
+    from conversation_policy import prose_timeout, conversation_seconds, conversation_generation, thinking_prose_limits
+    for mode,expected,old in (('FAST',180,45),('BALANCED',480,120),('DEEP',900,240)):
+        original=conversation_generation(mode)
+        assert prose_timeout(mode,original['timeout'])==expected
+        assert conversation_seconds(mode)==old
+        assert prose_timeout(mode,1200)==1200
+        extended={**original,'timeout':expected}
+        assert thinking_prose_limits(extended,'brainnet-qwen3:0.6b-q8','chat_direct',True)==extended
+        assert thinking_prose_limits(extended,'qwen3:4b-thinking','chat_direct',False)==extended
+        assert thinking_prose_limits(extended,'qwen3:4b-thinking','chat_direct',True)['timeout']==min(420,expected)
+
+def test_visual_stream_flushes_short_text_and_hides_split_fence():
+    from conversation_policy import split_visual_stream
+    marker=chr(96)*3+'brainnet-viz'
+    assert split_visual_stream('Oi',marker)==('Oi','',False)
+    assert split_visual_stream('abc'+marker[:2],marker)==('abc',marker[:2],False)
+    assert split_visual_stream(marker[:2]+'x',marker)==(marker[:2]+'x','',False)
+    for i in range(1,len(marker)):
+        visible,pending,hidden=split_visual_stream('Resposta '+marker[:i],marker)
+        assert (visible,pending,hidden)==('Resposta ',marker[:i],False)
+        assert split_visual_stream(pending+marker[i:]+'{"private":1}',marker)==('','',True)
+    assert split_visual_stream('texto'+marker+'{}',marker)==('texto','',True)

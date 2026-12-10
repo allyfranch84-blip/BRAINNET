@@ -764,16 +764,16 @@ class BrainnetBridge:
         extended_generation = None
         if getattr(self._kernel,'minimal_mode',False):
             from conversation_router import classify_message
-            from conversation_policy import conversation_generation, CONTINUE_COMMAND
+            from conversation_policy import conversation_generation, CONTINUE_COMMAND, prose_timeout
             if classify_message(text)=='CONVERSATION' or text.strip().casefold()==CONTINUE_COMMAND:
                 extended_generation=conversation_generation(effective)
-                task_deadline=extended_generation['timeout']
+                task_deadline=prose_timeout(effective,extended_generation['timeout'])
         from conversation_router import classify_message
-        from conversation_policy import extended_chat_limit
+        from conversation_policy import extended_chat_limit, prose_timeout
         override=getattr(self,'_chat_output_limit',None)
         if override is not None and (classify_message(text)=='CONVERSATION' or text.strip().casefold()=='/resposta continuar'):
             extended_generation=extended_chat_limit(override)
-            task_deadline=extended_generation['timeout']
+            task_deadline=prose_timeout(effective,extended_generation['timeout'])
         from moac_vehicle import topic_command, PLAN_LIMIT, BASE_LIMIT, PLAN_TIMEOUT, BASE_TIMEOUT, TIMEOUT, chat_plan_eligible
         from moac_discourse import mechanism_request, PLAN_TOKENS as DISCOURSE_TOKENS, PLAN_TIMEOUT as DISCOURSE_TIMEOUT
         trial=topic_command(text)
@@ -806,7 +806,7 @@ class BrainnetBridge:
             # Reserve one discourse proposal plus a quality fallback, not an
             # unlimited loop. Preserve the user's explicit output override.
             chat_extra=DISCOURSE_TOKENS
-            task_deadline=max(task_deadline,(extended_generation or {}).get('timeout',120)+DISCOURSE_TIMEOUT+30)
+            task_deadline=max(task_deadline,prose_timeout(effective,(extended_generation or {}).get('timeout',120))+DISCOURSE_TIMEOUT+30)
         if trial and trial[0] in ('antes','plano','comparar'):
             # Separate planning and baseline budgets; no motor limit changes.
             task_deadline={'antes':TIMEOUT,'plano':PLAN_TIMEOUT,'comparar':BASE_TIMEOUT}[trial[0]]
@@ -5965,7 +5965,12 @@ class BrainnetBridge:
         from model_role import generation_blocked
         if not model or generation_blocked(model) or model_roles.get(model) in ('EMBEDDING_ONLY','NO_COMPLETION'):
             raise ConfigurationError('Modelo de conversação incompatível: selecione um gerador de texto com /modelo usar ou /modelo auto.',budget.task_id)
-        from conversation_policy import thinking_prose_limits
+        from conversation_policy import thinking_prose_limits, prose_timeout
+        plain_prose=(not structured_intent and not visual_generation
+                     and vehicle_stage in ('chat_direct','chat_quality','chat_continue')
+                     and (getattr(self._kernel,'minimal_mode',False) or extended is not None))
+        if plain_prose:
+            limits={**limits,'timeout':prose_timeout(budget.reasoning_mode,limits['timeout'])}
         limits=thinking_prose_limits(limits,model,vehicle_stage,settings.get('automatic') and not vehicle_model)
         budget.check_active()
         if not structured_intent and not visual_generation and vehicle_stage in (None,'chat_direct','chat_quality'):
@@ -5996,7 +6001,7 @@ class BrainnetBridge:
                              'specialist_role':specialist_role,'residency_before':residency_before,
                              'stage':cognitive_stage,'summary':cognitive_purpose+' Modelo selecionado: '+model+'. Ollama carrega sob demanda.'})
             from conversation_policy import conversation_seconds
-            timeout=extended['timeout'] if extended else (conversation_seconds(budget.reasoning_mode) if getattr(self._kernel,'minimal_mode',False) else limits['timeout'])
+            timeout=limits['timeout'] if plain_prose else (extended['timeout'] if extended else (conversation_seconds(budget.reasoning_mode) if getattr(self._kernel,'minimal_mode',False) else limits['timeout']))
             remaining=budget.deadline_monotonic-time.monotonic()
             budget.check_active()
             schema=intent_schema
@@ -6123,6 +6128,7 @@ class BrainnetBridge:
                 reported_input_tokens = None
                 pending=''
                 hidden=False
+                from conversation_policy import split_visual_stream
                 marker=chr(96)*3+'brainnet-viz'
                 published_chars=0
                 thinking_chars=0
@@ -6162,18 +6168,8 @@ class BrainnetBridge:
                             chunks.append(fragment['text'])
                             if hidden:continue
                             pending+=fragment['text']
-                            pos=pending.find(marker)
-                            if pos>=0:
-                                publish(pending[:pos])
-                                pending=''
-                                hidden=True
-                            elif len(pending)>=len(marker):
-                                keep=next((n for n in range(len(marker)-1,0,-1)
-                                           if pending.endswith(marker[:n])),0)
-                                if keep:
-                                    publish(pending[:-keep]);pending=pending[-keep:]
-                                else:
-                                    publish(pending);pending=''
+                            visible,pending,hidden=split_visual_stream(pending,marker)
+                            publish(visible)
                         elif fragment['channel']=='THINKING':
                             if not thinking_chars:
                                 self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'HTTPInferenceBackend',

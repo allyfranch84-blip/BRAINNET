@@ -5,6 +5,7 @@ on:
     branches:
       - review/vision-text-stream-4e55dd1
       - review/moac-integracao-cotidiana
+      - review/efficiency-lab-r00-r01
   workflow_dispatch:
 
 permissions:

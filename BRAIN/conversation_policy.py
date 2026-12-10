@@ -36,6 +36,21 @@ def conversation_seconds(effort):
     return {'FAST':45,'BALANCED':120,'DEEP':240}.get(effort,120)
 
 
+def prose_timeout(effort, previous):
+    """Extend conversational time only, retaining larger explicit overrides."""
+    return max(previous, {'FAST':180,'BALANCED':480,'DEEP':900}.get(effort,480))
+
+
+def split_visual_stream(pending, marker):
+    """Publish safe text immediately, retaining only a possible fence prefix."""
+    pos=pending.find(marker)
+    if pos>=0:
+        return pending[:pos], '', True
+    keep=next((n for n in range(min(len(pending),len(marker)-1),0,-1)
+               if pending.endswith(marker[:n])),0)
+    return (pending[:-keep],pending[-keep:],False) if keep else (pending,'',False)
+
+
 # Extended generation is reserved for the conversational path only.
 # Keep the original motor/planner limits and per-section long-draft limits.
 def conversation_generation(effort):
@@ -179,7 +194,7 @@ def thinking_prose_limits(limits, model, stage, automatic):
     """Bound automatic reasoning without changing explicit model selection."""
     if automatic and model=='qwen3:4b-thinking' and stage in ('chat_direct','chat_quality','chat_continue'):
         return {**limits,'num_predict':min(2048,limits['num_predict']),
-                'num_ctx':min(4096,limits['num_ctx']),'timeout':min(210,limits['timeout'])}
+                'num_ctx':min(4096,limits['num_ctx']),'timeout':min(420,limits['timeout'])}
     return limits
 
 
