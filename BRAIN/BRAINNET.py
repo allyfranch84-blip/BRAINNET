@@ -4598,7 +4598,7 @@ class BrainnetBridge:
                     from visual_layout import audit_scene
                     audit=audit_scene(spec)
                     # Anchored annotations may not be moved independently.
-                    layout={'method':'HIERARCHICAL_CONTAINMENT','moved_labels':[],
+                    layout={'method':('RELATIONAL_ROWS' if graph.get('kind')=='relation_map' else 'HIERARCHICAL_CONTAINMENT'),'moved_labels':[],
                         'before':audit,'after':audit,'label_layout_clear':graph['label_layout_clear'],
                         'shape_relationships_verified':False}
                 elif spec['type']=='scene':
@@ -4607,14 +4607,14 @@ class BrainnetBridge:
                 from visual_layout import flat_assembly_review
                 review=flat_assembly_review(spec) if graph is None else None
                 partial=bool(review or (layout is not None and not layout['label_layout_clear']))
-                representation='assembly' if graph is not None else spec['type']
+                representation=('relation_map' if graph.get('kind')=='relation_map' else 'assembly') if graph is not None else spec['type']
                 logger.info('[VISUAL_REPRESENTATION] kind=%s review=%s model=%s',representation,review,getattr(result,'model',None))
                 note='Ilustração gerada pelo modelo; conteúdo conceitual não verificado externamente. Representação: '+representation+'.'
                 if layout is not None and not layout['label_layout_clear']:note+=' Há colisões ou margens de rótulos ainda não resolvidas.'
                 if review:note+=' A composição plana possui indícios de estrutura hierárquica não explicitada; qualidade conceitual não confirmada.'
                 if layout and layout['after']['shape_overlap_hints']:
                     note+=' Há interseções geométricas que precisam de avaliação conceitual.'
-                reply={'reply':explanation+'\n\n'+visual_text(spec)+'\n\n'+note,
+                reply={'reply':explanation+'\n\n'+visual_text(spec,graph)+'\n\n'+note,
                     'visual':spec,'status':'VISUAL_PARTIAL' if partial else 'VISUAL_READY',
                     'visual_diagnostic':{'attempts':attempt+1,'errors':errors},
                     'visual_verification':{'structure_validated':True,'goal_fidelity':'NOT_INDEPENDENTLY_VERIFIED',
