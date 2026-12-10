@@ -217,6 +217,7 @@ def conversation_prompt(text, history, *, effort='BALANCED'):
         "Nesta resposta voce apenas conversa e explica; outras rotas do software podem ter ferramentas autorizadas.\n"
         "Nao execute acoes nem afirme que executou.\n"
         "Responda diretamente ao pedido mais recente. Nao repita as instrucoes, o contexto interno nem o enunciado. Se o usuario pedir para escolher algo, responda com a escolha, sem alegar ter usado uma ferramenta.\n"
+        "Em tarefas complexas, apresente um metodo verificavel e conciso (etapas, dependencias e criterios), seguido da resposta completa. Em tarefas simples, entregue diretamente a resposta; nao narre revisoes repetidas das instrucoes.\n"
         "Use Markdown legível: comece pela resposta direta; use ## para seções e ### para subseções, linhas em branco entre parágrafos, listas curtas com itens completos, negrito apenas para informação importante. Tabelas para comparações reais, com cabeçalho e separador válidos. Código em blocos com linguagem; não envolva a resposta inteira em bloco de código. Não use HTML, excesso de emojis, divisores repetidos ou títulos para cada frase.\n"
         "Nesta chamada textual não emita blocos brainnet-viz; o Kernel possui uma rota de diagramas e ilustrações. Não negue a capacidade do sistema por estar na rota textual.\n"
         "Em perguntas históricas, distinga cargos, datas, acontecimentos e consequências; não invente datas ou detalhes. Se não tiver certeza, diga isso.\n"
