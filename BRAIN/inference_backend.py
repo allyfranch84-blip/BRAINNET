@@ -116,6 +116,7 @@ class InferenceRequest:
     json_output: bool = False
     json_schema: Optional[dict] = None
     cancellation_event: Optional[threading.Event] = None
+    keep_alive: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -346,6 +347,10 @@ class HTTPInferenceBackend(InferenceBackend):
         if self.kind == "ollama":
             path = "/api/chat" if chat else "/api/generate"
             body = {"model": model, "stream": stream, "options": {"num_predict": request.max_tokens}}
+            if request.keep_alive is not None:
+                if type(request.keep_alive) is not int or not 0<=request.keep_alive<=600:
+                    raise ConfigurationError("Residencia Ollama invalida")
+                body["keep_alive"]=request.keep_alive
             # This imported Qwen3.5 text alias was observed looping on prompt checks.
             # Ask Ollama for the answer channel, not an unbounded thinking pass.
             # Explicit task plans remain separate, structured vehicle calls.
