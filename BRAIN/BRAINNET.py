@@ -88,7 +88,8 @@ def _effective_effort(mode, text):
     if mode not in ('FAST', 'BALANCED', 'DEEP', 'AUTO'):
         mode = 'AUTO'
     if mode == 'AUTO':
-        return 'DEEP' if len(text) > 400 else ('FAST' if len(text) < 80 else 'BALANCED')
+        from conversation_policy import prose_effort
+        return prose_effort(text,'DEEP' if len(text) > 400 else ('FAST' if len(text) < 80 else 'BALANCED'))
     return mode
 
 def _load_app_config() -> dict:
@@ -5784,8 +5785,11 @@ class BrainnetBridge:
                     catalog=json.loads(response.read(1024*1024))
                 budget.check_active()
                 from model_role import catalog_roles
+                from conversation_policy import prose_model
                 model_roles=catalog_roles(catalog.get('models',[]))
                 model=choose_model(model_roles,'BALANCED' if (visual_generation or structured_intent or vehicle_stage in ('plan','chat_quality','public_study','chat_discourse','cog01_extract','cog01_synthesis','ac01_extract','research_plan','research_explain','research_audit')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
+                if not visual_generation and not structured_intent and vehicle_stage in ('chat_direct','chat_quality','chat_continue'):
+                    model=prose_model(model_roles,budget.reasoning_mode,model)
                 # Only read-only conversation supplies the original question. Never
                 # route a structured motor proposal or a cold comparison by this hint.
                 if not visual_generation and not structured_intent and vehicle_stage in (None,'chat_direct','chat_quality','editor_project','editor_file'):
@@ -5842,7 +5846,7 @@ class BrainnetBridge:
                              'timestamp': time.time(), 'state': 'INFERENCE_RUNNING', 'kind': 'model_selected',
                              'model': model, 'backend': 'ollama', 'native_thinking': 'UNKNOWN',
                              'specialist_role':specialist_role,'residency_before':residency_before,
-                             'stage':cognitive_stage,'summary':cognitive_purpose})
+                             'stage':cognitive_stage,'summary':cognitive_purpose+' Modelo selecionado: '+model+'. Ollama carrega sob demanda.'})
             from conversation_policy import conversation_seconds
             timeout=extended['timeout'] if extended else (conversation_seconds(budget.reasoning_mode) if getattr(self._kernel,'minimal_mode',False) else limits['timeout'])
             remaining=budget.deadline_monotonic-time.monotonic()
@@ -5884,7 +5888,8 @@ class BrainnetBridge:
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
                 context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse','editor_project','cog01_extract','ac01_extract','research_plan','research_explain','research_audit'),json_schema=schema,
-                cancellation_event=budget.cancellation_event)
+                cancellation_event=budget.cancellation_event,
+                keep_alive=120)
             if visual_generation:
                 # Structured content remains private until the whole proposal
                 # passes the compiler. Report operational progress, not JSON.
@@ -5972,6 +5977,7 @@ class BrainnetBridge:
                 hidden=False
                 marker=chr(96)*3+'brainnet-viz'
                 published_chars=0
+                thinking_chars=0
                 def publish(delta):
                     nonlocal sequence,published_chars
                     if vehicle_stage=='chat_benchmark_direct':
@@ -6004,6 +6010,12 @@ class BrainnetBridge:
                                     publish(pending[:-keep]);pending=pending[-keep:]
                                 else:
                                     publish(pending);pending=''
+                        elif fragment['channel']=='THINKING':
+                            if not thinking_chars:
+                                self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'HTTPInferenceBackend',
+                                    'kind':'native_deliberation','state':'INFERENCE_RUNNING','timestamp':time.time(),
+                                    'model':model,'stage':cognitive_stage,'summary':'Modelo enviou deliberação nativa; aguardando a resposta textual.'})
+                            thinking_chars+=len(fragment.get('text',''))
                         elif fragment['channel']=='OPERATIONAL':
                             finish_reason=fragment.get('finish_reason')
                             value=fragment.get('output_tokens')
@@ -6017,7 +6029,8 @@ class BrainnetBridge:
                     'sequence':sequence,'channel':'OPERATIONAL','text':'','state':'COMPLETED',
                     'source':'HTTPInferenceBackend','replace':sequence==0,'timestamp':time.time()})
                 result=InferenceResult(budget.task_id,model,''.join(chunks),'ollama',
-                    reported_tokens, reported_input_tokens, finish_reason)
+                    reported_tokens, reported_input_tokens, finish_reason,
+                    'RECEIVED' if thinking_chars else 'NOT_CAPTURED',thinking_chars)
             elif (budget.reasoning_mode == 'DEEP' or getattr(self._kernel,'minimal_mode',False)) and not return_result:
                 message_id = uuid.uuid4().hex
                 chunks = []
