@@ -4960,14 +4960,14 @@ class BrainnetBridge:
                 if not scope:return
                 budget.check_active()
                 if getattr(self,'_active_workspace_chat',None)!=scope:return
-                from moac_semantic import source_candidates
+                from moac_discourse import archive_source_relations
                 try:
-                    candidates,report=source_candidates([row],scope)
-                    added=self._moac_durable_public('store',scope,row,candidates)
-                    source_units+=int(added or 0)
+                    receipt=archive_source_relations(row,scope,lambda space,source,candidates:
+                        self._moac_durable_public('store',space,source,candidates))
+                    source_units+=receipt['added']
                     self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'H-MEM',
                         'kind':'public_source_acquisition','state':'PROCESSING','timestamp':time.time(),
-                        'summary':f'Fonte examinada: {len(candidates)} relações candidatas, {int(added or 0)} novas unidades. '+report['reason']})
+                        'summary':f"Fonte examinada: {receipt['candidates']} relações candidatas, {receipt['added']} novas unidades. "+receipt['status']})
                 except (ValueError,OSError,RuntimeError,sqlite3.Error) as exc:
                     source_errors.append('ARCHIVE_'+type(exc).__name__)
             def acquire(subject):
