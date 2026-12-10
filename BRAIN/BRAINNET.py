@@ -4716,6 +4716,32 @@ class BrainnetBridge:
 
     def _visual_representation(self, text, normalized):
         from visual_representation import parse_visual, monitor_visual, validate_visual, visual_text
+        if [p.casefold() for p in text.strip().split(None,2)[:2]]==['/visual','comparar']:
+            from adaptive_resource_controller import current_task_budget
+            budget=current_task_budget.get()
+            def check_geometry_budget():
+                if (budget is None or budget.cancellation_event.is_set()
+                        or budget.deadline_monotonic-time.monotonic()<=.25):
+                    raise TimeoutError('VISUAL_COMPARE_BUDGET')
+            try:
+                from visual_geometry import compare_geometry_command
+                result=compare_geometry_command(text,self._kernel.vsa,check=check_geometry_budget)
+                description=('Correspondência geométrica normalizada' if result['normalized_match']
+                             else 'Geometrias normalizadas diferentes')
+                description+='\nSimilaridade FHRR: '+format(result['similarity'],'.4f')
+                description+='\nComparação de primitivas visíveis em ordem, ignorando texto, cor, translação e escala uniforme. Não verifica identidade, função ou fatos.'
+                return {'reply':description,'status':'VISUAL_COMPARED','visual_abstraction':result,
+                        'goal_verified':False,'logs':[],'dispatched':False}
+            except TimeoutError:
+                return {'reply':'Comparação visual indisponível dentro do orçamento.',
+                        'status':'UNAVAILABLE','logs':[],'dispatched':False}
+            except (ValueError,TypeError,KeyError,OverflowError):
+                return {'reply':'Comparação inválida. Use /visual comparar seguido de JSON com first e second, duas cenas v1 válidas.',
+                        'status':'TARGET_REQUIRED','logs':[],'dispatched':False}
+            except Exception as exc:
+                logger.warning('[VISUAL_COMPARE] unavailable: %s',type(exc).__name__)
+                return {'reply':'Motor de comparação visual indisponível.',
+                        'status':'UNAVAILABLE','logs':[],'dispatched':False}
         try:
             if normalized in ('/visual monitores','mostre o mapa dos monitores','mostre um mapa dos monitores'):
                 from visual_representation import proprioceptive_monitor_visual
