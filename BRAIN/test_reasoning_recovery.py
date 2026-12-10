@@ -95,3 +95,11 @@ def test_explanatory_prompt_produces_markdown_and_bounded_optional_visual():
     body,spec=extract_optional_visual('## Princípio\nExplicação.\n\n'+chr(96)*3+'brainnet-viz\n'+json.dumps(diagram)+'\n'+chr(96)*3)
     assert body=='## Princípio\nExplicação.'
     assert spec['type']=='diagram' and len(spec['edges'])==2
+
+def test_unfinished_optional_visual_does_not_replace_explanation():
+    from visual_scene import extract_optional_visual
+    fence=chr(96)*3
+    body,spec=extract_optional_visual('## Explicação\nConteúdo útil.\n'+fence+'brainnet-viz\n{"visual":')
+    assert spec is None
+    assert body.startswith('## Explicação\nConteúdo útil.')
+    assert '{"visual":' not in body
