@@ -1,0 +1,18 @@
+# Visual R3b — geometria normalizada e comparação hipervetorial (2026-12-10)
+
+Base operacional: 42f3b2014f08082ee446d76606cf594e38a3aa82. Incremento: comparação de duas cenas declarativas v1, invariável a translação e escala uniforme positiva, preservando ordem, tipo e orientação das primitivas. Texto e cor são excluídos deliberadamente, assim como primitivas invisíveis. O limite geométrico usa pontos de controle, não extremos medidos de curvas ou raster. Não há invariância geral a rotação, reflexão, permutação de camadas ou decomposição diferente de uma mesma forma. Não há reconhecimento de objetos.
+
+O descritor exato normalizado é comparado com tolerância absoluta 1e-6. Em paralelo, a mesma estrutura gera duas sementes FHRR por primitiva (tipo/posição ordinal e coordenadas quantizadas em 64 intervalos), usando generate_vector do motor existente. Acumulação local limitada e projeção unitária. Similaridade é indício, não decisão nem confiança calibrada. Mesmo vetores idênticos não autorizam correspondência se as primitivas normalizadas divergirem. Não há escrita em H-MEM/cleanup, armazenamento paralelo, nova dependência, ação física ou chamada adicional de LLM. A comparação explícita não aumenta o custo de todas as respostas visuais.
+
+Consumidor integrado: BRAINNET.py, _visual_representation, comando /visual comparar seguido de JSON com first e second (duas cenas v1). O Kernel usa self._kernel.vsa e o orçamento cooperativo já existente. A resposta informa correspondência, similaridade e escopo; o recibo visual_abstraction contém dimensão, contagens, bytes dos dois bundles e latência. Os bytes não representam a memória total do processo. A rota não altera cenas, não infere semântica nem verifica fatos.
+
+Exemplo de comando (uma linha):
+    /visual comparar {"first":{"version":1,"type":"scene","title":"A","shapes":[["rect",10,20,40,60,"blue"]]},"second":{"version":1,"type":"scene","title":"B","shapes":[["rect",120,90,80,120,"green"]]}}
+
+Evidência local: 12 testes e 4 subtestes passaram em 0,06 s no Linux, com motor FHRR de referência determinístico e trecho local do validador de cena copiado do blob remoto 393c7dd76be355e0cc5260825e1311e44d77f201. Arquivos testados conferidos por hash Git: visual_geometry.py 6d1302a8c94d80889c591742fdbbe77ae8c00f6e e test_visual_geometry.py ee2802a5f88c51813565127b11736657829e4a9f. Casos: translação/escala, cor/texto, direção, escala não uniforme, tipo, ordem, invisibilidade, colisão artificial de vetores, imutabilidade, entrada degenerada, cancelamento, comando válido e inválido. Não confundir teste isolado com funcionamento do Kernel. Checkout integral indisponível por DNS; não houve build, execução no Windows ou validação ponta a ponta. A alteração do Kernel (blob ddcc45b49188cf8849f6edeae8403bdf2aaaf035) usa substituição única de contexto.
+
+Validação seguinte: python -m pytest BRAIN/test_visual_geometry.py BRAIN/test_visual_hypervector.py BRAIN/test_visual_hypervector_integration.py -q; executar o exemplo no chat real e o caso negativo com escala não uniforme. Medir custo da comparação simbólica versus índice FHRR e benefício em recuperação de múltiplos candidatos. Testar o motor de 10000 dimensões e cancelamento em carga. Rollback seletivo dos commits R3b sem sobrescrever alterações concorrentes.
+
+R3c: transferência estrutural entre grafos de domínios diferentes, preservando direção/incidência e distinguindo analogia de equivalência funcional. R4: reutilização de procedimentos de criação verificáveis via H-MEM/P-DAG. Nenhuma mielinização persistente ou GHRR foi introduzida nesta rodada.
+
+Publicação remota não equivale à instalação local.
