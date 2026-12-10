@@ -48,7 +48,7 @@ import "./shell/p48.css";
 import "./shell/p51.css";
 import RichText from "./shell/RichText";
 import ProgressiveReply from "./shell/ProgressiveReply";
-import {acceptStream,visibleStreamText,finalSeed,PREVIEW_MARKER} from "./shell/moacStream.mjs";
+import {acceptStream,visibleStreamText,finalSeed,PREVIEW_MARKER,interruptedStreamMessage} from "./shell/moacStream.mjs";
 import {taskEventTarget,reportedTokenCount,longResultFields,correlatedResultTrace,neuralCostReceipt} from "./shell/cognitiveActivity.mjs";
 import BrowserDockLayout from "./shell/BrowserDockLayout";
 import StructuredVisual from "./shell/StructuredVisual";
@@ -1973,6 +1973,7 @@ export default function MasterShell() {
   const [taskTelemetry, setTaskTelemetry] = useState(null);
   const [reasoningByTask, setReasoningByTask] = useState({});
   const [streamByTask, setStreamByTask] = useState({});
+  const streamSnapshot=useRef({});
   const activeTask = useRef(null);
   const requestStarted=useRef(null);
   useEffect(() => {
@@ -2020,13 +2021,15 @@ export default function MasterShell() {
     const onStream = ({detail}) => {
       if (!detail || typeof detail.task_id !== 'string' || typeof detail.message_id !== 'string' ||
           !Number.isInteger(detail.sequence) || !['THINKING','CONTENT','OPERATIONAL'].includes(detail.channel) || typeof detail.text !== 'string') return;
-      setStreamByTask(previous => {
-        const existing = previous[detail.task_id];
-        const updated=acceptStream(existing,detail,activeTask.current===detail.task_id?requestStarted.current:null);
-        if (!updated || updated===existing) return previous;
-        const keys = Object.keys(previous).filter(key => key !== detail.task_id).slice(-49);
-        return {...Object.fromEntries(keys.map(key => [key,previous[key]])), [detail.task_id]:updated};
-      });
+      // Keep a synchronous snapshot: a stop acknowledgement can arrive
+      // before React commits the latest accepted stream state.
+      const previous=streamSnapshot.current;
+      const existing=previous[detail.task_id];
+      const updated=acceptStream(existing,detail,activeTask.current===detail.task_id?requestStarted.current:null);
+      if (!updated || updated===existing) return;
+      const keys=Object.keys(previous).filter(key => key !== detail.task_id).slice(-49);
+      streamSnapshot.current={...Object.fromEntries(keys.map(key => [key,previous[key]])), [detail.task_id]:updated};
+      setStreamByTask(streamSnapshot.current);
     };
     window.addEventListener('aios:stream', onStream);
     return () => window.removeEventListener('aios:stream', onStream);
@@ -2453,6 +2456,8 @@ export default function MasterShell() {
     if(queueRun.current)queueRun.current.cancelled=true;
     if (executionRef.current.stopping) return;
     if(executionRef.current.queue&&!executionRef.current.processing)return;
+    const stoppedTask=executionRef.current.processing?activeTask.current:null;
+    const initialPartial=stoppedTask?streamSnapshot.current[stoppedTask]:null;
     executionRef.current.stopping = true;
     setIsStopping(true);
     try {
@@ -2464,7 +2469,9 @@ export default function MasterShell() {
       executionRef.current.processing = false;
       setIsProcessing(false);
       setVoiceOn(false);
-      pushMessage({ role: "ai", text: result?.reply || "Cancelamento solicitado; encerramento ainda não confirmado." });
+      const partial=interruptedStreamMessage(streamSnapshot.current[stoppedTask]||initialPartial,stoppedTask);
+      if(partial)pushMessage(partial);
+      else pushMessage({ role: "ai", text: result?.reply || "Cancelamento solicitado; encerramento ainda não confirmado." });
     } catch (error) {
       pushLog({ level: "ERROR", core: "Stop", msg: error?.message || String(error) });
       pushMessage({ role: "ai", text: `Não foi possível confirmar a parada: ${error?.message || error}` });
