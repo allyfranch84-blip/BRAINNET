@@ -736,6 +736,8 @@ def chat_footer(meta,budget,total_s):
         result+=f" Professor {meta['discourse_teacher_s']*1000:.1f} ms."
     if meta.get("source_recovery_s") is not None:
         result+=f" Fontes {meta.get('discourse_sources',0)} em {meta['source_recovery_s']*1000:.1f} ms."
+    if meta.get("discourse_units_added") is not None:
+        result+=f" H-MEM: {meta['discourse_units_added']} relações candidatas adicionadas; factualidade não verificada."
     if meta.get("discourse_fallback_s") is not None:
         result+=f" Geração direta adicional {meta['discourse_fallback_s']*1000:.1f} ms."
     if meta.get("fallback_suppressed"):
