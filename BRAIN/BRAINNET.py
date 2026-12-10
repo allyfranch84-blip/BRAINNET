@@ -5488,7 +5488,37 @@ class BrainnetBridge:
                 reply+="\n\n*Procedimento proposto pelo modelo, sem validação em fonte ou execução. Não foi aprendido como habilidade.*"
             return result(status,reply,semantic_learning_blocked=procedural or association_state is not None)
         except InferenceError as exc:
-            return result('UNAVAILABLE','Modelo de conversa indisponível ('+type(exc).__name__+'). Nenhuma ação executada.')
+            from inference_backend import ReasoningLoop
+            if not isinstance(exc,ReasoningLoop):
+                return result('UNAVAILABLE','Modelo de conversa indisponível ('+type(exc).__name__+'). Nenhuma ação executada.')
+            from conversation_policy import reasoning_recovery_cap, reasoning_recovery_prompt
+            failed_model=budget.selected_model
+            cap=reasoning_recovery_cap(budget) if (exc.terminal is not None and mode=='auto'
+                and independent and not notes and association_state is None and not preview_prefix
+                and failed_model=='brainnet-qwen35:4b-q4') else 0
+            meta['reasoning_recovery']={'code':'REASONING_LOOP','model':failed_model,
+                'remote_terminal_observed':exc.terminal is not None,'retry_attempted':bool(cap)}
+            if cap:
+                # A completed remote request permits a single independent text retry.
+                # The first fault is preserved as metadata, never as training text.
+                self._failure_journal().record({'status':'UNAVAILABLE','code':'REASONING_LOOP','dispatched':False},budget.task_id)
+                self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'MOAC',
+                    'kind':'reasoning_recovery','state':'PROCESSING','timestamp':time.time(),
+                    'summary':'Modelo terminou sem resposta utilizável. Nova tentativa textual delimitada, no mesmo modelo.'})
+                try:
+                    recovered=self._budgeted_conversation(reasoning_recovery_prompt(question),return_result=True,
+                        vehicle_stage='chat_recovery',vehicle_model=failed_model)
+                    meta['reasoning_recovery']['outcome']='ANSWER_RECEIVED'
+                    meta['model']=recovered.model
+                    status='INCOMPLETE' if recovered.finish_reason in ('length','max_tokens','timeout_partial') else 'CONVERSATION'
+                    reply=recovered.text
+                    if procedural:
+                        reply+="\n\n*Procedimento proposto pelo modelo, sem validação em fonte ou execução. Não foi aprendido como habilidade.*"
+                    return result(status,reply,semantic_learning_blocked=True)
+                except InferenceError as recovery_error:
+                    meta['reasoning_recovery']['outcome']=getattr(recovery_error,'code','INFERENCE_ERROR')
+            return result('UNAVAILABLE','O modelo não entregou uma resposta utilizável; detectei processamento repetitivo ou sem conclusão. Nenhuma ação executada.',
+                code='REASONING_LOOP',semantic_learning_blocked=True)
 
     def _vehicle_trial(self, route, topic):
         """Explicit experiment; checkpoint the validated plan before baseline."""
@@ -5672,7 +5702,7 @@ class BrainnetBridge:
         model = settings.get('model') if isinstance(settings,dict) else None
         if not isinstance(model,str) or not model.strip() or settings.get('profile') not in ('PADRAO','LIVRE'):
             raise ConfigurationError('Modelo ou perfil conversacional indisponível', budget.task_id)
-        extended = settings.get('extended_generation') if not return_result or visual_generation or vehicle_stage in ('chat_direct','chat_quality') else None
+        extended = settings.get('extended_generation') if not return_result or visual_generation or vehicle_stage in ('chat_direct','chat_quality','chat_recovery') else None
         limits = {**_EFFORT_LIMITS[budget.reasoning_mode], **(extended or {})}
         if structured_intent:
             limits={**limits,'num_predict':min(256,limits['num_predict']),'num_ctx':max(4096,limits['num_ctx'])}
@@ -5685,6 +5715,12 @@ class BrainnetBridge:
                 model=vehicle_model
         if isinstance(vehicle_model,str) and vehicle_model:
             model=vehicle_model
+        if vehicle_stage=='chat_recovery':
+            from conversation_policy import reasoning_recovery_cap
+            cap=reasoning_recovery_cap(budget)
+            if not cap:
+                raise ConfigurationError('Orçamento de recuperação insuficiente',budget.task_id)
+            limits={**limits,'num_predict':cap,'timeout':min(90,limits['timeout'])}
         if vehicle_stage=='editor_project':
             limits={**limits,'num_predict':2400,'num_ctx':4096,'timeout':170}
         if vehicle_stage=='editor_file':
@@ -5787,7 +5823,7 @@ class BrainnetBridge:
             if vehicle_stage in ('plan','chat_plan'):
                 from moac_vehicle import plan_schema
                 schema=plan_schema()
-            if vehicle_stage=='editor_file':
+            if vehicle_stage in ('editor_file','chat_recovery'):
                 timeout=limits['timeout']
             if vehicle_stage=='editor_project':
                 from editor_agent import schema as editor_schema
@@ -5978,7 +6014,11 @@ class BrainnetBridge:
             if not isinstance(result.text, str) or not result.text.strip():
                 raise InvalidResponse('Modelo retornou resposta textual vazia', budget.task_id)
         except Exception as exc:
-            budget.finish_inference(operation_id, confirmed=False)
+            from inference_backend import ReasoningLoop
+            terminal=exc.terminal if isinstance(exc,ReasoningLoop) else None
+            budget.finish_inference(operation_id, confirmed=terminal is not None,
+                reported_tokens=terminal.get('output_tokens') if terminal else None,
+                reported_input_tokens=terminal.get('input_tokens') if terminal else None)
             budget.record_inference('ollama', model, 'INFERENCE_FAILED')
             if message_id:
                 self._push_event('aios:stream', {'task_id':budget.task_id, 'message_id':message_id,
