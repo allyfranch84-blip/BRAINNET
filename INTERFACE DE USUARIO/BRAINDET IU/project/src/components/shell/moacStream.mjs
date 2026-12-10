@@ -35,6 +35,15 @@ export function visibleStreamText(content="") {
   return content.startsWith(PREVIEW_MARKER)?content.slice(PREVIEW_MARKER.length):content;
 }
 
+// Persist only the correlated content channel. Thinking is not an answer.
+export function interruptedStreamMessage(stream,taskId) {
+  if (typeof taskId !== "string" || !taskId || typeof stream?.content !== "string") return null;
+  if (!visibleStreamText(stream.content).trim()) return null;
+  const preview=stream.source==="MOACVehicle" || stream.content.startsWith(PREVIEW_MARKER);
+  const note=preview?"Prévia procedural interrompida; conteúdo não verificado.":"Resposta interrompida pelo usuário; conteúdo parcial.";
+  return {role:"ai",taskId,resultStatus:"CANCELLED",text:stream.content+"\n\n*"+note+"*"};
+}
+
 export function nextVisibleText(shown,target,reduced=false) {
   if (reduced || shown===target) return target;
   const prefix=target.startsWith(shown)?shown:"";
