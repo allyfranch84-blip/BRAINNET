@@ -1,0 +1,11 @@
+# Visual R2b — exportação vetorial (2026-12-10)
+
+Base: a11092eef16ce1b968ccb66bfa88d53eb03d8c1f. Incremento: sceneExport.mjs serializa cenas v1 já validadas em SVG autônomo, com fundo branco, paleta fixa, viewBox 1000x700, curvas, elipses, retângulos, linhas, setas e rótulos. A mesma estrutura de dados alimenta renderizador e exportador. Não interpreta HTML/SVG produzido pelo modelo; escapa texto XML, valida coordenadas, rejeita tipos não suportados e usa apenas elementos e atributos definidos no código. Sem rede, nova dependência, memória ou permissão.
+
+VisualScene.jsx: botões Baixar SVG e Código SVG na própria resposta; download via Blob somente após clique humano. O código selecionável é fallback caso WebView bloqueie o download. O SVG é independente do tema e não pretende reprodução pixel a pixel do chat. Apenas cenas v1 (incluindo macros e relation_map já compilados) são suportadas; gráficos e diagramas nativos ainda não têm exportação por este motor. Não altera a Home.
+
+Evidência: 12/12 verificações executadas no ambiente JavaScript do conector, com conteúdo remoto do serializador e do validador de cena (imports/exports adaptados apenas para execução isolada). Geometria, seta, curva, título e rótulo escapados, determinismo, documento independente e rejeição de coordenadas, cor injetada, tipo e primitiva inválidos. Testes node:test adicionados em sceneExport.test.mjs; execução Node no checkout integral, build Vite, interface Windows e download WebView não verificados (git ls-remote falhou por DNS). Não afirmar que download terminou: a interface relata solicitação. Nenhuma instalação ou reinício.
+
+Próximo passo: R3, codificar triplas dirigidas preservando papel e incidência no FHRR/GHRR existente, comparar candidatos com grafo exato, testar contraexemplos, custo e consumidores reais. R4 assimilação de receitas validadas no H-MEM/P-DAG e reutilização sem LLM. Nenhuma integração hipervetorial ou mielinização nova nesta rodada.
+
+Validação local: no diretório GUI real, node --test src/components/shell/sceneExport.test.mjs; npm run build; testar cena, relation_map e macro wave em chat real, abrir fonte, salvar SVG e abrir em visualizador independente. Reverter seletivamente commits R2b se necessário, preservando trabalho concorrente.
