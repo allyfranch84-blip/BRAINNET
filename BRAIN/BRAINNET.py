@@ -5508,9 +5508,9 @@ class BrainnetBridge:
                 try:
                     recovered=self._budgeted_conversation(reasoning_recovery_prompt(question),return_result=True,
                         vehicle_stage='chat_recovery',vehicle_model=failed_model)
-                    meta['reasoning_recovery']['outcome']='ANSWER_RECEIVED'
                     meta['model']=recovered.model
                     status='INCOMPLETE' if recovered.finish_reason in ('length','max_tokens','timeout_partial') else 'CONVERSATION'
+                    meta['reasoning_recovery']['outcome']='PARTIAL_ANSWER' if status=='INCOMPLETE' else 'ANSWER_RECEIVED'
                     reply=recovered.text
                     if procedural:
                         reply+="\n\n*Procedimento proposto pelo modelo, sem validação em fonte ou execução. Não foi aprendido como habilidade.*"
@@ -5792,8 +5792,13 @@ class BrainnetBridge:
             raise ConfigurationError('Modelo de conversação incompatível: selecione um gerador de texto com /modelo usar ou /modelo auto.',budget.task_id)
         budget.check_active()
         if not structured_intent and not visual_generation and vehicle_stage in (None,'chat_direct','chat_quality'):
-            from operational_self import model_context
-            prompt=model_context(self,model)+'\n'+prompt
+            from conversation_policy import independent_question
+            # An autonomous informational question does not need the inventory
+            # of motors, sensors and unavailable interfaces in its prompt.
+            if not (vehicle_stage in ('chat_direct','chat_quality') and isinstance(specialist_question,str)
+                    and independent_question(specialist_question)):
+                from operational_self import model_context
+                prompt=model_context(self,model)+'\n'+prompt
         if settings['profile'] == 'LIVRE':
             prompt = ('Responda de forma direta e completa; indique incertezas e não afirme ações ou fatos sem evidência.\n' + prompt)
         from cognitive_trace import purpose
@@ -5854,7 +5859,7 @@ class BrainnetBridge:
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
                 context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse','editor_project','cog01_extract','ac01_extract','research_plan','research_explain','research_audit'),json_schema=schema,
-                cancellation_event=budget.cancellation_event if structured_intent or visual_generation or vehicle_stage else None)
+                cancellation_event=budget.cancellation_event)
             if visual_generation:
                 # Structured content remains private until the whole proposal
                 # passes the compiler. Report operational progress, not JSON.
