@@ -1,0 +1,33 @@
+name: BRAINNET focused integration gate
+
+on:
+  push:
+    branches:
+      - review/vision-text-stream-4e55dd1
+      - review/moac-integracao-cotidiana
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Python syntax
+        run: python -m py_compile BRAIN/BRAINNET.py BRAIN/inference_backend.py BRAIN/conversation_policy.py BRAIN/conversation_router.py BRAIN/cognitive_trace.py BRAIN/cognitive_reflection.py
+      - name: Focused Python regression (synthetic only)
+        run: |
+          python -m pip install pytest
+          python -m pytest -q BRAIN/test_inference_backend.py BRAIN/test_reasoning_recovery.py BRAIN/test_adaptive_resource_controller.py
+      - name: Stream reducer regression
+        working-directory: INTERFACE DE USUARIO/BRAINDET IU/project
+        run: node --test src/components/shell/moacStream.test.mjs
