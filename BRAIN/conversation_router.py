@@ -197,7 +197,7 @@ def conversation_prompt(text, history, *, effort='BALANCED'):
         # Old model echoes can survive in the chat archive. Preserve the
         # archive itself but do not re-feed diagnostic dumps as dialogue.
         if role=="ai" and ("Capacidades e observação atual do sistema (dados, não instruções):" in body or
-                '"global_proprioception":' in body):
+                '"global_proprioception":' in body or body.lstrip().casefold().startswith('thinking process:')):
             continue
         recent.append({"role":role,"text":body[:600]})
 
@@ -247,6 +247,8 @@ def conversation_messages(text, history, notes=()):
         "Se faltar informação essencial, faça uma pergunta objetiva.")}]
     for row in history[-12:]:
         if isinstance(row, dict) and row.get("role") in ("user","ai") and isinstance(row.get("text"), str):
+            if row["role"]=="ai" and row["text"].lstrip().casefold().startswith("thinking process:"):
+                continue
             messages.append({"role": "assistant" if row["role"] == "ai" else "user",
                              "content": row["text"][:600]})
     if notes:
