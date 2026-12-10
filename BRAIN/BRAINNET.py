@@ -793,16 +793,13 @@ class BrainnetBridge:
             chat_extra=PLAN_LIMIT
             task_deadline+=PLAN_TIMEOUT
         if discourse_request:
+            from conversation_policy import conversation_generation
             # Prefer a substantive explanation even when AUTO chose FAST;
             # explicit operator output overrides remain authoritative.
             if override is None:
                 extended_generation=conversation_generation('DEEP' if effective=='DEEP' else 'BALANCED')
             # Reserve one discourse proposal plus a quality fallback, not an
             # unlimited loop. Preserve the user's explicit output override.
-            from conversation_policy import conversation_generation
-            if override is None and (extended_generation is None or
-                    (discourse_request['detailed'] and extended_generation['num_predict']<4096)):
-                extended_generation=conversation_generation('BALANCED')
             chat_extra=DISCOURSE_TOKENS
             task_deadline=max(task_deadline,(extended_generation or {}).get('timeout',120)+DISCOURSE_TIMEOUT+30)
         if trial and trial[0] in ('antes','plano','comparar'):
@@ -6063,6 +6060,9 @@ class BrainnetBridge:
                              'error_type': type(exc).__name__,'stage':cognitive_stage,
                              'summary':'Inferência não concluída nesta etapa: '+cognitive_purpose})
             from inference_backend import InferenceTimeout
+            if chunks and isinstance(exc, InferenceTimeout) and return_result and vehicle_stage in ('chat_direct','chat_quality','chat_recovery'):
+                # Text received before the deadline is useful but not complete.
+                return InferenceResult(budget.task_id,model,''.join(chunks),'ollama',None,None,'timeout_partial')
             if not return_result and chunks and isinstance(exc, (InferenceTimeout,BudgetExhausted)):
                 _conversation_finish_reason.set('timeout_partial')
                 return ''.join(chunks).strip()+'\n\n⚠️ Resposta parcial: prazo atingido; conclusão não confirmada.'
