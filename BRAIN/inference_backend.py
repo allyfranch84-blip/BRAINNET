@@ -277,6 +277,11 @@ class HTTPInferenceBackend(InferenceBackend):
         if self.kind == "ollama":
             path = "/api/chat" if chat else "/api/generate"
             body = {"model": model, "stream": stream, "options": {"num_predict": request.max_tokens}}
+            # This imported Qwen3.5 text alias was observed looping on prompt checks.
+            # Ask Ollama for the answer channel, not an unbounded thinking pass.
+            # Explicit task plans remain separate, structured vehicle calls.
+            if model.casefold() == "brainnet-qwen35:4b-q4":
+                body["think"] = False
             if request.context_tokens is not None:
                 if isinstance(request.context_tokens, bool) or not isinstance(request.context_tokens, int) or request.context_tokens <= 0:
                     raise ConfigurationError("Contexto invalido")
