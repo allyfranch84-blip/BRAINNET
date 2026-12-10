@@ -173,3 +173,19 @@ def prose_model(models, effort, configured):
     if effort=='DEEP' and 'qwen3:4b-thinking' in available:
         return 'qwen3:4b-thinking'
     return choose_model(models,effort,configured)
+
+
+def thinking_prose_limits(limits, model, stage, automatic):
+    """Bound automatic reasoning without changing explicit model selection."""
+    if automatic and model=='qwen3:4b-thinking' and stage in ('chat_direct','chat_quality','chat_continue'):
+        return {**limits,'num_predict':min(2048,limits['num_predict']),
+                'num_ctx':min(4096,limits['num_ctx']),'timeout':min(210,limits['timeout'])}
+    return limits
+
+
+def prose_recovery_model(models, failed_model):
+    """Only independently installed direct text alternatives."""
+    from model_role import generation_candidates
+    available=generation_candidates(models)
+    return next((name for name in ('brainnet-qwen35:4b-q4','qwen3:4b-instruct','qwen2.5:7b','qwen2.5:1.5b')
+                 if name in available and name!=failed_model),None)
