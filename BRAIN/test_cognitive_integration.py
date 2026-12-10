@@ -1,0 +1,68 @@
+"""Focused integration regressions: disposable data and fake local HTTP, no live capture."""
+import ast
+import json
+import threading
+import time
+from pathlib import Path
+from adaptive_resource_controller import SharedTaskBudget, ExecutionLimits
+from moac_discourse import archive_source_relations
+from moac_conceptual_memory import ConceptualIndex, PUBLIC_SCOPE
+
+def test_old_empty_source_is_backfilled_and_reused(tmp_path):
+    source={"title":"Sinapse","url":"https://pt.wikipedia.org/?oldid=71101754",
+            "extract":"Sinapses são zonas ativas de contato entre neurônios. Uma sinapse é composta por três grandes compartimentos: membrana da célula pré-sináptica, fenda sináptica e membrana pós-sináptica."}
+    path=tmp_path/"memory.db"
+    index=ConceptualIndex(path)
+    assert index.ingest_public(PUBLIC_SCOPE,source,(),origin_scope="chat-a")["added"]==0
+    def store(scope,row,candidates):
+        return index.ingest_public(PUBLIC_SCOPE,row,candidates,origin_scope=scope)["added"]
+    cached=index.public_sources("sinapse")[0]
+    receipt=archive_source_relations(cached,"chat-a",store)
+    assert receipt["added"]==4 and receipt["status"]=="SOURCE_EXTRACTED"
+    assert archive_source_relations(cached,"chat-a",store)["added"]==0
+    fresh=ConceptualIndex(path,read_only=True)
+    relations=fresh.query(PUBLIC_SCOPE,"sinapse",role="subject")
+    assert len(relations)==4
+    assert all(not row["facts_verified"] and fresh.evidence(PUBLIC_SCOPE,row["unit_id"]) in source["extract"] for row in relations)
+
+class Response:
+    def __init__(self,value):self.value=value
+    def __enter__(self):return self
+    def __exit__(self,*args):return False
+    def read(self,limit=-1):return json.dumps(self.value).encode()
+
+def make_budget(calls=3):
+    return SharedTaskBudget("a","BALANCED",time.monotonic()+90,threading.Event(),ExecutionLimits(3,calls,1,4096))
+
+def test_public_encoder_actual_rank_and_cpu_request(monkeypatch):
+    from hdc_projector import rank_public_neighbors
+    monkeypatch.delenv("BRAINNET_EMBEDDING_MODEL",raising=False)
+    calls=[]
+    def opener(req,timeout):
+        calls.append(req)
+        if isinstance(req,str):return Response({"models":[{"name":"all-minilm:latest"},{"name":"qwen3:4b-thinking"}]})
+        data=json.loads(req.data)
+        assert data["model"]=="all-minilm:latest"
+        assert data["options"]["num_gpu"]==0 and data["keep_alive"]==0
+        assert data["input"]==["raiz","a","b","c"]
+        return Response({"model":"all-minilm:latest","embeddings":[[1,0],[0,1],[1,0],[-1,0]],"prompt_eval_count":4})
+    budget=make_budget()
+    receipt=rank_public_neighbors("raiz",["a","b","c"],budget,opener=opener)
+    assert receipt["status"]=="RANKED" and receipt["ranked"]==["b","a","c"]
+    assert receipt["input_tokens"]==4 and not receipt["facts_verified"]
+    assert budget.snapshot()["inference_calls_used"]==1 and budget.snapshot()["inflight"]==0
+    assert len(calls)==2
+
+def test_encoder_does_not_steal_final_call_or_invent_candidates(monkeypatch):
+    from hdc_projector import rank_public_neighbors
+    def fail(*args,**kwargs):raise AssertionError("unexpected network")
+    assert rank_public_neighbors("raiz",["a","b","c"],make_budget(1),opener=fail)["status"]=="DEFERRED"
+    assert rank_public_neighbors("raiz",["a","b"],make_budget(),opener=fail)["ranked"]==["a","b"]
+
+def test_consumer_wiring_is_present_not_runtime_proof():
+    source=(Path(__file__).parent/"BRAINNET.py").read_text(encoding="utf8")
+    ast.parse(source)
+    assert "receipt=archive_source_relations(row,scope" in source
+    assert "ranked=rank_public_neighbors(name,neighbors,budget)" in source
+    assert "BRAINNET_WAVES_ROLE_SHADOW','1'" in source
+    assert "self._kernel.get_foveal_attention()" in source
