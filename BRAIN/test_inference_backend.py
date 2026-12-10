@@ -94,6 +94,29 @@ class TestInferenceBackend(unittest.TestCase):
         other = HTTPInferenceBackend('http://127.0.0.1:11435', 'qwen3:4b-thinking', 'ollama')
         self.assertNotIn('think', other._payload(request, False, True)[1])
 
+    def test_qwen35_repetitive_reasoning_diagnostic_native_and_leaked(self):
+        from inference_backend import ReasoningLoop
+        model='brainnet-qwen35:4b-q4'
+        line='Wait, check: repeat exactly the same instruction before answering.\n'
+        for native in (True,False):
+            field='thinking' if native else 'response'
+            fragments=([] if native else ['Think','ing Process:\n'])+[line]*3
+            opener=Mock(return_value=Response(lines=[
+                (json.dumps({field:fragment,'done':False})+'\n').encode()
+                for fragment in fragments]))
+            backend=HTTPInferenceBackend('http://127.0.0.1:11435',model,'ollama',opener=opener)
+            with self.subTest(native=native),self.assertRaises(ReasoningLoop):
+                list(backend.stream_events(InferenceRequest(prompt='oi',request_id='loop-test')))
+            self.assertFalse(backend.cancel('loop-test'))
+
+    def test_qwen35_regular_answer_repetition_not_classified_as_reasoning(self):
+        line='This is ordinary answer content with a repeating example.\n'
+        opener=Mock(return_value=Response(lines=[
+            (json.dumps({'response':fragment,'done':False})+'\n').encode() for fragment in [line]*3
+        ]+[b'{"response":"","done":true}\n']))
+        backend=HTTPInferenceBackend('http://127.0.0.1:11435','brainnet-qwen35:4b-q4','ollama',opener=opener)
+        self.assertEqual(''.join(backend.stream(InferenceRequest(prompt='oi'))),line*3)
+
     def test_health_check(self):
         backend = self.make(Mock(return_value=Response(status=200)))
         self.assertTrue(backend.health_check())
