@@ -62,3 +62,13 @@ def test_continue_truncated_text_with_technical_footer():
     from conversation_policy import continuation_prompt
     assert continuation_prompt([{'role':'user','text':'explique eletricidade'},
         {'role':'ai','resultStatus':'INCOMPLETE','text':'Uma corrente elétrica...\n\n⚠️ Resposta interrompida pelo limite de geração.\n\n---\nMOAC.V2.1 · modo auto'}])
+
+def test_archive_model_receipt_is_correlated_and_drops_raw_neural_text():
+    from cognitive_trace import archive_projection
+    task='a'*32
+    trace={'schema':'OC.1','task_id':task,'events':[{'kind':'model_selected','state':'INFERENCE_RUNNING',
+        'model':'qwen3:4b-instruct','summary':'Gerar explicação','timestamp':1,'thinking':'não arquivar','prompt':'não arquivar'}]}
+    stored=archive_projection(trace,task)
+    assert stored['events'][0]['model']=='qwen3:4b-instruct'
+    assert 'thinking' not in stored['events'][0] and 'prompt' not in stored['events'][0]
+    assert archive_projection(trace,'b'*32) is None
