@@ -21,6 +21,7 @@ PURPOSES={
     'visual':'Propor representação visual estruturada.',
     'chat_direct':'Gerar resposta conversacional direta.',
     'chat_quality':'Gerar resposta conversacional de recuperação.',
+    'chat_recovery':'Tentar resposta textual independente após término sem resposta útil, no orçamento original.',
     'baseline':'Gerar resposta de referência.',
     'chat_benchmark_plan':'Planejar resposta experimental.',
     'chat_benchmark_direct':'Gerar referência neural experimental.',
