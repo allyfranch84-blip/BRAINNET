@@ -20,6 +20,7 @@ PURPOSES={
     'editor_file':'Produzir conteúdo de arquivo conforme plano.',
     'visual':'Propor representação visual estruturada.',
     'chat_direct':'Gerar resposta conversacional direta.',
+    'chat_continue':'Desenvolver a parte restante da explicação anterior sem executar ações.',
     'chat_quality':'Gerar resposta conversacional de recuperação.',
     'chat_recovery':'Tentar resposta textual independente após término sem resposta útil, no orçamento original.',
     'baseline':'Gerar resposta de referência.',
