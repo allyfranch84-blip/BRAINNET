@@ -87,3 +87,15 @@ test("stop preserves procedural preview as unverified and never fabricates missi
  assert.ok(message.text.includes("não verificado"));
  assert.ok(!message.text.includes("missing gap"));
 });
+
+test("confirmed empty failed stream can show recovery without losing local deliberation",()=>{
+ const a=apply(null,ev(0,{channel:"THINKING",text:"local draft",model:"qwen3:4b-thinking"}));
+ const b=apply(a,terminal(1,"ERROR"));
+ const c=apply(b,ev(0,{message_id:"retry",replace:true,text:"resposta"}));
+ assert.equal(c.content,"resposta");
+ assert.deepEqual(c.priorThinking,{model:"qwen3:4b-thinking",text:"local draft"});
+ assert.equal(c.thinking,"");
+ assert.equal(apply(c,ev(2)),c);
+ const stopped=apply(a,terminal(1,"CANCEL_REQUESTED"));
+ assert.equal(apply(stopped,ev(0,{message_id:"retry",replace:true})),stopped);
+});
