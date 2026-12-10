@@ -34,6 +34,8 @@ export function describeActivity({pending,stopping,taskId,events,stream,task}={}
   if(stream.source==="HTTPInferenceBackend")return state("expression","Expressão neural","Trechos de resposta recebidos do modelo.");
   if(stream.source==="MOACMemory"&&last?.kind!=="model_selected")return state("memory","Expressão de memória","Trechos recebidos do canal MOACMemory; exatidão não confirmada.");
  }
+ if(last?.kind==="reasoning_recovery"&&last.state==="PROCESSING")return state("working","Recuperando resposta",last.summary||"Nova inferência após término confirmado.");
+ if((stream?.state==="STREAMING"&&stream.thinking?.trim())||last?.kind==="native_deliberation")return state("inference","Deliberação neural recebida",last?.model?"Modelo: "+last.model+" · aguardando texto final.":"O modelo local emitiu deliberação; aguardando texto final.");
  if(last?.kind==="model_selected"&&last.state==="INFERENCE_RUNNING")return state("inference","Inferência",typeof last.model==="string"&&last.model?`Modelo: ${last.model}`:"Modelo em processamento.");
  if(last?.kind==="task_started"&&last.state==="PROCESSING")return state("working","Processando solicitação","O Kernel iniciou a tarefa; etapa específica não informada.");
  if(last)return state("waiting","Atividade em andamento","Evento recebido; etapa cognitiva não classificada.");
