@@ -12,7 +12,7 @@ ENDPOINT = 'http://127.0.0.1:11435'
 PREFERENCES = {
     'FAST': ('qwen2.5:1.5b', 'qwen3:4b-instruct', 'brainnet-qwen3:0.6b-q8', 'qwen2.5:0.5b'),
     'BALANCED': ('brainnet-qwen35:4b-q4', 'brainnet-qwen3:4b-q4', 'qwen3:4b-instruct', 'qwen2.5:7b', 'qwen2.5:1.5b'),
-    'DEEP': ('brainnet-qwen35:9b-q4', 'brainnet-qwen35:4b-q4', 'qwen3:4b-thinking', 'qwen3:4b-instruct', 'qwen2.5:7b', 'qwen2.5:1.5b'),
+    'DEEP': ('brainnet-qwen35:4b-q4', 'qwen3:4b-thinking', 'qwen3:4b-instruct', 'qwen2.5:7b', 'qwen2.5:1.5b'),
 }
 LIMITS = {'FAST': (2048, 256, 30), 'BALANCED': (4096, 768, 90), 'DEEP': (4096, 2048, 180)}
 PROBES = (

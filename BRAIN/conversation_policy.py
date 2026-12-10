@@ -15,7 +15,7 @@ def choose_model(models, effort, configured):
     order={
         'FAST':('qwen2.5:1.5b','qwen3:4b-instruct','qwen2.5:7b'),
         'BALANCED':('brainnet-qwen35:4b-q4','brainnet-qwen3:4b-q4','qwen3:4b-instruct','qwen2.5:7b','qwen2.5:1.5b'),
-        'DEEP':('brainnet-qwen35:9b-q4','brainnet-qwen35:4b-q4','brainnet-qwen3:4b-q4','qwen3:4b-instruct','qwen2.5:7b','qwen2.5:1.5b'),
+        'DEEP':('brainnet-qwen35:4b-q4','brainnet-qwen3:4b-q4','qwen3:4b-instruct','qwen2.5:7b','qwen2.5:1.5b'),
     }.get(effort,('qwen3:4b-instruct','qwen2.5:1.5b'))
     from model_role import generation_candidates
     available=generation_candidates(models)
