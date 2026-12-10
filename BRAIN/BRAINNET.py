@@ -793,6 +793,10 @@ class BrainnetBridge:
             chat_extra=PLAN_LIMIT
             task_deadline+=PLAN_TIMEOUT
         if discourse_request:
+            # Prefer a substantive explanation even when AUTO chose FAST;
+            # explicit operator output overrides remain authoritative.
+            if override is None:
+                extended_generation=conversation_generation('DEEP' if effective=='DEEP' else 'BALANCED')
             # Reserve one discourse proposal plus a quality fallback, not an
             # unlimited loop. Preserve the user's explicit output override.
             from conversation_policy import conversation_generation
@@ -4694,7 +4698,7 @@ class BrainnetBridge:
         if prompt is None:
             return {'status':'TARGET_REQUIRED','reply':'Não há resposta conversacional incompleta imediatamente anterior para continuar.','logs':[],'dispatched':False}
         try:
-            reply=self._budgeted_conversation(prompt)
+            reply=self._budgeted_conversation(prompt,vehicle_stage='chat_continue')
         except InferenceError as exc:
             return {'status':'UNAVAILABLE','reply':f'Continuação indisponível ({type(exc).__name__}).','logs':[],'dispatched':False}
         return {'status':'INCOMPLETE' if _conversation_finish_reason.get() in ('length','max_tokens','timeout_partial') else 'CONVERSATION',
@@ -4956,6 +4960,7 @@ class BrainnetBridge:
                     except (ValueError,OSError,RuntimeError,sqlite3.Error) as exc:
                         source_errors.append('ARCHIVE_'+type(exc).__name__)
                 rows.append(row);return row
+            self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'MOAC','kind':'discourse_research','state':'PROCESSING','timestamp':time.time(),'summary':'Recuperando fontes e conceitos pertinentes à explicação.'})
             root=acquire(name)
             if root:
                 try:neighbors=neighbor_topics(name,[root])
@@ -4967,6 +4972,28 @@ class BrainnetBridge:
             meta['discourse_sources']=len(pack)
             meta['discourse_source_errors']=source_errors
             meta['source_recovery_s']=time.perf_counter()-started
+            # Compact discourse is still experimental: the ordinary user needs
+            # an explanation, not a structurally repaired collection of clauses.
+            if os.getenv('BRAINNET_COMPACT_DISCOURSE')!='1':
+                meta['path']='LLM_DISCOURSE_EXPLANATION'
+                self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'MOAC',
+                    'kind':'discourse_sources_ready','state':'PROCESSING','timestamp':time.time(),
+                    'summary':f'{len(pack)} fonte(s) recuperada(s). Desenvolvendo explicação com mecanismos e exemplos.'})
+                try:
+                    direct=self._budgeted_conversation(discourse_fallback(question,pack,detailed),
+                        return_result=True,vehicle_stage='chat_quality',specialist_question=question)
+                    meta['model']=direct.model
+                    body=direct.text
+                    if pack:
+                        body+='\n\n**Fontes recuperadas para contexto (não verificadas):**\n'+'\n'.join(
+                            '- ['+item['title']+']('+item['url']+')' for item in pack)
+                    incomplete=direct.finish_reason in ('length','max_tokens','timeout_partial')
+                    if incomplete:
+                        body+='\n\n⚠️ Resposta interrompida pelo limite de geração.'
+                    return result('INCOMPLETE' if incomplete else 'CONVERSATION',body,semantic_learning_blocked=True)
+                except InferenceError as exc:
+                    meta['fallback']='DISCOURSE_'+type(exc).__name__
+                    return result('INCOMPLETE','Não foi possível concluir a explicação nesta tentativa.\n\n**Resposta parcial:** cobertura estrutural insuficiente para a profundidade solicitada.',semantic_learning_blocked=True)
             teacher_started=time.perf_counter()
             try:
                 proposal=self._budgeted_conversation(discourse_prompt(question,pack,detailed),
@@ -5486,6 +5513,7 @@ class BrainnetBridge:
             reply=direct.text
             if procedural:
                 reply+="\n\n*Procedimento proposto pelo modelo, sem validação em fonte ou execução. Não foi aprendido como habilidade.*"
+            if status=='INCOMPLETE':reply+='\n\n⚠️ Resposta interrompida pelo limite de geração.'
             return result(status,reply,semantic_learning_blocked=procedural or association_state is not None)
         except InferenceError as exc:
             from inference_backend import ReasoningLoop
@@ -5935,7 +5963,7 @@ class BrainnetBridge:
                         'source':'MOACVehicle','timestamp':time.time()})
                 result=InferenceResult(budget.task_id,model,''.join(chunks),'ollama',
                     reported_tokens, reported_input_tokens, finish_reason)
-            elif vehicle_stage in ('chat_direct','chat_quality','chat_benchmark_direct'):
+            elif vehicle_stage in ('chat_direct','chat_quality','chat_recovery','chat_continue','chat_benchmark_direct'):
                 # Real text streaming for baseline and fallback. Hold a
                 # small suffix so the optional structured visual fence is
                 # never exposed as JSON in the live conversation.
