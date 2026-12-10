@@ -2099,6 +2099,8 @@ export default function MasterShell() {
   const [noteChatMode,setNoteChatMode]=useState("split");
   const [noteChatWidth,setNoteChatWidth]=useState(39);
   const [noteTabs,setNoteTabs]=useState([]);
+  const selectedNotesRef=useRef({});
+  const onNoteContext=useCallback((view,id)=>{selectedNotesRef.current[view]=id;},[]);
   const [autoMemory,setAutoMemory]=useState(false);
   useEffect(()=>{let live=true;kernel.call('workspace_memory_settings').then(r=>{if(live&&r?.ok)setAutoMemory(r.enabled);}).catch(()=>{});return()=>{live=false;};},[kernel.call]);
   const toggleAutoMemory=async value=>{try{const r=await kernel.call('workspace_memory_settings',value);if(!r?.ok||r.enabled!==value)throw Error(r?.error||'Preferência não confirmada');setAutoMemory(r.enabled);}catch(e){setNoteTabError(String(e.message||e));}};
@@ -2282,17 +2284,22 @@ export default function MasterShell() {
     if (!archive.ready.current || executionRef.current.processing || executionRef.current.stopping) return;
     setBrowserChoice(null);
     const request = ++executionRef.current.id;
+    const originView=workspaceViewRef.current;
+    const originNote=selectedNotesRef.current[originView]??null;
     executionRef.current.processing = true;
     activeTask.current=null;setTaskTelemetry(null);
     const continuation = text.match(/^\/continue\s+([0-9a-f]{32})$/i);
     if (continuation) setMessages(previous => previous.map(message => message.id === `long:${continuation[1].toLowerCase()}` ? { ...message, longDone: false, longResumable: false, resultStatus:undefined, cognitiveTrace:undefined, taskId:undefined, durationMs:undefined } : message));
-    pushMessage({ role: "user", text });
     setIsProcessing(true);
     try {
+      await archive.append(archive.id,{role:"user",text});
+      if(request!==executionRef.current.id||executionRef.current.stopping)return;
       const started = performance.now();
       requestStarted.current=started;
-      const selected=browserTabsRef.current.find(t=>t.id===workspaceViewRef.current);
-      const context=selected?{tab_id:selected.id,local_start:!selected.url}:null;
+      const selected=browserTabsRef.current.find(t=>t.id===originView);
+      const isNote=originView==="notes"||originView.startsWith("note-");
+      const context=selected?{tab_id:selected.id,local_start:!selected.url}:isNote?
+        {surface:"notes",note_id:originNote}:originView==="editor"?{surface:"editor"}:null;
       const res = await kernel.call("send_command", text, context);
       const roundtripMs = performance.now() - started;
       if (experimentTimings) experimentTimings.bridgeRoundtripMs = roundtripMs;
@@ -2317,7 +2324,7 @@ export default function MasterShell() {
         setMessages(previous => previous.some(message => message.id === id)
           ? previous.map(message => message.id === id ? { ...message, ...finalFields } : message)
           : [...previous, { id, role:'ai', timestamp:Date.now(), ...finalFields }]);
-      } else if (res?.reply) pushMessage({ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status, cognitiveTrace:correlatedResultTrace(res), liveProgressive:!!res.chat_vehicle||["CONVERSATION","INCOMPLETE"].includes(res.status), ...(res.visual?{visual:res.visual}:{}), ...(res.note_ref?{noteRef:res.note_ref}:{}), ...(res.document_evidence?{documentEvidence:res.document_evidence}:{}), ...(res.status==='RESPONSE_CHOICE_REQUIRED'&&res.response_choice?{responseChoice:res.response_choice}:{}) });
+      } else if (res?.reply) await archive.append(archive.id,{ role: "ai", text: res.reply, taskId: res?.task_budget?.task_id, durationMs:roundtripMs, resultStatus:res.status, cognitiveTrace:correlatedResultTrace(res), liveProgressive:!!res.chat_vehicle||["CONVERSATION","INCOMPLETE"].includes(res.status), ...(res.visual?{visual:res.visual}:{}), ...(res.note_ref?{noteRef:res.note_ref}:{}), ...(res.document_evidence?{documentEvidence:res.document_evidence}:{}), ...(res.status==='RESPONSE_CHOICE_REQUIRED'&&res.response_choice?{responseChoice:res.response_choice}:{}) }).catch(()=>{});
       if(res?.status==="BROWSER_CHOICE_REQUIRED"&&res.browser_choice&&["google","duckduckgo","youtube"].includes(res.browser_choice.engine)&&typeof res.browser_choice.query==="string"){
         setBrowserChoice({...res.browser_choice,chat:archive.id});
         if(!selected)setView("chat");
@@ -2347,7 +2354,25 @@ export default function MasterShell() {
         setIsProcessing(false);
       }
     }
-  }, [kernel.call, pushLog, pushMessage, archive.ready,archive.id,openBrowserTab,titleBrowserTab]);
+  }, [kernel.call, pushLog, pushMessage, archive.ready,archive.id,archive.append,openBrowserTab,titleBrowserTab]);
+
+  const runEditorTurn=useCallback(async args=>{
+    if(!archive.id||!archive.ready.current||executionRef.current.processing||executionRef.current.stopping||executionRef.current.queue)
+      return {ok:false,error:"Conversa ocupada ou indisponível"};
+    const key=archive.id;
+    executionRef.current.processing=true;executionRef.current.editor=true;activeTask.current=null;setIsProcessing(true);
+    const workspace={surface:"editor",path:args.name,sha:args.sha,first:args.first,last:args.last,mode:args.mode};
+    try{
+      await archive.append(key,{role:"user",text:args.instruction,workspace});
+      const result=await kernel.call("code_editor","suggest",args);
+      const body=result?.ok?result.analysis+(args.mode==="propose"&&result.replacement?
+        "\n\nProposta não aplicada (trecho candidato):\n"+result.replacement:""):
+        "Solicitação de código não concluída: "+(result?.error||"EDITOR_UNAVAILABLE");
+      await archive.append(key,{role:"ai",text:body,workspace,resultStatus:result?.status||"UNAVAILABLE"}).catch(()=>{});
+      return result;
+    }catch(e){return {ok:false,error:String(e.message||e)};}
+    finally{executionRef.current.editor=false;executionRef.current.processing=false;setIsProcessing(false);}
+  },[archive.id,archive.ready,archive.append,kernel.call]);
 
   const runMessageQueue=useCallback(async (drafts,stopOnFailure=true)=>{
     const validation=validateMessageQueue(drafts);
@@ -2468,6 +2493,10 @@ export default function MasterShell() {
   },[voiceQueue,voiceOn,pending,browserChoice,choiceResolving,kernel.call,sendCommand,voiceMode,archive.id,archive.busy]);
 
   const stopExecution = useCallback(async () => {
+    if(executionRef.current.editor){
+      pushLog({level:"WARN",core:"Editor",msg:"A revisão local em curso não possui cancelamento confirmado; aguarde o recibo."});
+      return;
+    }
     if(queueRun.current)queueRun.current.cancelled=true;
     if (executionRef.current.stopping) return;
     if(executionRef.current.queue&&!executionRef.current.processing)return;
@@ -2660,6 +2689,7 @@ export default function MasterShell() {
           <main className="flex min-w-0 flex-1 flex-col gap-4">
 
             <WorkspaceTabs tabs={tabs} view={v} onNavigate={navigate} onClose={closeTab} skills={skills} archive={archive} pending={pending} onChatTab={openChatTab} onCloseChat={closeChatTab} browserTabs={browserTabs} onCloseBrowser={closeBrowserTab} onNewBrowser={()=>openBrowserTab("")} noteTabs={noteTabs} onNoteTab={openNoteTab} onCloseNote={closeNoteTab} onDropTab={dropWorkspaceTab}/> 
+            {archive.error&&<div role="alert" className="bn-note-error">Histórico: {archive.error} <button disabled={pending||archive.busy} onClick={archive.retry}>Tentar salvar novamente</button></div>}
             {noteTabError&&<div role="alert" className="bn-note-error">{noteTabError} <button onClick={()=>setNoteTabError('')}>×</button></div>}
             {activeBrowser&&<BrowserDockLayout mode={browserChatMode} width={browserChatWidth} onMode={setBrowserChatMode} onWidth={setBrowserChatWidth} localPage={!activeBrowser.url}
               main={<BrowserPane key={activeBrowser.id} tab={activeBrowser} kernel={kernel} onTitle={titleBrowserTab} onClose={()=>closeBrowserTab(activeBrowser.id)} onBackChat={()=>navigate("chat")} recentSites={recentWebSites} onVisit={recordWebVisit} onClearRecent={clearWebVisits} chatOpen={browserChatMode!=='hidden'} nativePeek={browserChatMode==='compact'&&!!activeBrowser.url} overlayMessages={messages} onSendChat={sendCommand} pendingChat={pending} onToggleChat={()=>setBrowserChatMode(v=>v==='hidden'||v==='compact'?'split':'hidden')}/>}
@@ -2669,8 +2699,8 @@ export default function MasterShell() {
               <div className="bn-actions"><button type="button" aria-expanded={noteChatMode!=="hidden"} onClick={()=>setNoteChatMode(x=>x==="hidden"?"split":"hidden")}>{noteChatMode==="hidden"?"Conversar com a IA":"Ocultar conversa"}</button>{noteChatMode!=="hidden"&&<button type="button" disabled={pending} onClick={()=>sendCommand("/nota limpar contexto")}>Limpar contexto de notas</button>}</div>
               <BrowserDockLayout mode={noteChatMode} width={noteChatWidth} onMode={setNoteChatMode} onWidth={setNoteChatWidth} localPage notes
                 main={<div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                  {notesVisited && <div className="min-h-0 flex-1" style={{display:v === "notes" ? undefined : "none"}}><WorkspaceNotes kernel={kernel} onOpenTab={openNoteTab} onDeleted={noteDeleted}/></div>}
-                  {noteTabs.map(t=><div key={t.id} className="min-h-0 flex-1" style={{display:v==='note-'+t.id?undefined:'none'}}><WorkspaceNotes kernel={kernel} initialNoteId={t.id} onOpenTab={openNoteTab} onDeleted={noteDeleted} onDirtyChange={dirty=>{if(dirty)dirtyNotes.current.add(t.id);else dirtyNotes.current.delete(t.id);}}/></div>)}
+                  {notesVisited && <div className="min-h-0 flex-1" style={{display:v === "notes" ? undefined : "none"}}><WorkspaceNotes kernel={kernel} onOpenTab={openNoteTab} onDeleted={noteDeleted} onContextChange={id=>onNoteContext("notes",id)}/></div>}
+                  {noteTabs.map(t=><div key={t.id} className="min-h-0 flex-1" style={{display:v==='note-'+t.id?undefined:'none'}}><WorkspaceNotes kernel={kernel} initialNoteId={t.id} onContextChange={id=>onNoteContext("note-"+t.id,id)} onOpenTab={openNoteTab} onDeleted={noteDeleted} onDirtyChange={dirty=>{if(dirty)dirtyNotes.current.add(t.id);else dirtyNotes.current.delete(t.id);}}/></div>)}
                 </div>}
                 chat={(v==="notes"||v.startsWith("note-"))&&noteChatMode!=="hidden"?<ChatPanel compact peek={noteChatMode==='compact'} messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus}/>:null}
               />
@@ -2706,7 +2736,7 @@ export default function MasterShell() {
                 ) : v === "settings" ? (
                   <motion.div key="settings" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><SettingsPage theme={theme} onToggleTheme={toggleTheme} browserPreference={browserPreference} onBrowserPreference={changeBrowserPreference} browserPreferenceError={browserPreferenceError} autoMemory={autoMemory} onAutoMemory={toggleAutoMemory} lite={lite} onLite={setLite} showPointers={showPointers} onShowPointers={setShowPointers} onHotbar={toggleWidget} kernel={kernel} homeLayout={homeLayout} onBack={()=>navigate("home")}/></motion.div>
                 ) : v === "editor" ? (
-                  <motion.div key="editor" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><GuiRecoveryBoundary scope="editor" onBack={()=>navigate("home")}><Suspense fallback={<p role="status">Carregando editor…</p>}><NativeCodeEditor kernel={kernel} onClose={()=>navigate("chat")}/></Suspense></GuiRecoveryBoundary></motion.div>
+                  <motion.div key="editor" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><GuiRecoveryBoundary scope="editor" onBack={()=>navigate("home")}><Suspense fallback={<p role="status">Carregando editor…</p>}><NativeCodeEditor kernel={kernel} onClose={()=>navigate("chat")} messages={messages} runEditorTurn={runEditorTurn} pendingChat={pending||archive.busy||!archive.id} fallbackChat={<ChatPanel compact messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus}/>}/></Suspense></GuiRecoveryBoundary></motion.div>
                 ) : v === "chat" ? (
                   <motion.div key="chat" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><ChatPanel messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus} /></motion.div>
                 ) : (

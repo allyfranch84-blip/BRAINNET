@@ -104,6 +104,15 @@ def save(chat_id, messages, *, working_pending=()):
         if len(m["text"]) > 500000:
             raise ValueError("Mensagem excede o limite do arquivo")
         row={k:m[k] for k in ("id","role","text","durationMs","timestamp","taskId","resultStatus") if k in m}
+        workspace=m.get("workspace")
+        if isinstance(workspace,dict) and workspace.get("surface")=="editor":
+            path=workspace.get("path");sha=workspace.get("sha")
+            first=workspace.get("first");last=workspace.get("last")
+            mode=workspace.get("mode")
+            if (isinstance(path,str) and 0<len(path)<=512 and isinstance(sha,str)
+                    and re.fullmatch(r"[a-f0-9]{64}",sha) and type(first) is int and type(last) is int
+                    and 1<=first<=last and mode in ("audit","propose")):
+                row["workspace"]={"surface":"editor","path":path,"sha":sha,"first":first,"last":last,"mode":mode}
         if m["role"]=="ai" and "cognitiveTrace" in m:
             from cognitive_trace import archive_projection
             trace=archive_projection(m.get("cognitiveTrace"),m.get("taskId"))
@@ -164,6 +173,30 @@ def load(chat_id):
             raise ValueError("Conversa removida.")
         row=con.execute("SELECT messages FROM chats WHERE id=?", (chat_id,)).fetchone()
     return json.loads(row[0]) if row else []
+
+def editor_history(chat_id, path, sha):
+    """Bounded data from the same chat and exact source revision, not authority."""
+    if not isinstance(chat_id,str):
+        return []
+    rows=load(chat_id)
+    selected=[]
+    remaining=1600
+    for row in reversed(rows):
+        ctx=row.get("workspace") or {}
+        if ctx.get("surface")!="editor" or ctx.get("path")!=path or ctx.get("sha")!=sha:
+            continue
+        # The caller saves its current human message before inference. It is
+        # supplied separately as instruction, so skip it here.
+        if not selected and row is rows[-1] and row["role"]=="user":
+            continue
+        text=row["text"][:min(500,remaining)]
+        if text:
+            selected.append({"role":row["role"],"text":text,"first":ctx["first"],"last":ctx["last"]})
+            remaining-=len(text)
+        if remaining<=0 or len(selected)>=6:
+            break
+    return list(reversed(selected))
+
 
 def recall(term, limit=8):
     term=term.strip().casefold()

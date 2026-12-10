@@ -779,12 +779,15 @@ class BrainnetBridge:
         trial=topic_command(text)
         chat_mode=getattr(self,'_vehicle_chat_mode','auto')
         from editor_agent import implementation_request
+        from workspace_note_chat import selected_surface,surface_turn
+        surface=selected_surface(workspace_context)
         from cognitive_long_reading import eligible as long_reading_eligible, MAX_CHUNKS, EXTRACT_TOKENS, SYNTHESIS_TOKENS
         from situated_web_intent import scoped_composition, explicit_composition
         long_reading_request=(getattr(self._kernel,'minimal_mode',False) and chat_mode=='auto'
-                              and long_reading_eligible(text) and scoped_composition(text) is None
+                              and surface is None and long_reading_eligible(text) and scoped_composition(text) is None
                               and explicit_composition(text) is None)
         editor_request=(not long_reading_request and getattr(self._kernel,'minimal_mode',False) and chat_mode=='auto'
+                        and (surface is None or surface["surface"]=="editor")
                         and not getattr(self,'_workspace_context_ids',()) and implementation_request(text))
         discourse_request=mechanism_request(text) if chat_mode=='auto' else None
         # Reserve planning + direct fallback only for eligible ordinary prose.
@@ -884,6 +887,9 @@ class BrainnetBridge:
                 from operational_self import capability_query,report
                 if capability_query(text):
                     result=report(self,self.get_conversation_status())
+                elif surface and surface["surface"]=="notes" and not text.strip().startswith("/"):
+                    result=surface_turn(self,text,surface)
+                    if result is not None:result["semantic_learning_blocked"]=True
                 elif artifact and artifact.kind=='observed_visual':
                     from cognitive_artifact_intent import observed_visual_source
                     result=self._draw_situated_browser(observed_visual_source(text))
@@ -902,6 +908,9 @@ class BrainnetBridge:
                     result['semantic_learning_blocked']=True
                 else:
                     result=self._prepare_editor_project(text,task_budget) if editor_request else None
+                    if result is None and surface:
+                        result=surface_turn(self,text,surface)
+                        if result is not None:result["semantic_learning_blocked"]=True
                 def semantic_answer():
                     from workspace_note_chat import note_context
                     if getattr(kernel,'minimal_mode',False) and isinstance(command_chat_scope,str):
@@ -7844,8 +7853,11 @@ class BrainnetBridge:
                 if lock is None:return {'ok':False,'error':'KERNEL_UNAVAILABLE'}
                 with lock:
                     if self._kernel._runtime_tasks:return {'ok':False,'error':'KERNEL_BUSY'}
+                if "history" in args:return {'ok':False,'error':'INVALID_EDITOR_OPERATION'}
+                import workspace_chat_archive as archive
+                history=archive.editor_history(getattr(self,'_active_workspace_chat',None),args.get('name'),args.get('sha'))
                 args={**args,'model':self.get_conversation_status()['model'],
-                      'endpoint':OLLAMA_GENERATE_URL.removesuffix('/api/generate')}
+                      'endpoint':OLLAMA_GENERATE_URL.removesuffix('/api/generate'),'history':history}
             return operations[operation](**args)
         except ValueError as exc:
             code=str(exc)
@@ -7920,6 +7932,17 @@ class BrainnetBridge:
                     and getattr(self,'_cognitive_context',None) is memory):
                 memory.acknowledge_working_anchors(chat_id,outcome.get('working_bound',[]))
             outcome.pop('working_bound',None)
+            # Editor inference uses its own read-only bridge, not send_command.
+            # Restore its completed turns into the existing live chat history
+            # only while idle, never replace an in-flight command history.
+            if (outcome.get('ok') and active==chat_id and messages
+                    and messages[-1].get('role')=='ai'
+                    and isinstance(messages[-1].get('workspace'),dict)
+                    and messages[-1]['workspace'].get('surface')=='editor'):
+                with self._kernel._runtime_task_lock:
+                    if not self._kernel._runtime_tasks and getattr(self,'_active_workspace_chat',None)==chat_id:
+                        history=getattr(self,'_chat_history',None)
+                        if isinstance(history,list):history[:]=archive.history(archive.load(chat_id))
             return outcome
         except Exception as exc:return {"ok":False,"error":str(exc)[:300]}
 

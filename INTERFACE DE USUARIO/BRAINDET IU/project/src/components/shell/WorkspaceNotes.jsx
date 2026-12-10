@@ -14,7 +14,7 @@ function MarkdownPreview({body,links,onOpen}) {
   if(code!==null)nodes.push(<pre key="unfinished">{code.join('\n')}</pre>);
   return <article className="bn-preview">{nodes}</article>;
 }
-export default function WorkspaceNotes({kernel,initialNoteId=null,onOpenTab,onDeleted,onDirtyChange}) {
+export default function WorkspaceNotes({kernel,initialNoteId=null,onOpenTab,onDeleted,onDirtyChange,onContextChange}) {
   const [rows,setRows]=useState([]),[query,setQuery]=useState(''),[note,setNote]=useState(null);
   const [title,setTitle]=useState(''),[body,setBody]=useState(''),[status,setStatus]=useState(''),[busy,setBusy]=useState(false);
   const [preview,setPreview]=useState(false),[map,setMap]=useState(false),[confirm,setConfirm]=useState(null);
@@ -38,6 +38,7 @@ export default function WorkspaceNotes({kernel,initialNoteId=null,onOpenTab,onDe
   }
   useEffect(()=>{if(initialNoteId)open(initialNoteId);},[initialNoteId,kernel.call]);
   useEffect(()=>{onDirtyChange?.(dirty);},[dirty,onDirtyChange]);
+  useEffect(()=>{onContextChange?.(map?null:note?.id||null);},[note?.id,map,onContextChange]);
   async function remove(){
     if(!confirm||serial.current||dirty)return;
     serial.current=true;setBusy(true);
@@ -62,7 +63,7 @@ export default function WorkspaceNotes({kernel,initialNoteId=null,onOpenTab,onDe
       {!preview&&<textarea className={field} value={body} maxLength={200000} disabled={busy} onChange={e=>setBody(e.target.value)} placeholder="Markdown e links [[Outra nota]]" aria-label="Conteúdo da nota"/>}
       <article className="bn-preview" aria-label={preview?"Nota em Markdown":"Prévia Markdown da edição"}>{!preview&&<small>Prévia ao vivo (a edição ainda não foi salva)</small>}<RichText text={body} kernel={kernel} onNote={name=>{const link=note.links.find(l=>l.title.toLowerCase()===name.toLowerCase());if(link?.id)open(link.id);else setStatus("Nota referenciada não encontrada.");}}/></article>
       <div className="bn-actions"><select className="bn-field" aria-label="Nota para vincular" value={linkTitle} onChange={e=>setLinkTitle(e.target.value)}><option value="">Escolher nota para vincular</option>{rows.filter(r=>r.id!==note.id).map(r=><option key={r.id} value={r.title}>{r.title}</option>)}</select><button disabled={busy||!linkTitle} onClick={()=>{setBody(b=>b+"\n[["+linkTitle+"]]\n");setLinkTitle("");setPreview(false);}}>Inserir link</button><button disabled={!note.id||dirty||busy} onClick={()=>{window.dispatchEvent(new CustomEvent("aios:note_context",{detail:{title:note.title}}));}}>Conversar sobre nota salva</button></div>
-      <small>Markdown é a visualização padrão de notas salvas, com prévia ao vivo durante edição. O chat lateral não lê o rascunho sem salvar e selecionar a nota; links são atualizados ao salvar.</small>
+      <small>Markdown é a visualização padrão de notas salvas, com prévia ao vivo durante edição. O chat lateral usa automaticamente a versão salva da nota aberta, não o rascunho em edição; links são atualizados ao salvar.</small>
       <h3>Links</h3><div className="bn-actions">{note.links.map((l,i)=><button key={i} disabled={!l.id||busy} onClick={()=>open(l.id)}>{l.title}{!l.id?' (não criada)':''}</button>)}</div>
       <h3>Referências a esta nota</h3><div className="bn-actions">{note.backlinks.map(l=><button key={l.id} disabled={busy} onClick={()=>open(l.id)}>{l.title}</button>)}</div></>:<p>Selecione uma nota ou crie uma nova. Nenhum modelo é necessário.</p>}
     </section></div>;

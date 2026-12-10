@@ -8,12 +8,21 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
   const [openIds,setOpenIds]=useState([]);
   const ready=useRef(false), active=useRef(null), queue=useRef(Promise.resolve());
   const last=useRef(messages);last.current=messages;
+  const saved=useRef(null);
+  const writes=useRef(0);
+  useEffect(()=>{
+    const warn=e=>{if(writes.current|| (active.current&&saved.current!==last.current)){e.preventDefault();e.returnValue="";}};
+    window.addEventListener("beforeunload",warn);
+    return()=>window.removeEventListener("beforeunload",warn);
+  },[]);
   const persist=useCallback((key,data)=>{
+    writes.current++;
     const job=queue.current.catch(()=>{}).then(async()=>{
       const r=await kernel.call("workspace_chat_save",key,data);
       if(r?.ok!==true)throw Error(r?.error||"Falha ao salvar conversa");
+      if(active.current===key)saved.current=data;
       return r;
-    });
+    }).finally(()=>{writes.current--;});
     queue.current=job;
     return job;
   },[kernel.call]);
@@ -27,7 +36,8 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
     const r=await kernel.call("workspace_chat_activate",key);
     if(r?.ok!==true)throw Error(r?.error||"Não foi possível abrir a conversa");
     active.current=key;setId(key);setOpenIds(old=>old.includes(key)?old:[...old,key]);
-    setMessages(r.messages.length?r.messages:[makeWelcome()]);
+    const restored=r.messages.length?r.messages:[makeWelcome()];
+    last.current=restored;saved.current=restored;setMessages(restored);
     try{localStorage.setItem("bn_active_chat",key);}catch{}
     ready.current=true;
   },[kernel.call,setMessages,makeWelcome]);
@@ -44,9 +54,26 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
     return()=>{cancelled=true;ready.current=false;};
   },[kernel.bridge,refresh,activate]);
   useEffect(()=>{
-    if(!id||!ready.current||busy||pending)return;
+    if(!id||!ready.current||busy||active.current!==id||messages!==last.current||saved.current===messages)return;
     persist(id,messages).then(refresh).then(()=>setError("")).catch(e=>setError(String(e.message||e)));
   },[id,messages,busy,pending,persist,refresh]);
+  // Persist a human turn before inference, and a final reply before releasing
+  // the execution lock. The SQLite archive remains the only durable store.
+  const append=useCallback(async (key,message)=>{
+    if(!ready.current||active.current!==key)throw Error("Conversa não está ativa");
+    const row={id:crypto.randomUUID(),timestamp:Date.now(),...message};
+    const next=[...last.current,row];
+    last.current=next;setMessages(next);
+    try{await persist(key,next);}
+    catch(e){setError(String(e.message||e));throw e;}
+    try{await refresh();setError("");}catch(e){setError("Conversa salva; lista indisponível: "+String(e.message||e));}
+    return row;
+  },[persist,refresh,setMessages]);
+  const retry=useCallback(async()=>{
+    if(!ready.current||!active.current)return false;
+    try{await persist(active.current,last.current);await refresh();setError("");return true;}
+    catch(e){setError(String(e.message||e));return false;}
+  },[persist,refresh]);
   const open=useCallback(async key=>{
     if(!ready.current||executionRef.current.queue||executionRef.current.processing||executionRef.current.stopping||pending||busy)return false;
     if(key===active.current){setOpenIds(old=>old.includes(key)?old:[...old,key]);return true;}
@@ -81,7 +108,7 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
     }
     setOpenIds(old=>old.filter(x=>x!==key));return true;
   },[openIds,open,persist,pending,busy,executionRef]);
-  return {id,rows,folders,error,busy,ready,open,openIds,close,create:()=>open(newId()),manage,
+  return {id,rows,folders,error,busy,ready,append,retry,open,openIds,close,create:()=>open(newId()),manage,
           fork:index=>manage("fork",active.current,index)};
 }
 export function ChatArchiveMenu({archive,pending,onNavigate}){

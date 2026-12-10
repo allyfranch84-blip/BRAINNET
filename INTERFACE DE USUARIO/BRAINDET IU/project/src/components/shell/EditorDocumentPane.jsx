@@ -7,7 +7,7 @@ import {changedSpan} from "./editorLayout.mjs";
 import {SplitStrip} from "./EditorSplitStrip.jsx";
 const btn={border:"1px solid var(--edge)",borderRadius:7,padding:"6px 10px",background:"var(--chip)",color:"var(--text)"};
 const input={...btn,width:"100%"};
-export default forwardRef(function EditorDocumentPane({kernel,id,active,onActivate,onFocusExplorer,onShowChat,showChat,chatHost,onPathChange,onTabDragStart,onTabDragEnd},ref){
+export default forwardRef(function EditorDocumentPane({kernel,id,active,onActivate,onFocusExplorer,onShowChat,showChat,chatHost,messages=[],runEditorTurn,pendingChat=false,onPathChange,onTabDragStart,onTabDragEnd},ref){
  const [doc,setDoc]=useState(null),[ready,setReady]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const [first,setFirst]=useState(1),[last,setLast]=useState(1),[replacement,setReplacement]=useState("");
  const [instruction,setInstruction]=useState(""),[preview,setPreview]=useState(null),[saved,setSaved]=useState("");
@@ -26,7 +26,7 @@ export default forwardRef(function EditorDocumentPane({kernel,id,active,onActiva
  async function call(op,args={},apply=()=>{}){
   if(locked.current)return false;
   locked.current=true;setBusy(true);setError("");setOperation(op);
-  try{const r=await kernel.call("code_editor",op,args);if(!r?.ok)throw Error(r?.error||"EDITOR_UNAVAILABLE");apply(r);return true;}
+  try{const r=await (op==="suggest"&&runEditorTurn?runEditorTurn(args):kernel.call("code_editor",op,args));if(!r?.ok)throw Error(r?.error||"EDITOR_UNAVAILABLE");apply(r);return true;}
   catch(e){setError(String(e.message||e));return false;}
   finally{locked.current=false;setBusy(false);setOperation("");}
  }
@@ -67,25 +67,27 @@ export default forwardRef(function EditorDocumentPane({kernel,id,active,onActiva
  useEffect(()=>{onPathChange(id,doc?.path||"");},[id,doc?.path,onPathChange]);
  const args=()=>({name:doc.path,sha:doc.sha,first:loadedFirst,last:loadedLast});
  async function model(mode){
-  if(locked.current||!canSuggest||!instruction.trim())return;
+  if(locked.current||pendingChat||!canSuggest||!instruction.trim())return;
   if(mode==="propose"&&dirty&&!window.confirm("O modelo recebe a fonte original do trecho, não o rascunho em RAM. Substituir o rascunho pela nova proposta?"))return;
   const question=instruction.trim();setInstruction("");
-  setTurns(old=>[...old.slice(-18),{role:"user",text:question}]);
+  if(!runEditorTurn)setTurns(old=>[...old.slice(-18),{role:"user",text:question}]);
   const ok=await call("suggest",{...args(),instruction:question,mode},r=>{
-   setTurns(old=>[...old,{role:"assistant",text:r.analysis,model:r.model,elapsed:r.elapsed_ms}]);
+   if(!runEditorTurn)setTurns(old=>[...old,{role:"assistant",text:r.analysis,model:r.model,elapsed:r.elapsed_ms}]);
    if(mode==="propose"){setReplacement(r.replacement);setAiCandidate(r.replacement);setPreview(null);setSaved("");}
   });
-  if(!ok)setTurns(old=>[...old,{role:"status",text:"Solicitação não concluída. Consulte o erro retornado."}]);
+  if(!ok&&!runEditorTurn)setTurns(old=>[...old,{role:"status",text:"Solicitação não concluída. Consulte o erro retornado."}]);
  }
  function verify(){if(canReview&&ready)call("preview",{...args(),replacement},r=>{setPreview(r);setSaved("");});}
  function shortcuts(e){if(!e.ctrlKey||e.altKey||e.shiftKey)return;const k=e.key.toLowerCase();if(k==="g"&&doc){e.preventDefault();jumpRef.current?.focus();jumpRef.current?.select();}else if(k==="p"){e.preventDefault();onFocusExplorer();}else if(k==="s"&&doc){e.preventDefault();onShowChat();}}
+ const visibleTurns=runEditorTurn?messages.filter(m=>m.workspace?.surface==="editor"&&m.workspace.path===doc?.path).map(m=>({...m,role:m.role==="ai"?"assistant":m.role})):turns;
+ const defaultMode=()=>/^(?:altere|alterar|edite|editar|corrija|corrigir|implemente|implementar|adicione|adicionar|refatore|refatorar|modifique|modificar|remova|remover|reescreva|reescrever)\b/i.test(instruction.trim())?"propose":"audit";
  const assistant=<div className="bn-ide-chat-inner">
  <header><strong>BRAINNET · Código</strong><small>Painel {id} {doc?"· "+doc.path:"· Abra um arquivo"}</small></header>
  {!doc?<p>Selecione um arquivo neste painel para enviar uma instrução.</p>:<>
- <small className="bn-ide-chat-context">Linhas {loadedFirst}–{loadedLast} · fonte original no disco · pedidos independentes</small>
+ <small className="bn-ide-chat-context">Linhas {loadedFirst}–{loadedLast} · fonte original no disco · histórico da conversa atual</small>
  <div className="bn-ide-chat-log" aria-live="polite">
- {turns.length===0&&<p>Peça uma explicação ou alteração neste trecho. A fonte permanece intacta.</p>}
- {turns.map((t,i)=><div key={i} className="bn-ide-chat-message" data-role={t.role}><strong>{t.role==="user"?"Você":t.role==="assistant"?"BRAINNET":"Estado"}</strong><p>{t.text}</p>{t.model&&<small>{t.model} · {Math.round(t.elapsed||0)} ms · análise não verificada</small>}</div>)}
+ {visibleTurns.length===0&&<p>Peça uma explicação ou alteração neste trecho. A fonte permanece intacta.</p>}
+ {visibleTurns.map((t,i)=><div key={i} className="bn-ide-chat-message" data-role={t.role}><strong>{t.role==="user"?"Você":t.role==="assistant"?"BRAINNET":"Estado"}</strong><p>{t.text}</p>{t.model&&<small>{t.model} · {Math.round(t.elapsed||0)} ms · análise não verificada</small>}</div>)}
  {busy&&<div role="status" className="bn-ide-chat-message">{operation==="suggest"?"Aguardando proposta do modelo local…":"Aguardando recibo do Kernel…"}</div>}
  {error&&<p role="alert">{error}</p>}
  {span&&(span.removed>0||span.added>0)&&<div className="bn-ide-change-receipt"><strong>Proposta recebida em RAM</strong><small>Bloco alterado: {span.removed} linhas originais → {span.added} linhas candidatas. Não aplicado ao disco.</small><button type="button" style={btn} disabled={busy} onClick={()=>setFocusLine({line:loadedFirst+Math.min(span.first,Math.max(0,replacement.split("\n").length-1))})}>Localizar alteração</button></div>}
@@ -95,8 +97,8 @@ export default forwardRef(function EditorDocumentPane({kernel,id,active,onActiva
  </div>
  <div className="bn-ide-chat-actions">
  {!canSuggest&&<small>Para enviar ao modelo, selecione em Símbolos um trecho de até 5.000 bytes.</small>}
- <form onSubmit={e=>{e.preventDefault();model("propose");}}><textarea aria-label="Mensagem à BRAINNET" value={instruction} maxLength={700} disabled={busy} onChange={e=>setInstruction(e.target.value)} placeholder="Explique ou solicite uma alteração…" rows={3}/>
- <div className="bn-ed-tools"><button type="button" style={btn} disabled={busy||!canSuggest||!instruction.trim()} onClick={()=>model("audit")}>Explicar</button><button style={btn} disabled={busy||!canSuggest||!instruction.trim()}>Propor alteração</button></div></form>
+ <form onSubmit={e=>{e.preventDefault();model(defaultMode());}}><textarea aria-label="Mensagem à BRAINNET" value={instruction} maxLength={700} disabled={busy||pendingChat} onChange={e=>setInstruction(e.target.value)} placeholder="Explique ou solicite uma alteração…" rows={3}/>
+ <div className="bn-ed-tools"><button type="button" style={btn} disabled={busy||pendingChat||!canSuggest||!instruction.trim()} onClick={()=>model("audit")}>Explicar</button><button style={btn} disabled={busy||pendingChat||!canSuggest||!instruction.trim()}>Propor alteração</button></div></form>
  <div className="bn-ed-tools"><button type="button" style={btn} disabled={busy||!canReview||!ready||!dirty} onClick={verify}>Validar diff</button><button type="button" style={btn} disabled={busy||!dirty} onClick={()=>{if(allowReplace()){setReplacement(original);setAiCandidate(null);setPreview(null);setSaved("");}}}>Descartar alterações</button></div>
  <small>{ready?"Validação Rust disponível.":"Motor Rust indisponível: validação e gravação do rascunho bloqueadas."} A fonte não é sobrescrita.</small>
  </div></>}
@@ -119,6 +121,6 @@ export default forwardRef(function EditorDocumentPane({kernel,id,active,onActiva
  {changedRange&&<small>Carregue o novo intervalo antes de validar.</small>}{doc.lines>0&&(!rangeFits||!replacementFits)&&<small className="bn-ed-alert">Trecho acima de 12.000 bytes. Selecione um intervalo menor para revisão.</small>}{doc.lines>0?<CodeSurface path={doc.path} value={replacement} first={loadedFirst} disabled={busy} focusLine={focusLine} changeSpan={span} onChange={v=>{setReplacement(v);setAiCandidate(null);setPreview(null);setSaved("");}}/>:<div className="bn-ed-empty">Arquivo vazio · inserção inicial indisponível no motor atual.</div>}
 
  </>}</section>},...(reference?[{id:"reference",content:<ReferencePane key={reference.path+reference.sha} doc={reference} onClose={()=>setReference(null)}/>}]:[])]}/>
- {active&&showChat&&chatHost&&createPortal(assistant,chatHost)}
+ {active&&doc&&showChat&&chatHost&&createPortal(assistant,chatHost)}
  </section>;
 });
