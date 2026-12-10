@@ -1364,7 +1364,11 @@ class BrainnetBridge:
                 return {'reply':'Visão indisponível: módulo de captura e descrição não está conectado.', 'logs':[], 'status':'UNAVAILABLE'}
             try:
                 description = vision.descrever_tela('Descreva somente o que está visível.')
-                return {'reply':str(description), 'logs':[], 'status':'OBSERVATION_UNVERIFIED'}
+                receipt=getattr(vision,'last_visual_receipt',None)
+                status='OBSERVATION_UNVERIFIED' if receipt and receipt.get('status')=='RESPONSE_RECEIVED' else 'UNAVAILABLE'
+                model=receipt.get('model') if receipt else None
+                return {'reply':str(description)+(('\n\nModelo visual: '+model+'. '+status) if model else ''),
+                        'logs':[], 'status':status,'visual_model_receipt':receipt,'dispatched':False}
             except Exception as exc:
                 return {'reply':f'Visão indisponível: falha de captura ou modelo ({type(exc).__name__}).', 'logs':[], 'status':'UNAVAILABLE'}
         # Opt-in extension of existing explicit read-only UIA route.
