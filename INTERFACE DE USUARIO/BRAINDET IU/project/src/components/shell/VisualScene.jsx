@@ -12,7 +12,7 @@ export default function VisualScene({data}){
    url=URL.createObjectURL(new Blob([sceneToSvg(data)],{type:'image/svg+xml;charset=utf-8'}));
    const a=document.createElement('a');a.href=url;a.download='brainnet-visual.svg';
    document.body.appendChild(a);try{a.click();}finally{a.remove();}
-   setExportMessage('Download solicitado. Se o WebView bloquear, copie o código SVG abaixo.');
+   setExportMessage('Download solicitado. Se o WebView bloquear, abra Código SVG e copie o conteúdo.');
   }catch{setShowSource(true);setExportMessage('Download indisponível; copie o código SVG abaixo.');}
   finally{if(url)setTimeout(()=>URL.revokeObjectURL(url),30000);}
  }
