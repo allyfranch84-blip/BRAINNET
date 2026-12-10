@@ -8,14 +8,67 @@ const short=(s,n)=>s.length>n?s.slice(0,n-1)+'…':s;
 
 function Diagram({data}){
  const id=useId().replace(/:/g,'');
- const pos=new Map(data.nodes.map((n,i)=>[n.id,25+i*66]));
- const height=data.nodes.length*66+14;
- return <svg viewBox={'0 0 480 '+height} role="img" aria-label={data.title} className="bn-visual-svg">
-   <defs><marker id={id} markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7 Z" fill="currentColor"/></marker></defs>
-   {data.edges.map((e,i)=>{const y=pos.get(e.from),z=pos.get(e.to),lane=365+(i%8)*12;
-      return <path key={i} d={'M340 '+(y+20)+' H'+lane+' V'+(z+20)+' H342'} fill="none" stroke="currentColor" strokeOpacity=".7" strokeWidth="1.5" markerEnd={'url(#'+id+')'}/>;})}
-   {data.nodes.map(n=><g key={n.id}><rect x="12" y={pos.get(n.id)} width="328" height="40" rx="7" fill="var(--cell)" stroke="var(--edge)"/>
-      <text x="176" y={pos.get(n.id)+24} fontSize="13" fill="currentColor" textAnchor="middle">{short(n.label,41)}<title>{n.label}</title></text></g>)}
+ const nodes=data.nodes, edges=data.edges;
+ const indegree=new Map(nodes.map(n=>[n.id,0]));
+ const levels=new Map(nodes.map(n=>[n.id,0]));
+ for(const e of edges)indegree.set(e.to,indegree.get(e.to)+1);
+ const queue=nodes.filter(n=>indegree.get(n.id)===0).map(n=>n.id);
+ let visited=0;
+ for(let i=0;i<queue.length;i++){
+   const from=queue[i];visited++;
+   for(const e of edges.filter(e=>e.from===from)){
+     levels.set(e.to,Math.max(levels.get(e.to),levels.get(from)+1));
+     indegree.set(e.to,indegree.get(e.to)-1);
+     if(indegree.get(e.to)===0)queue.push(e.to);
+   }
+ }
+ // Preserve the supplied graph. Cycles get a circular layout rather than
+ // silently removing edges or implying a sequential chain.
+ const cyclic=visited!==nodes.length;
+ const positions=new Map();
+ const width=600;
+ let height;
+ if(cyclic){
+   height=Math.max(440,nodes.length*66);
+   nodes.forEach((n,i)=>{const angle=2*Math.PI*i/nodes.length-Math.PI/2;
+     positions.set(n.id,{x:width/2+205*Math.cos(angle),y:height/2+(height/2-60)*Math.sin(angle)});});
+ }else{
+   const rows=new Map();
+   for(const n of nodes){const level=levels.get(n.id);if(!rows.has(level))rows.set(level,[]);rows.get(level).push(n);}
+   const rowCount=Math.max(...levels.values())+1;
+   const maxCols=Math.max(...[...rows.values()].map(row=>row.length));
+   height=rowCount*116+30;
+   for(const [level,row] of rows)row.forEach((n,i)=>positions.set(n.id,{x:width*(i+1)/(row.length+1),y:65+level*116}));
+   // Dense siblings use the vertical fallback, preserving all links.
+   if(maxCols>3){
+     height=nodes.length*80+30;
+     nodes.forEach((n,i)=>positions.set(n.id,{x:width/2,y:55+80*i}));
+   }
+ }
+ const boxWidth=Math.min(176,width/(cyclic?3:Math.max(3,...nodes.map(n=>nodes.filter(m=>levels.get(m.id)===levels.get(n.id)).length)))-8);
+ const boxHeight=54;
+ function wrap(label){
+   const chunks=[];
+   let line='';
+   for(const word of label.split(/\s+/)){
+     if(line&&(line+' '+word).length>22){chunks.push(line);line=word;}else line+=(line?' ':'')+word;
+   }
+   if(line)chunks.push(line);
+   return chunks.slice(0,3).map((v,i)=>i===2&&chunks.length>3?short(v,20)+'…':short(v,24));
+ }
+ const clip=(a,b)=>{
+   const dx=b.x-a.x,dy=b.y-a.y;
+   const t=Math.min((boxWidth/2+3)/Math.max(Math.abs(dx),.001),(boxHeight/2+3)/Math.max(Math.abs(dy),.001));
+   return {x:a.x+dx*t,y:a.y+dy*t};
+ };
+ return <svg viewBox={'0 0 '+width+' '+height} role="img" aria-label={data.title} className="bn-visual-svg">
+   <defs><marker id={id} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="currentColor"/></marker></defs>
+   {edges.map((e,i)=>{const a=positions.get(e.from),b=positions.get(e.to),p=clip(a,b),q=clip(b,a);
+      return <path key={i} d={'M'+p.x+' '+p.y+' L'+q.x+' '+q.y} fill="none" stroke="currentColor" strokeOpacity=".65" strokeWidth="1.7" markerEnd={'url(#'+id+')'}/>;})}
+   {nodes.map((n,i)=>{const {x,y}=positions.get(n.id),lines=wrap(n.label);return <g key={n.id}>
+      <rect x={x-boxWidth/2} y={y-boxHeight/2} width={boxWidth} height={boxHeight} rx="11" fill="var(--cell)" stroke={['#548fd1','#269a91','#9a7cce','#c48b4a'][i%4]} strokeWidth="1.6"/>
+      <text x={x} y={y-(lines.length-1)*7+4} fontSize="11.5" fontWeight="500" fill="currentColor" textAnchor="middle">{lines.map((line,j)=><tspan key={j} x={x} dy={j?14:0}>{line}</tspan>)}<title>{n.label}</title></text>
+   </g>;})}
  </svg>;
 }
 
