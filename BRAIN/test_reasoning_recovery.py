@@ -40,3 +40,25 @@ def test_leaked_reasoning_remains_in_archive_but_not_model_context():
     assert 'private diagnostic' not in conversation_prompt('oi',history)
     assert all('private diagnostic' not in row['content'] for row in conversation_messages('oi',history))
     assert history[0]['text'].startswith('Thinking Process:')
+
+def test_continue_discourse_partial_with_receipt_and_no_action_authority():
+    from conversation_policy import continuation_prompt
+    text="Motor transforma energia.\n\n**Lacunas identificadas:** mecanismo\n\n**Resposta parcial:** cobertura estrutural insuficiente para a profundidade solicitada.\n\n---\nMOAC.V2.1 · modo auto"
+    rows=[{'role':'user','text':'como funciona um motor'},{'role':'ai','text':text,'resultStatus':'INCOMPLETE'}]
+    result=continuation_prompt(rows)
+    assert 'como funciona um motor' in result and 'Motor transforma energia' in result
+    assert 'MOAC.V2.1' not in result
+    assert 'não execute ações' in result
+    assert continuation_prompt([{'role':'user','text':'abra o navegador'},rows[1]]) is None
+
+def test_continue_cancelled_text_not_procedural_preview():
+    from conversation_policy import continuation_prompt
+    user={'role':'user','text':'explique como funciona um motor'}
+    row={'role':'ai','resultStatus':'CANCELLED','text':'Motor transforma energia.\n\n*Resposta interrompida pelo usuário; conteúdo parcial.*'}
+    assert continuation_prompt([user,row])
+    assert continuation_prompt([user,{**row,'text':'rascunho\n\n*Prévia procedural interrompida; conteúdo não verificado.*'}]) is None
+
+def test_continue_truncated_text_with_technical_footer():
+    from conversation_policy import continuation_prompt
+    assert continuation_prompt([{'role':'user','text':'explique eletricidade'},
+        {'role':'ai','resultStatus':'INCOMPLETE','text':'Uma corrente elétrica...\n\n⚠️ Resposta interrompida pelo limite de geração.\n\n---\nMOAC.V2.1 · modo auto'}])
