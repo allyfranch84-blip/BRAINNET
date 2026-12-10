@@ -6,11 +6,13 @@ export function acceptStream(existing, detail, startedAt) {
       !["THINKING","CONTENT","OPERATIONAL"].includes(detail.channel) ||
       typeof detail.text !== "string") return existing;
   const replacement=existing && existing.messageId!==detail.message_id &&
-    existing.source==="MOACVehicle" && detail.source==="HTTPInferenceBackend" &&
+    detail.source==="HTTPInferenceBackend" &&
+    (existing.source==="MOACVehicle" || (existing.source==="HTTPInferenceBackend" && existing.state==="ERROR" && !existing.content.trim())) &&
     detail.replace===true && detail.sequence===0;
   if (existing && existing.messageId!==detail.message_id && !replacement) return existing;
   const current=(!existing||replacement)
     ? {messageId:detail.message_id,source:detail.source,sequence:-1,thinking:"",content:"",
+       priorThinking:replacement&&existing.thinking?{model:existing.thinkingModel,text:existing.thinking}:null,
        gap:false,startedAt:existing?.startedAt??startedAt}
     : existing;
   if (detail.sequence<=current.sequence) return existing;
@@ -26,7 +28,10 @@ export function acceptStream(existing, detail, startedAt) {
   const gap=current.gap||detail.sequence!==current.sequence+1;
   const updated={...current,sequence:detail.sequence,gap,state:detail.state};
   if (!gap && detail.channel==="CONTENT") updated.content+=detail.text;
-  if (!gap && detail.channel==="THINKING") updated.thinking+=detail.text;
+  if (!gap && detail.channel==="THINKING") {
+    updated.thinking=(updated.thinking+detail.text).slice(0,24000);
+    if(typeof detail.model==="string") updated.thinkingModel=detail.model;
+  }
   return updated;
 }
 
