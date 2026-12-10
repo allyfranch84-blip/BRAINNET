@@ -179,11 +179,14 @@ def parse_visual(command):
         raise ValueError('Formato visual desconhecido.')
     return validate_visual(data)
 
-def visual_text(spec):
+def visual_text(spec, graph=None):
     # Markdown is rendered separately from the typed visual payload.
     def esc(s):
         return re.sub(r'([\\\x60*_\[\]<>#|])',r'\\\1',s)
     title=esc(spec['title'])
+    if graph is not None and graph.get('kind')=='relation_map':
+        from visual_relations import relation_text
+        return title+'\n\nProposições conceituais não verificadas:\n\n'+'\n'.join('- '+esc(row) for row in relation_text(graph).splitlines())
     if spec['type']=='scene':
         return title+'\n\nIlustração conceitual: '+', '.join(esc(a[3]) for a in spec['shapes'] if a[0]=='text')+'.'
     if spec['type']=='perceptual_map':
