@@ -208,7 +208,7 @@ def conversation_prompt(text, history, *, effort='BALANCED'):
 
     depth = {
         'FAST': 'Seja conciso, mas inclua contexto essencial e fatos corretos.',
-        'BALANCED': 'Explique com contexto, fatos relevantes e exemplos quando úteis.',
+        'BALANCED': 'Em explicações, ensine a um iniciante: defina termos técnicos, explique mecanismos e relações causais em parágrafos completos e dê exemplos concretos. Respeite pedidos de concisão.',
         'DEEP': 'Para perguntas explicativas, desenvolva uma resposta substancial em vários parágrafos; contextualize, explique causas, consequências e limites pertinentes. Não responda apenas com uma definição curta.',
     }.get(effort, 'Explique com contexto e fatos relevantes.')
     return (
