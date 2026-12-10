@@ -117,6 +117,35 @@ class TestInferenceBackend(unittest.TestCase):
         backend=HTTPInferenceBackend('http://127.0.0.1:11435','brainnet-qwen35:4b-q4','ollama',opener=opener)
         self.assertEqual(''.join(backend.stream(InferenceRequest(prompt='oi'))),line*3)
 
+
+    def test_reasoning_preface_never_reaches_content_and_terminal_is_observed(self):
+        from inference_backend import ReasoningLoop
+        lines=[{'response':'Think','done':False},
+               {'response':'ing Process:\nChecking instructions.','done':False},
+               {'response':'','done':True,'done_reason':'stop','eval_count':17,'prompt_eval_count':23}]
+        opener=Mock(return_value=Response(lines=[(json.dumps(x)+'\n').encode() for x in lines]))
+        backend=HTTPInferenceBackend('http://127.0.0.1:11435','brainnet-qwen35:4b-q4','ollama',opener=opener)
+        events=[]
+        with self.assertRaises(ReasoningLoop) as captured:
+            for event in backend.stream_events(InferenceRequest(prompt='oi',request_id='terminal-loop')):
+                events.append(event)
+        self.assertFalse(any(e['channel']=='CONTENT' for e in events))
+        self.assertEqual(captured.exception.terminal['output_tokens'],17)
+        self.assertFalse(backend.cancel('terminal-loop'))
+
+    def test_short_normal_prefix_is_not_lost(self):
+        opener=Mock(return_value=Response(lines=[b'{"response":"Think","done":true}\n']))
+        backend=HTTPInferenceBackend('http://127.0.0.1:11435','brainnet-qwen35:4b-q4','ollama',opener=opener)
+        self.assertEqual(''.join(backend.stream(InferenceRequest(prompt='x'))),'Think')
+
+    def test_reasoning_only_completed_nonstream_is_not_answer(self):
+        from inference_backend import ReasoningLoop
+        opener=Mock(return_value=Response(json.dumps({'response':'','thinking':'plan','done':True,'eval_count':3}).encode()))
+        backend=HTTPInferenceBackend('http://127.0.0.1:11435','brainnet-qwen35:4b-q4','ollama',opener=opener)
+        with self.assertRaises(ReasoningLoop) as captured:
+            backend.generate(InferenceRequest(prompt='oi'))
+        self.assertEqual(captured.exception.terminal['output_tokens'],3)
+
     def test_health_check(self):
         backend = self.make(Mock(return_value=Response(status=200)))
         self.assertTrue(backend.health_check())
