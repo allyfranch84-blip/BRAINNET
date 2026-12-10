@@ -1054,7 +1054,7 @@ function Header({ kernel, theme, onToggleTheme, bridge, title, trail, voiceOn, f
 const SUGGESTIONS = ["/skills", "status do kernel", "o que você consegue fazer?"];
 
 function ReasoningPanel({ events, stream, trace }) {
-  const [showThinking, setShowThinking] = useState(false);
+  const [showThinking, setShowThinking] = useState(true);
   const [copyStatus,setCopyStatus]=useState('');
   const rows=Array.isArray(trace?.events)?trace.events:(events||[]);
   if (!rows.length && !stream?.thinking) return null;
@@ -1077,6 +1077,14 @@ function ReasoningPanel({ events, stream, trace }) {
     {models.length>0&&<div className="break-words" style={{color:'var(--cyan)'}}>Roteamento observado: {models.join(" → ")}</div>}
     {completed.length>0&&<div>Última inferência concluída: {completed.at(-1).model}</div>}
     {latest&&<div className="mt-1 whitespace-pre-wrap break-words" role="status">{latest.summary}</div>}
+    {(stream?.thinking || stream?.priorThinking?.text) && <details open={showThinking} className="mt-2" onToggle={e=>setShowThinking(e.currentTarget.open)}>
+      <summary>Deliberação emitida pelo modelo local{stream?.thinkingModel?' · '+stream.thinkingModel:''}</summary>
+      <div className="mt-2 whitespace-pre-wrap break-words max-h-72 overflow-auto" style={{color:'var(--text)'}}>
+        {stream.priorThinking?.text && <><p style={{color:'var(--cyan)'}}>Tentativa anterior · {stream.priorThinking.model||'modelo local'}</p><p>{stream.priorThinking.text}</p></>}
+        {stream.thinking && <p>{stream.thinking}</p>}
+      </div>
+      <p>Texto neural recebido, não verificado; separado da resposta e não arquivado como conhecimento. Até 24 mil caracteres por tentativa.</p>
+    </details>}
     <details>
     <summary>Processamento cognitivo · {summaries.length} registros de decisão</summary>
     <div className="mt-2 space-y-2">
@@ -1088,10 +1096,7 @@ function ReasoningPanel({ events, stream, trace }) {
       {trace?.dropped>0&&<p>{trace.dropped} registros intermediários omitidos pelo limite de retenção.</p>}
       <button type="button" onClick={copyTrace} className="rounded border px-2 py-1" style={{borderColor:'var(--edge)'}}>Copiar trajetória (JSON)</button> <span role="status">{copyStatus}</span>
     </div>
-    <details className="mt-2">
-      <summary>Conteúdo neural nativo</summary>
-      {stream?.thinking ? <><label><input type="checkbox" checked={showThinking} onChange={e => setShowThinking(e.target.checked)} /> Mostrar pensamento recebido</label>{showThinking && <p className="whitespace-pre-wrap">{stream.thinking}</p>}</> : <p>{native.length?'O backend detectou conteúdo neural nativo em inferência convencional; texto bruto não retido.':'Conteúdo de pensamento do modelo: não disponível ou não confirmado.'}</p>}
-    </details>
+    {!stream?.thinking&&!stream?.priorThinking?.text&&<p>{native.length?'Deliberação detectada; texto não retido nesta sessão.':'Deliberação nativa ainda não recebida ou não disponível.'}</p>}
     <details className="mt-2">
       <summary>Detalhes operacionais</summary>
       {rows.map((event, index) => <div key={`${event.timestamp}-${index}`}>
