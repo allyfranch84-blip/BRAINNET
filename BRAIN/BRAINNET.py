@@ -4627,6 +4627,28 @@ class BrainnetBridge:
                     if adjusted:
                         reply['reply']+=' '+str(adjusted)+' detalhe(s) representado(s) por marcas simbólicas mínimas; escala original preservada no grafo.'
                 reply['visual_representation_kind']=representation
+                if representation=='relation_map':
+                    # Optional bounded audit of the proposal, not proof of
+                    # semantics. Reuse the Kernel VSA and preserve the exact graph.
+                    def check_visual_budget():
+                        if (budget is None or budget.cancellation_event.is_set()
+                                or budget.deadline_monotonic-time.monotonic()<=.25):
+                            raise TimeoutError('VISUAL_FHRR_BUDGET')
+                    try:
+                        check_visual_budget()
+                        from visual_hypervector import audit_visual_relations
+                        receipt=audit_visual_relations(graph,self._kernel.vsa,check=check_visual_budget)
+                        reply['visual_abstraction']=receipt
+                        reply['reply']+=(
+                            '\n\nÍndice FHRR transitório: '+str(receipt['exact_recovered'])+'/'+str(receipt['relations'])+
+                            ' relações recuperadas entre os quatro primeiros candidatos por consulta, '+
+                            str(receipt['top1_exact_hits'])+'/'+str(receipt['queries'])+
+                            ' primeiros candidatos confirmados no grafo. Não verifica fatos nem grava conhecimento.')
+                    except TimeoutError:
+                        reply['visual_abstraction']={'status':'BUDGET_UNAVAILABLE','facts_verified':False}
+                    except Exception as exc:
+                        logger.warning('[VISUAL_FHRR] audit unavailable: %s',type(exc).__name__)
+                        reply['visual_abstraction']={'status':'UNAVAILABLE','facts_verified':False}
                 if review:
                     reply['visual_review']=review
                     if attempt==0 and not explicit and can_retry():
