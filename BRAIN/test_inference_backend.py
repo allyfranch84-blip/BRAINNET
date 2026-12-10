@@ -253,6 +253,27 @@ class TestSupervisorAddendum(unittest.TestCase):
         with patch.object(Path, 'is_file', return_value=True), self.assertRaises(ConfigurationError):
             manager.start()
 
+    def test_multimodal_artifacts_independent_size_and_hash(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as root:
+            model=Path(root)/'model.gguf'
+            projector=Path(root)/'mmproj.gguf'
+            model.write_bytes(b'GGUFmodel')
+            projector.write_bytes(b'GGUFprojector')
+            arguments=dict(require_vision=True,
+                expected_model_size=model.stat().st_size,
+                expected_projector_size=projector.stat().st_size,
+                expected_model_sha256=hashlib.sha256(model.read_bytes()).hexdigest(),
+                expected_projector_sha256=hashlib.sha256(projector.read_bytes()).hexdigest())
+            result=validate_model_artifacts(str(model),str(projector),**arguments)
+            self.assertFalse(result['compatibility_verified'])
+            for key,bad in (('expected_model_size',99),('expected_projector_size',99),
+                            ('expected_model_sha256','0'*64),('expected_projector_sha256','0'*64)):
+                with self.subTest(key=key),self.assertRaises(ConfigurationError):
+                    validate_model_artifacts(str(model),str(projector),**{**arguments,key:bad})
+            with self.assertRaises(ConfigurationError):
+                validate_model_artifacts(str(model), expected_projector_sha256='0'*64)
+
     def test_artifacts_checked_separately(self):
         with patch.object(Path, 'is_file', return_value=True), patch.object(Path, 'open', side_effect=lambda *args, **kwargs: io.BytesIO(b'GGUFfake')):
             with self.assertRaises(ConfigurationError): validate_model_artifacts('m.gguf', require_vision=True)
