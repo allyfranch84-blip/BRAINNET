@@ -48,6 +48,19 @@ def evidence_pack(rows):
         if len(out)>=3:break
     return out
 
+def archive_source_relations(row,scope,store):
+    """Extract literal candidates and send them to the existing durable store.
+    Re-admission of a cached source is idempotent and can fill old empty indices.
+    """
+    from moac_semantic import source_candidates
+    if not valid_public_record(row):raise ValueError("INVALID_PUBLIC_SOURCE")
+    candidates,report=source_candidates([row],scope)
+    added=store(scope,row,candidates)
+    if type(added) is not int or added<0:
+        return {'status':'STORE_UNAVAILABLE','added':0,'candidates':len(candidates)}
+    return {'status':report['reason'],'added':added,'candidates':len(candidates)}
+
+
 def neighbor_topics(topic,rows,limit=2):
     """Only already proposed participants/structures or exact public
     relation objects. Do not infer identities or search private text."""
