@@ -222,10 +222,11 @@ class BrainnetKernel:
             self.loop = None
             self._adaptive_observer = None
             self._runtime_telemetry = None
+            self._situation_lock = threading.RLock()
             self._runtime_task_lock = threading.RLock()
             self._runtime_tasks = {}
             self._runtime_recent_tasks = deque(maxlen=32)
-            logger.info("Perfil mínimo: REM, P-DAG, memória persistente e inferência não inicializados.")
+            logger.info("Perfil mínimo: percepção e memória sob demanda; REM e P-DAG legado desativados. Inferência local por tarefa.")
             return
         logger.info("Inicializando subsistemas cognitivos do Brainnet Kernel...")
 
@@ -1354,6 +1355,10 @@ class BrainnetBridge:
                 return {'reply':'Não foi possível salvar o modelo.', 'logs':[], 'status':'UNAVAILABLE'}
             return {'reply':f'Modelo {requested} selecionado para conversação nas próximas tarefas; compatibilidade de geração não foi verificada.', 'logs':[], 'status':'CONFIGURED', 'model':requested}
         if normalized == '/visao agora':
+            try:
+                self._kernel.get_foveal_attention()
+            except Exception as exc:
+                return {'reply':f'Visão indisponível: inicialização ({type(exc).__name__}).','logs':[],'status':'UNAVAILABLE'}
             vision = getattr(self._kernel, 'vision', None)
             if not callable(getattr(vision, 'descrever_tela', None)):
                 return {'reply':'Visão indisponível: módulo de captura e descrição não está conectado.', 'logs':[], 'status':'UNAVAILABLE'}
@@ -4830,7 +4835,7 @@ class BrainnetBridge:
                                     and os.getenv('BRAINNET_WAVES_ROLE_REVIEW','1')=='1'):
                                 from wave_hypothesis_consumer import review as review_wave
                                 engine=auxiliary=None
-                                if os.getenv('BRAINNET_WAVES_ROLE_SHADOW')=='1':
+                                if os.getenv('BRAINNET_WAVES_ROLE_SHADOW','1')=='1':
                                     engine=getattr(self._kernel,'vsa',None)
                                     gate=getattr(getattr(engine,'wave_monitor',None),'auxiliary',None)
                                     if gate is not None:auxiliary=gate.session()
@@ -4945,13 +4950,29 @@ class BrainnetBridge:
             detailed=discourse_request['detailed']
             from moac_semantic import valid_public_record
             import sqlite3
-            rows=[];source_errors=[]
+            rows=[];source_errors=[];source_units=0
+            def archive_relations(row):
+                nonlocal source_units
+                if not scope:return
+                budget.check_active()
+                if getattr(self,'_active_workspace_chat',None)!=scope:return
+                from moac_semantic import source_candidates
+                try:
+                    candidates,report=source_candidates([row],scope)
+                    added=self._moac_durable_public('store',scope,row,candidates)
+                    source_units+=int(added or 0)
+                    self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'H-MEM',
+                        'kind':'public_source_acquisition','state':'PROCESSING','timestamp':time.time(),
+                        'summary':f'Fonte examinada: {len(candidates)} relações candidatas, {int(added or 0)} novas unidades. '+report['reason']})
+                except (ValueError,OSError,RuntimeError,sqlite3.Error) as exc:
+                    source_errors.append('ARCHIVE_'+type(exc).__name__)
             def acquire(subject):
                 budget.check_active()
                 try:cached=archived_sources(subject) if scope else ()
                 except sqlite3.Error:
                     source_errors.append('ARCHIVE_READ_ERROR');cached=()
                 if len(cached)==1 and valid_public_record(cached[0]):
+                    archive_relations(cached[0])
                     rows.append(cached[0]);return cached[0]
                 if len(cached)>1:
                     source_errors.append('AMBIGUOUS_ARCHIVE');return None
@@ -4962,10 +4983,7 @@ class BrainnetBridge:
                 if research.get('status')!='SOURCES_FOUND' or len(sources)!=1 or not valid_public_record(sources[0]):
                     source_errors.append(research.get('status','SOURCE_UNAVAILABLE'));return None
                 row=sources[0]
-                if scope:
-                    try:self._moac_durable_public('store',scope,row,())
-                    except (ValueError,OSError,RuntimeError,sqlite3.Error) as exc:
-                        source_errors.append('ARCHIVE_'+type(exc).__name__)
+                archive_relations(row)
                 rows.append(row);return row
             self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'MOAC','kind':'discourse_research','state':'PROCESSING','timestamp':time.time(),'summary':'Recuperando fontes e conceitos pertinentes à explicação.'})
             root=acquire(name)
@@ -4977,6 +4995,7 @@ class BrainnetBridge:
             pack=evidence_pack(rows)
             meta['discourse_topic']=name
             meta['discourse_sources']=len(pack)
+            meta['discourse_units_added']=source_units
             meta['discourse_source_errors']=source_errors
             meta['source_recovery_s']=time.perf_counter()-started
             # Compact discourse is still experimental: the ordinary user needs
@@ -6244,6 +6263,7 @@ class BrainnetBridge:
             return {'reply':'Não consigo confirmar qual índice de captura corresponde ao número exibido pelo Windows. Preciso dessa identificação para descrever a tela solicitada.', 'logs':[]}
         if re.search(r'\b(?:duas|ambas as)\s+telas\b', p_norm):
             try:
+                self._kernel.get_foveal_attention()
                 geometry = self._kernel.vision.obter_geometria_monitores()
                 indices = sorted(int(key[1:]) for key in geometry if re.fullmatch(r'm\d+', key))
                 if len(indices) < 2:
