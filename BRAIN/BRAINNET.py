@@ -5035,7 +5035,39 @@ class BrainnetBridge:
                     return result('INCOMPLETE' if incomplete else 'CONVERSATION',body,semantic_learning_blocked=True)
                 except InferenceError as exc:
                     meta['fallback']='DISCOURSE_'+type(exc).__name__
-                    return result('INCOMPLETE','Não foi possível concluir a explicação nesta tentativa.\n\n**Resposta parcial:** cobertura estrutural insuficiente para a profundidade solicitada.',semantic_learning_blocked=True)
+                    from inference_backend import ReasoningLoop, _local_endpoint, local_http_opener
+                    from conversation_policy import reasoning_recovery_cap, prose_recovery_model
+                    failed=budget.selected_model
+                    settings=_conversation_for_command.get() or {}
+                    # Only a confirmed terminal allows a second inference. Never
+                    # retry a cancelled or unconfirmed remote request.
+                    if (isinstance(exc,ReasoningLoop) and exc.terminal is not None
+                            and settings.get('automatic') and failed=='qwen3:4b-thinking'
+                            and reasoning_recovery_cap(budget)):
+                        try:
+                            from model_role import catalog_roles
+                            endpoint=_local_endpoint(OLLAMA_GENERATE_URL.removesuffix('/api/generate'))
+                            with local_http_opener()(endpoint+'/api/tags',timeout=2) as response:
+                                roles=catalog_roles(json.loads(response.read(1024*1024)).get('models',[]))
+                            alternate=prose_recovery_model(roles,failed)
+                            if alternate:
+                                self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'MOAC',
+                                    'kind':'reasoning_recovery','state':'PROCESSING','timestamp':time.time(),
+                                    'summary':'Thinking terminou sem resposta; tentando uma explicação direta com '+alternate+'.'})
+                                direct=self._budgeted_conversation(discourse_fallback(question,pack,detailed),
+                                    return_result=True,vehicle_stage='chat_recovery',vehicle_model=alternate)
+                                meta['model']=direct.model
+                                meta['path']='LLM_DISCOURSE_RECOVERY'
+                                body=direct.text
+                                if pack:
+                                    body+='\n\n**Fontes recuperadas para contexto (não verificadas):**\n'+'\n'.join(
+                                        '- ['+item['title']+']('+item['url']+')' for item in pack)
+                                incomplete=direct.finish_reason in ('length','max_tokens','timeout_partial')
+                                if incomplete:body+='\n\n⚠️ Resposta interrompida pelo limite de geração.'
+                                return result('INCOMPLETE' if incomplete else 'CONVERSATION',body,semantic_learning_blocked=True)
+                        except (InferenceError,OSError,ValueError,TypeError):
+                            pass
+                    return result('INCOMPLETE','Não foi possível concluir a explicação ('+type(exc).__name__+').\n\n**Resposta parcial:** cobertura estrutural insuficiente para a profundidade solicitada.',semantic_learning_blocked=True)
             teacher_started=time.perf_counter()
             try:
                 proposal=self._budgeted_conversation(discourse_prompt(question,pack,detailed),
@@ -5863,6 +5895,8 @@ class BrainnetBridge:
         from model_role import generation_blocked
         if not model or generation_blocked(model) or model_roles.get(model) in ('EMBEDDING_ONLY','NO_COMPLETION'):
             raise ConfigurationError('Modelo de conversação incompatível: selecione um gerador de texto com /modelo usar ou /modelo auto.',budget.task_id)
+        from conversation_policy import thinking_prose_limits
+        limits=thinking_prose_limits(limits,model,vehicle_stage,settings.get('automatic') and not vehicle_model)
         budget.check_active()
         if not structured_intent and not visual_generation and vehicle_stage in (None,'chat_direct','chat_quality'):
             from conversation_policy import independent_question
@@ -5901,8 +5935,8 @@ class BrainnetBridge:
             if vehicle_stage in ('plan','chat_plan'):
                 from moac_vehicle import plan_schema
                 schema=plan_schema()
-            if vehicle_stage in ('editor_file','chat_recovery'):
-                timeout=limits['timeout']
+            if vehicle_stage in ('editor_file','chat_recovery') or (model=='qwen3:4b-thinking' and settings.get('automatic') and not vehicle_model):
+                timeout=min(timeout,limits['timeout'])
             if vehicle_stage=='editor_project':
                 from editor_agent import schema as editor_schema
                 schema=editor_schema()
@@ -6022,6 +6056,21 @@ class BrainnetBridge:
                 marker=chr(96)*3+'brainnet-viz'
                 published_chars=0
                 thinking_chars=0
+                thinking_sent=0
+                thought_pending=''
+                thought_last=time.monotonic()
+                def publish_thinking(force=False):
+                    nonlocal sequence,thought_pending,thought_last,thinking_sent
+                    if not thought_pending or (not force and len(thought_pending)<180 and time.monotonic()-thought_last<.35):return
+                    delta=thought_pending[:max(0,24000-thinking_sent)]
+                    thought_pending=''
+                    if not delta:return
+                    self._push_event('aios:stream',{'task_id':budget.task_id,'message_id':message_id,
+                        'sequence':sequence,'channel':'THINKING','text':delta,'state':'STREAMING',
+                        'source':'HTTPInferenceBackend','model':model,'replace':sequence==0,'timestamp':time.time()})
+                    sequence+=1
+                    thinking_sent+=len(delta)
+                    thought_last=time.monotonic()
                 def publish(delta):
                     nonlocal sequence,published_chars
                     if vehicle_stage=='chat_benchmark_direct':
@@ -6039,6 +6088,7 @@ class BrainnetBridge:
                     for fragment in events:
                         budget.check_active()
                         if fragment['channel']=='CONTENT':
+                            publish_thinking(True)
                             chunks.append(fragment['text'])
                             if hidden:continue
                             pending+=fragment['text']
@@ -6059,16 +6109,24 @@ class BrainnetBridge:
                                 self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'HTTPInferenceBackend',
                                     'kind':'native_deliberation','state':'INFERENCE_RUNNING','timestamp':time.time(),
                                     'model':model,'stage':cognitive_stage,'summary':'Modelo enviou deliberação nativa; aguardando a resposta textual.'})
-                            thinking_chars+=len(fragment.get('text',''))
+                            native=fragment.get('text','')
+                            thinking_chars+=len(native)
+                            thought_pending+=native[:max(0,24000-thinking_sent-len(thought_pending))]
+                            publish_thinking()
                         elif fragment['channel']=='OPERATIONAL':
                             finish_reason=fragment.get('finish_reason')
                             value=fragment.get('output_tokens')
                             reported_tokens = value if type(value) is int and value >= 0 else None
                             value = fragment.get('input_tokens')
                             reported_input_tokens = value if type(value) is int and value >= 0 else None
+                    publish_thinking(True)
                     if not hidden:publish(pending)
                 finally:
                     events.close()
+                if not ''.join(chunks).strip():
+                    from inference_backend import ReasoningLoop
+                    raise ReasoningLoop('Modelo terminou sem texto final',budget.task_id,terminal={
+                        'finish_reason':finish_reason,'output_tokens':reported_tokens,'input_tokens':reported_input_tokens})
                 self._push_event('aios:stream',{'task_id':budget.task_id,'message_id':message_id,
                     'sequence':sequence,'channel':'OPERATIONAL','text':'','state':'COMPLETED',
                     'source':'HTTPInferenceBackend','replace':sequence==0,'timestamp':time.time()})
