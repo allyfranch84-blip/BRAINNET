@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {acceptStream,visibleStreamText,PREVIEW_MARKER,finalSeed,nextVisibleText} from "./moacStream.mjs";
+import {acceptStream,visibleStreamText,PREVIEW_MARKER,finalSeed,nextVisibleText,interruptedStreamMessage} from "./moacStream.mjs";
 import {describeActivity} from "./cognitiveActivity.mjs";
 
 const ev=(sequence,extra={})=>({message_id:"m",task_id:"a",sequence,channel:"CONTENT",text:"x",source:"HTTPInferenceBackend",state:"STREAMING",...extra});
@@ -64,4 +64,26 @@ test("presentation pacing does not split a surrogate pair or change final text",
  const next=nextVisibleText("",target);
  assert.equal(next,"a".repeat(23)+"😀");
  assert.equal(nextVisibleText("wrong",target,true),target);
+});
+
+test("stop saves only accepted response content, never the thinking channel",()=>{
+ const thought=apply(null,ev(0,{channel:"THINKING",text:"private scratch"}));
+ assert.equal(interruptedStreamMessage(thought,"a"),null);
+ const content=apply(thought,ev(1,{text:"Resposta parcial"}));
+ const cancelled=apply(content,terminal(2,"CANCEL_REQUESTED"));
+ const message=interruptedStreamMessage(cancelled,"a");
+ assert.equal(message.taskId,"a");
+ assert.equal(message.resultStatus,"CANCELLED");
+ assert.ok(message.text.startsWith("Resposta parcial"));
+ assert.ok(!message.text.includes("private scratch"));
+ assert.equal(interruptedStreamMessage(cancelled,null),null);
+});
+
+test("stop preserves procedural preview as unverified and never fabricates missing chunks",()=>{
+ const a=apply(null,ev(0,{source:"MOACVehicle",text:PREVIEW_MARKER+"rascunho"}));
+ const b=apply(a,ev(2,{source:"MOACVehicle",text:"missing gap"}));
+ const message=interruptedStreamMessage(b,"a");
+ assert.ok(message.text.includes("rascunho"));
+ assert.ok(message.text.includes("não verificado"));
+ assert.ok(!message.text.includes("missing gap"));
 });
