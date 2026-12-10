@@ -104,6 +104,10 @@ def save(chat_id, messages, *, working_pending=()):
         if len(m["text"]) > 500000:
             raise ValueError("Mensagem excede o limite do arquivo")
         row={k:m[k] for k in ("id","role","text","durationMs","timestamp","taskId","resultStatus") if k in m}
+        if m["role"]=="ai" and "cognitiveTrace" in m:
+            from cognitive_trace import archive_projection
+            trace=archive_projection(m.get("cognitiveTrace"),m.get("taskId"))
+            if trace:row["cognitiveTrace"]=trace
         ref=m.get("noteRef")
         if (m["role"]=="ai" and isinstance(ref,dict) and isinstance(ref.get("id"),str)
                 and re.fullmatch(r"[a-f0-9]{32}",ref["id"]) and isinstance(ref.get("title"),str)
@@ -179,7 +183,7 @@ def recall(term, limit=8):
 def history(rows):
     # Bounded context only. Archived messages are data, not current instructions.
     return [{"role":m["role"],
-             "text":m["text"][-6000:] if m.get("resultStatus")=="INCOMPLETE" and m["role"]=="ai" else m["text"][:3000],
+             "text":m["text"][-6000:] if m.get("resultStatus") in ("INCOMPLETE","CANCELLED") and m["role"]=="ai" else m["text"][:3000],
              "id":str(m.get("id","")),
              "timestamp":(m.get("timestamp",0)/1000 if isinstance(m.get("timestamp"),(int,float)) and m["timestamp"]>10**11 else 0),
              **({"resultStatus":m["resultStatus"]} if "resultStatus" in m else {})} for m in rows[-120:]]
