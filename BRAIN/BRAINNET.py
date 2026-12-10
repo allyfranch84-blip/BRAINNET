@@ -4992,9 +4992,21 @@ class BrainnetBridge:
             self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'MOAC','kind':'discourse_research','state':'PROCESSING','timestamp':time.time(),'summary':'Recuperando fontes e conceitos pertinentes à explicação.'})
             root=acquire(name)
             if root:
-                try:neighbors=neighbor_topics(name,[root])
+                try:neighbors=neighbor_topics(name,[root],limit=8)
                 except (ValueError,TypeError):neighbors=[]
-                for neighbor in neighbors:
+                # Only rank candidates already nominated from attributed public sources.
+                # The encoder does not identify concepts or verify propositions.
+                if len(neighbors)>2 and os.getenv('BRAINNET_PUBLIC_NEIGHBOR_ENCODER','1')=='1':
+                    from hdc_projector import rank_public_neighbors
+                    ranked=rank_public_neighbors(name,neighbors,budget)
+                    meta['neighbor_encoder']={k:v for k,v in ranked.items() if k!='ranked'}
+                    neighbors=ranked['ranked']
+                    self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'HDCProjector',
+                        'kind':'public_neighbor_ranking','state':'PROCESSING','timestamp':time.time(),
+                        'model':ranked.get('model'),
+                        'summary':'Seleção de conceitos públicos: '+ranked['status']+
+                        ('. Encoder '+ranked['model'] if ranked.get('model') else '')+'. Similaridade não é evidência factual.'})
+                for neighbor in neighbors[:2]:
                     acquire(neighbor)
             pack=evidence_pack(rows)
             meta['discourse_topic']=name
