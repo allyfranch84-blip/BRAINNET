@@ -68,3 +68,16 @@ def append(trace,event):
 def snapshot(trace):
     return deepcopy({'schema':'OC.1','task_id':trace['task_id'],
                      'events':trace['events'],'dropped':trace['dropped']})
+
+def archive_projection(value, task_id):
+    """Bounded presentation metadata; never a source of action authority."""
+    if (not isinstance(task_id,str) or len(task_id)!=32 or
+            any(c not in '0123456789abcdef' for c in task_id) or
+            not isinstance(value,dict) or value.get('schema')!='OC.1' or
+            value.get('task_id')!=task_id or not isinstance(value.get('events'),list)):
+        return None
+    trace={'task_id':task_id,'events':[],'dropped':0}
+    for event in value['events'][-MAX_EVENTS:]:
+        if isinstance(event,dict):
+            append(trace,{**event,'task_id':task_id})
+    return snapshot(trace) if trace['events'] else None
