@@ -88,37 +88,43 @@ class EmbeddingResult:
 def validate_model_artifacts(model_path: str, projector_path: Optional[str] = None,
                              chat_template_path: Optional[str] = None, *,
                              require_vision: bool = False, require_template: bool = False,
-                             expected_model_sha256: Optional[str] = None):
+                             expected_model_sha256: Optional[str] = None,
+                             expected_projector_sha256: Optional[str] = None,
+                             expected_model_size: Optional[int] = None,
+                             expected_projector_size: Optional[int] = None):
     """Confere arquivos separadamente; nao afirma compatibilidade de arquitetura."""
-    def check_gguf(value, label, required):
+    def check_gguf(value, label, required, expected_sha256, expected_size):
+        import hashlib
+        import hmac
+        import re
         if not value:
-            if required: raise ConfigurationError(f"{label} nao configurado")
+            if required or expected_sha256 is not None or expected_size is not None:
+                raise ConfigurationError(f"{label} nao configurado")
             return None
+        if expected_sha256 is not None and (not isinstance(expected_sha256, str)
+                or not re.fullmatch(r'[0-9a-fA-F]{64}', expected_sha256)):
+            raise ConfigurationError(f"SHA-256 de {label} invalido")
+        if expected_size is not None and (type(expected_size) is not int or expected_size < 4):
+            raise ConfigurationError(f"Tamanho de {label} invalido")
         path = Path(value)
         if not path.is_file(): raise ModelUnavailable(f"{label} nao encontrado")
         try:
             with path.open("rb") as source:
-                if source.read(4) != b"GGUF": raise ConfigurationError(f"{label} nao possui assinatura GGUF")
+                header=source.read(4)
+                if header != b"GGUF": raise ConfigurationError(f"{label} nao possui assinatura GGUF")
+                if expected_size is not None and os.fstat(source.fileno()).st_size != expected_size:
+                    raise ConfigurationError(f"Tamanho de {label} nao confere")
+                if expected_sha256 is not None:
+                    digest=hashlib.sha256(header)
+                    for chunk in iter(lambda: source.read(1024 * 1024), b''):
+                        digest.update(chunk)
+                    if not hmac.compare_digest(digest.hexdigest(), expected_sha256.lower()):
+                        raise ConfigurationError(f"SHA-256 de {label} nao confere")
         except OSError as exc:
             raise ConfigurationError(f"Nao foi possivel ler {label}") from exc
         return str(path)
-    model = check_gguf(model_path, "modelo", True)
-    if expected_model_sha256 is not None:
-        import hashlib
-        import hmac
-        import re
-        if not isinstance(expected_model_sha256, str) or not re.fullmatch(r'[0-9a-fA-F]{64}', expected_model_sha256):
-            raise ConfigurationError('SHA-256 do modelo invalido')
-        digest = hashlib.sha256()
-        try:
-            with open(model, 'rb') as source:
-                for chunk in iter(lambda: source.read(1024 * 1024), b''):
-                    digest.update(chunk)
-        except OSError as exc:
-            raise ConfigurationError('Nao foi possivel verificar SHA-256 do modelo') from exc
-        if not hmac.compare_digest(digest.hexdigest(), expected_model_sha256.lower()):
-            raise ConfigurationError('SHA-256 do modelo nao confere')
-    projector = check_gguf(projector_path, "projetor", require_vision)
+    model = check_gguf(model_path, "modelo", True, expected_model_sha256, expected_model_size)
+    projector = check_gguf(projector_path, "projetor", require_vision, expected_projector_sha256, expected_projector_size)
     template = None
     if chat_template_path:
         try:
