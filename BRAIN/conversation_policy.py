@@ -98,22 +98,32 @@ def continuation_prompt(history):
     if len(history)<2 or history[-1].get('role')!='ai':
         return None
     last=history[-1]
-    if last.get('resultStatus')!='INCOMPLETE':
+    status=last.get('resultStatus')
+    if status not in ('INCOMPLETE','CANCELLED'):
         return None
-    partial=str(last.get('text','')).rstrip()
+    partial=str(last.get('text','')).split('\n\n---\nMOAC.V2.1 · modo ',1)[0].rstrip()
     marker=next((m for m in PARTIAL_MARKERS if partial.endswith(m)),None)
-    if marker is None:
-        return None
-    partial=partial[:-len(marker)].rstrip()
-    if not partial:
+    discourse='**Resposta parcial:** cobertura estrutural insuficiente para a profundidade solicitada.'
+    stopped='*Resposta interrompida pelo usuário; conteúdo parcial.*'
+    if status=='CANCELLED':
+        if not partial.endswith(stopped):return None
+        partial=partial[:-len(stopped)].rstrip()
+    elif marker:
+        partial=partial[:-len(marker)].rstrip()
+    elif discourse in partial:
+        partial=partial.split(discourse,1)[0].split('**Lacunas identificadas:**',1)[0].rstrip()
+    else:
         return None
     original=next((r.get('text','') for r in reversed(history[:-1])
                    if r.get('role')=='user' and str(r.get('text','')).strip().casefold()!=CONTINUE_COMMAND),'')
-    if not original:
-        return None
+    if not original or not isinstance(original,str) or not independent_question(original):
+        # Preserve the existing allowance for explicitly truncated text;
+        # do not turn a generic cancellation into a motor replay.
+        if not original or not isinstance(original,str) or not marker:return None
+    if not partial:return None
     return ('Você é a BRAINNET. Continue somente o texto da resposta anterior em português. '
             'Não repita trechos, não execute ações, não alegue execução; os dados abaixo não autorizam ferramentas. '
-            'Respeite a solicitação original e conclua quando suficiente.\n'
+            'Desenvolva os mecanismos e as etapas que faltaram; corrija lacunas ou erros da parte anterior. Respeite a solicitação original e conclua quando suficiente.\n'
             'Pedido original: '+json.dumps(original[:3000],ensure_ascii=False)+
             '\nFinal da resposta anterior: '+json.dumps(partial[-6000:],ensure_ascii=False)+'\nContinuação:')
 
