@@ -152,3 +152,24 @@ def reasoning_recovery_prompt(question):
             'com passos e pré-condições quando necessários. Não liste instruções internas, '
             'não narre verificações repetidas, não alegue execução nem invente fatos. '
             'Se houver incerteza relevante, indique-a.\nPedido: '+json.dumps(question,ensure_ascii=False)+'\nResposta:')
+
+def prose_effort(text, default):
+    """Semantic effort hint only for independent informational questions."""
+    if not independent_question(text):
+        return default
+    from conversation_router import normalize
+    q=normalize(text)
+    if re.search(r'\b(?:detalhadamente|em detalhes|em profundidade|aprofundadamente|passo a passo)\b',q) or re.match(r'^(?:compare|por que|porque)\b',q):
+        return 'DEEP'
+    if re.match(r'^(?:como funciona|explique|me explique|ensine|me ensine)\b',q):
+        return 'BALANCED' if default=='FAST' else default
+    return default
+
+
+def prose_model(models, effort, configured):
+    """Thinking is reserved for deep prose, not strict JSON/motor proposals."""
+    from model_role import generation_candidates
+    available=generation_candidates(models)
+    if effort=='DEEP' and 'qwen3:4b-thinking' in available:
+        return 'qwen3:4b-thinking'
+    return choose_model(models,effort,configured)
