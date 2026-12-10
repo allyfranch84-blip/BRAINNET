@@ -2486,7 +2486,7 @@ export default function MasterShell() {
       setVoiceOn(false);
       const partial=interruptedStreamMessage(streamSnapshot.current[stoppedTask]||initialPartial,stoppedTask);
       if(partial)pushMessage(partial);
-      else pushMessage({ role: "ai", text: result?.reply || "Cancelamento solicitado; encerramento ainda não confirmado." });
+      else pushMessage({ role: "ai", taskId:stoppedTask||undefined, resultStatus:"CANCELLED", text: result?.reply || "Cancelamento solicitado; encerramento ainda não confirmado." });
     } catch (error) {
       pushLog({ level: "ERROR", core: "Stop", msg: error?.message || String(error) });
       pushMessage({ role: "ai", text: `Não foi possível confirmar a parada: ${error?.message || error}` });
