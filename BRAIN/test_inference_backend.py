@@ -82,6 +82,18 @@ class TestInferenceBackend(unittest.TestCase):
         opener.return_value = Response(lines=[b'{"response":"o","done":false}\n', b'{"response":"i","done":true}\n'])
         self.assertEqual(''.join(backend.stream(InferenceRequest(prompt='oi'))), 'oi')
 
+    def test_imported_qwen35_disables_native_thinking_on_both_ollama_routes(self):
+        backend = HTTPInferenceBackend('http://127.0.0.1:11435', 'brainnet-qwen35:4b-q4', 'ollama')
+        request = InferenceRequest(prompt='oi', messages=[{'role':'user','content':'oi'}])
+        for chat in (False, True):
+            for stream in (False, True):
+                path, body, model = backend._payload(request, chat, stream)
+                self.assertEqual(path, '/api/chat' if chat else '/api/generate')
+                self.assertIs(body['think'], False)
+                self.assertEqual(model, 'brainnet-qwen35:4b-q4')
+        other = HTTPInferenceBackend('http://127.0.0.1:11435', 'qwen3:4b-thinking', 'ollama')
+        self.assertNotIn('think', other._payload(request, False, True)[1])
+
     def test_health_check(self):
         backend = self.make(Mock(return_value=Response(status=200)))
         self.assertTrue(backend.health_check())
