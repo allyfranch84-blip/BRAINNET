@@ -5597,19 +5597,32 @@ class BrainnetBridge:
             failed_model=budget.selected_model
             cap=reasoning_recovery_cap(budget) if (exc.terminal is not None and mode=='auto'
                 and independent and not notes and association_state is None and not preview_prefix
-                and failed_model=='brainnet-qwen35:4b-q4') else 0
+                and failed_model in ('brainnet-qwen35:4b-q4','qwen3:4b-thinking')
+                and (_conversation_for_command.get() or {}).get('automatic')) else 0
             meta['reasoning_recovery']={'code':'REASONING_LOOP','model':failed_model,
                 'remote_terminal_observed':exc.terminal is not None,'retry_attempted':bool(cap)}
-            if cap:
+            recovery_model=failed_model
+            if cap and failed_model=='qwen3:4b-thinking':
+                from inference_backend import _local_endpoint, local_http_opener
+                from model_role import catalog_roles
+                from conversation_policy import prose_recovery_model
+                try:
+                    endpoint=_local_endpoint(OLLAMA_GENERATE_URL.removesuffix('/api/generate'))
+                    with local_http_opener()(endpoint+'/api/tags',timeout=2) as response:
+                        roles=catalog_roles(json.loads(response.read(1024*1024)).get('models',[]))
+                    recovery_model=prose_recovery_model(roles,failed_model)
+                except (OSError,ValueError,TypeError,InferenceError):
+                    recovery_model=None
+            if cap and recovery_model:
                 # A completed remote request permits a single independent text retry.
                 # The first fault is preserved as metadata, never as training text.
                 self._failure_journal().record({'status':'UNAVAILABLE','code':'REASONING_LOOP','dispatched':False},budget.task_id)
                 self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'MOAC',
                     'kind':'reasoning_recovery','state':'PROCESSING','timestamp':time.time(),
-                    'summary':'Modelo terminou sem resposta utilizável. Nova tentativa textual delimitada, no mesmo modelo.'})
+                    'summary':'Modelo terminou sem resposta utilizável. Nova tentativa textual delimitada com '+recovery_model+'.'})
                 try:
                     recovered=self._budgeted_conversation(reasoning_recovery_prompt(question),return_result=True,
-                        vehicle_stage='chat_recovery',vehicle_model=failed_model)
+                        vehicle_stage='chat_recovery',vehicle_model=recovery_model)
                     meta['model']=recovered.model
                     status='INCOMPLETE' if recovered.finish_reason in ('length','max_tokens','timeout_partial') else 'CONVERSATION'
                     meta['reasoning_recovery']['outcome']='PARTIAL_ANSWER' if status=='INCOMPLETE' else 'ANSWER_RECEIVED'
