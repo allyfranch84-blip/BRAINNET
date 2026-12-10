@@ -1,0 +1,13 @@
+# Visual R2 — relações conceituais dirigidas (2026-12-10)
+
+Base operacional: 3dde203c408cdb488c3f71e9247a1d13cc0ba355. Incremento: relation_map com IDs locais únicos, triplas sujeito/predicado/objeto dirigidas, 2–12 nós, 1–8 relações e 48 primitivas máximas. A mesma estrutura produz uma cena v1 e uma descrição textual. O layout é determinístico em linhas, não um grafo espacial livre. A identidade é local à proposta; não é identidade conceitual global. Todas as relações são MODEL_GENERATED/UNVERIFIED. Não persistir nem promover como conhecimento factual.
+
+Integração: visual_scene.py (schema, prompt, parser, auditoria e reparo), visual_representation.py (texto fiel às triplas), BRAINNET.py (veículo explicativo, diagnóstico e visual_graph). Preservados scene, diagram, assembly, macros R1 e formato do renderizador. Sem dependência, alteração de GUI, banco, permissão ou execução arbitrária.
+
+Evidência: 10 testes unitários e 6 subtestes em 0,04 s, executados localmente; blobs GitHub iguais aos hashes locais visual_relations.py 2698be5a45bd236410bef68b34f8e9a2c146009d e test_visual_relations.py b6b4606945d4b948a78396a5eec7e5dff5f46842. Seis testes de integração publicados, não executados: checkout integral bloqueado por DNS. Alterações de contexto único: visual_scene.py 393c7dd76be355e0cc5260825e1311e44d77f201, visual_representation.py 088f3817ff7e885140281a6cf73bc134f7413118, BRAINNET.py 64226468b6c87eddbba94f899ea156272e42a926. Comparação confirma apenas 3 linhas substituídas no Kernel.
+
+Validação local: python -m pytest BRAIN/test_visual_relations.py BRAIN/test_visual_relation_integration.py BRAIN/test_visual_primitives.py BRAIN/test_visual_macros_integration.py -q; regressão visual, build e chat real. Pedir representação das relações entre memória, verificação e procedimento. Verificar resposta, cena, grafo, rejeição de referências inválidas, regressão assembly e consumo. Não afirmar fidelidade semântica por validade de esquema.
+
+Pendências: R2b exportação SVG/gramática geométrica adicional, melhor layout e teste de renderização. R3 vincular triplas e propriedades visuais a candidatos FHRR/GHRR existentes, mantendo grafo exato, identidade, proveniência e evidência. R4 reutilização de receitas visuais verificadas no H-MEM/P-DAG, sem memória paralela nem promoção automática. Medir recuperação, falsos positivos, generalização, economia de tokens/latência e custo de armazenamento. Esta rodada não implementa aprendizagem persistente nem mielinização. Rollback seletivo dos commits R2 preservando trabalho concorrente.
+
+Publicação remota não equivale à instalação ou execução local.
