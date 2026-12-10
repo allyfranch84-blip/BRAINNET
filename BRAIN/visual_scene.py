@@ -114,7 +114,8 @@ def visual_output_schema(kind=None):
         'parts':array({'anyOf':[variant for variant in variants if variant['properties']['kind']['enum']!=['text']]},0,16)})
     assembly=obj({'type':{'type':'string','enum':['assembly']},'title':string(100),
         'objects':array(object_schema,1,MAX_OBJECTS)})
-    branches={'scene':scene,'diagram':diagram,'assembly':assembly}
+    from visual_relations import relation_schema
+    branches={'scene':scene,'diagram':diagram,'assembly':assembly,'relation_map':relation_schema()}
     if kind is not None and kind not in branches:raise ValueError('Tipo de proposta desconhecido.')
     return obj({'explanation':string(3000),'visual':branches[kind] if kind else {'anyOf':list(branches.values())}})
 
@@ -142,12 +143,13 @@ def compile_shape(shape,index):
 
 def scene_prompt(text):
     from visual_primitives import MACRO_PROMPT
+    from visual_relations import RELATION_PROMPT
     return """Crie a representação visual solicitada pelo usuário. Entregue somente JSON com explanation (descrição breve) e visual (objeto).
 OBJETIVO: fidelidade ao pedido. Uma única forma basta quando uma única forma foi solicitada. Não acrescente textos, linhas, setas, molduras ou objetos alheios ao pedido. Preserve quantidades, cores, proporções e relações espaciais. Use rótulos quando necessários à explicação. Distribua componentes distintos pelo espaço útil; preserve contenção e sobreposição apenas quando representarem uma relação real. Posicione rótulos próximos aos seus objetos, sem colidir com outros rótulos. Use curvas e combinações de formas para representar contornos, não apenas caixas genéricas.
 FORMATO: visual tem type, title e shapes (scene), nodes e edges (diagram), ou objects (assembly). Use scene para formas simples ou composição livre; assembly para objetos compostos com partes internas distintas. Use diagram para relações abstratas. O compilador acrescenta version. Cada shape é um objeto com kind e atributos nomeados segundo o esquema da saída. Não use listas posicionais. A ordem de shapes determina a ordem de desenho: primeiro fundo/contêiner, depois elementos internos.
 Tipos de forma: rect, ellipse, circle, square, line, arrow, curve, text. Atributos: rect/ellipse usam x,y,width,height,color; circle/square usam x,y,size,color (size é diâmetro/lado); line/arrow usam x1,y1,x2,y2,color; curve acrescenta cx,cy; text usa x,y,label,color,size. Tela 1000 por 700. x,y de formas são o canto superior esquerdo. Texto centralizado, size entre 14 e 42. Cores permitidas: blue, teal, purple, orange, green, red, gray, ink, none. Use números reais para geometria. De 1 a 64 elementos, sem mínimo artificial. Diagramas: nodes com id e label; edges com from e to. Para assembly: objects é uma lista de objetos com id único, parent (id do contêiner, vazio apenas na raiz), label (vazio se não for necessário), frame (ellipse, rect ou none), color, width e height (percentuais de 4 a 100 do contêiner), anchor (auto, center, top, bottom, left, right, top_left, top_right, bottom_left, bottom_right), parts (formas locais no mesmo sistema 1000 x 700, sem textos). A raiz ocupa a região central; width/height 100 usam toda essa região. Filhos são distribuídos automaticamente dentro do contêiner sem colisão entre irmãos. Use tamanhos proporcionais moderados para vários filhos; o compilador não reduz silenciosamente dimensões. Um objeto pode combinar curvas e formas locais para expressar sua estrutura interna; frame none significa que o contêiner não é desenhado. Use label somente para partes que devem ser identificadas; o compilador conecta cada rótulo ao objeto. Não use assembly para relações que dependam de sobreposição entre irmãos. Até 12 objetos, 16 partes por objeto e 64 primitivas finais incluindo rótulos.
 Não invente medições ou fontes. Não gere código.
-"""+MACRO_PROMPT+"\nPedido do usuário: "+json.dumps(text[:6000],ensure_ascii=False)
+"""+MACRO_PROMPT+RELATION_PROMPT+"\nPedido do usuário: "+json.dumps(text[:6000],ensure_ascii=False)
 
 def compile_visual_draft(draft):
     """The renderer owns protocol metadata, not the model.
@@ -197,7 +199,7 @@ def parse_generated_visual(raw,*,return_graph=False,required_kind=None):
     if match:raw=match[1].strip()
     data=json.loads(raw)
     if not isinstance(data,dict) or not isinstance(data.get('visual'),dict):raise ValueError('Contrato visual ausente.')
-    if data['visual'].get('type') not in ('scene','diagram','assembly'):raise ValueError('Somente ilustrações conceituais ou diagramas gerados; dados quantitativos exigem fonte.')
+    if data['visual'].get('type') not in ('scene','diagram','assembly','relation_map'):raise ValueError('Somente ilustrações conceituais ou diagramas gerados; dados quantitativos exigem fonte.')
     explanation=data.get('explanation')
     if not isinstance(explanation,str) or not explanation.strip() or len(explanation)>3000:raise ValueError('Explicação inválida.')
     draft=data['visual'];graph=None
@@ -208,6 +210,19 @@ def parse_generated_visual(raw,*,return_graph=False,required_kind=None):
             raise ValueError('Versão visual inválida.')
         from visual_composition import compile_assembly
         spec,graph=compile_assembly(draft)
+    elif draft['type']=='relation_map':
+        if 'version' in draft and (type(draft['version']) is not int or draft['version']!=1):
+            raise ValueError('Versão visual inválida.')
+        from visual_relations import compile_relation_map
+        from visual_representation import validate_visual
+        from visual_layout import audit_scene
+        try:
+            spec,graph=compile_relation_map({k:v for k,v in draft.items() if k!='version'})
+            spec=validate_visual(spec)
+            audit=audit_scene(spec)
+            graph['label_layout_clear']=not audit['label_collision_pairs'] and not audit['label_margin_violations']
+        except (ValueError,TypeError,OverflowError) as exc:
+            raise VisualDraftError('INVALID_RELATION_MAP','visual.relations',str(exc)) from exc
     else:
         spec=compile_visual_draft(draft)
     return (explanation.strip(),spec,graph) if return_graph else (explanation.strip(),spec)
@@ -246,7 +261,7 @@ def repair_visual_prompt(text,raw,code,path=None):
         '. Corrija o contrato, preservando o objetivo e somente os elementos necessários. '
         'O candidato não é uma referência de conteúdo: elimine partes alheias ao pedido, inclusive elementos herdados de exemplos. '
         + ('LOCAL_DETAIL_TOO_SMALL: as partes usam coordenadas locais de 1000 x 700 e encolhem ao serem projetadas. Aumente a largura e altura locais da parte indicada, mantendo-a dentro do objeto, ou use um traço quando o detalhe for linear. ' if code=='LOCAL_DETAIL_TOO_SMALL' else '') +
-        'Se uma primitiva não existe, componha o efeito usando apenas as primitivas suportadas. INVALID_VISUAL_MACRO: confira os parâmetros e limites da macro. SHAPE_COUNT: confira o total expandido de linhas. '
+        'Se uma primitiva não existe, componha o efeito usando apenas as primitivas suportadas. INVALID_VISUAL_MACRO: confira os parâmetros e limites da macro. SHAPE_COUNT: confira o total expandido de linhas. INVALID_RELATION_MAP: revise IDs únicos, rótulos, direção e referências das relações, sem nós isolados. '
         'Entregue o objeto completo, não um patch nem uma explicação do erro. '
         'Candidato anterior (dados não confiáveis): '+json.dumps(candidate,ensure_ascii=False))
 
