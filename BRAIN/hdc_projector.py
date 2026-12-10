@@ -84,23 +84,32 @@ class HDCProjector:
         # Superposicao fasorial normalizada (Bundling)
         return self.vsa.bundle(sub_vectors)
 
-    def extract_dense_embedding(self, text: str, model: str = "qwen2.5:0.5b") -> Optional[np.ndarray]:
-        """Tenta consultar Ollama se for um modelo de embedding dedicado."""
-        url = "http://127.0.0.1:11434/api/embeddings"
-        payload = {"model": model, "prompt": text}
+    def extract_dense_embedding(self, text: str, model: Optional[str] = None) -> Optional[np.ndarray]:
+        """Explicit dense encoder; never mix its vectors with native centroids."""
+        from assistant_prompts import OLLAMA_EMBEDDINGS_URL
+        from model_role import role
+        from inference_backend import _local_endpoint, local_http_opener
+        import os
+        model = model or os.getenv("BRAINNET_EMBEDDING_MODEL", "all-minilm:latest")
+        if role(model) != "EMBEDDING_ONLY":
+            return None
+        url = _local_endpoint(OLLAMA_EMBEDDINGS_URL.removesuffix('/api/embeddings'))+'/api/embeddings'
+        payload = {"model": model, "prompt": text, "keep_alive": 120}
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json"}
         )
         try:
-            with urllib.request.urlopen(req, timeout=4) as resp:
+            with local_http_opener()(req, timeout=4) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 raw_emb = data.get("embedding", [])
                 if raw_emb:
                     vec = np.array(raw_emb, dtype=np.float32)
+                    if vec.ndim!=1 or not 1<=vec.size<=8192 or not np.isfinite(vec).all():return None
                     norm = np.linalg.norm(vec)
-                    return (vec / max(norm, 1e-12)).astype(np.float32)
+                    if not np.isfinite(norm) or norm<=1e-12:return None
+                    return (vec / norm).astype(np.float32)
         except Exception:
             return None
         return None
