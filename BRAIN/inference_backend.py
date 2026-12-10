@@ -467,6 +467,8 @@ class HTTPInferenceBackend(InferenceBackend):
         try:
             self._check(rid,event,deadline)
             body={"model":model,"input":list(request.inputs),"truncate":False}
+            if model.casefold().rsplit("/",1)[-1].split(":",1)[0] == "qwen3-embedding":
+                body["options"]={"num_gpu":0}
             req=Request(self.endpoint+"/api/embed",data=json.dumps(body).encode("utf-8"),
                         headers={"Content-Type":"application/json"})
             try:

@@ -491,16 +491,24 @@ class OllamaBatchEncoder:
     """Opt-in S02 consumer of the existing backend; no persistent index."""
     def __init__(self, backend, model, *, convention):
         from model_role import role
-        if convention not in ("minilm","e5") or role(model)!="EMBEDDING_ONLY":
+        if convention not in ("minilm","e5","qwen3") or role(model)!="EMBEDDING_ONLY":
             raise ValueError("INVALID_ENCODER_CONFIGURATION")
+        is_qwen3 = model.casefold().rsplit("/",1)[-1].split(":",1)[0] == "qwen3-embedding"
+        if is_qwen3 != (convention == "qwen3"):
+            raise ValueError("ENCODER_CONVENTION_MISMATCH")
         self.backend,self.model,self.convention=backend,model,convention
         self.last_receipt=None
 
     def __call__(self, question, descriptions):
         from inference_backend import EmbeddingRequest
         self.last_receipt=None
-        values=([question]+list(descriptions) if self.convention=="minilm" else
-                ["query: "+question]+["passage: "+d for d in descriptions])
+        if self.convention == "qwen3":
+            query = "Instruct: Retrieve Portuguese passages relevant to the query.\nQuery:" + question
+            values = [query, *descriptions]
+        elif self.convention == "e5":
+            values = ["query: " + question, *("passage: " + d for d in descriptions)]
+        else:
+            values = [question, *descriptions]
         result=self.backend.embed(EmbeddingRequest(tuple(values),model=self.model))
         self.last_receipt={"model":result.model,"input_tokens":result.input_tokens,
                            "dimension":len(result.vectors[0]),"vectors":len(result.vectors),
@@ -557,7 +565,7 @@ def main():
     encoders.add_argument("--ollama-encoder",help="already installed local encoder, no download")
     ap.add_argument("--endpoint",default="http://127.0.0.1:11435")
     ap.add_argument("--classical-controls", action="store_true")
-    ap.add_argument("--convention", choices=("minilm", "e5"))
+    ap.add_argument("--convention", choices=("minilm", "e5", "qwen3"))
     ap.add_argument("--run-local", action="store_true")
     args = ap.parse_args()
     if not args.run_local:

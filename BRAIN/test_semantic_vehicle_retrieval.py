@@ -741,3 +741,26 @@ def test_c3_local_pilot_does_not_calibrate_if_encoder_fails():
     with pytest.raises(ValueError,match="CALIBRATION_ENCODER_UNAVAILABLE"):
         run_ollama_pilot(_selective_calibration_fixture(),encoder=encoder)
     opener.assert_called_once()
+
+def test_qwen3_embedding_uses_instruction_and_cpu():
+    import io
+    import json
+    from unittest.mock import Mock
+    from inference_backend import HTTPInferenceBackend
+    from semantic_vehicle_retrieval import OllamaBatchEncoder
+    model = "qwen3-embedding:0.6b-q8"
+    opener = Mock(return_value=io.BytesIO(json.dumps({
+        "model": model, "embeddings": [[1, 0], [0, 1]]
+    }).encode()))
+    backend = HTTPInferenceBackend("http://127.0.0.1:11435", model, "ollama", opener=opener)
+    encoder = OllamaBatchEncoder(backend, model, convention="qwen3")
+    encoder("O que é um lápis?", ["Um lápis serve para escrever."])
+    body = json.loads(opener.call_args.args[0].data)
+    assert body["input"] == [
+        "Instruct: Retrieve Portuguese passages relevant to the query.\nQuery:O que é um lápis?",
+        "Um lápis serve para escrever.",
+    ]
+    assert body["options"] == {"num_gpu": 0}
+    assert body["truncate"] is False
+    with pytest.raises(ValueError, match="ENCODER_CONVENTION_MISMATCH"):
+        OllamaBatchEncoder(backend, model, convention="e5")
