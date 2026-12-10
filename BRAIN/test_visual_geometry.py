@@ -1,8 +1,9 @@
 import copy
 import hashlib
+import json
 import unittest
 import numpy as np
-from visual_geometry import normalized_geometry, compare_geometry
+from visual_geometry import normalized_geometry, compare_geometry, compare_geometry_command
 
 
 class ReferenceFHRR:
@@ -63,6 +64,14 @@ class GeometryTest(unittest.TestCase):
     def test_cancel(self):
         def stop():raise TimeoutError('cancelled')
         with self.assertRaises(TimeoutError):compare_geometry(scene(),scene(),ReferenceFHRR(),check=stop)
+
+    def test_explicit_command(self):
+        cmd='/visual comparar '+json.dumps({'first':scene(),'second':transformed()})
+        self.assertTrue(compare_geometry_command(cmd,ReferenceFHRR())['normalized_match'])
+    def test_reject_invalid_command(self):
+        for cmd in ('/visual comparar','/visual comparar broken','/visual comparar {}','/visual comparar '+ ' '*24000):
+            with self.subTest(cmd=cmd[:40]),self.assertRaises(ValueError):
+                compare_geometry_command(cmd,ReferenceFHRR())
 
 
 if __name__=='__main__':unittest.main()
