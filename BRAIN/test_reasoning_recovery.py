@@ -103,3 +103,13 @@ def test_unfinished_optional_visual_does_not_replace_explanation():
     assert spec is None
     assert body.startswith('## Explicação\nConteúdo útil.')
     assert '{"visual":' not in body
+
+def test_automatic_thinking_is_bounded_without_changing_manual_limits():
+    from conversation_policy import thinking_prose_limits,prose_recovery_model
+    original={'num_predict':8192,'num_ctx':16384,'timeout':600}
+    assert thinking_prose_limits(original,'qwen3:4b-thinking','chat_quality',True)=={'num_predict':2048,'num_ctx':4096,'timeout':210}
+    assert thinking_prose_limits(original,'qwen3:4b-thinking','chat_quality',False)==original
+    assert thinking_prose_limits(original,'brainnet-qwen35:4b-q4','chat_quality',True)==original
+    models={'qwen3:4b-thinking':'TEXT_GENERATION','brainnet-qwen35:4b-q4':'TEXT_GENERATION'}
+    assert prose_recovery_model(models,'qwen3:4b-thinking')=='brainnet-qwen35:4b-q4'
+    assert prose_recovery_model({'qwen3:4b-thinking':'TEXT_GENERATION'},'qwen3:4b-thinking') is None
