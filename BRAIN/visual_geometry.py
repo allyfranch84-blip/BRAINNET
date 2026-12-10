@@ -74,3 +74,21 @@ def compare_geometry(first, second, engine, *, check=_noop):
             'elapsed_ms':round((perf_counter()-started)*1000,3),
             'comparison_scope':'ORDERED_VISIBLE_PRIMITIVES_TRANSLATION_UNIFORM_SCALE',
             'facts_verified':False,'memory_written':False,'action_authorized':False}
+
+
+def compare_geometry_command(text, engine, *, check=_noop):
+    """Explicit user-supplied scenes, without inference or external reads."""
+    import json
+    if not isinstance(text,str) or len(text)>24000:
+        raise ValueError('VISUAL_COMPARE_SIZE')
+    parts=text.strip().split(None,2)
+    if len(parts)!=3 or [s.casefold() for s in parts[:2]]!=['/visual','comparar']:
+        raise ValueError('Use /visual comparar {"first": cena1, "second": cena2}')
+    check()
+    try:
+        data=json.loads(parts[2])
+    except json.JSONDecodeError as exc:
+        raise ValueError('VISUAL_COMPARE_INVALID_JSON') from exc
+    if not isinstance(data,dict) or set(data)!={'first','second'}:
+        raise ValueError('VISUAL_COMPARE_EXPECTED_FIRST_SECOND')
+    return compare_geometry(data['first'],data['second'],engine,check=check)
