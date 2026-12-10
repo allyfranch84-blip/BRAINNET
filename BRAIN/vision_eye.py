@@ -37,6 +37,15 @@ user32 = ctypes.windll.user32
 OLLAMA_CHAT_URL = os.getenv("OLLAMA_CHAT_URL", DEFAULT_OLLAMA_CHAT_URL)
 MODELO_VISAO = os.getenv("BRAINNET_VISION_MODEL", "qwen2.5vl:3b")
 
+def observation_model(task):
+    """Select an explicitly configured model for a read-only vision request."""
+    variable = {
+        "describe": "BRAINNET_VISION_DESCRIBE_MODEL",
+        "ground": "BRAINNET_VISION_GROUND_MODEL",
+    }[task]
+    return os.getenv(variable, "").strip() or MODELO_VISAO
+
+
 PASTA_LOCAL = Path(__file__).resolve().parent / "temp_media"
 try:
     PASTA_LOCAL.mkdir(parents=True, exist_ok=True)
@@ -307,14 +316,15 @@ class RealVisionEngine:
         action["original_size"] = screenshot.size
         return action
 
-    def _consultar_visual_json(self, image, prompt, schema, tokens=160, *, timeout=130):
+    def _consultar_visual_json(self, image, prompt, schema, tokens=160, *, timeout=130, task="describe"):
         """Consulta somente visual; nunca interpreta a resposta como codigo ou acao."""
         keep_alive = os.getenv("BRAINNET_VISION_KEEP_ALIVE", "5m").strip() or "5m"
-        payload = {"model": MODELO_VISAO, "stream": False, "keep_alive": 0 if keep_alive == "0" else keep_alive, "format": schema,
+        model = observation_model(task)
+        payload = {"model": model, "stream": False, "keep_alive": 0 if keep_alive == "0" else keep_alive, "format": schema,
                    "messages": [{"role": "user", "content": prompt,
                                  "images": [self._imagem_para_b64(image)]}],
                    "options": {"temperature": 0, "num_ctx": 2048, "num_predict": tokens, "num_thread": 14}}
-        if MODELO_VISAO.casefold().startswith('qwen3'):
+        if model.casefold().startswith(('qwen3', 'brainnet-qwen35')):
             payload['think']=False
         # Large image embeddings plus structured answers may exceed 2048.
         # Preserve explicit timeout; only this structured visual path changes.
@@ -381,7 +391,7 @@ class RealVisionEngine:
                       "Qual o icone/texto, forma, cor e funcao provavel? "
                       f"Corresponde ao alvo {target[:200]!r} no contexto {context[:160]!r}? "
                       "Se incerto, responda false. Apenas JSON eh_botao, corresponde_alvo, descricao. Nao execute nada.")
-            result = self._consultar_visual_json(crop, prompt, schema, 120)
+            result = self._consultar_visual_json(crop, prompt, schema, 120, task="ground")
             if (set(result) != {"eh_botao", "corresponde_alvo", "descricao"}
                     or type(result["eh_botao"]) is not bool or type(result["corresponde_alvo"]) is not bool
                     or not isinstance(result["descricao"], str) or not 1 <= len(result["descricao"].strip()) <= 320):
@@ -406,6 +416,7 @@ class RealVisionEngine:
         img_thumb.thumbnail((1024, 576), Image.Resampling.LANCZOS)
         img_b64 = self._imagem_para_b64(img_thumb)
 
+        model = observation_model("describe")
         rotulo_monitor = f"Monitor de índice MSS {monitor_alvo} (numeração do Windows não confirmada)"
         prompt = (
             f"Voce e o olho computacional do BRAINNET analisando a tela do {rotulo_monitor} no Windows 11.\n"
@@ -417,7 +428,7 @@ class RealVisionEngine:
         )
 
         payload = {
-            "model": MODELO_VISAO,
+            "model": model,
             "options": {
                 "num_thread": 14,       # Alinhado aos 14 nucleos fisicos do Xeon E5-2680v4
                 "num_ctx": 2048,        # Reduz footprint de memoria e VRAM
@@ -443,7 +454,7 @@ class RealVisionEngine:
 
         except urllib.error.HTTPError as e:
             logger.error(f"Erro HTTP do Ollama na visao: {e.code}")
-            return f"Erro HTTP do Ollama ({e.code}). Verifique se o modelo '{MODELO_VISAO}' esta instalado."
+            return f"Erro HTTP do Ollama ({e.code}). Verifique se o modelo '{model}' esta instalado."
         except urllib.error.URLError as e:
             logger.error(f"Timeout ou falha de conexao com Ollama: {e.reason}")
             return f"Falha na analise visual: Tempo limite excedido ({e.reason}). O modelo esta carregando tensores pesados."
