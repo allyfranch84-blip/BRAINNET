@@ -38,7 +38,54 @@ class InferenceTimeout(InferenceError): code = "TIMEOUT"
 class InferenceCancelled(InferenceError): code = "CANCELLED"
 class ProcessFailed(InferenceError): code = "PROCESS_FAILED"
 class InvalidResponse(InferenceError): code = "INVALID_RESPONSE"
+class ReasoningLoop(InvalidResponse): code = "REASONING_LOOP"
 class UnsupportedOperation(InferenceError): code = "UNSUPPORTED_OPERATION"
+
+    
+class ReasoningLoopGuard:
+    """Bounded diagnostic for repeated checks before a final answer.
+
+    Observe native reasoning, or the exact leaked preface seen in the imported
+    Qwen3.5 alias. Ordinary answer content is not inspected for repetition.
+    No raw reasoning is logged or persisted; repetition is not a truth test.
+    """
+    def __init__(self):
+        self.prefix = ""
+        self.content_mode = None
+        self.buffers = {"native": "", "leaked": ""}
+        self.lines = {"native": deque(maxlen=64), "leaked": deque(maxlen=64)}
+
+    def _check_lines(self, channel, fragment, rid):
+        buffer = self.buffers[channel] + fragment
+        parts = buffer.split("\n")
+        self.buffers[channel] = parts.pop()[-2048:]
+        for line in parts:
+            normalized = " ".join(line.casefold().strip(" *-").split())[:512]
+            if len(normalized) < 32:
+                continue
+            recent = self.lines[channel]
+            recent.append(normalized)
+            if recent.count(normalized) >= 3:
+                raise ReasoningLoop("Repeticao de verificacoes sem progresso na resposta; inferencia interrompida.", rid)
+
+    def observe(self, thinking, content, rid):
+        if thinking and self.content_mode is None:
+            self._check_lines("native", thinking, rid)
+        if not content:
+            return
+        if self.content_mode is None:
+            self.prefix += content
+            candidate = self.prefix.lstrip().casefold()
+            marker = "thinking process:"
+            if len(candidate) < len(marker) and marker.startswith(candidate):
+                if len(self.prefix) > 128:
+                    self.content_mode = "answer"
+                    self.prefix = ""
+                return
+            self.content_mode = "leaked" if candidate.startswith(marker) else "answer"
+            content, self.prefix = self.prefix, ""
+        if self.content_mode == "leaked":
+            self._check_lines("leaked", content, rid)
 
 
 @dataclass(frozen=True)
@@ -317,6 +364,7 @@ class HTTPInferenceBackend(InferenceBackend):
             raise ConfigurationError("Solicitacao ou timeout invalido")
         rid = request.request_id or uuid.uuid4().hex
         path, body, model = self._payload(request, chat, streaming)
+        guard = ReasoningLoopGuard() if self.kind == "ollama" and model.casefold() == "brainnet-qwen35:4b-q4" else None
         event = request.cancellation_event if request.cancellation_event is not None else threading.Event()
         with self._lock:
             if rid in self._requests:
@@ -382,6 +430,8 @@ class HTTPInferenceBackend(InferenceBackend):
                                 raise InvalidResponse("Fragmento de pensamento invalido", rid)
                             if text is not None and not isinstance(text, str):
                                 raise InvalidResponse("Fragmento nao textual", rid)
+                            if guard is not None:
+                                guard.observe(thinking, text, rid)
                             if thinking and structured:
                                 yield {'channel':'THINKING','text':thinking}
                             if text:
@@ -444,6 +494,8 @@ class HTTPInferenceBackend(InferenceBackend):
                         reason = data.get('done_reason') if self.kind == 'ollama' else (choice.get('finish_reason') if chat else data.get('stop_type'))
                         native=(message.get('thinking') if chat else data.get('thinking')) if self.kind=='ollama' else (message.get('reasoning_content') if chat else None)
                         native_chars=len(native) if isinstance(native,str) else 0
+                        if guard is not None:
+                            guard.observe(native if isinstance(native,str) else "", text+"\n", rid)
                         yield InferenceResult(rid, model, text, self.kind, output_tokens, input_tokens, reason if isinstance(reason, str) else None,
                             'RECEIVED' if native_chars else 'NOT_PROVIDED',native_chars)
             except (HTTPError, URLError, OSError) as exc:
