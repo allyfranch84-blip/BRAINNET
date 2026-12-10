@@ -978,9 +978,18 @@ class BrainnetBridge:
                     profile['handler_ms'] = (time.perf_counter()-handler_started)*1000
                 if _conversation_finish_reason.get() in ('length', 'max_tokens', 'timeout_partial') and not result.get('status'):
                     result['status'] = 'INCOMPLETE'
-                if result.get('status')=='CONVERSATION' and not result.get('visual') and 'cog01' not in result:
+                if result.get('status') in ('CONVERSATION','INCOMPLETE') and not result.get('visual') and 'cog01' not in result:
                     from visual_scene import extract_optional_visual
-                    result['reply'],spec=extract_optional_visual(result.get('reply',''))
+                    reply=result.get('reply','')
+                    # On truncation, preserve the continuation marker after
+                    # removing unfinished optional diagram data.
+                    result['reply'],spec=extract_optional_visual(reply)
+                    if result.get('status')=='INCOMPLETE':
+                        from conversation_policy import PARTIAL_MARKERS
+                        for marker in PARTIAL_MARKERS:
+                            if reply.rstrip().endswith(marker) and not result['reply'].rstrip().endswith(marker):
+                                result['reply']+='\n\n'+marker
+                                break
                     if spec is not None:result['visual']=spec
                 if getattr(kernel,'minimal_mode',False):
                     from cognitive_reflection import REVIEW_CODES
