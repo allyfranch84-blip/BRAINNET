@@ -244,7 +244,13 @@ def extract_optional_visual(reply):
     """Only consume explicitly tagged model output; never interpret ordinary code."""
     if not isinstance(reply,str):return reply,None
     matches=list(re.finditer(r'(?m)^\x60{3}brainnet-viz[ \t]*\n(.*?)\n\x60{3}[ \t]*$',reply,re.S))
-    if len(matches)!=1:return reply,None
+    if len(matches)!=1:
+        # Optional visual JSON is never an answer. Keep the preceding prose
+        # if generation ended inside the diagram or returned multiple blocks.
+        marker=re.search(r'(?m)^\x60{3}brainnet-viz[ \t]*\n',reply)
+        if marker:
+            return reply[:marker.start()].rstrip()+'\n\n*Representação visual incompleta ou ambígua; não exibida.*',None
+        return reply,None
     m=matches[0]
     try:
         _,spec=parse_generated_visual(m[1])
