@@ -99,3 +99,11 @@ test("confirmed empty failed stream can show recovery without losing local delib
  const stopped=apply(a,terminal(1,"CANCEL_REQUESTED"));
  assert.equal(apply(stopped,ev(0,{message_id:"retry",replace:true})),stopped);
 });
+
+test("native deliberation and recovery identify actual cognitive phases",()=>{
+ const stream=apply(null,ev(0,{channel:"THINKING",text:"local draft",model:"qwen3:4b-thinking"}));
+ const event={task_id:"a",timestamp:1,kind:"native_deliberation",state:"INFERENCE_RUNNING",model:"qwen3:4b-thinking"};
+ assert.equal(describeActivity({pending:true,taskId:"a",events:[event],stream}).label,"Deliberação neural recebida");
+ const recovery={task_id:"a",timestamp:2,kind:"reasoning_recovery",state:"PROCESSING",summary:"Nova tentativa delimitada."};
+ assert.equal(describeActivity({pending:true,taskId:"a",events:[event,recovery]}).label,"Recuperando resposta");
+});
