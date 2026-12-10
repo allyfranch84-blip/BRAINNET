@@ -187,5 +187,5 @@ def prose_recovery_model(models, failed_model):
     """Only independently installed direct text alternatives."""
     from model_role import generation_candidates
     available=generation_candidates(models)
-    return next((name for name in ('brainnet-qwen35:4b-q4','qwen3:4b-instruct','qwen2.5:7b','qwen2.5:1.5b')
+    return next((name for name in ('brainnet-qwen35:4b-q4','qwen3:4b-instruct','qwen2.5:7b','qwen2.5:1.5b', 'brainnet-qwen3:0.6b-q8')
                  if name in available and name!=failed_model),None)

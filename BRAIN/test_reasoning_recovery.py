@@ -113,3 +113,16 @@ def test_automatic_thinking_is_bounded_without_changing_manual_limits():
     models={'qwen3:4b-thinking':'TEXT_GENERATION','brainnet-qwen35:4b-q4':'TEXT_GENERATION'}
     assert prose_recovery_model(models,'qwen3:4b-thinking')=='brainnet-qwen35:4b-q4'
     assert prose_recovery_model({'qwen3:4b-thinking':'TEXT_GENERATION'},'qwen3:4b-thinking') is None
+
+def test_recovery_includes_installed_compact_reference_without_reordering():
+    from conversation_policy import prose_recovery_model
+    failed='qwen3:4b-thinking'
+    compact='brainnet-qwen3:0.6b-q8'
+    preferred='qwen2.5:1.5b'
+    assert prose_recovery_model({failed:'TEXT_GENERATION',compact:'TEXT_GENERATION'},failed)==compact
+    assert prose_recovery_model({failed:'TEXT_GENERATION',compact:'EMBEDDING_ONLY'},failed) is None
+    assert prose_recovery_model({failed:'TEXT_GENERATION',compact:'NO_COMPLETION'},failed) is None
+    assert prose_recovery_model({failed:'TEXT_GENERATION'},failed) is None
+    assert prose_recovery_model({compact:'TEXT_GENERATION'},compact) is None
+    assert prose_recovery_model({failed:'TEXT_GENERATION',compact:'TEXT_GENERATION',preferred:'TEXT_GENERATION'},failed)==preferred
+    assert prose_recovery_model({failed:'TEXT_GENERATION',compact:'UNKNOWN'},failed)==compact
