@@ -146,6 +146,14 @@ class TestInferenceBackend(unittest.TestCase):
             backend.generate(InferenceRequest(prompt='oi'))
         self.assertEqual(captured.exception.terminal['output_tokens'],3)
 
+    def test_ollama_bounded_keep_alive_is_optional(self):
+        backend=HTTPInferenceBackend('http://127.0.0.1:11435','qwen3:4b-thinking','ollama')
+        self.assertEqual(backend._payload(InferenceRequest(prompt='x',keep_alive=120),False,True)[1]['keep_alive'],120)
+        self.assertNotIn('keep_alive',backend._payload(InferenceRequest(prompt='x'),False,True)[1])
+        for value in (-1,601,True,'forever'):
+            with self.subTest(value=value), self.assertRaises(ConfigurationError):
+                backend._payload(InferenceRequest(prompt='x',keep_alive=value),False,True)
+
     def test_health_check(self):
         backend = self.make(Mock(return_value=Response(status=200)))
         self.assertTrue(backend.health_check())
