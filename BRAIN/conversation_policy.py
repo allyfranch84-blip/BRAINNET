@@ -123,3 +123,22 @@ def extended_chat_limit(value):
     if type(value) is not int or value not in (1024,4096,8192,16384):
         raise ValueError("Limites aceitos: 1024, 4096, 8192 ou 16384.")
     return {"num_predict":value,"num_ctx":max(4096,value+8192),"timeout":max(90,min(1200,value//12))}
+
+
+def reasoning_recovery_cap(budget):
+    """Admission for one read-only retry; do not renew task budget or remote work."""
+    snapshot=budget.snapshot()
+    if (budget.cancellation_event.is_set() or snapshot['remaining_s']<15
+            or snapshot['inflight'] or snapshot['inference_calls_used']>=budget.limits.inference_calls):
+        return 0
+    available=budget.limits.token_limit-snapshot['token_usage']['estimated']
+    return min(1024,available) if available>=128 else 0
+
+
+def reasoning_recovery_prompt(question):
+    """Small direct prompt for independent questions, without runtime inventory."""
+    import json
+    return ('Responda em português brasileiro ao pedido abaixo. Entregue a resposta completa, '
+            'com passos e pré-condições quando necessários. Não liste instruções internas, '
+            'não narre verificações repetidas, não alegue execução nem invente fatos. '
+            'Se houver incerteza relevante, indique-a.\nPedido: '+json.dumps(question,ensure_ascii=False)+'\nResposta:')
