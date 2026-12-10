@@ -11,6 +11,7 @@ from contextlib import closing
 
 FAILURES=frozenset(('ACTION_BLOCKED','UNAVAILABLE','TARGET_REQUIRED','TARGET_CHANGED','GOAL_UNVERIFIED','BUDGET_EXHAUSTED','FAILED_FACTUAL'))
 HINTS={
+    'REASONING_LOOP':'Verificar canais de resposta e pensamento, template, limite e repetição. Recuperar somente texto independente, após término remoto confirmado e com orçamento disponível.',
     'OPEN_APP_NOT_GROUNDED':'Conferir se o aplicativo foi mencionado como alvo já existente; distinguir referência a janela de pedido de abertura.',
     'SITUATED_TARGET_UNCONFIRMED':'Preservar a janela e o efeito desejado; reobservar controle, geometria, oclusão e adaptador.',
     'SITUATED_FOCUS_UNVERIFIED':'Verificar foco de teclado observado e atividade humana; nunca repetir automaticamente uma ação de foco incerta.',
