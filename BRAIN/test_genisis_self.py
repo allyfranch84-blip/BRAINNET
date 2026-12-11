@@ -69,3 +69,55 @@ def test_ownership_distinct_from_causal_verification(bridge):
     assert 'position' not in str(s) and not s['effect_verified']
     row['owner'] = 'HUMAN'
     assert discover(bridge, {})['body']['own_cursor_status'] == 'UNKNOWN'
+
+
+def test_self_revision_tracks_real_changes(bridge):
+    first = report_identity(bridge, {'model': 'qwen:1b'})
+    assert first['self_revision']['baseline'] and first['self_revision']['revision'] == 1
+    bridge._kernel.pdag = object()
+    bridge.get_genesis_status.return_value = {'status': 'STOPPED'}
+    second = report_identity(bridge, {'model': 'qwen:1b'})
+    assert second['self_revision']['revision'] == 2
+    assert {'property': 'vision.status', 'before': 'SAMPLING', 'now': 'STOPPED'} in second['self_revision']['changes']
+    assert {'property': 'components.memória procedural', 'before': 'NOT_INSTANTIATED', 'now': 'INSTANTIATED'} in second['self_revision']['changes']
+    assert second['reply'] != first['reply'] and 'mudanças' in second['reply']
+    assert not second['self_revision']['learning_verified']
+
+
+def test_stable_evidence_not_forced_to_change(bridge):
+    first = report_identity(bridge, {})
+    second = report_identity(bridge, {})
+    third = report_identity(bridge, {})
+    assert second['self_revision']['revision'] == first['self_revision']['revision']
+    assert not second['self_revision']['changes'] and second['reply'] == third['reply']
+
+
+def test_change_can_be_reversed(bridge):
+    report_identity(bridge, {})
+    bridge.get_genesis_status.return_value = {'status': 'STOPPED'}
+    report_identity(bridge, {})
+    bridge.get_genesis_status.return_value = {'status': 'SAMPLING'}
+    last = report_identity(bridge, {})
+    assert last['self_revision']['revision'] == 3
+    assert {'property': 'vision.status', 'before': 'STOPPED', 'now': 'SAMPLING'} in last['self_revision']['changes']
+
+
+def test_failed_provider_not_claimed_as_current(bridge):
+    report_identity(bridge, {})
+    bridge.get_genesis_status.side_effect = RuntimeError('private error')
+    result = report_identity(bridge, {})
+    assert {'property': 'vision.reader', 'before': 'READ', 'now': 'UNAVAILABLE'} in result['self_revision']['changes']
+    assert 'Visão: estado não confirmado.' in result['reply']
+    assert 'private' not in str(result)
+
+
+def test_history_is_not_shared_across_bridges(bridge):
+    other = NS(**vars(bridge))
+    report_identity(bridge, {})
+    assert report_identity(other, {})['self_revision']['baseline']
+
+
+def test_external_result_cannot_mutate_baseline(bridge):
+    r = report_identity(bridge, {})
+    r['self_discovery']['vision']['status'] = 'STOPPED'
+    assert not report_identity(bridge, {})['self_revision']['changes']

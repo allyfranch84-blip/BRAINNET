@@ -1,6 +1,9 @@
 """Live self-description from existing host evidence, without inference or actuation."""
 import re
 import unicodedata
+from threading import Lock
+
+_HISTORY_LOCK = Lock()
 
 
 _COMPONENTS = (
@@ -79,17 +82,64 @@ def discover(bridge, settings):
             'consciousness_verified': False}
 
 
-def report_identity(bridge, settings):
+def _facts(state):
+    facts = {k: state[k] for k in ('profile', 'configured_model', 'model_role',
+                                    'automatic_model_selection')}
+    for group in ('components', 'capabilities', 'vision', 'audio', 'body'):
+        facts.update((group+'.'+k, v) for k, v in state[group].items())
+    facts.update(('perception.'+k, v) for k, v in state['perception']['channels'].items())
+    facts['perception.reader'] = state['perception']['reader']
+    return facts
+
+
+def revise(bridge, state):
+    """One volatile previous self-observation; no new persistent memory or authority."""
+    current = _facts(state)
+    with _HISTORY_LOCK:
+        previous, revision = getattr(bridge, '_genisis_self_previous', (None, 0))
+        changes = [] if previous is None else [
+            {'property': k, 'before': previous.get(k, 'UNKNOWN'), 'now': current.get(k, 'UNKNOWN')}
+            for k in sorted(previous.keys() | current.keys()) if previous.get(k, 'UNKNOWN') != current.get(k, 'UNKNOWN')]
+        revision += int(previous is None or bool(changes))
+        bridge._genisis_self_previous = (current, revision)
+    return {'revision': revision, 'baseline': previous is None, 'changes': changes,
+            'scope': 'SESSION_IDENTITY_QUERIES', 'learning_verified': False}
+
+
+def report_identity(bridge, settings, text=None):
     s = discover(bridge, settings)
-    present = ', '.join(k for k, v in s['components'].items() if v == 'INSTANTIATED') or 'nenhum confirmado'
-    absent = ', '.join(k for k, v in s['components'].items() if v == 'NOT_INSTANTIATED') or 'nenhum nesta lista'
-    lines = [f"Sou a interface do sistema local {s['host']}, no perfil {s['profile']}.",
-             f"O modelo de linguagem configurado é {s['configured_model']}; ele é um recurso de inferência do sistema, não o sistema inteiro.",
-             'Componentes atualmente instanciados: '+present+'.',
-             'Componentes não instanciados nesta consulta: '+absent+'.',
-             'Estado dos sentidos: visão '+s['vision']['status']+'; audição '+s['audio']['status']+'.',
-             'Cursor próprio: '+s['body']['own_cursor_status']+' (registro de propriedade lógica, não autoria causal comprovada).',
-             'Instanciação não prova competência. Esta descrição foi consultada no sistema, sem chamar o modelo de linguagem.']
-    return {'status': 'OBSERVED', 'reply': '\n\n'.join(lines), 'self_discovery': s,
+    history = revise(bridge, s)
+    active = [k for k, v in s['components'].items() if v == 'INSTANTIATED']
+    absent = [k for k, v in s['components'].items() if v == 'NOT_INSTANTIATED']
+    lines = [f"Sou {s['host']}, um sistema cognitivo local no perfil {s['profile']}."]
+    if s['configured_model'] == 'NOT_SELECTED':
+        lines.append('Não confirmei qual modelo está configurado para linguagem.')
+    else:
+        lines.append(f"Para inferência textual, tenho {s['configured_model']} configurado; esse recurso não define minha identidade.")
+        if s['model_role'] in ('EMBEDDING_ONLY', 'NO_COMPLETION'):
+            lines.append('A configuração indica um modelo sem geração de texto.')
+    if history['baseline']:
+        lines.append('Esta é a primeira consulta comparativa de identidade desta sessão.')
+    elif history['changes']:
+        changes = history['changes']
+        lines.append('Desde a consulta anterior, observei mudanças: '+
+                     '; '.join(f"{c['property']}: {c['before']} → {c['now']}" for c in changes[:8])+'.')
+        if len(changes) > 8:
+            lines.append(f"Outras {len(changes)-8} mudanças constam no recibo estruturado.")
+    else:
+        lines.append('Não observei mudanças nas propriedades consultadas desde a última descrição.')
+    if active:
+        lines.append('Minha estrutura atual inclui '+', '.join(active)+'. Instanciação não comprova funcionamento.')
+    if absent:
+        lines.append('Ainda não estão instanciados: '+', '.join(absent)+'.')
+    for label, key in (('Visão', 'vision'), ('Audição', 'audio')):
+        item = s[key]
+        lines.append(label+(': '+item['status']+'.' if item['reader'] == 'READ' else ': estado não confirmado.'))
+    if s['body']['own_cursor_source'] == 'EXISTING_OWNERSHIP_REGISTRY':
+        lines.append('Meu cursor lógico consta no registro de propriedade; estado '+s['body']['own_cursor_status']+'. Isso não comprova autoria causal.')
+    else:
+        lines.append('Não confirmei meu cursor no registro atual.')
+    return {'status': 'OBSERVED' if getattr(bridge, '_kernel', None) is not None else 'UNAVAILABLE',
+            'reply': '\n\n'.join(lines), 'self_discovery': s, 'self_revision': history,
             'semantic_learning_blocked': True, 'logs': [], 'dispatched': False, 'goal_verified': False,
             'local_conversation': {'skill': 'identity', 'model_used': False}}

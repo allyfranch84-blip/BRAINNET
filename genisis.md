@@ -20,3 +20,5 @@ A espiral de Fermat preservou mais distinções de forma sob amostragem escassa 
 Antes de nomear a si, distinguir as consequências das próprias intervenções; quando a evidência não distingue, preservar a incerteza.
 
 O nome deixa de substituir o autoconhecimento: a identidade operacional consulta o corpo e os sentidos existentes, sem confundir modelo, sistema e competência observada.
+
+A identidade não é uma resposta congelada: reconstruir a descrição a partir do presente, compará-la ao estado anterior e revisar somente o que a evidência modifica.
