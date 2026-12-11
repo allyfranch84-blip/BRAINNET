@@ -54,7 +54,7 @@ def test_no_browser_uses_observed_monitor():
     ns,shell=bridge_methods();b=make_bridge(snapshot(rect=(900,20,1200,500)))
     out=ns['_read_situated_interface'](b,'O que está na tela?')
     assert out['observation_surface']=='WINDOWS_MONITOR' and out['observed_monitor']==2
-    b._read_visible_content.assert_called_once_with(number=2)
+    b._read_visible_content.assert_called_once_with(number=2,describe_pixels=True)
     b._read_contextual_browser.assert_not_called()
     assert not out['dispatched']
 

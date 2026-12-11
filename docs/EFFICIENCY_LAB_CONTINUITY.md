@@ -57,3 +57,9 @@ Rota social: evento explícito e recibo SOCIAL_NEURAL_DIRECT, sem alegar latênc
 ## Planner sprint 3/4 — objetivo semântico e memória ativa
 - Uma intenção informativa de conceito único pode fornecer o tópico literal ao MOAC/H-MEM, sem depender exclusivamente das formas de pergunta antigas. A solicitação original permanece no fallback. Não amplia pesquisa automática nem grava respostas geradas como fatos.
 - Memória de trabalho existente reutiliza o vínculo objetivo–conceito de uma pergunta idêntica, no mesmo chat, somente quando a execução anterior realmente recuperou relações atribuídas. O realizador consulta as relações novamente; nenhuma resposta pronta é armazenada. O vínculo é temporário; a persistência permanece no índice conceitual existente.
+
+
+## Planner sprint 4/4 — percepção orientada a lacuna e revisão
+- Pergunta genérica sobre monitor pode enviar os pixels do mesmo quadro validado ao VLM configurado, se catálogo, prazo e orçamento permitirem. Sem modelo presente, registra o motivo e preserva OCR/geometria. Não instala, não carrega automaticamente modelo maior e não envia a imagem a serviço externo. A consulta explícita /visao continua extrativa. Sem autorização de entrada.
+- VLM JSON restrito ao endpoint local sem proxy/redirecionamento; recibos de tokens quando fornecidos. Resultado é hipótese; descarta em mudança de contexto. Falha de adaptador distinguida da falha de percepção.
+- Gate focalizado inclui testes de intenção, resolução de lacunas, memória de trabalho e VLM com frames sintéticos; teste real Dell continua obrigatório.

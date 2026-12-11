@@ -1575,7 +1575,7 @@ class BrainnetBridge:
                 'research_origin':'wikipedia_extracts',
                 'goal_verified':False,'logs':[],'dispatched':False}
 
-    def _read_visible_content(self, *, number=None, app_name=None, foreground_binding=None, on_frame=None, include_visual_map=False):
+    def _read_visible_content(self, *, number=None, app_name=None, foreground_binding=None, on_frame=None, include_visual_map=False, describe_pixels=False):
         from adaptive_resource_controller import current_task_budget
         from foveal_readout import monitor_rect, resolve_window, sample_visible_text, format_readout
         import psutil
@@ -1631,7 +1631,12 @@ class BrainnetBridge:
         from perception_route import report as route_report
         def stage(name,status,message,model=None):route_report(self,budget,name,status,message,model)
         scan={}
+        retained_frame=None
         def observe_frame(frame):
+            nonlocal retained_frame
+            if describe_pixels:
+                retained_frame=frame.copy()
+                retained_frame.thumbnail((768,768))
             stage('CAPTURE','OBSERVED','Captura validada: '+label+'.')
             # One existing authorized frame; lightweight CPU features, no second capture.
             if number is not None:
@@ -1683,6 +1688,16 @@ class BrainnetBridge:
             if detected is not None:
                 labels=', '.join(c['label'] for c in detected['candidates'])
                 reply+='\n\n**Detector neural local (amostra limitada):** '+detected['status']+('. Candidatos COCO: '+labels if labels else '')+'. Rótulos são hipóteses, não identidades ou funções verificadas.'
+        if describe_pixels and retained_frame is not None and result['status'] in ('OBSERVED_SAMPLE','EMPTY_SAMPLE','PARTIAL','FRAME_OBSERVED'):
+            from vision_eye import observation_model, OLLAMA_CHAT_URL
+            from visual_frame_description import describe_frame
+            model=observation_model('describe')
+            extra['visual_description']=description=describe_frame(self._kernel.vision,retained_frame,budget,endpoint=OLLAMA_CHAT_URL,model=model,valid=valid,
+                report=lambda status,reason:stage('VLM_PIXELS',status,'VLM '+model+': '+reason+'.',model))
+            if description['status']=='VISUAL_HYPOTHESIS':
+                reply='**Hipótese do VLM sobre os pixels ('+model+'):** '+description['description']+'\n\n'+reply
+            else:
+                reply+='\n\n**VLM ('+model+'):** '+description['status']+(' — '+description['reason'] if description.get('reason') else '')+'. A leitura restante é OCR/geometria, não descrição neural de pixels.'
         return {'status':result['status'],'reply':reply,'visual_sample':result,'sample_rect':tuple(rect),
                 'logs':[],'dispatched':False,**extra}
 
@@ -3014,7 +3029,7 @@ class BrainnetBridge:
         if number is None:
             return {'status':'PERCEPTION_INCOMPLETE','reply':'Não confirmei uma aba carregada nem um monitor único da janela em foco. Indique o monitor (por exemplo, /visao monitor 1). Não presumi que a tela esteja vazia.',
                     'observation_surface':'UNCONFIRMED','logs':[],'dispatched':False}
-        result=self._read_visible_content(number=number,foreground_binding=binding) if binding else self._read_visible_content(number=number)
+        result=self._read_visible_content(number=number,foreground_binding=binding,describe_pixels=True) if binding else self._read_visible_content(number=number,describe_pixels=True)
         if not isinstance(result,dict):
             return {'status':'PERCEPTION_INCOMPLETE','reply':'A leitura do monitor observado não foi confirmada.',
                     'observation_surface':'WINDOWS_MONITOR','logs':[],'dispatched':False}
@@ -3024,7 +3039,7 @@ class BrainnetBridge:
         # may interpret the same captured evidence using the local model.
         from foveal_readout import screen_evidence
         evidence=screen_evidence(result.get('visual_sample'))
-        if evidence is not None:
+        if evidence is not None and result.get('visual_description',{}).get('status')!='VISUAL_HYPOTHESIS':
             if result.get('visual_features'):evidence['visual_features']=result['visual_features']
             from browser_context_read import interpretation_prompt,parse_interpretation
             from adaptive_resource_controller import current_task_budget

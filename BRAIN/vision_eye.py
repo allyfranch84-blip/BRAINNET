@@ -332,17 +332,24 @@ class RealVisionEngine:
         # Large image embeddings plus structured answers may exceed 2048.
         # Preserve explicit timeout; only this structured visual path changes.
         payload['options']['num_ctx']=4096
-        request = urllib.request.Request(OLLAMA_CHAT_URL, data=json.dumps(payload).encode("utf-8"),
+        from inference_backend import _local_endpoint, local_http_opener, validate_reported_ollama_model
+        if not OLLAMA_CHAT_URL.endswith('/api/chat'):raise ValueError('Visual endpoint path')
+        endpoint=_local_endpoint(OLLAMA_CHAT_URL.removesuffix('/api/chat'))+'/api/chat'
+        request = urllib.request.Request(endpoint, data=json.dumps(payload).encode("utf-8"),
                                          headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            envelope = json.loads(response.read().decode("utf-8"))
+        with local_http_opener()(request, timeout=timeout) as response:
+            raw=response.read(1_000_001)
+        if len(raw)>1_000_000:raise ValueError('Visual response exceeds limit')
+        envelope = json.loads(raw.decode("utf-8"))
+        validate_reported_ollama_model(envelope,model)
         if envelope.get("done") is not True:
             raise RuntimeError("Resposta visual incompleta")
         result = json.loads(envelope.get("message", {}).get("content", ""))
         if not isinstance(result, dict):
             raise ValueError("Visao exige objeto JSON")
         self.last_visual_receipt={'task':task,'model':model,'status':'RESPONSE_RECEIVED',
-            'elapsed_ms':round((time.perf_counter()-started)*1000,1),'facts_verified':False}
+            'elapsed_ms':round((time.perf_counter()-started)*1000,1),'facts_verified':False,
+            'input_tokens':envelope.get('prompt_eval_count'),'output_tokens':envelope.get('eval_count')}
         return result
 
     def descrever_elemento_visual(self, img_roi: Image.Image) -> str:

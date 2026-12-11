@@ -9,13 +9,15 @@ import sqlite3
 from pathlib import Path
 from contextlib import closing
 
-FAILURES=frozenset(('ACTION_BLOCKED','UNAVAILABLE','TARGET_REQUIRED','TARGET_CHANGED','GOAL_UNVERIFIED','BUDGET_EXHAUSTED','FAILED_FACTUAL'))
+FAILURES=frozenset(('ACTION_BLOCKED','UNAVAILABLE','TARGET_REQUIRED','TARGET_CHANGED','GOAL_UNVERIFIED','CAPABILITY_REQUIRED','BUDGET_EXHAUSTED','FAILED_FACTUAL'))
 HINTS={
     'REASONING_LOOP':'Verificar canais de resposta e pensamento, template, limite e repetição. Recuperar somente texto independente, após término remoto confirmado e com orçamento disponível.',
     'OPEN_APP_NOT_GROUNDED':'Conferir se o aplicativo foi mencionado como alvo já existente; distinguir referência a janela de pedido de abertura.',
     'SITUATED_TARGET_UNCONFIRMED':'Preservar a janela e o efeito desejado; reobservar controle, geometria, oclusão e adaptador.',
     'SITUATED_FOCUS_UNVERIFIED':'Verificar foco de teclado observado e atividade humana; nunca repetir automaticamente uma ação de foco incerta.',
     'SITUATED_GOAL_UNCONFIRMED':'Reavaliar a intenção e as evidências espaciais antes de escolher qualquer executor.',
+    'SITUATED_CLICK_ADAPTER_REQUIRED':'O controle candidato foi localizado. Investigar o adaptador e a pós-condição; não repetir visão ou entrada como se faltasse localizar.',
+    'MINIMAL_ROUTE_UNRESOLVED':'A tradução ainda não chegou a um especialista operacional; verificar objetivo e capacidade registrada, não inferir impossibilidade.',
     'APP_NOT_ENUMERATED':'Revisar a intenção original, o ambiente ativo e os métodos disponíveis; ausência no inventário não prova impossibilidade.',
     'MOTOR_PLAN_UNSUPPORTED':'Investigar capacidades e contexto antes de concluir que a ação não é suportada.',
     'BROWSER_CONTEXT_UNCONFIRMED':'Verificar a aba ativa e distinguir endereço web de aplicativo instalado.',
