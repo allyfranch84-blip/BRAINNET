@@ -230,3 +230,16 @@ def test_text_entry_requires_observed_function():
     assert not text_entry_supported({**base,'type':'EditControl','is_password':True})
     assert not text_entry_supported({**base,'type':'EditControl','keyboard_focusable':None})
     assert not text_entry_supported({**base,'type':'EditControl','value_readonly':True})
+
+
+def test_control_resolution_uses_current_unique_label_and_reports_gap():
+    from situated_desktop_intent import control_resolution
+    target={'target':'Maximizar','target_role':'button'}
+    a={'name':'Maximizar','type':'ButtonControl','runtime_id':(1,), 'point':(20,20)}
+    b={'name':'Minimizar','type':'ButtonControl','runtime_id':(2,), 'point':(40,20)}
+    r=control_resolution(target,{'c0':a,'c1':b})
+    assert r['method']=='UIA_EXACT_LABEL' and r['control']['exact_label']=='Maximizar'
+    assert not r['frame'].missing and r['frame'].postconditions==('current_control_revalidated',)
+    r=control_resolution(target,{'c0':a,'c1':{**a,'runtime_id':(3,)}})
+    assert r['method']=='LLM_CONTROL_SELECTION' and r['frame'].missing==('control_identity',)
+    assert control_resolution(target,{})['method']=='VLM'

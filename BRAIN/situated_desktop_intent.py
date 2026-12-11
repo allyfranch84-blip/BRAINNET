@@ -172,6 +172,24 @@ def candidates(rows,window,monitors,monitor_ref,action,target_role=None):
         if len(out)>100:return {}
     return out
 
+def control_resolution(goal,controls):
+    """Resolve the current grounding gap, not an action permission.
+    Exact observed labels avoid neural selection. Ambiguity stays a gap."""
+    from abstract_understanding import GoalFrame
+    def result(method,missing,control=None):
+        return {'method':method,'control':control,
+                'frame':GoalFrame('desktop','resolve_control',
+                    slots=(('target',goal['target']),('role',goal['target_role'])),
+                    missing=missing,postconditions=('current_control_revalidated',),
+                    origin='CURRENT_PERCEPTUAL_EVIDENCE')}
+    if not controls:return result('VLM',('control_identity',))
+    label=' '.join(goal['target'].casefold().split())
+    matches=[row for row in controls.values() if matches_role(row,goal['target_role'])
+             and label and ' '.join(row.get('name','').casefold().split())==label]
+    if len(matches)==1:
+        return result('UIA_EXACT_LABEL',(),{**matches[0],'exact_label':matches[0]['name']})
+    return result('LLM_CONTROL_SELECTION',('control_identity',))
+
 def prompt_control(goal,window,controls,*,scene_context=None):
     data={'desired_effect':goal['action'],'requested_object':goal['target'],'target_role':goal['target_role'],'target_concept':goal.get('target_concept','other'),'app':window['app'],
           'controls':[{'ref':k,'type':c['type'],'label':c['name'],'automation_id':c['automation_id'],'roles':c['roles'],'rect':c['rect']} for k,c in controls.items()]}
@@ -276,6 +294,8 @@ def native_control(window,descriptor,*,focus=False,baseline=None,deadline=None):
             r=selected.BoundingRectangle
             if ((int(r.left),int(r.top),int(r.right),int(r.bottom))!=descriptor['rect'] or
                 selected.ControlTypeName!=descriptor['type'] or selected.IsEnabled is not True or selected.IsOffscreen is not False):
+                return {'status':'TARGET_CHANGED','effect_verified':False}
+            if descriptor.get('exact_label') is not None and str(selected.Name)!=descriptor['exact_label']:
                 return {'status':'TARGET_CHANGED','effect_verified':False}
             if focus or descriptor.get('target_role')=='text_entry':
                 try:

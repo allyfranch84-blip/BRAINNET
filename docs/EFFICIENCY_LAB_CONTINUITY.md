@@ -47,3 +47,8 @@ Rota social: evento explícito e recibo SOCIAL_NEURAL_DIRECT, sem alegar latênc
 ## Planner sprint 1/4 — preservar intenção entre roteamento e especialista
 - Base R06, sem promoção operacional. O consumidor existente recebe a proposta semântica validada; não a substitui por uma nova heurística de conversação. Referências explícitas a controles conservam o caminho situado. Negação, contrato de efeito, identidade e autorização permanecem obrigatórios.
 - Testes de encaminhamento único, diagnóstico e negação; validação física ainda pendente. Não significa planejamento geral demonstrado.
+
+
+## Planner sprint 2/4 — lacunas situadas e escolha de método
+- A rota situada agora resolve a lacuna de identidade por rótulo UIA único, seleção neural ou VLM quando não há candidatos; todos exigem reobservação. O rótulo exato também é conferido na inspeção fresca.
+- Distingue alvo localizado de adaptador de atuação ausente: não gasta VLM para suprir um executor inexistente. Não implementa clique físico geral. Etapas reais de contexto, UIA, escolha, revalidação, movimento e foco aparecem durante processamento.

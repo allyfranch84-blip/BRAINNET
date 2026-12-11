@@ -3538,7 +3538,7 @@ class BrainnetBridge:
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from inference_backend import InferenceError
         from situated_desktop_intent import (window_inventory,prompt_goal,parse_goal,candidates,
-            prompt_control,parse_control,same_geometry,native_control,mentioned_windows,repair_prompt,parse_repair)
+            prompt_control,parse_control,same_geometry,native_control,mentioned_windows,repair_prompt,parse_repair,control_resolution)
         from uia_control_executor import last_input_snapshot
         from control_affordance import matches_role,text_entry_supported
         budget=current_task_budget.get()
@@ -3546,15 +3546,23 @@ class BrainnetBridge:
         if budget is None or present is None or getattr(self,'_window',None) is None:
             return None
         if os.getenv('BRAINNET_SITUATED_DESKTOP','1')!='1':return None
+        from perception_route import report as route_report
+        def stage(name,status,message):route_report(self,budget,name,status,message)
         def reply(status,message,**extra):
             return {'status':status,'reply':message,'logs':[],'dispatched':False,**extra}
         try:
+            stage('DESKTOP_CONTEXT','PROCESSING','Identificando janela, monitor e estado perceptivo para o objetivo.')
             snapshot=present.snapshot()
-            if snapshot.get('channels',{}).get('windows',{}).get('status') not in ('OBSERVED','PARTIAL'):return None
+            if snapshot.get('channels',{}).get('windows',{}).get('status') not in ('OBSERVED','PARTIAL'):
+                stage('DESKTOP_CONTEXT','INCOMPLETE','Inventário atual de janelas indisponível.')
+                return None
             topology=self._get_global_proprioception().snapshot()
             if topology.get('status')!='OBSERVED':return None
             windows,monitors=window_inventory(snapshot,topology)
-            if not windows:return None
+            if not windows:
+                stage('DESKTOP_CONTEXT','INCOMPLETE','Nenhuma janela elegível foi confirmada.')
+                return None
+            stage('DESKTOP_CONTEXT','OBSERVED',str(len(windows))+' janelas elegíveis; falta vincular o objetivo ao alvo.')
             baseline=last_input_snapshot()
             def infer(prompt):
                 budget.check_active()
@@ -3640,6 +3648,7 @@ class BrainnetBridge:
             if not same_geometry(target):
                 return incomplete('TARGET_CHANGED','A janela observada mudou antes da inspeção.')
             receipt['window_verified']=True
+            stage('UIA','PROCESSING','Objetivo situado: '+action+'; identificando controles e funções observáveis em '+target['app']+'.')
             functions={};known_functions={}
             requested=plan.get('target_concept') or 'other'
             if repaired_control is not None:
@@ -3657,7 +3666,9 @@ class BrainnetBridge:
                 if not same_geometry(target):
                     return incomplete('TARGET_CHANGED','A janela mudou durante a inspeção.')
                 controls=candidates(rows,target,monitors,plan['monitor'],action,plan['target_role'])
-                if not controls:
+                resolution=control_resolution(plan,controls)
+                stage('UIA','OBSERVED' if controls else 'INCOMPLETE',str(len(controls))+' controles candidatos. Próxima lacuna: identidade do controle.')
+                if resolution['method']=='VLM':
                     return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline)
                 from situated_scene_context import scene_context,native_functional_context,functional_prompt_context,observe_missing_button_labels
                 context=scene_context(target,rows,controls)
@@ -3688,7 +3699,14 @@ class BrainnetBridge:
                                                   'partial':context['partial'],'source':context['source']}
                     logger.info('[SITUATED_SCENE] nodes=%d relations=%d partial=%s',
                                 len(context['nodes']),len(context['relations']),context['partial'])
-                control=parse_control(infer(prompt_control(plan,target,controls,scene_context=context)),controls,plan['target_role'])
+                resolution=control_resolution(plan,controls)
+                receipt['control_resolution']=resolution['method']
+                if resolution['method']=='UIA_EXACT_LABEL':
+                    control=resolution['control']
+                    stage('UIA','OBSERVED','Rótulo exato e único encontrado; dispensando seleção neural, ainda requer revalidação.')
+                else:
+                    stage('CONTROL_SELECTION','PROCESSING','Lacuna de identidade: selecionando candidato a partir das evidências UIA.')
+                    control=parse_control(infer(prompt_control(plan,target,controls,scene_context=context)),controls,plan['target_role'])
             if control is None:
                 return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline,known_functions=known_functions)
             if requested!='other':
@@ -3706,24 +3724,29 @@ class BrainnetBridge:
             control={**control,'target_role':plan['target_role']}
             receipt['observed_control_type']=control['type']
             receipt['observed_control_roles']=control['roles']
-            receipt['semantic_grounding']='MODEL_SELECTED_ROLE_COMPATIBLE'
+            receipt['semantic_grounding']=('UIA_EXACT_LABEL_CANDIDATE' if control.get('exact_label') else 'MODEL_SELECTED_ROLE_COMPATIBLE')
             # A type match is not an independent semantic verification.
             logger.info('[SITUATED_GOAL] target_role=%s control_type=%s',plan['target_role'],control['type'])
-            if action=='interact_control':
-                # Translate the desired interaction only after grounding the
-                # actual UI object. Never substitute focus for a button click.
-                if plan['target_role']!='text_entry' or not text_entry_supported(control):
-                    return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline)
+            if action=='interact_control' and plan['target_role']=='text_entry' and text_entry_supported(control):
                 receipt['expected_effect']='keyboard_focus_on_observed_edit_control'
+            stage('TARGET_REVALIDATION','PROCESSING','Verificando identidade, geometria e visibilidade antes de qualquer entrada.')
             live=native_control(target,control)
             if live.get('status')!='TARGET_OBSERVED':
                 if live.get('status')=='TARGET_CHANGED':
                     return incomplete('TARGET_CHANGED','A janela ou controle mudou antes da ação.')
                 return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline,known_functions=known_functions)
             receipt['control_verified']=True
+            stage('TARGET_REVALIDATION','OBSERVED','Controle nativo reobservado; identidade semântica ainda candidata.')
+            if action=='interact_control' and (plan['target_role']!='text_entry' or not text_entry_supported(control)):
+                # Vision cannot create a missing actuator. Preserve the grounded
+                # target instead of paying for a second detector or moving aimlessly.
+                receipt['observed_point']=control['point']
+                stage('ADAPTER','INCOMPLETE','Controle localizado, mas sem adaptador situado de clique com pós-condição confirmada.')
+                return incomplete('CAPABILITY_REQUIRED','Localizei um controle candidato de '+target['app']+' na posição '+str(control['point'])+', mas esta rota ainda não possui um adaptador de clique verificado para ele. Não executei entrada.','SITUATED_CLICK_ADAPTER_REQUIRED')
             if action=='locate_control':
                 receipt['observed_point']=control['point']
                 return reply('OBSERVED','Localizei um controle candidato em '+target['app']+' ('+control['type']+') na posição '+str(control['point'])+'. Identidade funcional ainda é hipótese. Não movi o cursor nem cliquei.',situated_goal=receipt)
+            stage('MOTOR','PROCESSING','Posicionando cursor próprio no controle revalidado.')
             movement=self._move_desktop_cursor('point',control['point'])
             if movement.get('status')!='EFFECT_VERIFIED':
                 return incomplete('GOAL_UNVERIFIED','Localizei o controle, mas ainda não confirmei a chegada do meu cursor.')
@@ -3734,6 +3757,7 @@ class BrainnetBridge:
                     return incomplete('GOAL_UNVERIFIED','O cursor chegou à posição, mas o controle mudou ou ficou encoberto.')
                 receipt['effect_verified']=True
                 return reply('EFFECT_VERIFIED','Posicionei meu cursor próprio no controle candidato de '+target['app']+' ('+control['type']+', função '+plan['target_role']+'). A posição e a função compatível foram verificadas; a correspondência semântica é uma hipótese. Não movi o seu mouse.',situated_goal=receipt)
+            stage('UIA_FOCUS','PROCESSING','Solicitando foco e verificando efeito no campo editável.')
             outcome=native_control(target,control,focus=True,baseline=baseline,deadline=budget.deadline_monotonic)
             receipt['effect_verified']=bool(outcome.get('effect_verified'))
             receipt['focus_requested']=bool(outcome.get('focus_requested'))
