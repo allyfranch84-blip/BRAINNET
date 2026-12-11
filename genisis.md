@@ -12,3 +12,5 @@ A visão deixa de esperar por uma pergunta: um presente visual periférico come�
 - Consumidores: contexto dos planejadores existentes inclui disponibilidade, mudança e contagem; intenção observe_change consulta o monitor atual, sem ação. Perguntas de conteúdo continuam exigindo captura fresca e VLM/OCR conforme rota existente. GUI exibe estado e FPS reais. /visao continua cena e /visao continua mudancas usam os dados atuais sem LLM. Sem VLM residente, download ou persistência automática de imagens. Testes físicos e assimilação semântica durável ainda pendentes.
 
 - /visao continua retomar reinicia explicitamente o modo automático sem reiniciar o Kernel. Falhas de análise também obedecem à cadência e são identificadas; testes da rota semântica temporal e do consumidor detector adicionados.
+
+A identidade começa nas relações entre partes; reconhecer uma ausência não é o mesmo que observar uma contradição.
