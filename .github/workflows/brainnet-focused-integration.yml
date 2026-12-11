@@ -38,8 +38,11 @@ jobs:
       - name: Extended WAVES checkout regression
         shell: pwsh
         run: |
-          python BRAIN/waves_acceptance.py --expected-sha $env:GITHUB_SHA --report-dir (Join-Path $env:RUNNER_TEMP 'genisis-waves-acceptance')
-          exit $LASTEXITCODE
+          $report = Join-Path $env:RUNNER_TEMP 'genisis-waves-acceptance'
+          python BRAIN/waves_acceptance.py --expected-sha $env:GITHUB_SHA --report-dir $report
+          $code = $LASTEXITCODE
+          if ($code -ne 0 -and (Test-Path (Join-Path $report 'pytest.log'))) { Get-Content (Join-Path $report 'pytest.log') -Tail 250 }
+          exit $code
       - name: Stream reducer regression
         working-directory: INTERFACE DE USUARIO/BRAINDET IU/project
         run: node --test src/components/shell/moacStream.test.mjs src/components/shell/cognitiveActivity.test.mjs src/components/shell/chatPresentation.test.mjs src/components/shell/nativeThinking.test.mjs
