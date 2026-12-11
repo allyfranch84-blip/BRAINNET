@@ -552,7 +552,7 @@ class BrainnetBridge:
             except Exception:pass  # Diagnostics must not block execution.
         try:
             monitor = getattr(getattr(self._kernel, 'vsa', None), 'wave_monitor', None)
-            if monitor is not None:
+            if monitor is not None and name != 'aios:native-thinking':
                 monitor.timeline.bridge_event(name, detail)
         except Exception:
             pass  # Observability must not change bridge semantics.
@@ -928,15 +928,8 @@ class BrainnetBridge:
                     # router. A pending goal alone never authorizes a search.
                     result=self._resume_browser_search_goal(text)
                     if result is None and chat_mode=='auto':
-                        from conversation_router import local_conversation,social_conversation
-                        from conversation_router import social_greeting
-                        if social_greeting(text):
-                            self._push_event('aios:reasoning',{'task_id':task_budget.task_id,'source':'BrainnetBridge.router',
-                                'kind':'route_decision','state':'PROCESSING','timestamp':time.time(),
-                                'summary':'Rota SOCIAL_NEURAL_DIRECT: saudação textual, sem planejamento motor.'})
-                        result=social_conversation(text,getattr(self,'_chat_history',[]),self._budgeted_conversation)
-                        if result is None:
-                            result=local_conversation(text,model_settings=self.get_conversation_status())
+                        from conversation_router import local_conversation
+                        result=local_conversation(text,model_settings=self.get_conversation_status())
                     if (result is None and getattr(kernel,'minimal_mode',False)
                             and isinstance(command_chat_scope,str)
                             and not getattr(self,'_workspace_context_ids',())):
@@ -1157,7 +1150,7 @@ class BrainnetBridge:
         self._push_event('aios:reasoning', {'task_id': task_budget.task_id, 'source': 'BrainnetBridge.send_command',
                          'timestamp': time.time(), 'state': task_phase, 'kind': 'task_finished',
                          'result_status': result.get('status'), 'budget': result['task_budget']})
-        final_meta=result.get('chat_vehicle') or ({'path':'SOCIAL_NEURAL_DIRECT'} if result.get('social_conversation') else {})
+        final_meta=result.get('chat_vehicle') or {}
         ac=result.get('concept_acquisition') or {}
         summary=('Resultado: '+str(result.get('status','UNKNOWN'))+
                  '; rota: '+str(final_meta.get('path','não registrada'))+
@@ -1866,10 +1859,8 @@ class BrainnetBridge:
         # These narrow local skills are independent of the motor and model.
         # Preserve explicit LLM/hybrid/C/D comparison modes unchanged.
         if not physical_lab and getattr(self,'_vehicle_chat_mode','auto')=='auto':
-            from conversation_router import local_conversation,self_model_query,social_conversation
-            local_reply=social_conversation(prompt_raw,getattr(self,'_chat_history',[]),self._budgeted_conversation)
-            if local_reply is None:
-                local_reply=local_conversation(prompt_raw,model_settings=self.get_conversation_status())
+            from conversation_router import local_conversation,self_model_query
+            local_reply=local_conversation(prompt_raw,model_settings=self.get_conversation_status())
             if self_model_query(prompt_raw):
                 model=self.get_conversation_status()
                 local_reply={'status':'CONVERSATION','reply':'Modelo conversacional configurado: '+model['model']+
@@ -5982,13 +5973,7 @@ class BrainnetBridge:
             limits={**limits,'timeout':prose_timeout(budget.reasoning_mode,limits['timeout'])}
         limits=thinking_prose_limits(limits,model,vehicle_stage,settings.get('automatic') and not vehicle_model)
         budget.check_active()
-        from conversation_router import social_greeting
-        social=(not structured_intent and not visual_generation and vehicle_stage=='chat_direct'
-                and social_greeting(specialist_question))
-        if social and settings.get('automatic') and not vehicle_model:
-            limits={**limits,'num_predict':min(1024,limits['num_predict']),
-                    'num_ctx':min(4096,limits['num_ctx'])}
-        if not social and not structured_intent and not visual_generation and vehicle_stage in (None,'chat_direct','chat_quality'):
+        if not structured_intent and not visual_generation and vehicle_stage in (None,'chat_direct','chat_quality'):
             from conversation_policy import independent_question
             # An autonomous informational question does not need the inventory
             # of motors, sensors and unavailable interfaces in its prompt.
@@ -6005,6 +5990,8 @@ class BrainnetBridge:
         message_id = None
         sequence = 0
         chunks = []
+        from native_thinking import NativeThinking
+        native = NativeThinking(self._push_event, budget.task_id, uuid.uuid4().hex, model, cognitive_stage)
         # Preparation failures cannot leave a reserved inference running.
         # From reservation onward, all fallible setup belongs to the same try.
         operation_id=budget.begin_inference(estimated_tokens=limits['num_predict'])
@@ -6068,7 +6055,7 @@ class BrainnetBridge:
                 last_report=time.monotonic()
                 logger.info('[VISUAL_INFERENCE] start model=%s kind=%s timeout=%.1fs tokens=%s',
                     model,visual_kind or 'auto',request.timeout,request.max_tokens)
-                events=backend.stream_events(request)
+                events=native.stream(backend.stream_events(request), budget.check_active)
                 try:
                     for fragment in events:
                         budget.check_active()
@@ -6099,7 +6086,7 @@ class BrainnetBridge:
                 finish_reason=None
                 reported_tokens = None
                 reported_input_tokens = None
-                events=backend.stream_events(request)
+                events=native.stream(backend.stream_events(request), budget.check_active)
                 try:
                     for fragment in events:
                         budget.check_active()
@@ -6174,7 +6161,7 @@ class BrainnetBridge:
                         'text':delta,'state':'STREAMING','source':'HTTPInferenceBackend',
                         'replace':sequence==0,'timestamp':time.time()})
                     sequence+=1
-                events=backend.stream_events(request)
+                events=native.stream(backend.stream_events(request), budget.check_active)
                 try:
                     for fragment in events:
                         budget.check_active()
@@ -6221,7 +6208,7 @@ class BrainnetBridge:
                 finish_reason = None
                 reported_tokens = None
                 reported_input_tokens = None
-                for fragment in backend.stream_events(request):
+                for fragment in native.stream(backend.stream_events(request), budget.check_active):
                     budget.check_active()
                     if fragment['channel'] == 'CONTENT': chunks.append(fragment['text'])
                     if fragment['channel'] == 'OPERATIONAL':
@@ -6236,7 +6223,22 @@ class BrainnetBridge:
                     sequence += 1
                 result = InferenceResult(budget.task_id, model, ''.join(chunks), 'ollama', reported_tokens, reported_input_tokens, finish_reason)
             else:
-                result = backend.generate(request)
+                # Structured proposals remain private; only native thinking goes to the GUI.
+                terminal={}
+                events=native.stream(backend.stream_events(request),budget.check_active)
+                try:
+                    for fragment in events:
+                        if fragment['channel']=='CONTENT':
+                            chunks.append(fragment['text'])
+                        elif fragment['channel']=='OPERATIONAL':
+                            terminal=fragment
+                finally:
+                    events.close()
+                result=InferenceResult(budget.task_id,model,''.join(chunks),'ollama',
+                    terminal.get('output_tokens'),terminal.get('input_tokens'),terminal.get('finish_reason'))
+            from dataclasses import replace
+            result=replace(result,native_thinking_status='RECEIVED' if native.received else 'NOT_CAPTURED',
+                           native_thinking_chars=native.received)
             if not isinstance(result.text, str) or not result.text.strip():
                 raise InvalidResponse('Modelo retornou resposta textual vazia', budget.task_id)
         except Exception as exc:

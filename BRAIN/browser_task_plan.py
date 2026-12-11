@@ -394,9 +394,11 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,recovery=False,diag
     """
     from intent_translation import translate,diagnostic,question_request
     decision,receipt=translate(bridge,text,budget,context,recovery=recovery)
-    if (not diagnostic_only and not recovery and question_request(text) and context
+    invalid_observation = decision is None and receipt.get('code') == 'INVALID_OBSERVATION_GOAL' and callable(answer)
+    situated_question = (question_request(text) and context
             and context.get('kind') in ('NATIVE_TAB','SELECTED_TAB_UNCONFIRMED')
-            and (decision is None or decision['effect'] in ('access','search','web_plan','specialist','uncertain'))):
+            and (decision is None or decision['effect'] in ('access','search','web_plan','specialist','uncertain')))
+    if not diagnostic_only and not recovery and (invalid_observation or situated_question):
         # A failed classification is not an instruction. One bounded second
         # interpretation, restricted to informational effects, can recover.
         first=receipt

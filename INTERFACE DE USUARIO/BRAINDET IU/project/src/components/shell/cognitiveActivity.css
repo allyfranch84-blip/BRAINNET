@@ -14,13 +14,13 @@
 .bn-cognitive-copy{display:flex;flex-direction:column;gap:2px;min-width:0;line-height:1.35;overflow-wrap:anywhere}
 .bn-cognitive-copy strong{font-size:12px;font-weight:500;color:var(--text)}
 .bn-cognitive-copy small{font-size:11px;color:var(--text)}
-@keyframes bn-cognitive-breathe{0%,100%{transform:scale(.96);opacity:.75}50%{transform:scale(1.06);opacity:1}}
+@keyframes bn-cognitive-breathe{0%,100%{transform:scale(.86);opacity:.48}50%{transform:scale(1.13);opacity:1}}
 @keyframes bn-cognitive-current{to{transform:rotate(360deg)}}
 /* Lite keeps one cheap transform/opacity animation, not three layers. */
 .bn-cognitive-activity[data-lite="1"] .bn-cognitive-orb *,[data-shell-lite="1"] .bn-cognitive-orb *{box-shadow:none!important}
 .bn-cognitive-activity[data-lite="1"] .bn-cognitive-current,.bn-cognitive-activity[data-lite="1"] .bn-cognitive-orbit,[data-shell-lite="1"] .bn-cognitive-current,[data-shell-lite="1"] .bn-cognitive-orbit{animation:none!important}
-.bn-cognitive-activity[data-lite="1"] .bn-cognitive-membrane,[data-shell-lite="1"] .bn-cognitive-membrane{animation-duration:7s}
-.bn-cognitive-activity[data-lite="1"][data-state="inference"] .bn-cognitive-membrane,[data-shell-lite="1"] .bn-cognitive-activity[data-state="inference"] .bn-cognitive-membrane{animation-duration:4.8s}
+.bn-cognitive-activity[data-lite="1"] .bn-cognitive-membrane,[data-shell-lite="1"] .bn-cognitive-membrane{animation-duration:2.8s}
+.bn-cognitive-activity[data-lite="1"][data-state="inference"] .bn-cognitive-membrane,[data-shell-lite="1"] .bn-cognitive-activity[data-state="inference"] .bn-cognitive-membrane{animation-duration:1.8s}
 @media(prefers-reduced-motion:reduce){.bn-cognitive-orb *{animation:none!important;transition:none!important}}
 
 /* Same small silhouette; changes convey evidence, not fictional progress. */

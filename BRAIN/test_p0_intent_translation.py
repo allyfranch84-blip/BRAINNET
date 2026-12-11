@@ -150,3 +150,17 @@ def test_no_fallback_without_semantic_evidence():
     b=Bridge('not json')
     assert planner.propose_named_discovery(b,'abra a mente',Budget(),None,reason='INVALID') is None
     assert b._browser_task_plan is None
+
+
+def test_invalid_observation_reconsiders_read_only_without_vocabulary_gate():
+    b=Bridge(encoded('observe','abstract'))
+    outputs=iter([encoded('observe','abstract'),encoded('answer','abstract')])
+    def infer(prompt,**kwargs):
+        b.calls.append(prompt)
+        return SimpleNamespace(text=next(outputs),finish_reason='stop',model='local',output_tokens=10)
+    b._budgeted_conversation=infer
+    r=planner.deliberate(b,'saudações amistosas',Budget(),answer=lambda:{'status':'CONVERSATION','reply':'Resposta','dispatched':False})
+    assert r['status']=='CONVERSATION' and not r['dispatched']
+    assert len(b.calls)==2 and 'exclusivamente informativa' in b.calls[1]
+    assert r['intent_translation']['first_pass']['code']=='INVALID_OBSERVATION_GOAL'
+    assert b._browser_task_plan is None

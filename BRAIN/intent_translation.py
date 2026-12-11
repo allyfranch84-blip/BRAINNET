@@ -27,7 +27,9 @@ def schema():
 
 def prompt(text,state=None,*,recovery=False,read_only=False):
     return ('Interprete a intenção da mensagem atual, sem responder nem executar. '
-            'Classifique pelo efeito que a pessoa quer, não pelo verbo. '
+            'Classifique pelo ato comunicativo, finalidade, organização textual e contexto, não por palavras isoladas. '
+            'Interação social, expressão afetiva, humor, metáfora, criação literária e diálogo são answer quando não solicitam ação externa. '
+            'Observe requer intenção de obter evidência perceptiva atual de uma interface, não mera expressão linguística. '
             'access = disponibilizar uma interface/entidade; search = procurar informações; '
             'answer = responder/conversar, inclusive sentido figurado; observe = ler ou descrever conteúdo atual de página, tela ou monitor sem navegar; material = conteúdo declarativo fornecido para compreender ou discutir, não uma instrução; specialist = ação física, '
             'desktop, cursor próprio, código, desenho ou outra tarefa; web_plan = várias etapas na web; ' 

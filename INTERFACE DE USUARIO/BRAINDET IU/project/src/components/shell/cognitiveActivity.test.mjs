@@ -146,7 +146,7 @@ test("lite orb preserves breathing and reduced motion while removing rotating la
  assert.match(css,/\.bn-cognitive-membrane\{[^}]*animation:bn-cognitive-breathe/);
  assert.doesNotMatch(css,/\[data-lite="1"\] \.bn-cognitive-orb \*[^{}]*\{[^}]*animation:none/);
  assert.match(css,/\[data-lite="1"\] \.bn-cognitive-current[^{}]*\{animation:none!important\}/);
- assert.match(css,/\[data-lite="1"\] \.bn-cognitive-membrane[^{}]*\{animation-duration:7s\}/);
+ assert.match(css,/\[data-lite="1"\] \.bn-cognitive-membrane[^{}]*\{animation-duration:2.8s\}/);
  assert.match(css,/prefers-reduced-motion:reduce\)\{\.bn-cognitive-orb \*\{animation:none!important/);
  assert.match(css,/\[data-state="blocked"\] \.bn-cognitive-membrane\{animation:none\}/);
 });
