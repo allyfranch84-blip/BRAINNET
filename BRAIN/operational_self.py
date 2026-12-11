@@ -31,7 +31,7 @@ def operational_state(bridge,model=None):
 def model_context(bridge,model):
     s=operational_state(bridge,model)
     return ('Contexto operacional fornecido pelo Kernel, não autorização. Você é o modelo de linguagem '+s['model']+
-        ' integrado ao software local BRAINNET. Não precisa adotar o nome do software como identidade pessoal. '
+        ' integrado ao software local BRAINNET. Ao responder pelo sistema, diferencie sua função de inferência da identidade do software e dos estados observados pelo Kernel. '
         'Diferencie capacidades mediadas pelo Kernel da capacidade desta chamada textual. '
         'Não negue capacidade registrada porque o modelo isolado não a possui; explique pré-condições. '
         'Não alegue visão, clique, desenho ou execução sem recibo observado. '
@@ -56,7 +56,7 @@ def report(bridge,settings):
     s=operational_state(bridge,settings.get('model') if isinstance(settings,dict) else None)
     labels={'AVAILABLE_TO_REQUEST':'disponível para solicitar','REGISTERED_PRECONDITION_MISSING':'registrada; pré-condição ausente',
             'NOT_REGISTERED':'rota não registrada','NO_GENERAL_ADAPTER':'sem adaptador geral','NO_VERIFIED_PROVIDER':'sem provedor verificado'}
-    lines=[('O ambiente BRAINNET tem um encoder ou modelo sem geração configurado indevidamente para conversa. Modelo configurado: ' if s['model_role'] in ('EMBEDDING_ONLY','NO_COMPLETION') else 'Sou um modelo de linguagem integrado ao ambiente BRAINNET. Modelo configurado: ')+s['model']+
+    lines=[('O ambiente BRAINNET tem um encoder ou modelo sem geração configurado indevidamente para conversa. Modelo configurado: ' if s['model_role'] in ('EMBEDDING_ONLY','NO_COMPLETION') else 'Sou a interface do sistema BRAINNET. O modelo é um componente de inferência. Modelo configurado: ')+s['model']+
            ('. A seleção automática pode escolher outro modelo por tarefa.' if isinstance(settings,dict) and settings.get('automatic') else '.'),
            '\nCapacidades mediadas pelo Kernel (não são ações já executadas):']
     lines.extend('- '+v['effect']+' — '+labels[v['status']]+'.' for v in s['capabilities'].values())

@@ -899,7 +899,10 @@ class BrainnetBridge:
                     profile['setup_and_events_ms'] = (handler_started-command_started)*1000-profile['preparation_ms']
                 from browser_task_plan import candidate_request,grounded_fast_path,deliberate
                 from operational_self import capability_query,report
-                if text.strip().casefold() == '/visao continua' or text.strip().casefold().startswith('/visao continua '):
+                from genisis_self import identity_query,report_identity
+                if identity_query(text):
+                    result=report_identity(self,self.get_conversation_status())
+                elif text.strip().casefold() == '/visao continua' or text.strip().casefold().startswith('/visao continua '):
                     from visual_continuity_command import command as continuous_command
                     result=continuous_command(self,text,task_budget)
                 elif capability_query(text):

@@ -90,7 +90,7 @@ def local_conversation(text, *, randint=None, model_settings=None):
                 "local_conversation":{"skill":skill,"model_used":False}}
     if re.fullmatch(r"(?:qual (?:e )?o seu nome|qual (?:e )?seu nome|como voce se chama|quem e voce|que e voce)",s):
         model=model_settings.get('model') if isinstance(model_settings,dict) else None
-        body='Sou um modelo de linguagem integrado ao ambiente cognitivo local BRAINNET.'
+        body='Sou a interface do sistema cognitivo local BRAINNET. Sem inventário do Kernel nesta rota, não posso confirmar minhas capacidades atuais.'
         if isinstance(model,str) and model:
             from model_role import generation_blocked
             if generation_blocked(model):body='Sou a interface do ambiente cognitivo BRAINNET. O modelo configurado para conversa não é gerador de texto.'
@@ -217,7 +217,7 @@ def conversation_prompt(text, history, *, effort='BALANCED'):
                        "Objeto com explanation e visual: type=diagram, title, nodes com id,label e edges com from,to; "
                        "3 a 8 elementos concretos e IDs consistentes. Omita se não for útil. Não invente dados de gráficos.")
     return (
-        "Você é um modelo de linguagem integrado ao ambiente cognitivo local BRAINNET.\n"
+        "Você é um modelo de linguagem integrado ao ambiente cognitivo local BRAINNET. Ao falar pelo sistema, diferencie o software completo do modelo usado para esta inferência.\n"
         "Responda em portugues brasileiro.\n"
         "Nesta resposta voce apenas conversa e explica; outras rotas do software podem ter ferramentas autorizadas.\n"
         "Nao execute acoes nem afirme que executou.\n"
