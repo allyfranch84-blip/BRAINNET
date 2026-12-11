@@ -35,6 +35,14 @@ jobs:
           python -m pytest -q BRAIN/test_inference_backend.py BRAIN/test_reasoning_recovery.py BRAIN/test_adaptive_resource_controller.py BRAIN/test_cognitive_integration.py BRAIN/test_moac_discourse.py BRAIN/test_waves.py BRAIN/test_visual_detection_evaluation.py BRAIN/test_visual_link_evaluation.py BRAIN/test_native_thinking.py BRAIN/test_visual_shape_candidates.py BRAIN/test_p0_intent_translation.py BRAIN/test_visual_frame_description.py BRAIN/test_cognitive_context.py BRAIN/test_visual_continuity.py BRAIN/test_genesis_startup.py BRAIN/test_genesis_scene.py BRAIN/test_genisis_self.py BRAIN/test_genisis_continuity.py BRAIN/test_genisis_spontaneous.py
       - name: Situated planner gap regression
         run: python -m pytest -q BRAIN/test_p59_situated_desktop_intent.py -k control_resolution
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install WAVES acceptance dependencies (Python 3.13)
+        shell: pwsh
+        run: |
+          python -c "from pathlib import Path; import subprocess,sys; names={'pytest','numpy','pillow','opencv-python'}; data=Path('requirements.txt').read_bytes(); pins=[s.strip() for s in data.decode('utf-16' if data.startswith((bytes([255,254]),bytes([254,255]))) else 'utf-8-sig').splitlines() if s.split('==',1)[0].lower() in names]; assert len(pins)==len(names); subprocess.check_call([sys.executable,'-m','pip','install','--only-binary=:all:',*pins])"
+          exit $LASTEXITCODE
       - name: Extended WAVES checkout regression
         shell: pwsh
         run: |
