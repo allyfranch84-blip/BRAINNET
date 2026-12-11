@@ -1615,26 +1615,36 @@ class BrainnetBridge:
                 except Exception:return False
         if rect is None:
             return {'status':'UNAVAILABLE','reply':'Geometria física do alvo não confirmada.','logs':[],'dispatched':False}
+        from perception_route import report as route_report
+        def stage(name,status,message,model=None):route_report(self,budget,name,status,message,model)
         scan={}
         def observe_frame(frame):
+            stage('CAPTURE','OBSERVED','Captura validada: '+label+'.')
             # One existing authorized frame; lightweight CPU features, no second capture.
             if number is not None:
                 from visual_feature_scan import scan_frame
                 try:
                     budget.check_active()
+                    stage('CPU_GEOMETRY','PROCESSING','Analisando contornos, formas e espectro no quadro capturado.')
                     scan.update(scan_frame(frame,number))
+                    stage('CPU_GEOMETRY','OBSERVED','Geometria CPU: '+str(len(scan['summary'].get('shape_candidates',[])))+' formas candidatas.')
                     # Neural evidence is optional, local and never part of the zero-model drawing route.
                     if not include_visual_map and os.getenv('BRAINNET_VISUAL_YOLOX_ONNX') and budget.deadline_monotonic-time.monotonic()>=1:
                         from visual_object_detector import detect_configured
+                        stage('OBJECT_DETECTOR','INFERENCE_RUNNING','Detector local YOLOX/ONNX: analisando o quadro.')
                         detected=detect_configured(frame,active=lambda: not budget.cancellation_event.is_set() and time.monotonic()<budget.deadline_monotonic and valid())
                         scan['summary']['object_detector']=detected
                         scan['summary']['model_calls']+=detected['model_calls']
+                        stage('OBJECT_DETECTOR','OBSERVED' if detected['status']=='CANDIDATES' else 'INCOMPLETE','Detector local: '+detected['status']+'.')
                 except Exception as exc:
                     scan['failure']=type(exc).__name__
             if on_frame is not None:on_frame(frame)
+            if not include_visual_map or not scan.get('visual'):
+                stage('OCR','PROCESSING','OCR: reconhecendo texto e coordenadas nas regiões do quadro.')
             return bool(scan.get('visual'))
         try:
             budget.check_active()
+            stage('CAPTURE','PROCESSING','Capturando a superfície autorizada: '+label+'.')
             self._kernel.get_foveal_attention()
             result=sample_visible_text(self._kernel.vision,rect,revalidate=valid,
                 cancelled=budget.cancellation_event.is_set,
@@ -1642,6 +1652,7 @@ class BrainnetBridge:
                 preserve_historical=number is not None,on_frame=observe_frame,frame_only=include_visual_map)
         except Exception as exc:
             return {'status':'UNAVAILABLE','reply':f'Leitura visual indisponível ({type(exc).__name__}).','logs':[],'dispatched':False}
+        stage('OCR' if result.get('ocr_calls') else 'CAPTURE','OBSERVED' if result['status'] in ('OBSERVED_SAMPLE','EMPTY_SAMPLE','FRAME_OBSERVED') else 'INCOMPLETE','Leitura: '+result['status']+('; '+result['reason'] if result.get('reason') else '')+'. Chamadas OCR: '+str(result.get('ocr_calls',0))+'.')
         reply=format_readout(label,result)
         if number is not None:
             reply+='\n\n## Inventário geométrico (não é inspeção de conteúdo)\n\n'+inventory.replace('Conteúdo visual e oclusão não inspecionados.','Oclusão e associação do texto às janelas não verificadas.')
@@ -1651,6 +1662,10 @@ class BrainnetBridge:
             extra['visual_features']=info
             if include_visual_map:extra['visual_map']=scan['visual']
             reply+='\n\n**Abstração visual CPU:** '+str(info['edge_regions'])+' regiões de contorno candidatas; energia espectral baixa/média/alta: '+', '.join(str(round(v*100,1))+'%' for v in info['radial_power'])+'. Não identifica objetos nem funções.'
+            shapes=info.get('shape_candidates',[])
+            if shapes:
+                kinds={'square':'quadrado','rectangle':'retângulo','triangle':'triângulo','round':'forma arredondada'}
+                reply+='\n\n**Formas geométricas candidatas (CPU):** '+', '.join(kinds.get(r['kind'],r['kind'])+' '+str(r['box']) for r in shapes)+'. Coordenadas normalizadas no quadro; não confirmam desenho, janela ou função.'
             detected=info.get('object_detector')
             if detected is not None:
                 labels=', '.join(c['label'] for c in detected['candidates'])
@@ -2998,6 +3013,8 @@ class BrainnetBridge:
                 if not budget.cancellation_event.is_set() and budget.deadline_monotonic-time.monotonic()>=5:
                     try:
                         budget.check_active()
+                        from perception_route import report as route_report
+                        route_report(self,budget,'TEXT_ON_OCR','INFERENCE_RUNNING','LLM textual interpretando apenas evidências OCR/geometria, sem pixels.')
                         output=self._budgeted_conversation(interpretation_prompt(question,evidence),return_result=True,structured_intent=True)
                         budget.check_active()
                         if getattr(output,'finish_reason',None) not in ('length','max_tokens','timeout_partial'):
@@ -3411,16 +3428,20 @@ class BrainnetBridge:
                     from ui_concept_schemas import UIConceptSchemas
                     self._ui_concept_schemas=memory=UIConceptSchemas.local()
             except Exception as exc:logger.warning('[UI_CONCEPT] initialization: %s',type(exc).__name__)
-        observation=locate(target,monitors,plan,vision,budget,memory=memory)
+        from perception_route import report as route_report
+        from vision_eye import observation_model
+        model=observation_model('ground')
+        route_report(self,budget,'VLM_GROUND','PROCESSING','Rota VLM candidata para localizar controle; preparando região da janela.',model)
+        observation=locate(target,monitors,plan,vision,budget,memory=memory,report=lambda status,message:route_report(self,budget,'VLM_GROUND',status,message,model))
+        route_report(self,budget,'VLM_GROUND','OBSERVED' if observation['status']=='VISUAL_CANDIDATE' else 'INCOMPLETE','Localização visual: '+observation['status']+'.',model)
         receipt['visual_status']=observation['status']
         logger.info('[SITUATED_VISUAL] status=%s role=%s',observation['status'],plan['target_role'])
         if observation['status']!='VISUAL_CANDIDATE':
             diagnostic={k:observation[k] for k in ('stage','error','http_status','transport_reason','absence_hypothesis','attention_mode','inference_elapsed_s','inference_timeout_s') if k in observation}
             receipt['visual_diagnostic']=diagnostic
-            from vision_eye import MODELO_VISAO
-            logger.info('[SITUATED_VISUAL] model=%s diagnostic=%s',MODELO_VISAO,diagnostic)
+            logger.info('[SITUATED_VISUAL] model=%s diagnostic=%s',model,diagnostic)
             detail='; '.join(str(k)+'='+str(x) for k,x in diagnostic.items())
-            return reply('TARGET_REQUIRED','Investiguei a janela de '+target['app']+' pela rota visual, mas ainda não confirmei o alvo ('+observation['status']+(' — '+detail if detail else '')+'). Modelo: '+MODELO_VISAO+'. Nenhum clique executado.',situated_stage='VISUAL')
+            return reply('TARGET_REQUIRED','Investiguei a janela de '+target['app']+' pela rota visual, mas ainda não confirmei o alvo ('+observation['status']+(' — '+detail if detail else '')+'). Modelo: '+model+'. Nenhum clique executado.',situated_stage='VISUAL')
         receipt.update(semantic_grounding='VISUAL_HYPOTHESIS',visual_candidate=True,
                        pixel_stability_verified=True,visual_box=observation['box'],
                        goal_verified=False)

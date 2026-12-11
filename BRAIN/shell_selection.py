@@ -43,10 +43,17 @@ def select_observed_option(bridge,text,budget):
     from situated_web_intent import explicit_click_reference,effect_evidence
     label=explicit_click_reference(text)
     if not label or not effect_evidence(text,'interact_control') or budget is None:return None
+    from perception_route import report
+    def stage(status,message):report(bridge,budget,'OWN_DOM_SELECTOR',status,message)
+    stage('PROCESSING','Inspecionando opções dos seletores registrados da própria interface.')
     w=getattr(bridge,'_window',None)
-    if w is None or not callable(getattr(w,'evaluate_js',None)):return None
+    if w is None or not callable(getattr(w,'evaluate_js',None)):
+        stage('INCOMPLETE','A própria janela ou a inspeção DOM está indisponível.')
+        return None
     before=read_foreground_display()
-    if not before or before['pid']!=os.getpid():return None
+    if not before or before['pid']!=os.getpid():
+        stage('INCOMPLETE','A janela em foco não foi confirmada como a própria BRAINNET.')
+        return None
     def observe():
         raw=w.evaluate_js(OBSERVE_SCRIPT)
         return candidate(json.loads(raw) if isinstance(raw,str) else raw,label)
@@ -56,7 +63,10 @@ def select_observed_option(bridge,text,budget):
     try:
         budget.check_active()
         match=observe()
-        if match is None:return None
+        if match is None:
+            stage('INCOMPLETE','Nenhuma opção única e visível correspondente foi confirmada no DOM.')
+            return None
+        stage('OBSERVED','Opção registrada e única observada no DOM; verificando controlador.')
         ident,old,desired,disabled=match
         getter,setter,_=REGISTRY[ident]
         read=getattr(bridge,getter,None);write=getattr(bridge,setter,None)
@@ -89,5 +99,6 @@ def select_observed_option(bridge,text,budget):
                      ' foi confirmado para as próximas tarefas. Não simulei clique nem movi o mouse.',
                      own_selection=receipt('STATE_VERIFIED',True))
     except PermissionError:raise
-    except Exception:
+    except Exception as exc:
+        stage('INCOMPLETE','Falha ao verificar seletor: '+type(exc).__name__+'.')
         return reply('GOAL_UNVERIFIED','Não confirmei a operação do seletor próprio. Não repeti.')

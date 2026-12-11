@@ -51,7 +51,7 @@ def digest(image):
 def crop(image,box,region):
     return image.crop((box[0]-region[0],box[1]-region[1],box[2]-region[0],box[3]-region[1]))
 
-def locate(window,monitors,plan,vision,budget,*,capture=None,owner=None,valid=None,memory=None):
+def locate(window,monitors,plan,vision,budget,*,capture=None,owner=None,valid=None,memory=None,report=lambda *a:None):
     from adaptive_resource_controller import BudgetExhausted
     if capture is None or owner is None:
         from ui_ocr_grounding import _capture,_owner
@@ -111,7 +111,8 @@ def locate(window,monitors,plan,vision,budget,*,capture=None,owner=None,valid=No
         inference_timeout=min(35,remaining-6)
         inference_started=time.monotonic()
         try:
-            raw=vision._consultar_visual_json(reduced,prompt,schema,tokens,timeout=inference_timeout)
+            report('INFERENCE_RUNNING','Enviando pixels da região ao modelo visual local.')
+            raw=vision._consultar_visual_json(reduced,prompt,schema,tokens,timeout=inference_timeout,task='ground')
         except Exception:
             budget.finish_inference(operation,confirmed=False)
             raise

@@ -37,3 +37,8 @@ Rota social: evento explícito e recibo SOCIAL_NEURAL_DIRECT, sem alegar latênc
 - Removed greeting-specific runtime regex routing; interpret communicative purpose through existing semantic intent and allow one read-only reconsideration of invalid observation. This is not a learned textual grammar or proven accuracy improvement.
 - More visible lite orb transform/opacity pulse; OS reduced-motion still respected. No real Dell render or latency measurement yet.
 - New unit fixtures exercise exact native fragment forwarding and independent UI stage retention. CI/real hardware results pending. No change to authorization, physical actions or credentials.
+
+
+## R06 — visual route receipts and CPU shape hypotheses (candidate)
+- Live CAPTURE/CPU_GEOMETRY/OCR/OBJECT_DETECTOR/TEXT_ON_OCR/VLM_GROUND/OWN_DOM_SELECTOR receipts. Distinguish textual interpretation from pixel model, correct ground model selection. No new motor permissions or arbitrary clicks.
+- Shape candidates in existing captured frame, bounded nested contours; not proof of Paint content or control identity. Native tagged thinking split before final expression. No new photo description route in this increment; VLM image understanding and real hardware evaluation pending.

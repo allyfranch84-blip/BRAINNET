@@ -1068,6 +1068,7 @@ function ReasoningPanel({ events, stream, trace, receipt="", nativeStages=[], li
   const completed=rows.filter(event=>event.kind==='inference_completed'&&typeof event.model==='string');
   const models=selected.map(e=>e.model).filter((m,i,a)=>i===0||a[i-1]!==m);
   const latest=summaries.at(-1);
+  const perception=summaries.filter(e=>e.kind==='perception_route');
   async function copyTrace(){
     try{
       await navigator.clipboard.writeText(JSON.stringify({schema:'OC.1',task_id:trace?.task_id??events?.[0]?.task_id,
@@ -1076,11 +1077,12 @@ function ReasoningPanel({ events, stream, trace, receipt="", nativeStages=[], li
     }catch{setCopyStatus('Não foi possível copiar');}
   }
   return <details className="bn-reasoning-panel" open={live ? true : undefined}>
-    <summary>Processamento{models.length>0?" · "+models.at(-1):""}{(nativeStages.some(s=>s.text)||stream?.thinking)?" · thinking recebido":""}</summary>
+    <summary>{perception.length?'Rota: '+perception.at(-1).stage+' · '+perception.at(-1).state+' — ':''}Processamento{models.length>0?" · "+models.at(-1):""}{(nativeStages.some(s=>s.text)||stream?.thinking)?" · thinking recebido":""}</summary>
     <div className="bn-reasoning-body">
     {models.length>0&&<div className="break-words" style={{color:'var(--cyan)'}}>Roteamento observado: {models.join(" → ")}</div>}
     {completed.length>0&&<div>Última inferência concluída: {completed.at(-1).model}</div>}
     {latest&&<div className="mt-1 whitespace-pre-wrap break-words">{latest.summary}</div>}
+    {perception.length>0&&<div aria-label="Roteamento perceptivo" className="mt-1 space-y-1">{perception.slice(-12).map((e,i)=><div key={i}><strong>{e.stage} · {e.state}</strong> — {e.summary}{e.model?' · '+e.model:''}</div>)}</div>}
     {receipt&&<details className="bn-model-receipt"><summary>Recibo da rota e modelo</summary><small>{receipt}</small></details>}
     {nativeStages.map(stage=><section key={stage.id} className="mt-2"><strong>{stage.stage} · {stage.model}</strong><div className="mt-1 whitespace-pre-wrap break-words">{stage.text || (stage.state==="STREAMING"?"Aguardando texto nativo…":"Nenhum thinking nativo recebido nesta etapa.")}</div>{stage.truncated&&<small>Exibição limitada a 24 mil caracteres.</small>}{stage.gap&&<small>Fluxo parcial: fragmento ausente.</small>}</section>)}
     {nativeStages.length>0&&<p>Palavras emitidas pelo modelo local; não são fatos verificados. Não arquivadas como conhecimento.</p>}
@@ -1191,7 +1193,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
       startedAt={stream?.startedAt} initialFirstMs={same?last.firstMs:null}
       onFrame={followEnd} {...props}/></>;
   };
-  useEffect(() => { followEnd(); }, [messages, pending, liveStream?.content, liveStream?.thinking]);
+  useEffect(() => { followEnd(); }, [messages, pending, liveStream?.content, liveStream?.thinking,nativeByTask?.[currentTaskId]]);
   const submit = (e) => { e.preventDefault(); if (pending) return; const v = text.trim(); if (!v) return; onSend(v); setText(""); };
   const handleDrop = async (e) => {
     e.preventDefault();

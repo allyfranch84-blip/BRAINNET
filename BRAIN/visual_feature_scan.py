@@ -46,6 +46,8 @@ def scan_frame(frame,number):
     boxes.sort(key=lambda b:(-b[2]*b[3],b[1],b[0]))
     geometry=[{'box':[round(x/w,3),round(y/h,3),round((x+bw)/w,3),round((y+bh)/h,3)],
                'aspect':round(bw/bh,2),'kind':'edge_region'} for x,y,bw,bh in boxes[:12]]
+    from visual_shape_candidates import shape_candidates
+    shapes=shape_candidates(gray)
     # Preserve coordinate axes and use a window to suppress boundary leakage.
     # Radial bins refer to cycles across the resampled image axes, not Hz.
     field=cv2.resize(gray,(64,64),interpolation=cv2.INTER_AREA).astype(np.float32)
@@ -71,7 +73,7 @@ def scan_frame(frame,number):
                 'edges':e.tobytes().hex(),'spectrum':spectral.tobytes().hex()})
     summary={'schema':'brainnet.pixel_features.v1','source':'CPU_SINGLE_FRAME','sample_size':[w,h],
              'edge_density':round(float(np.count_nonzero(edges)/edges.size),4),'edge_regions':len(boxes),
-             'regions':geometry,'radial_power':[round(v,5) for v in radial],
+             'regions':geometry,'shape_candidates':shapes,'radial_power':[round(v,5) for v in radial],
              'spectral_energy_present':total>1e-9,'semantic_verified':False,'action_authorized':False,
              'model_calls':0,'processing_ms':round((time.perf_counter()-started)*1000,2)}
     return {'visual':visual,'summary':summary}
