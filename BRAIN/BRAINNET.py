@@ -929,6 +929,11 @@ class BrainnetBridge:
                     result=self._resume_browser_search_goal(text)
                     if result is None and chat_mode=='auto':
                         from conversation_router import local_conversation,social_conversation
+                        from conversation_router import social_greeting
+                        if social_greeting(text):
+                            self._push_event('aios:reasoning',{'task_id':task_budget.task_id,'source':'BrainnetBridge.router',
+                                'kind':'route_decision','state':'PROCESSING','timestamp':time.time(),
+                                'summary':'Rota SOCIAL_NEURAL_DIRECT: saudação textual, sem planejamento motor.'})
                         result=social_conversation(text,getattr(self,'_chat_history',[]),self._budgeted_conversation)
                         if result is None:
                             result=local_conversation(text,model_settings=self.get_conversation_status())
@@ -1152,7 +1157,7 @@ class BrainnetBridge:
         self._push_event('aios:reasoning', {'task_id': task_budget.task_id, 'source': 'BrainnetBridge.send_command',
                          'timestamp': time.time(), 'state': task_phase, 'kind': 'task_finished',
                          'result_status': result.get('status'), 'budget': result['task_budget']})
-        final_meta=result.get('chat_vehicle') or {}
+        final_meta=result.get('chat_vehicle') or ({'path':'SOCIAL_NEURAL_DIRECT'} if result.get('social_conversation') else {})
         ac=result.get('concept_acquisition') or {}
         summary=('Resultado: '+str(result.get('status','UNKNOWN'))+
                  '; rota: '+str(final_meta.get('path','não registrada'))+

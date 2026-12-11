@@ -117,7 +117,8 @@ def social_conversation(text, history, infer):
                      vehicle_stage="chat_direct",specialist_question=text)
     except InferenceError as exc:
         return {"status":"UNAVAILABLE","reply":"Não consegui gerar uma resposta à saudação ("+type(exc).__name__+").",
-                "logs":[],"dispatched":False,"semantic_learning_blocked":True}
+                "logs":[],"dispatched":False,"semantic_learning_blocked":True,
+                "social_conversation":{"model_used":False,"attempted":True}}
     incomplete=result.finish_reason in ("length","max_tokens","timeout_partial")
     answer=result.text
     if incomplete:

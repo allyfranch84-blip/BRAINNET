@@ -44,6 +44,6 @@ export default function ProgressiveReply({text,initial="",startedAt,initialFirst
   return <>
     {shown&&<RichText text={shown} {...richProps}/>}
     {live&&shown&&<span className="bn-expression-caret" aria-hidden="true">▍</span>}
-    {firstMs!==null&&<small className="bn-expression-timing">Primeira expressão GUI (aprox.): {Math.round(firstMs)} ms</small>}
+    {firstMs!==null&&<details className="bn-expression-timing"><summary>Tempo de exibição</summary>Primeira expressão GUI (aprox.): {Math.round(firstMs)} ms</details>}
   </>;
 }

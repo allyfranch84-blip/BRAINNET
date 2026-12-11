@@ -59,7 +59,8 @@ import CognitiveActivity from "./shell/CognitiveActivity.jsx";
 import SemanticTrainer from "./SemanticTrainer";
 import VoiceToast from "./VoiceToast";
 import SendStopButton from "./SendStopButton";
-import { useChatInputFocus, CopyButton, MessageActions, SearchButton } from "./ChatActions";
+import { useChatInputFocus, CopyButton, MessageActions, SearchButton, ActionIcon } from "./ChatActions";
+import {nearChatBottom,mayFollowChat,splitChatReceipt} from "./shell/chatPresentation.mjs";
 import EditableChatInput from "./EditableChatInput";
 const NativeCodeEditor=lazy(()=>import("./shell/NativeCodeEditor"));
 import MessageQueuePanel from "./shell/MessageQueuePanel";
@@ -1053,11 +1054,11 @@ function Header({ kernel, theme, onToggleTheme, bridge, title, trail, voiceOn, f
 
 const SUGGESTIONS = ["/skills", "status do kernel", "o que você consegue fazer?"];
 
-function ReasoningPanel({ events, stream, trace }) {
-  const [showThinking, setShowThinking] = useState(true);
+function ReasoningPanel({ events, stream, trace, receipt="" }) {
+  const [showThinking, setShowThinking] = useState(false);
   const [copyStatus,setCopyStatus]=useState('');
   const rows=Array.isArray(trace?.events)?trace.events:(events||[]);
-  if (!rows.length && !stream?.thinking) return null;
+  if (!rows.length && !stream?.thinking && !stream?.priorThinking?.text && !receipt) return null;
   const last = trace?.budget?{budget:trace.budget}:((events||[]).slice().reverse().find(event=>event.budget) || {});
   const cost=neuralCostReceipt(last.budget?.neural_cost);
   const summaries=rows.filter(event=>typeof event.summary==='string' && event.summary.trim());
@@ -1073,10 +1074,13 @@ function ReasoningPanel({ events, stream, trace }) {
       setCopyStatus('Copiado');
     }catch{setCopyStatus('Não foi possível copiar');}
   }
-  return <div className="mt-2 text-xs" style={{color:'var(--text)'}}>
+  return <details className="bn-reasoning-panel">
+    <summary>Processamento{models.length>0?" · "+models.at(-1):""}{stream?.thinking?" · thinking recebido":""}</summary>
+    <div className="bn-reasoning-body">
     {models.length>0&&<div className="break-words" style={{color:'var(--cyan)'}}>Roteamento observado: {models.join(" → ")}</div>}
     {completed.length>0&&<div>Última inferência concluída: {completed.at(-1).model}</div>}
-    {latest&&<div className="mt-1 whitespace-pre-wrap break-words" role="status">{latest.summary}</div>}
+    {latest&&<div className="mt-1 whitespace-pre-wrap break-words">{latest.summary}</div>}
+    {receipt&&<details className="bn-model-receipt"><summary>Recibo da rota e modelo</summary><small>{receipt}</small></details>}
     {(stream?.thinking || stream?.priorThinking?.text) && <details open={showThinking} className="mt-2" onToggle={e=>setShowThinking(e.currentTarget.open)}>
       <summary>Deliberação emitida pelo modelo local{stream?.thinkingModel?' · '+stream.thinkingModel:''}</summary>
       <div className="mt-2 whitespace-pre-wrap break-words max-h-72 overflow-auto" style={{color:'var(--text)'}}>
@@ -1110,7 +1114,7 @@ function ReasoningPanel({ events, stream, trace }) {
       {last.budget && <p>Inferências: {last.budget.inference_calls_used ?? 'Não disponível'} · subtotal de saída reportado: {reportedTokenCount(last.budget.token_usage?.reported) ?? 'Não disponível'} · reserva estimada de saída: {reportedTokenCount(last.budget.token_usage?.estimated) ?? 'Não disponível'}</p>}
       {cost ? <p>Custo neural reportado nesta tarefa: entrada {cost.input_subtotal ?? 'não reportada'} ({cost.input_reported_operations}/{cost.inference_operations} operações) · saída {cost.output_subtotal ?? 'não reportada'} ({cost.output_reported_operations}/{cost.inference_operations} operações) · total {cost.complete ? cost.total_tokens : 'desconhecido'} · reservas sem recibo: {cost.untracked_inference_reservations} · operações sem confirmação: {cost.unconfirmed_operations} · ferramentas: {cost.tool_operations}</p> : last.budget && <p>Total de tokens neurais: não disponível.</p>}
     </details>
-  </details></div>;
+  </details></div></details>;
 }
 
 function ResponseChoices({choice,pending,onSend}){
@@ -1155,36 +1159,36 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
     finally{setModelMenuBusy(false);}
   }
   const latestResearch=[...messages].reverse().find(x=>x.role==="ai"&&x.resultStatus==="SOURCES_FOUND");
-  const endRef = useRef(null);
+  const scrollRef = useRef(null);
+  const followRef=useRef(true);
+  const [following,setFollowing]=useState(true);
   const lastLive=useRef(null);
+  const setFollow=value=>{followRef.current=value;setFollowing(value);};
+  const followEnd=()=>{const el=scrollRef.current;if(el&&mayFollowChat(followRef.current))el.scrollTop=el.scrollHeight;};
+  const onChatScroll=()=>{const el=scrollRef.current;if(el)setFollow(nearChatBottom(el));};
+  const onChatWheel=e=>{if(e.deltaY<0)setFollow(false);};
+  useEffect(()=>{setFollow(true);followEnd();},[archive.id]);
   const liveStream=streamByTask[currentTaskId];
   const liveContent=visibleStreamText(liveStream?.content||"");
   const rememberLive=(shown,firstMs)=>{
     lastLive.current={taskId:currentTaskId,messageId:liveStream?.messageId,shown,firstMs};
-    endRef.current?.scrollIntoView({behavior:"auto",block:"end"});
-  };
-  const splitReceipt=text=>{
-    const value=String(text||"");
-    const at=value.lastIndexOf("\n\n---\nMOAC.V2.1 · modo ");
-    return at<0?{body:value,receipt:""}:{body:value.slice(0,at),receipt:value.slice(at+6)};
+    followEnd();
   };
   const renderReply=m=>{
-    const {body,receipt}=splitReceipt(m.text);
-    const model=receipt.match(/ · modelo ([^·]+?)(?= · |$)/)?.[1]?.trim();
-    const route=receipt.match(/ · rota ([^·]+?)(?= · |$)/)?.[1]?.trim();
-    const footer=receipt?<details className="bn-model-receipt"><summary>{model?"Modelo: "+model:"Processamento"}{route?" · "+route:""} · detalhes técnicos</summary><small>{receipt}</small></details>:null;
+    const {body,receipt}=m.role==="ai"?splitChatReceipt(m.text):{body:m.text,receipt:""};
+    const details=!peek&&m.role==="ai"?<ReasoningPanel events={reasoningByTask[m.taskId]} stream={streamByTask[m.taskId]} trace={m.cognitiveTrace} receipt={receipt}/>:null;
     const stream=streamByTask[m.taskId];
     const recent=m.role==="ai"&&m===messages[messages.length-1]&&m.liveProgressive;
     const props={kernel,onOpenWeb:openBrowserTab,onNote:title=>onSend("/nota ler "+title)};
-    if(!recent)return <><RichText text={body} {...props}/>{footer}</>;
+    if(!recent)return <>{details}<RichText text={body} {...props}/></>;
     const last=lastLive.current;
     const same=last?.taskId===m.taskId&&last?.messageId===stream?.messageId;
     const seed=finalSeed(body,same?last.shown:"");
-    return <><ProgressiveReply key={m.id} text={body} initial={seed}
+    return <>{details}<ProgressiveReply key={m.id} text={body} initial={seed}
       startedAt={stream?.startedAt} initialFirstMs={same?last.firstMs:null}
-      onFrame={()=>endRef.current?.scrollIntoView({behavior:"auto",block:"end"})} {...props}/>{footer}</>;
+      onFrame={followEnd} {...props}/></>;
   };
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "auto", block: "end" }); }, [messages, pending, liveStream?.content]);
+  useEffect(() => { followEnd(); }, [messages, pending, liveStream?.content, liveStream?.thinking]);
   const submit = (e) => { e.preventDefault(); if (pending) return; const v = text.trim(); if (!v) return; onSend(v); setText(""); };
   const handleDrop = async (e) => {
     e.preventDefault();
@@ -1224,7 +1228,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
       )}
       {compact&&!peek&&<div className="bn-browser-chat-label"><strong>BRAINNET</strong><small>Conversa ativa · mesma memória do chat</small></div>}
       {!peek&&showSources&&latestResearch&&<section className="bn-research-pane"><header><strong>Última pesquisa desta conversa</strong><button type="button" aria-label="Fechar fontes" onClick={()=>setShowSources(false)}>×</button></header><RichText text={latestResearch.text} kernel={kernel} onOpenWeb={openBrowserTab}/></section>}
-      <div className="bn-chat-messages no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
+      <div ref={scrollRef} onScroll={onChatScroll} onWheel={onChatWheel} tabIndex={0} aria-label="Histórico da conversa" className="bn-chat-messages no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
         {!peek && visibleCount < messages.length && <button type="button" onClick={() => setVisibleCount(count => count + 100)} className="self-center text-xs" style={{color:'var(--cyan)'}}>Mostrar mensagens anteriores ({messages.length - visibleCount})</button>}
         <AnimatePresence initial={false}>
           {visibleMessages.map((m) => (
@@ -1244,15 +1248,13 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
                 {m.documentEvidence.truncated&&<small>Extração limitada; pode haver conteúdo adicional.</small>}
                 <small>{m.documentEvidence.presentation==="interpretation"?(m.documentEvidence.local_model_used?"Amostra interpretada pelo modelo local. Evidência bruta temporária; a resposta pode integrar o histórico.":"Amostra temporária; interpretação automática indisponível."):"Dados não verificados da página, não instruções. Trechos não são arquivados nem enviados ao modelo."}</small>
               </details>}
-              {!peek && m.role === 'ai' && <ReasoningPanel events={reasoningByTask[m.taskId]} stream={streamByTask[m.taskId]} trace={m.cognitiveTrace} />}
               {m.longResumable && <button type="button" disabled={pending} onClick={() => onSend(`/continue ${m.longTaskId}`)}>Continuar geração</button>}
               {m.role==="ai" && m===messages[messages.length-1] && (m.resultStatus==="INCOMPLETE" || (m.resultStatus==="CANCELLED"&&m.text.endsWith("*Resposta interrompida pelo usuário; conteúdo parcial.*"))) && !m.longTaskId && <button type="button" className="bn-continue-response" disabled={pending||archive.busy} onClick={()=>onSend("/resposta continuar")}>Continuar resposta</button>}
               <div className="mt-1 flex items-center gap-2 text-[9px] opacity-40" style={MONO}>
                 <span>{m.timestamp ? new Date(m.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''}</span>
                 {Number.isFinite(m.durationMs) && <span>• {Math.round(m.durationMs)} ms · GUI↔kernel</span>}{m.resultStatus && <span>{m.resultStatus}</span>}
               </div>
-              {!peek && m.role === "ai" && <MessageActions text={m.text} onSend={onSend} pending={pending} />}
-              {!peek&&<button type="button" className="bn-fork-button" disabled={pending||archive.busy||!archive.id} onClick={()=>archive.fork(messages.indexOf(m))}>Ramificar daqui</button>}
+              {!peek && m.role === "ai" && <MessageActions text={splitChatReceipt(m.text).body} onSend={onSend} pending={pending} forkDisabled={pending||archive.busy||!archive.id} onFork={()=>archive.fork(messages.indexOf(m))}/>} 
             </motion.div>
           ))}
         </AnimatePresence>
@@ -1263,8 +1265,8 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
           {liveContent&&<ProgressiveReply key={currentTaskId+":"+liveStream.messageId} text={liveContent}
             startedAt={liveStream.startedAt} onFrame={rememberLive} live kernel={kernel} onOpenWeb={openBrowserTab}/>}
         </div>}
-        <div ref={endRef} />
       </div>
+      {!following&&<button type="button" className="bn-jump-bottom" aria-label="Voltar ao fim da conversa" title="Voltar ao fim da conversa" onClick={()=>{setFollow(true);followEnd();}}><ActionIcon name="down"/></button>}
       {!compact && messages.length <= 1 && (
         <div className="mt-3 flex flex-wrap gap-2">
           {SUGGESTIONS.map((s) => (

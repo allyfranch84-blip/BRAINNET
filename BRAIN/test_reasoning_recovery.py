@@ -174,6 +174,7 @@ def test_social_greeting_uses_real_inference_contract_and_bounded_context():
     assert first["social_conversation"]["model"]=="compact"
     assert first["semantic_learning_blocked"] and not first["dispatched"]
     assert error["status"]=="UNAVAILABLE" and not error["dispatched"]
+    assert error["social_conversation"]["attempted"]
     assert social_conversation("oi e abra o navegador",[],infer) is None
     assert infer.call_count==3
     prompt=infer.call_args_list[0].args[0]

@@ -1,0 +1,30 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {nearChatBottom,mayFollowChat,splitChatReceipt} from "./chatPresentation.mjs";
+test("scroll stays detached as streaming grows until the user returns",()=>{
+ assert.equal(nearChatBottom({scrollHeight:900,clientHeight:400,scrollTop:500}),true);
+ assert.equal(nearChatBottom({scrollHeight:900,clientHeight:400,scrollTop:200}),false);
+ for(let n=900;n<4000;n+=10)assert.equal(mayFollowChat(false),false);
+ assert.equal(nearChatBottom({scrollHeight:4000,clientHeight:400,scrollTop:3570}),true);
+ assert.equal(mayFollowChat(true),true);
+});
+test("receipt separated from copy/search/read response",()=>{
+ assert.deepEqual(splitChatReceipt("Olá!"),{body:"Olá!",receipt:""});
+ assert.deepEqual(splitChatReceipt("Olá!\n\n---\nMOAC.V2.1 · modo auto"),{body:"Olá!",receipt:"MOAC.V2.1 · modo auto"});
+});
+test("consumer wiring: no forced global scroll, reasoning before reply and branch only on AI",()=>{
+ const shell=readFileSync(new URL("../MasterShell_(1).jsx",import.meta.url),"utf8");
+ const chat=shell.slice(shell.indexOf("function ChatPanel("),shell.indexOf("function BrainStage("));
+ assert.doesNotMatch(chat,/scrollIntoView/);
+ assert.match(chat,/onScroll=\{onChatScroll\} onWheel=\{onChatWheel\}/);
+ assert.match(chat,/mayFollowChat\(followRef.current\)/);
+ assert.match(chat,/return <>\{details\}<RichText/);
+ assert.match(chat,/m.role === "ai" && <MessageActions[^\n]*onFork=/);
+ assert.match(chat,/MessageActions text=\{splitChatReceipt\(m.text\).body\}/);
+ const actions=readFileSync(new URL("../ChatActions.jsx",import.meta.url),"utf8");
+ assert.match(actions,/aria-label="Ler tudo"/);
+ assert.match(actions,/aria-label="Pesquisar resposta"/);
+ assert.match(actions,/aria-label="Ramificar daqui"/);
+ assert.doesNotMatch(actions,/🔊|📋|🔍/);
+});
