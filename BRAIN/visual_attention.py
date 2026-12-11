@@ -44,7 +44,18 @@ class VisualAttentionManager:
     def start(self):
         if self._running:return
         self._running=True;self._stop_event.clear();self._thread=threading.Thread(target=self._loop,daemon=True);self._thread.start()
-    def stop(self):self._running=False;self._stop_event.set()
+    def stop(self):
+        self._running=False;self._stop_event.set()
+        worker=getattr(self,'_continuous_vision',None)
+        if worker is not None:worker.stop()
+
+    def continuous_vision(self):
+        from visual_continuity import ContinuousVision
+        with self._lock:
+            worker=getattr(self,'_continuous_vision',None)
+            if worker is None:
+                worker=self._continuous_vision=ContinuousVision()
+            return worker
     def _loop(self):
         while not self._stop_event.is_set():
             try:self._scan_peripheral()
