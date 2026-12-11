@@ -74,3 +74,19 @@ def test_planner_never_receives_old_executable_operations():
     assert 'recent_operations' not in facts
     facts,ref=memory.planner_context(state,'Clique nesse botão',notepad)
     assert ref is None
+
+def test_recall_definition_goal_recomposes_from_memory_not_generated_text():
+    memory=CognitiveContext(FHRRHyperdimensionalEngine(dimension=256))
+    source={'role':'user','id':'q','text':'Me conte o significado de dobradiça'}
+    result={'status':'CONVERSATION','dispatched':False,'reply':'DO_NOT_CACHE',
+            'intent_translation':{'effect':'explain','concept_target':'dobradiça'},
+            'chat_vehicle':{'path':'CONCEPT_ACQUISITION_RECALL'},
+            'concept_recall':{'kind':'definition','edges':[{'unit_id':'u'}]}}
+    assert memory.remember_cognitive_turn('chat','task',source,result)
+    assert memory.recalled_definition_goal('chat',source['text'],[source])=='dobradiça'
+    assert memory.recalled_definition_goal('other',source['text'],[source]) is None
+    assert memory.recalled_definition_goal('chat',source['text'],[]) is None
+    assert memory.recalled_definition_goal('chat',source['text']+'!',[source]) is None
+    other={'role':'user','id':'q2','text':'Me conte o significado de motor'}
+    memory.remember_cognitive_turn('chat','task2',other,{**result,'intent_translation':{'effect':'explain','concept_target':'motor'},'chat_vehicle':{'path':'LLM_FALLBACK'}})
+    assert memory.recalled_definition_goal('chat',other['text'],[other]) is None

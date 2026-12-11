@@ -386,7 +386,7 @@ def propose(bridge,text,budget,context=None,*,recovery=False):
             'task_plan':{'steps':steps,'phase':'PROPOSED','completed':0}}
     return resume(bridge,context,budget)
 
-def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,recovery=False,diagnostic_only=False):
+def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,concept_answer=None,recovery=False,diagnostic_only=False):
     """Translate the desired effect before selecting the existing specialist.
 
     No synthetic commands, no lexical opening fallback, no model-generated
@@ -442,6 +442,8 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,rec
             result['semantic_learning_blocked']=True
             result['supplied_material']=True
         return attach(result)
+    if effect=='explain':
+        return attach(concept_answer(decision)) if callable(concept_answer) else attach(answer()) if callable(answer) else None
     if effect=='answer' or (effect=='access' and kind=='abstract'):
         return attach(answer()) if callable(answer) else None
     if effect=='specialist' or (effect=='access' and kind=='physical'):

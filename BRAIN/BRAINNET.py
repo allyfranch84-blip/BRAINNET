@@ -911,10 +911,11 @@ class BrainnetBridge:
                     if result is None and surface:
                         result=surface_turn(self,text,surface)
                         if result is not None:result["semantic_learning_blocked"]=True
-                def semantic_answer():
+                def semantic_answer(goal=None):
                     from workspace_note_chat import note_context
                     if getattr(kernel,'minimal_mode',False) and isinstance(command_chat_scope,str):
-                        return self._vehicle_chat(text,note_context(self))
+                        notes=note_context(self)
+                        return self._vehicle_chat(text,notes,semantic_topic=goal['target']) if goal is not None else self._vehicle_chat(text,notes)
                     from conversation_router import conversation_prompt
                     answer=self._budgeted_conversation(conversation_prompt(text,getattr(self,'_chat_history',[]),effort=effective))
                     return {'status':'CONVERSATION','reply':answer,'logs':[],'dispatched':False}
@@ -944,6 +945,17 @@ class BrainnetBridge:
                                 'kind':'route_decision','state':'PROCESSING','timestamp':time.time(),
                                 'summary':'Solicitação explicativa reconhecida; encaminhando à conversa e à memória, sem ação motora.'})
                             result=self._vehicle_chat(text,())
+                if (result is None and chat_mode=='auto' and candidate_request(text) and command_cognitive_context is not None
+                        and isinstance(command_chat_scope,str) and not getattr(self,'_workspace_context_ids',())
+                        and not surface and not _shell_browser_for_command.get()):
+                    recall_goal=getattr(command_cognitive_context,'recalled_definition_goal',None)
+                    recalled=recall_goal(command_chat_scope,text,command_history or []) if callable(recall_goal) else None
+                    if recalled:
+                        task_budget.check_active()
+                        from perception_route import report as route_report
+                        route_report(self,task_budget,'MEMORY_GOAL','OBSERVED','Objetivo informativo previamente realizado com relações recuperadas; consultando novamente a memória, sem reutilizar texto de resposta.')
+                        result=self._vehicle_chat(text,(),semantic_topic=recalled)
+                        result['reused_definition_goal']=True
                 deliberated=False
                 if result is None and candidate_request(text):
                     result=self._select_own_shell_option(text,task_budget)
@@ -965,7 +977,7 @@ class BrainnetBridge:
                         getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
                     deliberated=True
                     result=deliberate(self,text,task_budget,observed_context,answer=semantic_answer,
-                        specialist=lambda goal:self._send_command_impl(text,semantic_goal=goal))
+                        specialist=lambda goal:self._send_command_impl(text,semantic_goal=goal),concept_answer=semantic_answer)
                 if result is None:
                     self._push_event('aios:reasoning',{'task_id':task_budget.task_id,'source':'BrainnetBridge.router',
                         'kind':'route_decision','state':'PROCESSING','timestamp':time.time(),
@@ -4836,7 +4848,7 @@ class BrainnetBridge:
 
 
 
-    def _vehicle_chat(self, question, notes):
+    def _vehicle_chat(self, question, notes, *, semantic_topic=None):
         """Automatic chat realization, with independent cold comparison modes.
 
         Only invoked after existing read-only conversation routing. No action
@@ -4858,6 +4870,9 @@ class BrainnetBridge:
             'state':'PROCESSING','timestamp':time.time(),'summary':'Modo '+mode+': avaliando rotas de memória e geração disponíveis.'})
         from moac_discourse import mechanism_request,explicit_depth
         discourse_request=mechanism_request(question) if mode=='auto' else None
+        # A semantic concept goal is a retrieval key, not a fact or instruction.
+        from intent_translation import literal_span
+        semantic_topic=(literal_span(question,semantic_topic) if mode=='auto' and not notes and not discourse_request and not explicit_depth(question) else None)
         # Explicit laboratory opt-in; normal chat questions reuse taught
         # relations before the professor. Never write to operational H-MEM.
         if mode=='auto' and not notes:
@@ -4890,7 +4905,7 @@ class BrainnetBridge:
             import sqlite3
             # Bare definitions and pair associations use indexed evidence before
             # the teacher. No new action permission or claim of factual proof.
-            topic=definition_topic(question)
+            topic=definition_topic(question) or semantic_topic
             pair=relation_topics(question)
             # A path is not a proof of difference or a complete comparison.
             from conversation_router import normalize
@@ -5038,7 +5053,7 @@ class BrainnetBridge:
             meta['path']='BENCHMARK_CONTEXT_REQUIRED'
             return result('TARGET_REQUIRED','O ensaio independente requer uma pergunta autônoma, sem referências à conversa, à tela ou a notas selecionadas. Use modo auto para pedidos contextuais.')
         topic=definition_topic(question)
-        memory_topic=topic or explanation_topic(question)
+        memory_topic=topic or explanation_topic(question) or semantic_topic
         eligible=chat_plan_eligible(question)
         from moac_public_study import relation_topics,compare_sources,render_study,study_prompt,parse_study
         archived=()

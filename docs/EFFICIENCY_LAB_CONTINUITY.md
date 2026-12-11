@@ -52,3 +52,8 @@ Rota social: evento explícito e recibo SOCIAL_NEURAL_DIRECT, sem alegar latênc
 ## Planner sprint 2/4 — lacunas situadas e escolha de método
 - A rota situada agora resolve a lacuna de identidade por rótulo UIA único, seleção neural ou VLM quando não há candidatos; todos exigem reobservação. O rótulo exato também é conferido na inspeção fresca.
 - Distingue alvo localizado de adaptador de atuação ausente: não gasta VLM para suprir um executor inexistente. Não implementa clique físico geral. Etapas reais de contexto, UIA, escolha, revalidação, movimento e foco aparecem durante processamento.
+
+
+## Planner sprint 3/4 — objetivo semântico e memória ativa
+- Uma intenção informativa de conceito único pode fornecer o tópico literal ao MOAC/H-MEM, sem depender exclusivamente das formas de pergunta antigas. A solicitação original permanece no fallback. Não amplia pesquisa automática nem grava respostas geradas como fatos.
+- Memória de trabalho existente reutiliza o vínculo objetivo–conceito de uma pergunta idêntica, no mesmo chat, somente quando a execução anterior realmente recuperou relações atribuídas. O realizador consulta as relações novamente; nenhuma resposta pronta é armazenada. O vínculo é temporário; a persistência permanece no índice conceitual existente.

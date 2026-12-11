@@ -185,3 +185,13 @@ def test_negation_does_not_call_specialist():
     b=Bridge(encoded('no_action','none'))
     def forbidden(goal):raise AssertionError('negative intent')
     assert planner.deliberate(b,'não clique',Budget(),specialist=forbidden)['status']=='CONVERSATION'
+
+def test_explanation_binds_literal_concept_without_motor():
+    b=Bridge(encoded('explain','abstract','dobradiça'))
+    calls=[]
+    r=planner.deliberate(b,'me conte o significado de dobradiça',Budget(),
+        concept_answer=lambda goal:(calls.append(goal) or {'status':'CONVERSATION','reply':'from memory','dispatched':False}))
+    assert calls[0]['target']=='dobradiça' and r['intent_translation']['concept_target']=='dobradiça'
+    assert not r['dispatched'] and b._browser_task_plan is None
+    assert intent.parse(encoded('explain','digital','dobradiça'),'dobradiça')[0] is None
+    assert intent.parse(encoded('explain','abstract','inventado'),'dobradiça')[0] is None

@@ -86,12 +86,28 @@ class CognitiveContext:
                     records.append({'start':start,'end':end,'kind':kind})
         interpretation=result.get('intent_translation')
         effect=interpretation.get('effect') if isinstance(interpretation,dict) else None
-        if effect not in ('observe','answer','material','search','access','specialist','web_plan','no_action','uncertain'):
+        if effect not in ('observe','answer','explain','material','search','access','specialist','web_plan','no_action','uncertain'):
             effect=None
         status=result.get('status')
+        definition_goal=None
+        # Only a read-only semantic goal actually realized from attributed
+        # relations may be reused; never cache generated answer text or actions.
+        if effect=='explain' and result.get('dispatched') is False:
+            from intent_translation import literal_span
+            target=literal_span(text,interpretation.get('concept_target'))
+            vehicle=result.get('vehicle')
+            route=result.get('chat_vehicle') or {}
+            scoped=result.get('concept_recall')
+            supported=(route.get('path') in ('VEHICLE_MEMORY','VEHICLE_MEMORY_COMPOSED') and status=='VEHICLE_READY'
+                       and isinstance(vehicle,dict) and vehicle.get('structural_verified') is True
+                       and vehicle.get('origin')=='PUBLIC_SOURCE_UNVERIFIED' and bool(vehicle.get('evidence')))
+            supported=supported or (route.get('path')=='CONCEPT_ACQUISITION_RECALL' and status=='CONVERSATION'
+                       and isinstance(scoped,dict) and scoped.get('kind')=='definition' and bool(scoped.get('edges')))
+            if target and supported:definition_goal=target
         row={'task_id':str(task_id),'source_id':source_id,'source_sha256':digest,
              'status':status[:60] if isinstance(status,str) else 'UNKNOWN',
              'effect_candidate':effect,'anchors':records,'at':time.monotonic(),
+             'definition_goal':definition_goal,
              'facts_verified':False,'action_authorized':False}
         with self._lock:
             if self._working_scope is None:self._working_scope=scope
@@ -110,6 +126,20 @@ class CognitiveContext:
                 self._working_anchor_evictions+=int(bool(victim['anchors']))
             self._working_turns.append(row)
         return True
+
+    def recalled_definition_goal(self,scope,request,history):
+        """Exact scoped intent reuse; current memory still supplies the claims."""
+        import hashlib
+        from intent_translation import literal_span
+        if not isinstance(request,str) or len(request)>1800:return None
+        digest=hashlib.sha256(request.encode('utf-8')).hexdigest()
+        sources={r.get('id'):r.get('text') for r in history[-120:] if isinstance(r,dict) and r.get('role')=='user'}
+        with self._lock:
+            if self._working_scope!=scope:return None
+            rows=[r for r in self._working_turns if r.get('source_sha256')==digest
+                  and sources.get(r.get('source_id'))==request and r.get('definition_goal')]
+            targets={r['definition_goal'] for r in rows}
+        return literal_span(request,next(iter(targets))) if len(targets)==1 else None
 
     def working_stats(self, scope):
         with self._lock:
