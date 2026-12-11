@@ -28,7 +28,7 @@ jobs:
       - name: Focused Python regression (synthetic only)
         run: |
           python -m pip install pytest numpy opencv-python-headless Pillow
-          python -m pytest -q BRAIN/test_inference_backend.py BRAIN/test_reasoning_recovery.py BRAIN/test_adaptive_resource_controller.py BRAIN/test_cognitive_integration.py BRAIN/test_moac_discourse.py BRAIN/test_waves.py BRAIN/test_visual_detection_evaluation.py BRAIN/test_visual_link_evaluation.py BRAIN/test_native_thinking.py BRAIN/test_visual_shape_candidates.py BRAIN/test_p0_intent_translation.py BRAIN/test_visual_frame_description.py BRAIN/test_cognitive_context.py
+          python -m pytest -q BRAIN/test_inference_backend.py BRAIN/test_reasoning_recovery.py BRAIN/test_adaptive_resource_controller.py BRAIN/test_cognitive_integration.py BRAIN/test_moac_discourse.py BRAIN/test_waves.py BRAIN/test_visual_detection_evaluation.py BRAIN/test_visual_link_evaluation.py BRAIN/test_native_thinking.py BRAIN/test_visual_shape_candidates.py BRAIN/test_p0_intent_translation.py BRAIN/test_visual_frame_description.py BRAIN/test_cognitive_context.py BRAIN/test_visual_continuity.py BRAIN/test_genesis_startup.py
       - name: Situated planner gap regression
         run: python -m pytest -q BRAIN/test_p59_situated_desktop_intent.py -k control_resolution
       - name: Stream reducer regression

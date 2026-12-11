@@ -111,6 +111,9 @@ class ExperimentalLifecycle:
             env['BRAINNET_EDITOR_REVIEW_DIR']=str(self.evaluation_archive_path.parent/'EditorDrafts')
         # Passive structural observation only. No new motor authorization.
         env.setdefault('BRAINNET_PERCEPTUAL_PRESENT','1')
+        # User-requested GENESIS for this supervised desktop profile only.
+        # Explicit local opt-out is inherited unchanged on controller reload.
+        env.setdefault('BRAINNET_GENESIS_AUTOSTART','1')
         env.pop('BRAINNET_CONTROL_TOKEN',None)
         env.pop('BRAINNET_SUPERVISOR_GOAL',None)
         if env.get('BRAINNET_CONTROL_ALLOW_CURSOR_TEST')=='1':

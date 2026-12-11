@@ -13,9 +13,12 @@ def command(bridge, text, budget):
     manager = getattr(kernel, 'visual_attention', None)
     worker = getattr(manager, '_continuous_vision', None)
     if raw in ('/visao continua', '/visao continua status'):
-        return reply(worker.snapshot() if worker else {'status': 'IDLE'})
+        return reply(worker.snapshot() if worker else {'status': getattr(kernel,'_genesis_startup_status','IDLE')})
     if raw == '/visao continua parar':
-        return reply(worker.stop() if worker else {'status': 'IDLE'})
+        cancel=getattr(kernel,'_genesis_cancel',None)
+        if cancel is not None:cancel.set()
+        kernel._genesis_startup_status='STOPPED'
+        return reply(worker.stop() if worker else {'status': 'STOPPED'})
     match = re.fullmatch(r'/visao continua iniciar ([0-9]{1,2}) ([0-9]{1,3}) ([0-9]{1,2})', raw)
     if not match:
         return {'status': 'TARGET_REQUIRED', 'reply': 'Use /visao continua iniciar MONITOR FPS SEGUNDOS (1–120 FPS, 1–60 s), status ou parar.',
@@ -43,6 +46,10 @@ def command(bridge, text, budget):
         return manager.allow_capture is True and monitor_rect(present.snapshot(), number) == rect
 
     budget.check_active()
+    # A manual bounded session takes precedence over a pending startup only.
+    if worker is None:
+        cancel=getattr(kernel,'_genesis_cancel',None)
+        if cancel is not None:cancel.set()
     try:
         result = manager.continuous_vision().start(rect=rect, capture=capture, valid=valid,
                                                    seconds=seconds, fps=fps, authorized=True)

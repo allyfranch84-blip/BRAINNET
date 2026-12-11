@@ -196,6 +196,8 @@ class BrainnetKernel:
     def __init__(self) -> None:
         self.perceptual_present = None
         self.visual_attention = None
+        self._genesis_cancel = threading.Event()
+        self._genesis_startup_status = 'IDLE'
         self.spatial_concept_memory = None
         self._foveal_init_lock = threading.Lock()
         self.minimal_mode = os.getenv('BRAINNET_MINIMAL') == '1'
@@ -435,12 +437,16 @@ class BrainnetKernel:
         self.is_running = True
         self.loop = asyncio.get_running_loop()
         watchdog = None
+        genesis_task = None
+        self._genesis_cancel.clear()
         try:
             await self.bridge.start()
             if os.getenv('BRAINNET_PERCEPTUAL_PRESENT')=='1':
                 from perceptual_present import PerceptualPresent
                 self.perceptual_present=PerceptualPresent(self.eye,on_sample=lambda *args: publish_temporal(self,*args))
                 self.perceptual_present.start()
+            from genesis_startup import start_automatic
+            genesis_task=asyncio.create_task(start_automatic(self))
             if not getattr(self, 'minimal_mode', False):
                 self._runtime_telemetry.start()
                 watchdog = asyncio.create_task(self._circadian_rem_watchdog())
@@ -459,6 +465,14 @@ class BrainnetKernel:
                 await asyncio.sleep(1.0)
         finally:
             self.is_running = False
+            self._genesis_cancel.set()
+            if genesis_task is not None:
+                genesis_task.cancel()
+                await asyncio.gather(genesis_task,return_exceptions=True)
+            if self.visual_attention is not None:
+                worker=getattr(self.visual_attention,'_continuous_vision',None)
+                if worker is not None and not await asyncio.to_thread(worker.close):
+                    logger.warning('[GENESIS] captura ainda em encerramento')
             if self.perceptual_present is not None:
                 stopped=await asyncio.to_thread(self.perceptual_present.stop)
                 if not stopped:

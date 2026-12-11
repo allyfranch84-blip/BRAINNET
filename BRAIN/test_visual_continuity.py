@@ -51,3 +51,21 @@ class TestContinuity(unittest.TestCase):
         self.assertEqual(self.start(observer)['status'], 'BUSY')
         observer.stop()
         observer._thread.join(2)
+
+    def test_automatic_is_bounded_rate_and_stoppable(self):
+        observer=ContinuousVision()
+        self.start(observer,seconds=None,fps=2,automatic=True,busy=lambda:True)
+        deadline=time.monotonic()+2
+        while observer.snapshot()['status']=='STARTING' and time.monotonic()<deadline:
+            time.sleep(.01)
+        state=observer.snapshot()
+        self.assertEqual(state['status'],'SAMPLING')
+        self.assertTrue(state['automatic'])
+        self.assertLessEqual(state['target_fps'],.5)
+        self.assertEqual(state['llm_calls'],0)
+        self.assertTrue(observer.close())
+        self.assertEqual(observer.snapshot()['status'],'STOPPED')
+
+    def test_unbounded_manual_and_fast_automatic_refused(self):
+        for args in ({'seconds':None},{'seconds':None,'fps':60,'automatic':True}):
+            with self.assertRaises(ValueError):self.start(ContinuousVision(),**args)
