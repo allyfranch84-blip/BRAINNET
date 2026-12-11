@@ -14,3 +14,5 @@ A visão deixa de esperar por uma pergunta: um presente visual periférico come�
 - /visao continua retomar reinicia explicitamente o modo automático sem reiniciar o Kernel. Falhas de análise também obedecem à cadência e são identificadas; testes da rota semântica temporal e do consumidor detector adicionados.
 
 A identidade começa nas relações entre partes; reconhecer uma ausência não é o mesmo que observar uma contradição.
+
+A espiral de Fermat preservou mais distinções de forma sob amostragem escassa neste ensaio; sua vantagem não foi universal.
