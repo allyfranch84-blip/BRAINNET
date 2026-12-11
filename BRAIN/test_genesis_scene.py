@@ -58,3 +58,12 @@ def test_new_pixels_invalidate_old_semantic_scene():
     k=SimpleNamespace(visual_attention=SimpleNamespace(allow_capture=True,_continuous_vision=SimpleNamespace(snapshot=lambda:state)),
         perceptual_present=SimpleNamespace(snapshot=lambda:{'channels':{'spatial':{'status':'OBSERVED','value':{'monitors':[{'device':'DISPLAY1','rect':rect}]}}}}))
     assert current_scene(k,clock=lambda:5)['scene'] is None
+
+
+def test_detector_candidate_enters_same_temporal_and_fhrr_path():
+    acc=SceneAccumulator(FHRRHyperdimensionalEngine(dimension=256))
+    a=acc.update({'shape_candidates':[]},{'status':'CANDIDATES','model_calls':1,'candidates':[{'label':'dog','box':[.1,.1,.3,.3]}]},1)
+    b=acc.update({'shape_candidates':[]},{'status':'CANDIDATES','model_calls':1,'candidates':[{'label':'dog','box':[.12,.1,.32,.3]}]},2)
+    assert b['candidates'][0]['source']=='YOLOX' and b['tracked']==1
+    assert a['fhrr_bytes'] and b['fhrr_similarity'] is not None
+    assert b['semantic_verified'] is False

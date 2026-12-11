@@ -6,6 +6,33 @@ from foveal_readout import monitor_rect
 
 logger=logging.getLogger('BRAINNET_Genesis')
 
+def resume_automatic(kernel):
+    """Explicit local command restarts the same bounded automatic mode."""
+    if not kernel.is_running:return {'status':'UNAVAILABLE'}
+    present=kernel.perceptual_present
+    rect=monitor_rect(present.snapshot(),1) if present is not None else None
+    if rect is None:return {'status':'MONITOR_UNAVAILABLE'}
+    manager=kernel.get_foveal_attention()
+    if manager.allow_capture is not True:return {'status':'AUTHORIZATION_REQUIRED'}
+    capture=getattr(kernel.vision,'capture_screen_region',None)
+    if not callable(capture):return {'status':'UNAVAILABLE'}
+    worker=manager.continuous_vision()
+    if worker.snapshot().get('status') in ('STARTING','SAMPLING'):return {'status':'BUSY'}
+    cancel=kernel._genesis_cancel
+    cancel.clear()
+    def valid():
+        return (kernel.is_running and not cancel.is_set() and manager.allow_capture is True
+            and kernel.perceptual_present is present and monitor_rect(present.snapshot(),1)==rect)
+    def busy():
+        with kernel._runtime_task_lock:return bool(kernel._runtime_tasks)
+    if not valid():return {'status':'CONTEXT_CHANGED'}
+    try:
+        result=worker.start(rect=rect,capture=capture,valid=valid,seconds=None,fps=2,
+            authorized=True,automatic=True,busy=busy,monitor=1)
+    except ValueError:return {'status':'INVALID_CAPTURE_BUDGET'}
+    kernel._genesis_startup_status=result['status']
+    return result
+
 async def start_automatic(kernel, *, wait_seconds=30, poll_seconds=.25):
     if os.getenv('BRAINNET_GENESIS_AUTOSTART','0')!='1':
         kernel._genesis_startup_status='DISABLED'

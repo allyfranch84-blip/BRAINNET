@@ -47,3 +47,16 @@ def test_missing_monitor_and_cancel_before_start(monkeypatch):
     asyncio.run(start_automatic(k))
     assert k._genesis_startup_status=='STOPPED'
     w.start.assert_not_called()
+
+
+def test_resume_reuses_automatic_mode_after_explicit_stop(monkeypatch):
+    from genesis_startup import resume_automatic
+    k,w=kernel()
+    k._genesis_cancel.set()
+    w.snapshot.return_value={'status':'STOPPED'}
+    assert resume_automatic(k)['status']=='STARTING'
+    assert not k._genesis_cancel.is_set()
+    assert w.start.call_args.kwargs['automatic'] and w.start.call_args.kwargs['monitor']==1
+    w.snapshot.return_value={'status':'SAMPLING'}
+    assert resume_automatic(k)['status']=='BUSY'
+    assert w.start.call_count==1

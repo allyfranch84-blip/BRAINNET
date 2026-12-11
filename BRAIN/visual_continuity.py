@@ -1,4 +1,4 @@
-"""Opt-in continuous peripheral vision; no model, disk, or actuator."""
+"""Continuous peripheral vision; optional configured local detector, no LLM, disk or actuator."""
 from threading import Event, Lock, Thread
 from copy import deepcopy
 from time import monotonic
@@ -58,7 +58,7 @@ class ContinuousVision:
         previous = None
         frames = changed = stable = 0
         status = 'COMPLETED'
-        scene=None;last_change_at=0;last_change_bbox=None;last_analysis=0
+        scene=None;last_change_at=0;last_change_bbox=None;last_analysis=None;analysis_status='NOT_RUN'
         if automatic:
             from genesis_scene import SceneAccumulator
             accumulator=SceneAccumulator(self.engine)
@@ -90,7 +90,7 @@ class ContinuousVision:
                     last_change_at=sampled_at
                     last_change_bbox=box
                 # Deep peripheral analysis is bounded and yields to foreground.
-                if automatic and not busy() and (scene is None or sampled_at-last_analysis>=4 or (last_change_at>last_analysis and sampled_at-last_analysis>=1.5)):
+                if automatic and not busy() and (last_analysis is None or sampled_at-last_analysis>=4 or (last_change_at>last_analysis and sampled_at-last_analysis>=1.5)):
                     last_analysis=sampled_at
                     try:
                         from visual_feature_scan import scan_frame
@@ -101,8 +101,10 @@ class ContinuousVision:
                         detector=detect_configured(reduced,active=lambda:not self._stop.is_set() and valid() is True and not busy())
                         if not self._stop.is_set() and valid() is True:
                             scene=accumulator.update(summary,detector,sampled_at)
-                    except Exception:
+                            analysis_status=scene['status']
+                    except Exception as exc:
                         scene=None
+                        analysis_status='UNAVAILABLE_'+type(exc).__name__
                 del frame
                 if self._stop.is_set() or valid() is not True:
                     status='TARGET_CHANGED';break
@@ -124,7 +126,7 @@ class ContinuousVision:
                                    'changed_grid_bbox': box, 'grid_size': (160, 90),
                                    'observed_at': sampled_at,'monitor':monitor,'rect':rect,
                                    'last_change_at':last_change_at,'last_change_bbox':last_change_bbox,
-                                   'scene':scene}
+                                   'scene':scene,'analysis_status':analysis_status}
                 self._stop.wait(max(0, min(deadline, tick+interval)-monotonic()))
         except Exception:
             status = 'CAPTURE_UNAVAILABLE'

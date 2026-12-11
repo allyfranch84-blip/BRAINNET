@@ -22,6 +22,11 @@ def command(bridge, text, budget):
         data=current_scene(kernel)
         return {'status':data['status'],'reply':render_scene(data,changes=raw.endswith('mudancas')),'visual_continuity':data,
                 'semantic_learning_blocked':True,'logs':[],'dispatched':False}
+    if raw == '/visao continua retomar':
+        from genesis_startup import resume_automatic
+        if budget is None:return reply({'status':'UNAVAILABLE'})
+        budget.check_active()
+        return reply(resume_automatic(kernel))
     if raw == '/visao continua parar':
         cancel=getattr(kernel,'_genesis_cancel',None)
         if cancel is not None:cancel.set()
@@ -29,7 +34,7 @@ def command(bridge, text, budget):
         return reply(worker.stop() if worker else {'status': 'STOPPED'})
     match = re.fullmatch(r'/visao continua iniciar ([0-9]{1,2}) ([0-9]{1,3}) ([0-9]{1,2})', raw)
     if not match:
-        return {'status': 'TARGET_REQUIRED', 'reply': 'Use /visao continua iniciar MONITOR FPS SEGUNDOS (1–120 FPS, 1–60 s), status ou parar.',
+        return {'status': 'TARGET_REQUIRED', 'reply': 'Use /visao continua iniciar MONITOR FPS SEGUNDOS (1–120 FPS, 1–60 s), status, cena, mudancas, retomar ou parar.',
                 'semantic_learning_blocked': True, 'logs': [], 'dispatched': False}
     number, fps, seconds = map(int, match.groups())
     if not (1 <= number <= 99 and 1 <= fps <= 120 and 1 <= seconds <= 60):

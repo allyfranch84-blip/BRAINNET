@@ -195,3 +195,15 @@ def test_explanation_binds_literal_concept_without_motor():
     assert not r['dispatched'] and b._browser_task_plan is None
     assert intent.parse(encoded('explain','digital','dobradiça'),'dobradiça')[0] is None
     assert intent.parse(encoded('explain','abstract','inventado'),'dobradiça')[0] is None
+
+
+def test_genesis_temporal_intent_consumes_reader_not_answer_or_action():
+    b=Bridge(encoded('observe_change','digital'))
+    calls=[]
+    b._read_genesis_changes=lambda:(calls.append('genesis') or {'status':'OBSERVED_SAMPLE','reply':'sample differences','dispatched':False})
+    result=planner.deliberate(b,'o que mudou na tela?',Budget())
+    assert calls==['genesis'] and result['status']=='OBSERVED_SAMPLE'
+    assert not result['dispatched'] and b._browser_task_plan is None
+    result=planner.deliberate(b,'o que mudou na página?',Budget(),{'kind':'NATIVE_TAB'})
+    assert calls==['genesis'] and result['status']=='PERCEPTION_INCOMPLETE'
+    assert intent.parse(encoded('observe_change','abstract'),'o que mudou?')[0] is None

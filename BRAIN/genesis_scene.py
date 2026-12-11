@@ -110,7 +110,7 @@ def current_scene(kernel,*,number=None,clock=monotonic):
     return {'status':'OBSERVED_SAMPLE','monitor':monitor,'frames':state['frames'],
         'changed_samples':state['changed_samples'],'last_change_at':state.get('last_change_at'),
         'last_change_bbox':state.get('last_change_bbox'),'age_ms':round((now-stamp)*1000),
-        'scene':scene,'action_authorized':False,'semantic_verified':False}
+        'scene':scene,'analysis_status':state.get('analysis_status','NOT_RUN'),'action_authorized':False,'semantic_verified':False}
 
 def planner_hint(kernel):
     try:r=current_scene(kernel)
@@ -118,7 +118,8 @@ def planner_hint(kernel):
     scene=r.get('scene') or {}
     return {'status':r['status'],'monitor':r.get('monitor'),'age_ms':r.get('age_ms'),
         'changed_samples':r.get('changed_samples'),'last_change_bbox':r.get('last_change_bbox'),
-        'scene_status':scene.get('status','REQUIRES_OBSERVATION'),
+        'scene_status':scene.get('status',r.get('analysis_status','REQUIRES_OBSERVATION')),
+        'scene_current':bool(scene),
         'candidate_count':len(scene.get('candidates',[])),
         'tracked_candidates':scene.get('tracked',0),'detector_status':scene.get('detector_status','UNKNOWN'),
         'requires_fresh_grounding':True,'action_authorized':False}
@@ -132,7 +133,7 @@ def render_scene(r,*,changes=False):
     if box:lines.append('Última região de diferença (grade 160 × 90): '+str(box)+'.')
     scene=r.get('scene')
     if not scene:
-        lines.append('Cena geométrica/semântica atual não confirmada; é necessária nova análise focal.')
+        lines.append('Cena atual não confirmada ('+r.get('analysis_status','NOT_RUN')+'); é necessária nova análise focal.')
     else:
         labels={'square':'quadrado','rectangle':'retângulo','triangle':'triângulo','round':'forma arredondada'}
         if not changes:
