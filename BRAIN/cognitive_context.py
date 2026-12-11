@@ -550,7 +550,9 @@ def deliberation_context(bridge, request, browser, check=lambda: None, *, snapsh
     nominated = reviewed_planning_relations(request, check)
     from genesis_scene import planner_hint
     genesis=planner_hint(getattr(bridge,'_kernel',None))
+    continuity=getattr(bridge,'_genisis_continuity',None)
     return {
+        'self_continuity':continuity.summary() if continuity is not None else {'persistence':'SESSION_ONLY'},
         'genesis':genesis,
         'desktop': {'status': inventory.get('status', 'UNAVAILABLE'),
                     'age_ms': inventory.get('age_ms'), 'windows': desktop,

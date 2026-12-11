@@ -22,3 +22,9 @@ Antes de nomear a si, distinguir as consequências das próprias intervenções;
 O nome deixa de substituir o autoconhecimento: a identidade operacional consulta o corpo e os sentidos existentes, sem confundir modelo, sistema e competência observada.
 
 A identidade não é uma resposta congelada: reconstruir a descrição a partir do presente, compará-la ao estado anterior e revisar somente o que a evidência modifica.
+
+## Continuidade autobiográfica e ciclo funcional inicial
+- H-MEM recebe uma tabela aditiva `hmem_self_continuity` no mesmo banco local, sem alterar nós ou índices anteriores. Retém último estado estrutural, até 32 revisões, contadores de resultados e até oito modelos com falha de transporte observada. Sem texto de chat, pixels, coordenadas, permissões ou conteúdo privado. Atualização transacional; erro de leitura não sobrescreve a memória anterior. Ativado pelo perfil supervisionado, opt-out BRAINNET_GENISIS_CONTINUITY=0.
+- Revisão em observação ociosa a cada 30 s, antes da tarefa e ao finalizar tarefa; consulta de identidade reconstrói estado atual e compara com o anterior inclusive após restart. Ausência ou erro não se torna prova de identidade ou competência.
+- Ciclo operacional inicial: observar → consultar história → executar rota existente → registrar resultado → ajustar escolha futura. Uma falha real HTTP 404 na inferência visual aprende a solicitar catálogo local antes de nova tentativa daquele modelo. Apenas ausência reconfirmada evita inferência; modelo presente permite caminho original. Não altera permissões, não autoimplanta código e não prova generalização estrutural ou uma espiral matemática global.
+- Regressão focal Linux/Windows hospedado e teste de reabertura em processo distinto. Windows físico, regressão integral, aprendizagem estrutural de conceitos gerais e unificação de todos os planos ainda não demonstrados.

@@ -125,6 +125,7 @@ def translate(bridge,text,budget,context=None,*,recovery=False,read_only=False):
         state={'windows':desktop.get('windows',[])[:8],
                'browser':shared.get('internal_browser',{}),
                'genesis':shared.get('genesis',{'status':'UNAVAILABLE'}),
+               'self_continuity':shared.get('self_continuity',{'persistence':'SESSION_ONLY'}),
                'concept_candidates':list(shared.get('concept_candidates',()))[:2],
                'public_memory':shared.get('public_memory',{}).get('candidates',[])[:2],
                'entity_memory':shared.get('entity_memory',{'status':'UNAVAILABLE','candidates':[]})}

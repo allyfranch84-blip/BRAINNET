@@ -461,7 +461,15 @@ class BrainnetKernel:
                 except Exception as exc:
                     logger.warning('[ADAPTIVE-OBSERVE] indisponivel: %s', type(exc).__name__)
             logger.info("Kernel iniciado; disponibilidade dos subsistemas opcionais não verificada.")
+            last_genisis=0.
             while self.is_running:
+                tick=getattr(self,'_genisis_idle_tick',None)
+                now=time.monotonic()
+                if callable(tick) and now-last_genisis>=30:
+                    with self._runtime_task_lock:idle=not self._runtime_tasks
+                    if idle:
+                        last_genisis=now
+                        await asyncio.to_thread(tick,'IDLE')
                 await asyncio.sleep(1.0)
         finally:
             self.is_running = False
@@ -502,6 +510,10 @@ class BrainnetBridge:
 
     def __init__(self, kernel: BrainnetKernel) -> None:
         self._kernel = kernel
+        self._genisis_continuity=None
+        if os.getenv('BRAINNET_GENISIS_CONTINUITY','0')=='1':
+            from genisis_continuity import SelfContinuity
+            self._genisis_continuity=SelfContinuity(Path(__file__).resolve().with_name('hmem_memory.db'))
         self._memory_maintenance = None
         self._memory_maintenance_lock = threading.Lock()
         from concept_activity import ConceptActivity
@@ -551,6 +563,18 @@ class BrainnetBridge:
         self._contextual_grounder = ContextualGrounder(
             self._kernel.context_engine, self._kernel.eye,
             lambda pid: psutil.Process(pid).create_time())
+
+    def _genisis_cycle(self,source,result=None):
+        if getattr(self,'_genisis_continuity',None) is None:return None
+        try:
+            from genisis_self import discover,revise
+            from genisis_continuity import visual_feedback
+            current=discover(self,self.get_conversation_status())
+            return revise(self,current,source=source,outcome=result.get('status','OTHER') if isinstance(result,dict) else None,
+                          visual=visual_feedback(result) if isinstance(result,dict) else None)
+        except Exception as exc:
+            logger.warning('[GENISIS] structural continuity: %s',type(exc).__name__)
+            return None
 
     def _falar_seguro(self, texto: str) -> None:
         try:
@@ -897,6 +921,7 @@ class BrainnetBridge:
                 handler_started = time.perf_counter()
                 if profile is not None:
                     profile['setup_and_events_ms'] = (handler_started-command_started)*1000-profile['preparation_ms']
+                self._genisis_cycle('BEFORE_TASK')
                 from browser_task_plan import candidate_request,grounded_fast_path,deliberate
                 from operational_self import capability_query,report
                 from genisis_self import identity_query,report_identity
@@ -1183,6 +1208,10 @@ class BrainnetBridge:
         self._push_event('aios:reasoning', {'task_id': task_budget.task_id, 'source': 'BrainnetBridge.send_command',
                          'timestamp': time.time(), 'state': task_phase, 'kind': 'task_finished',
                          'result_status': result.get('status'), 'budget': result['task_budget']})
+        if task_phase=='FINISHED':
+            continuity=self._genisis_cycle('AFTER_TASK',result)
+            if continuity is not None:
+                result['genisis_continuity']=continuity
         final_meta=result.get('chat_vehicle') or {}
         ac=result.get('concept_acquisition') or {}
         summary=('Resultado: '+str(result.get('status','UNKNOWN'))+
@@ -3494,8 +3523,18 @@ class BrainnetBridge:
                     self._ui_concept_schemas=memory=UIConceptSchemas.local()
             except Exception as exc:logger.warning('[UI_CONCEPT] initialization: %s',type(exc).__name__)
         from perception_route import report as route_report
-        from vision_eye import observation_model
+        from vision_eye import observation_model,OLLAMA_CHAT_URL
         model=observation_model('ground')
+        receipt['visual_model']=model
+        from genisis_continuity import catalog_preflight
+        preflight=catalog_preflight(getattr(self,'_genisis_continuity',None),model,OLLAMA_CHAT_URL,budget)
+        if preflight is not None:
+            receipt['genisis_catalog']=preflight
+            route_report(self,budget,'GENISIS_ADAPTATION','OBSERVED' if preflight in ('MODEL_PRESENT','MODEL_MISSING') else 'INCOMPLETE','Experiência anterior acionou verificação atual do catálogo: '+preflight+'.',model)
+            if preflight=='MODEL_MISSING':
+                receipt['visual_status']='VISUAL_UNAVAILABLE'
+                receipt['visual_diagnostic']={'stage':'PREPARE','reason':'MODEL_MISSING_CURRENT_CATALOG'}
+                return reply('TARGET_REQUIRED','O catálogo local atual não contém o modelo visual configurado '+model+'. Evitei uma inferência redundante; nenhum clique executado.',situated_stage='VISUAL')
         route_report(self,budget,'VLM_GROUND','PROCESSING','Rota VLM candidata para localizar controle; preparando região da janela.',model)
         observation=locate(target,monitors,plan,vision,budget,memory=memory,report=lambda status,message:route_report(self,budget,'VLM_GROUND',status,message,model))
         route_report(self,budget,'VLM_GROUND','OBSERVED' if observation['status']=='VISUAL_CANDIDATE' else 'INCOMPLETE','Localização visual: '+observation['status']+'.',model)
@@ -8611,6 +8650,7 @@ if __name__ == "__main__":
         atexit.register(kernel.inference_supervisor.stop)
         kernel.inference_supervisor.launch(reset=os.getenv('BRAINNET_RESET_INFERENCE','0')=='1')
     bridge = BrainnetBridge(kernel)
+    if bridge._genisis_continuity is not None:kernel._genisis_idle_tick=bridge._genisis_cycle
     kernel.bridge.pointer_observer = lambda event: bridge._push_event("aios:pointer", event)
 
     t = threading.Thread(target=start_kernel_thread, args=(kernel,), daemon=True)
