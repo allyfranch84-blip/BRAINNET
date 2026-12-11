@@ -64,3 +64,14 @@ def test_repeat_is_predictable_not_verified():
     assert ordered['predictive_gain_bits'] > 2
     assert abs(shuffled['predictive_gain_bits']) < .2
     assert not ordered['semantic_verified'] and not ordered['learning_verified']
+
+
+def test_error_detail_preserved(tmp_path):
+    def missing(*args):
+        raise RuntimeError('HTTP_404: model not found')
+        yield
+    p = tmp_path/'session.jsonl'
+    r = collect(p, stream=missing)
+    assert r['status'] == 'ERROR_RuntimeError'
+    assert r['error_detail'] == 'HTTP_404: model not found'
+    assert json.loads(p.read_text().splitlines()[-1])['error_detail'] == r['error_detail']

@@ -23,7 +23,14 @@ def local_stream(payload, port):
                      {'Content-Type': 'application/json'})
         response = conn.getresponse()
         if response.status != 200:
-            raise RuntimeError('HTTP_' + str(response.status))
+            detail = response.read(2048).decode('utf-8', errors='replace')
+            try:
+                parsed = json.loads(detail)
+                if isinstance(parsed, dict):
+                    detail = str(parsed.get('error', detail))
+            except ValueError:
+                pass
+            raise RuntimeError('HTTP_' + str(response.status) + ': ' + detail[:160])
         while True:
             line = response.readline(MAX_LINE + 1)
             if not line:
@@ -48,6 +55,7 @@ def collect(path, *, port=11435, rounds=16, seconds=300, tokens=128,
     tail = '\n'
     status = 'ROUND_LIMIT'
     empty = completed = size = 0
+    error_detail = None
     with Path(path).open('xb') as file:
         def record(row, *, final=False):
             nonlocal size
@@ -106,9 +114,11 @@ def collect(path, *, port=11435, rounds=16, seconds=300, tokens=128,
             status = 'ARCHIVE_LIMIT'
         except Exception as exc:
             status = 'ERROR_'+type(exc).__name__
+            error_detail = ''.join(c if c.isprintable() and ord(c) < 128 else '?' for c in str(exc))[:160]
         record({'kind':'end', 'status':status, 'completed_rounds':completed,
-                'seconds_elapsed':round(clock()-start,3)}, final=True)
-    return {'status':status, 'completed_rounds':completed, 'archive':str(path)}
+                'seconds_elapsed':round(clock()-start,3), 'error_detail':error_detail}, final=True)
+    return {'status':status, 'completed_rounds':completed, 'archive':str(path),
+            'error_detail':error_detail}
 
 
 def predictability(text):
