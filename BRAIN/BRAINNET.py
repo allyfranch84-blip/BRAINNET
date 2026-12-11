@@ -568,10 +568,11 @@ class BrainnetBridge:
         if getattr(self,'_genisis_continuity',None) is None:return None
         try:
             from genisis_self import discover,revise
-            from genisis_continuity import visual_feedback
+            from genisis_continuity import visual_feedback,structural_feedback
             current=discover(self,self.get_conversation_status())
             return revise(self,current,source=source,outcome=result.get('status','OTHER') if isinstance(result,dict) else None,
-                          visual=visual_feedback(result) if isinstance(result,dict) else None)
+                          visual=visual_feedback(result) if isinstance(result,dict) else None,
+                          structural=structural_feedback(result) if isinstance(result,dict) else None)
         except Exception as exc:
             logger.warning('[GENISIS] structural continuity: %s',type(exc).__name__)
             return None
@@ -924,8 +925,10 @@ class BrainnetBridge:
                 self._genisis_cycle('BEFORE_TASK')
                 from browser_task_plan import candidate_request,grounded_fast_path,deliberate
                 from operational_self import capability_query,report
-                from genisis_self import identity_query,report_identity
-                if identity_query(text):
+                from genisis_self import identity_query,report_identity,report_history
+                if text.strip().casefold()=='/identidade historico':
+                    result=report_history(self)
+                elif identity_query(text):
                     result=report_identity(self,self.get_conversation_status())
                 elif text.strip().casefold() == '/visao continua' or text.strip().casefold().startswith('/visao continua '):
                     from visual_continuity_command import command as continuous_command
@@ -3791,9 +3794,14 @@ class BrainnetBridge:
                                                   'partial':context['partial'],'source':context['source']}
                     logger.info('[SITUATED_SCENE] nodes=%d relations=%d partial=%s',
                                 len(context['nodes']),len(context['relations']),context['partial'])
-                resolution=control_resolution(plan,controls)
+                continuity=getattr(self,'_genisis_continuity',None)
+                learned=bool(continuity is not None and requested!='other' and continuity.learned_function(requested))
+                resolution=control_resolution(plan,controls,learned_unique=learned)
                 receipt['control_resolution']=resolution['method']
-                if resolution['method']=='UIA_EXACT_LABEL':
+                if resolution['method']=='UIA_LEARNED_UNIQUE_FUNCTION':
+                    control=resolution['control']
+                    stage('GENISIS_ADAPTATION','OBSERVED','Experiências anteriores de foco permitem priorizar o único candidato funcional atual em leitura; revalidação independente ainda obrigatória.')
+                elif resolution['method']=='UIA_EXACT_LABEL':
                     control=resolution['control']
                     stage('UIA','OBSERVED','Rótulo exato e único encontrado; dispensando seleção neural, ainda requer revalidação.')
                 else:
@@ -3816,7 +3824,7 @@ class BrainnetBridge:
             control={**control,'target_role':plan['target_role']}
             receipt['observed_control_type']=control['type']
             receipt['observed_control_roles']=control['roles']
-            receipt['semantic_grounding']=('UIA_EXACT_LABEL_CANDIDATE' if control.get('exact_label') else 'MODEL_SELECTED_ROLE_COMPATIBLE')
+            receipt['semantic_grounding']=('UIA_LEARNED_FUNCTION_CANDIDATE' if receipt.get('control_resolution')=='UIA_LEARNED_UNIQUE_FUNCTION' else 'UIA_EXACT_LABEL_CANDIDATE' if control.get('exact_label') else 'MODEL_SELECTED_ROLE_COMPATIBLE')
             # A type match is not an independent semantic verification.
             logger.info('[SITUATED_GOAL] target_role=%s control_type=%s',plan['target_role'],control['type'])
             if action=='interact_control' and plan['target_role']=='text_entry' and text_entry_supported(control):

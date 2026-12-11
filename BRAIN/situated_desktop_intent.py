@@ -172,7 +172,7 @@ def candidates(rows,window,monitors,monitor_ref,action,target_role=None):
         if len(out)>100:return {}
     return out
 
-def control_resolution(goal,controls):
+def control_resolution(goal,controls,*,learned_unique=False):
     """Resolve the current grounding gap, not an action permission.
     Exact observed labels avoid neural selection. Ambiguity stays a gap."""
     from abstract_understanding import GoalFrame
@@ -188,6 +188,13 @@ def control_resolution(goal,controls):
              and label and ' '.join(row.get('name','').casefold().split())==label]
     if len(matches)==1:
         return result('UIA_EXACT_LABEL',(),{**matches[0],'exact_label':matches[0]['name']})
+    # Only a read-only locate, already filtered by current functional evidence.
+    # The caller must independently reobserve function and native identity.
+    if (learned_unique is True and goal.get('action')=='locate_control'
+        and goal['target_role']=='text_entry' and goal.get('target_concept') in ('message_composer','search_query','document_editor','form_field')
+        and len(controls)==1):
+        only=next(iter(controls.values()))
+        if matches_role(only,goal['target_role']):return result('UIA_LEARNED_UNIQUE_FUNCTION',(),only.copy())
     return result('LLM_CONTROL_SELECTION',('control_identity',))
 
 def prompt_control(goal,window,controls,*,scene_context=None):

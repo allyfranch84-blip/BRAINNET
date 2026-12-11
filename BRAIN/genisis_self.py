@@ -92,12 +92,12 @@ def _facts(state):
     return facts
 
 
-def revise(bridge, state, *, source='QUERY', outcome=None, visual=None):
+def revise(bridge, state, *, source='QUERY', outcome=None, visual=None, structural=None):
     """Compare runtime evidence, optionally using the existing durable H-MEM."""
     current = _facts(state)
     store=getattr(bridge,'_genisis_continuity',None)
     if store is not None:
-        durable=store.observe(current,source=source,outcome=outcome,visual=visual)
+        durable=store.observe(current,source=source,outcome=outcome,visual=visual,structural=structural)
         if durable is not None:return durable
     with _HISTORY_LOCK:
         previous, revision = getattr(bridge, '_genisis_self_previous', (None, 0))
@@ -110,6 +110,22 @@ def revise(bridge, state, *, source='QUERY', outcome=None, visual=None):
             'scope': 'SESSION_IDENTITY_QUERIES', 'learning_verified': False,
             'persistence':'UNAVAILABLE' if store is not None else 'SESSION_ONLY'}
 
+
+def report_history(bridge):
+    store=getattr(bridge,'_genisis_continuity',None)
+    state=store.summary() if store is not None else {'persistence':'SESSION_ONLY'}
+    rows=store.history() if store is not None else []
+    lines=['Histórico autobiográfico estrutural — '+state['persistence']+'.']
+    if state['persistence']=='H_MEM_LOCAL':
+        lines.append('Sessões: '+str(state['sessions'])+'; revisão: '+str(state['revision'])+
+                     '; resultados de tarefas contabilizados: '+str(state['outcome_count'])+'.')
+        for row in reversed(rows):
+            changes='; '.join(c['property']+': '+str(c['before'])+' → '+str(c['now']) for c in row['changes'][:8])
+            lines.append('Revisão '+str(row['revision'])+' ('+row['source']+'): '+(changes or 'estado inicial registrado')+'.')
+        lines.append('Registros anteriores não provam o estado atual nem competência geral.')
+    return {'status':'OBSERVED' if state['persistence']=='H_MEM_LOCAL' else 'UNAVAILABLE',
+            'reply':'\n\n'.join(lines),'self_history':rows,'self_continuity':state,
+            'semantic_learning_blocked':True,'logs':[],'dispatched':False,'goal_verified':False}
 
 def report_identity(bridge, settings, text=None):
     s = discover(bridge, settings)
@@ -124,7 +140,7 @@ def report_identity(bridge, settings, text=None):
         if s['model_role'] in ('EMBEDDING_ONLY', 'NO_COMPLETION'):
             lines.append('A configuração indica um modelo sem geração de texto.')
     if history.get('scope')=='PERSISTENT_HOST_METADATA':
-        lines.append('Minha continuidade estrutural no H-MEM registra '+str(history['sessions'])+' sessões e revisão '+str(history['revision'])+'. Estados anteriores são históricos, não observações atuais.')
+        lines.append('Minha continuidade estrutural no H-MEM registra '+str(history['sessions'])+' sessões e revisão '+str(history['revision'])+'. Estados anteriores são históricos, não observações atuais. Use /identidade historico para consultar revisões preservadas.')
     if history['baseline']:
         lines.append('Esta é a primeira observação comparativa disponível.')
     elif history['changes']:

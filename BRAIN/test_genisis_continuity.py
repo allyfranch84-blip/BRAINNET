@@ -68,3 +68,38 @@ def test_failure_without_real_inference_not_learned(tmp_path):
                        'visual_diagnostic':{'stage':'CAPTURE','http_status':404}}}
     a.observe(facts(),outcome='TARGET_REQUIRED',visual=visual_feedback(r))
     assert not a.needs_catalog_check('test:3b')
+
+
+def test_structural_learning_only_after_two_observed_focus_effects(tmp_path):
+    from genisis_continuity import structural_feedback
+    from situated_desktop_intent import control_resolution
+    p=tmp_path/'hmem_memory.db';a=SelfContinuity(p)
+    g={'goal':'focus_field','target_role':'text_entry','target_concept':'message_composer',
+        'effect_verified':True,'focus_requested':True,'window_verified':True,'control_verified':True,
+        'physical_input_dispatched':False,'functional_fusion':{'concept':'message_composer','reobserved':True,'sources':['UIA']}}
+    r={'status':'EFFECT_VERIFIED','dispatched':True,'situated_goal':g}
+    a.observe(facts(),structural=structural_feedback(r))
+    assert not a.learned_function('message_composer')
+    a.observe(facts(),structural=structural_feedback(r))
+    b=SelfContinuity(p);b.observe(facts())
+    assert b.learned_function('message_composer') and not b.learned_function('search_query')
+    goal={'action':'locate_control','target':'campo de mensagem','target_role':'text_entry','target_concept':'message_composer'}
+    row={'name':'','type':'EditControl','roles':['text_entry'],'runtime_id':(3,),'point':(40,20)}
+    assert control_resolution(goal,{'c0':row},learned_unique=True)['method']=='UIA_LEARNED_UNIQUE_FUNCTION'
+    assert control_resolution({**goal,'action':'focus_field'},{'c0':row},learned_unique=True)['method']=='LLM_CONTROL_SELECTION'
+    assert control_resolution(goal,{'c0':row,'c1':row},learned_unique=True)['method']=='LLM_CONTROL_SELECTION'
+    assert control_resolution(goal,{'c0':row},learned_unique=False)['method']=='LLM_CONTROL_SELECTION'
+    b.observe(facts(),structural=structural_feedback({'status':'TARGET_CHANGED','situated_goal':{**g,'control_resolution':'UIA_LEARNED_UNIQUE_FUNCTION'}}))
+    assert not b.learned_function('message_composer')
+    assert structural_feedback({**r,'dispatched':False}) is None
+
+def test_history_recovered_and_cannot_mutate_store(tmp_path):
+    from genisis_self import report_history
+    p=tmp_path/'hmem_memory.db';a=SelfContinuity(p)
+    a.observe(facts())
+    a.observe(facts('STOPPED'))
+    b=SelfContinuity(p);b.observe(facts('STOPPED'))
+    r=report_history(SimpleNamespace(_genisis_continuity=b))
+    assert r['status']=='OBSERVED' and 'SAMPLING' in r['reply'] and 'STOPPED' in r['reply']
+    r['self_history'].clear()
+    assert len(b.history())==2
