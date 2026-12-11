@@ -16,3 +16,5 @@ A visão deixa de esperar por uma pergunta: um presente visual periférico come�
 A identidade começa nas relações entre partes; reconhecer uma ausência não é o mesmo que observar uma contradição.
 
 A espiral de Fermat preservou mais distinções de forma sob amostragem escassa neste ensaio; sua vantagem não foi universal. A identidade estrutural reduziu a dependência de semelhança, mas revelou classes confundidas por invariantes insuficientes.
+
+Antes de nomear a si, distinguir as consequências das próprias intervenções; quando a evidência não distingue, preservar a incerteza.
