@@ -964,7 +964,8 @@ class BrainnetBridge:
                     observed_context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),
                         getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
                     deliberated=True
-                    result=deliberate(self,text,task_budget,observed_context,answer=semantic_answer)
+                    result=deliberate(self,text,task_budget,observed_context,answer=semantic_answer,
+                        specialist=lambda goal:self._send_command_impl(text,semantic_goal=goal))
                 if result is None:
                     self._push_event('aios:reasoning',{'task_id':task_budget.task_id,'source':'BrainnetBridge.router',
                         'kind':'route_decision','state':'PROCESSING','timestamp':time.time(),
@@ -1712,7 +1713,7 @@ class BrainnetBridge:
         return {'status':result['status'],'reply':reply+' Somente leitura.', 'foveal_result':result,
                 'logs':[], 'dispatched':False}
 
-    def _send_command_impl(self, text: str, *, physical_lab=False) -> Dict[str, Any]:
+    def _send_command_impl(self, text: str, *, physical_lab=False, semantic_goal=None) -> Dict[str, Any]:
         from parser_contract import analyze_literal_intent, parse_supervised_mouse_move
         if text.strip().casefold().startswith('/mouse fisico '):
             command=text.strip()[len('/mouse fisico '):]
@@ -2467,7 +2468,15 @@ class BrainnetBridge:
         from conversation_policy import independent_question
         # A read-only intent does not require a motor interpreter. Do not
         # let disabling the motor disable this conversational path.
-        plain_conversation=(not physical_lab and not prompt_raw.startswith('/') and
+        # Reuse the semantic proposal from the existing first pass rather than
+        # letting a second lexical conversation heuristic discard the objective.
+        # All specialist effect/target/authorization checks remain mandatory.
+        from situated_web_intent import explicit_click_reference,effect_evidence
+        specialist_goal=(isinstance(semantic_goal,dict) and
+            (semantic_goal.get('effect')=='specialist' or
+             (semantic_goal.get('effect')=='access' and semantic_goal.get('kind')=='physical')))
+        explicit_control=bool(explicit_click_reference(prompt_raw) and effect_evidence(prompt_raw,'interact_control'))
+        plain_conversation=(not physical_lab and not prompt_raw.startswith('/') and not specialist_goal and not explicit_control and
             (independent_question(prompt_raw) or clearly_conversational(prompt_raw) or not needs_situated_context(prompt_raw)))
         if not physical_lab and classify_message(prompt_raw)=='NEGATION':
             semantic_route='NEGATION'
@@ -2567,6 +2576,9 @@ class BrainnetBridge:
                 return self._execute_semantic_motor(prompt_raw,physical_lab=physical_lab)
             finally:
                 self._semantic_sequence_lock.release()
+        if getattr(self._kernel, 'minimal_mode', False) and (specialist_goal or explicit_control) and semantic_route is None:
+            return {'reply':'A intenção foi encaminhada ao especialista, mas nenhuma operação com alvo e efeito verificáveis foi confirmada. Não executei entrada.',
+                    'status':'TARGET_REQUIRED','code':'SITUATED_GOAL_UNCONFIRMED','logs':[],'dispatched':False}
         if getattr(self._kernel, 'minimal_mode', False) and not (p_norm.startswith('/uia scan') or p_norm.startswith('/uia world') or parse_supervised_mouse_move(prompt_raw)):
             return {'reply':'Não encontrei uma rota operacional verificável para esta solicitação no perfil atual. Nenhuma nova ação executada.',
                     'logs':[], 'status':'UNAVAILABLE','code':'MINIMAL_ROUTE_UNRESOLVED','dispatched':False}

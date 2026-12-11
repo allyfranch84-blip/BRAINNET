@@ -42,3 +42,8 @@ Rota social: evento explícito e recibo SOCIAL_NEURAL_DIRECT, sem alegar latênc
 ## R06 — visual route receipts and CPU shape hypotheses (candidate)
 - Live CAPTURE/CPU_GEOMETRY/OCR/OBJECT_DETECTOR/TEXT_ON_OCR/VLM_GROUND/OWN_DOM_SELECTOR receipts. Distinguish textual interpretation from pixel model, correct ground model selection. No new motor permissions or arbitrary clicks.
 - Shape candidates in existing captured frame, bounded nested contours; not proof of Paint content or control identity. Native tagged thinking split before final expression. No new photo description route in this increment; VLM image understanding and real hardware evaluation pending.
+
+
+## Planner sprint 1/4 — preservar intenção entre roteamento e especialista
+- Base R06, sem promoção operacional. O consumidor existente recebe a proposta semântica validada; não a substitui por uma nova heurística de conversação. Referências explícitas a controles conservam o caminho situado. Negação, contrato de efeito, identidade e autorização permanecem obrigatórios.
+- Testes de encaminhamento único, diagnóstico e negação; validação física ainda pendente. Não significa planejamento geral demonstrado.

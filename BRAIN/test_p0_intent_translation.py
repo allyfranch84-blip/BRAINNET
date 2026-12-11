@@ -164,3 +164,24 @@ def test_invalid_observation_reconsiders_read_only_without_vocabulary_gate():
     assert len(b.calls)==2 and 'exclusivamente informativa' in b.calls[1]
     assert r['intent_translation']['first_pass']['code']=='INVALID_OBSERVATION_GOAL'
     assert b._browser_task_plan is None
+
+def test_specialist_receives_same_validated_goal_once():
+    b=Bridge(encoded('specialist','none'))
+    calls=[]
+    def execute(goal):
+        calls.append(goal)
+        return {'status':'TARGET_REQUIRED','reply':'inspect target','dispatched':False}
+    r=planner.deliberate(b,'localize o controle de ampliação',Budget(),specialist=execute)
+    assert calls==[{'effect':'specialist','kind':'none','target':''}]
+    assert r['intent_translation']['effect']=='specialist' and not r['dispatched']
+    assert len(b.calls)==1
+
+def test_diagnostic_does_not_call_specialist():
+    b=Bridge(encoded('specialist','none'))
+    def forbidden(goal):raise AssertionError('diagnostic must not dispatch')
+    assert planner.deliberate(b,'localize o controle',Budget(),specialist=forbidden,diagnostic_only=True)['status']=='OBSERVED'
+
+def test_negation_does_not_call_specialist():
+    b=Bridge(encoded('no_action','none'))
+    def forbidden(goal):raise AssertionError('negative intent')
+    assert planner.deliberate(b,'não clique',Budget(),specialist=forbidden)['status']=='CONVERSATION'

@@ -386,7 +386,7 @@ def propose(bridge,text,budget,context=None,*,recovery=False):
             'task_plan':{'steps':steps,'phase':'PROPOSED','completed':0}}
     return resume(bridge,context,budget)
 
-def deliberate(bridge,text,budget,context=None,*,answer=None,recovery=False,diagnostic_only=False):
+def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,recovery=False,diagnostic_only=False):
     """Translate the desired effect before selecting the existing specialist.
 
     No synthetic commands, no lexical opening fallback, no model-generated
@@ -445,7 +445,10 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,recovery=False,diag
     if effect=='answer' or (effect=='access' and kind=='abstract'):
         return attach(answer()) if callable(answer) else None
     if effect=='specialist' or (effect=='access' and kind=='physical'):
-        return None
+        # The validated intent remains the input to the existing specialist.
+        # It is not permission and cannot authorize an operation by itself.
+        budget.check_active()
+        return attach(specialist(decision)) if callable(specialist) else None
     if effect=='web_plan':
         return attach(propose(bridge,text,budget,context))
     if effect=='uncertain':
