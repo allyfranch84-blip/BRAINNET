@@ -928,8 +928,10 @@ class BrainnetBridge:
                     # router. A pending goal alone never authorizes a search.
                     result=self._resume_browser_search_goal(text)
                     if result is None and chat_mode=='auto':
-                        from conversation_router import local_conversation
-                        result=local_conversation(text,model_settings=self.get_conversation_status())
+                        from conversation_router import local_conversation,social_conversation
+                        result=social_conversation(text,getattr(self,'_chat_history',[]),self._budgeted_conversation)
+                        if result is None:
+                            result=local_conversation(text,model_settings=self.get_conversation_status())
                     if (result is None and getattr(kernel,'minimal_mode',False)
                             and isinstance(command_chat_scope,str)
                             and not getattr(self,'_workspace_context_ids',())):
@@ -1859,8 +1861,10 @@ class BrainnetBridge:
         # These narrow local skills are independent of the motor and model.
         # Preserve explicit LLM/hybrid/C/D comparison modes unchanged.
         if not physical_lab and getattr(self,'_vehicle_chat_mode','auto')=='auto':
-            from conversation_router import local_conversation,self_model_query
-            local_reply=local_conversation(prompt_raw,model_settings=self.get_conversation_status())
+            from conversation_router import local_conversation,self_model_query,social_conversation
+            local_reply=social_conversation(prompt_raw,getattr(self,'_chat_history',[]),self._budgeted_conversation)
+            if local_reply is None:
+                local_reply=local_conversation(prompt_raw,model_settings=self.get_conversation_status())
             if self_model_query(prompt_raw):
                 model=self.get_conversation_status()
                 local_reply={'status':'CONVERSATION','reply':'Modelo conversacional configurado: '+model['model']+
@@ -5973,7 +5977,13 @@ class BrainnetBridge:
             limits={**limits,'timeout':prose_timeout(budget.reasoning_mode,limits['timeout'])}
         limits=thinking_prose_limits(limits,model,vehicle_stage,settings.get('automatic') and not vehicle_model)
         budget.check_active()
-        if not structured_intent and not visual_generation and vehicle_stage in (None,'chat_direct','chat_quality'):
+        from conversation_router import social_greeting
+        social=(not structured_intent and not visual_generation and vehicle_stage=='chat_direct'
+                and social_greeting(specialist_question))
+        if social and settings.get('automatic') and not vehicle_model:
+            limits={**limits,'num_predict':min(1024,limits['num_predict']),
+                    'num_ctx':min(4096,limits['num_ctx'])}
+        if not social and not structured_intent and not visual_generation and vehicle_stage in (None,'chat_direct','chat_quality'):
             from conversation_policy import independent_question
             # An autonomous informational question does not need the inventory
             # of motors, sensors and unavailable interfaces in its prompt.

@@ -8,7 +8,6 @@ from inference_backend import InferenceResult
 from test_moac_chat_vehicle import setup_bridge
 
 @pytest.mark.parametrize("question,skill",[
-    ("oi como vai?","greeting"),("Olá, tudo bem?","greeting"),
     ("qual o seu nome?","identity"),("Quem é você?","identity"),
     ("escolha um numero aleatorio","random_integer")])
 def test_local_skill(question,skill):
@@ -47,7 +46,7 @@ def test_live_dispatch_contract(monkeypatch):
     b._situated_web_request=Mock(side_effect=AssertionError("no situated interpretation"))
     b._translate_desktop_goal=Mock(side_effect=AssertionError("no desktop grounding"))
     b._budgeted_conversation=Mock(side_effect=AssertionError("no model"))
-    for q in ("oi como vai?","qual o seu nome?","escolha um numero aleatorio"):
+    for q in ("qual o seu nome?","escolha um numero aleatorio"):
         r=b.send_command(q)
         assert r["status"]=="CONVERSATION"
         assert r["task_budget"]["inference_calls_used"]==0
@@ -70,3 +69,20 @@ def test_chat_independent_of_motor_toggle(monkeypatch):
     assert r["status"]=="CONVERSATION"
     assert b._budgeted_conversation.call_count==1
     assert r["chat_vehicle"]["path"]=="LLM_FALLBACK"
+
+def test_greetings_use_neural_chat_without_motor_or_fixed_answer(monkeypatch):
+    b=setup_bridge(monkeypatch)
+    b._situated_web_request=Mock(side_effect=AssertionError("no situated interpretation"))
+    b._translate_desktop_goal=Mock(side_effect=AssertionError("no desktop grounding"))
+    b._budgeted_conversation=Mock(side_effect=[
+        InferenceResult("x","local","Oi, como vai?", "ollama",10,30,"stop"),
+        InferenceResult("y","local","Olá de novo!", "ollama",10,30,"stop")])
+    first=b.send_command("oi")
+    second=b.send_command("olá")
+    assert first["reply"]=="Oi, como vai?"
+    assert second["reply"]=="Olá de novo!"
+    assert first["status"]==second["status"]=="CONVERSATION"
+    assert not first["dispatched"] and not second["dispatched"]
+    assert b._budgeted_conversation.call_count==2
+    for call in b._budgeted_conversation.call_args_list:
+        assert call.kwargs["vehicle_stage"]=="chat_direct"

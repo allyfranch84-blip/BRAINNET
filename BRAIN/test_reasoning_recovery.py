@@ -150,3 +150,32 @@ def test_visual_stream_flushes_short_text_and_hides_split_fence():
         assert (visible,pending,hidden)==('Resposta ',marker[:i],False)
         assert split_visual_stream(pending+marker[i:]+'{"private":1}',marker)==('','',True)
     assert split_visual_stream('texto'+marker+'{}',marker)==('texto','',True)
+
+def test_social_greeting_uses_real_inference_contract_and_bounded_context():
+    from conversation_router import social_greeting,social_conversation,local_conversation
+    from inference_backend import InferenceResult,BackendUnavailable
+    from unittest.mock import Mock
+    for greeting in ("oi","olá","Olá, tudo bem?","bom dia","oi como vai?"):
+        assert social_greeting(greeting)
+        assert local_conversation(greeting) is None
+    for compound in ("oi e abra o navegador","olá, clique no link","/visao monitor 1","boa noite; feche o app"):
+        assert not social_greeting(compound)
+    infer=Mock(side_effect=[
+        InferenceResult("a","compact","Oi! Tudo bem?", "ollama",8,10,"stop"),
+        InferenceResult("b","compact","Olá, podemos continuar.", "ollama",8,10,"stop"),
+        BackendUnavailable("offline")])
+    history=[{"role":"user","text":"ANTIGO_PRIVADO"}]*4+[
+        {"role":"user","text":"CONTEXTO_ATUAL"},
+        {"role":"ai","text":"Thinking Process: INTERNAL_DIAGNOSTIC"}]
+    first=social_conversation("oi",history,infer)
+    second=social_conversation("olá",[],infer)
+    error=social_conversation("bom dia",[],infer)
+    assert first["reply"]=="Oi! Tudo bem?" and second["reply"]=="Olá, podemos continuar."
+    assert first["social_conversation"]["model"]=="compact"
+    assert first["semantic_learning_blocked"] and not first["dispatched"]
+    assert error["status"]=="UNAVAILABLE" and not error["dispatched"]
+    assert social_conversation("oi e abra o navegador",[],infer) is None
+    assert infer.call_count==3
+    prompt=infer.call_args_list[0].args[0]
+    assert "CONTEXTO_ATUAL" in prompt and "INTERNAL_DIAGNOSTIC" not in prompt
+    assert infer.call_args_list[0].kwargs=={"return_result":True,"vehicle_stage":"chat_direct","specialist_question":"oi"}

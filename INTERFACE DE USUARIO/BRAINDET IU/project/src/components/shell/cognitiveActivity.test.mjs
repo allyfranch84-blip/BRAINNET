@@ -139,3 +139,14 @@ test("cost receipt distinguishes complete zero, partial, tool-only and invalid a
  assert.equal(correlatedResultTrace({...result,task_budget:{task_id:"a"},cognitive_trace:{...trace,budget:{neural_cost:full}}}).budget.neural_cost,undefined);
  assert.equal(trace.budget.neural_cost,undefined);
 });
+
+test("lite orb preserves breathing and reduced motion while removing rotating layers",async()=>{
+ const {readFileSync}=await import("node:fs");
+ const css=readFileSync(new URL("./cognitiveActivity.css",import.meta.url),"utf8");
+ assert.match(css,/\.bn-cognitive-membrane\{[^}]*animation:bn-cognitive-breathe/);
+ assert.doesNotMatch(css,/\[data-lite="1"\] \.bn-cognitive-orb \*[^{}]*\{[^}]*animation:none/);
+ assert.match(css,/\[data-lite="1"\] \.bn-cognitive-current[^{}]*\{animation:none!important\}/);
+ assert.match(css,/\[data-lite="1"\] \.bn-cognitive-membrane[^{}]*\{animation-duration:7s\}/);
+ assert.match(css,/prefers-reduced-motion:reduce\)\{\.bn-cognitive-orb \*\{animation:none!important/);
+ assert.match(css,/\[data-state="blocked"\] \.bn-cognitive-membrane\{animation:none\}/);
+});

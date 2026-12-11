@@ -31,7 +31,7 @@ jobs:
           python -m pytest -q BRAIN/test_inference_backend.py BRAIN/test_reasoning_recovery.py BRAIN/test_adaptive_resource_controller.py BRAIN/test_cognitive_integration.py BRAIN/test_moac_discourse.py BRAIN/test_waves.py
       - name: Stream reducer regression
         working-directory: INTERFACE DE USUARIO/BRAINDET IU/project
-        run: node --test src/components/shell/moacStream.test.mjs
+        run: node --test src/components/shell/moacStream.test.mjs src/components/shell/cognitiveActivity.test.mjs
       - name: GUI production build
         working-directory: INTERFACE DE USUARIO/BRAINDET IU/project
         run: |
