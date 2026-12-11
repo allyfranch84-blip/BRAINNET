@@ -94,6 +94,23 @@ const ShellFxCtx = createContext({ lite: false });
 
 /* ── 2. Bridge: window.pywebview.api (com mock) ────────────────── */
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+function GenesisIndicator({kernel}){
+  const [data,setData]=useState(null);
+  useEffect(()=>{
+    let alive=true, busy=false;
+    const poll=async()=>{if(busy||!alive||!window.pywebview?.api?.get_genesis_status)return;busy=true;
+      try{const r=await kernel.call("get_genesis_status");if(alive)setData(r?.status?r:null);}
+      catch{if(alive)setData(null);}finally{busy=false;}};
+    poll();const timer=setInterval(poll,2500);
+    return()=>{alive=false;clearInterval(timer);};
+  },[kernel]);
+  if(!data)return null;
+  const active=data.status==="SAMPLING";
+  return <small role="status" title={"GÊNESE: "+data.status+" · /visao continua status ou parar"}
+    style={{color:active?"var(--cyan)":"var(--muted)",fontSize:10,padding:"2px 8px"}}>
+    GÊNESE · {active?("DISPLAY"+data.monitor+" · "+Number(data.sample_fps||0).toFixed(1)+" FPS") : data.status}
+  </small>;
+}
 function extractSchema(payload) {
   if (!payload || typeof payload !== "object") return null;
   if (Array.isArray(payload.widgets) || payload.layout) return payload;
@@ -1281,6 +1298,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
         </div>
       )}
       <div className="bn-chat-composer" style={{position:"relative"}}>
+      {!peek&&<GenesisIndicator kernel={kernel}/>}
       {queueOpen&&!peek&&<MessageQueuePanel key={archive.id||"unbound"} running={queueRunning} result={queueState?.chat===archive.id?queueState:null} disabled={pending||archive.busy||!archive.id} onRun={runMessageQueue} onCancel={stopExecution} onClose={()=>setQueueOpen(false)}/>}
       <VoiceReview draft={voiceDraft ?? null} setDraft={setVoiceDraft} onSend={onSend} pending={pending} status={voiceStatus}/>
       <form onSubmit={submit} className="bn-main-form" style={{ background: "var(--chip)", border: "1px solid var(--edge)" }}>

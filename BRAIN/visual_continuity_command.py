@@ -4,8 +4,11 @@ import re
 
 def command(bridge, text, budget):
     def reply(data):
-        import json
-        return {'status': data['status'], 'reply': 'Visão periférica contínua (sem interpretação semântica): '+json.dumps(data, ensure_ascii=False),
+        state=data['status']
+        message='GÊNESE: '+state+'.'
+        if 'frames' in data:message+=' '+str(data['frames'])+' amostras; frequência medida '+str(round(data.get('sample_fps',0),2))+' FPS.'
+        if data.get('scene'):message+=' Cena candidata disponível; use /visao continua cena.'
+        return {'status': state, 'reply': message,
                 'visual_continuity': data, 'semantic_learning_blocked': True, 'logs': [], 'dispatched': False}
 
     raw = ' '.join(text.casefold().split())
@@ -14,6 +17,11 @@ def command(bridge, text, budget):
     worker = getattr(manager, '_continuous_vision', None)
     if raw in ('/visao continua', '/visao continua status'):
         return reply(worker.snapshot() if worker else {'status': getattr(kernel,'_genesis_startup_status','IDLE')})
+    if raw in ('/visao continua cena','/visao continua mudancas'):
+        from genesis_scene import current_scene,render_scene
+        data=current_scene(kernel)
+        return {'status':data['status'],'reply':render_scene(data,changes=raw.endswith('mudancas')),'visual_continuity':data,
+                'semantic_learning_blocked':True,'logs':[],'dispatched':False}
     if raw == '/visao continua parar':
         cancel=getattr(kernel,'_genesis_cancel',None)
         if cancel is not None:cancel.set()
@@ -52,7 +60,7 @@ def command(bridge, text, budget):
         if cancel is not None:cancel.set()
     try:
         result = manager.continuous_vision().start(rect=rect, capture=capture, valid=valid,
-                                                   seconds=seconds, fps=fps, authorized=True)
+                                                   seconds=seconds, fps=fps, authorized=True,monitor=number)
     except ValueError:
         return reply({'status': 'INVALID_CAPTURE_BUDGET'})
     return reply(result)

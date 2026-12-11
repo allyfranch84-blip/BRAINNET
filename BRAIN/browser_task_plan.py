@@ -423,6 +423,11 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,con
         return None
     if effect=='no_action':
         return reply('CONVERSATION','Entendido. Não executarei essa ação.')
+    if effect=='observe_change':
+        reader=getattr(bridge,'_read_genesis_changes',None)
+        if context and context.get('kind') in ('NATIVE_TAB','SELECTED_TAB_UNCONFIRMED'):
+            return reply('PERCEPTION_INCOMPLETE','A comparação temporal da página não está disponível pela GÊNESE. Indique o monitor com /visao continua mudancas.')
+        return attach(reader()) if callable(reader) else reply('PERCEPTION_INCOMPLETE','Observação temporal indisponível.')
     if effect=='observe':
         from browser_context_read import read_surface_request
         situated_reader=getattr(bridge,'_read_situated_interface',None)

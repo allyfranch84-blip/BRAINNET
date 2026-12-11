@@ -1,11 +1,13 @@
 """Opt-in continuous peripheral vision; no model, disk, or actuator."""
 from threading import Event, Lock, Thread
+from copy import deepcopy
 from time import monotonic
 from PIL import Image, ImageChops
 
 
 class ContinuousVision:
-    def __init__(self):
+    def __init__(self,engine=None):
+        self.engine=engine
         self._lock = Lock()
         self._stop = Event()
         self._thread = None
@@ -13,7 +15,7 @@ class ContinuousVision:
 
     def snapshot(self):
         with self._lock:
-            return {**self._state, 'action_authorized': False,
+            return {**deepcopy(self._state), 'action_authorized': False,
                     'semantic_verified': False, 'llm_calls': 0}
 
     def stop(self):
@@ -29,7 +31,7 @@ class ContinuousVision:
         if thread is not None:thread.join(timeout)
         return thread is None or not thread.is_alive()
 
-    def start(self, *, rect, capture, valid, seconds, fps, authorized=False, automatic=False, busy=lambda:False):
+    def start(self, *, rect, capture, valid, seconds, fps, authorized=False, automatic=False, busy=lambda:False, monitor=None):
         if authorized is not True:
             raise PermissionError('EXPLICIT_CAPTURE_AUTHORIZATION_REQUIRED')
         if ((automatic is True and (seconds is not None or type(fps) is not int or not 1<=fps<=2))
@@ -45,17 +47,21 @@ class ContinuousVision:
             if self._thread is not None and self._thread.is_alive():
                 return {'status': 'BUSY', 'action_authorized': False}
             self._stop.clear()
-            self._state = {'status': 'STARTING', 'frames': 0, 'requested_fps': fps, 'automatic': automatic is True}
-            self._thread = Thread(target=self._run, args=(rect, capture, valid, seconds, fps, automatic is True, busy), name='brainnet-genesis', daemon=True)
+            self._state = {'status': 'STARTING', 'frames': 0, 'requested_fps': fps, 'automatic': automatic is True,'monitor':monitor,'rect':rect}
+            self._thread = Thread(target=self._run, args=(rect, capture, valid, seconds, fps, automatic is True, busy, monitor), name='brainnet-genesis', daemon=True)
             self._thread.start()
         return self.snapshot()
 
-    def _run(self, rect, capture, valid, seconds, fps, automatic, busy):
+    def _run(self, rect, capture, valid, seconds, fps, automatic, busy, monitor):
         start = monotonic()
         deadline = float('inf') if automatic else start + seconds
         previous = None
         frames = changed = stable = 0
         status = 'COMPLETED'
+        scene=None;last_change_at=0;last_change_bbox=None;last_analysis=0
+        if automatic:
+            from genesis_scene import SceneAccumulator
+            accumulator=SceneAccumulator(self.engine)
         try:
             while not self._stop.is_set() and monotonic() < deadline:
                 tick = monotonic()
@@ -72,7 +78,6 @@ class ContinuousVision:
                     status = 'TARGET_CHANGED'
                     break
                 small = frame.convert('RGB').resize((160, 90), Image.Resampling.BOX)
-                del frame
                 box = None
                 if previous is not None:
                     # Exact difference in reduced RGB space, not proof of full-frame stability.
@@ -80,6 +85,27 @@ class ContinuousVision:
                     changed += int(box is not None)
                     stable = stable + 1 if box is None else 0
                 previous = small
+                sampled_at=monotonic()
+                if box is not None:
+                    last_change_at=sampled_at
+                    last_change_bbox=box
+                # Deep peripheral analysis is bounded and yields to foreground.
+                if automatic and not busy() and (scene is None or sampled_at-last_analysis>=4 or (last_change_at>last_analysis and sampled_at-last_analysis>=1.5)):
+                    last_analysis=sampled_at
+                    try:
+                        from visual_feature_scan import scan_frame
+                        from visual_object_detector import detect_configured
+                        reduced=frame.copy()
+                        reduced.thumbnail((640,640),Image.Resampling.BOX)
+                        summary=scan_frame(reduced,monitor or 1)['summary']
+                        detector=detect_configured(reduced,active=lambda:not self._stop.is_set() and valid() is True and not busy())
+                        if not self._stop.is_set() and valid() is True:
+                            scene=accumulator.update(summary,detector,sampled_at)
+                    except Exception:
+                        scene=None
+                del frame
+                if self._stop.is_set() or valid() is not True:
+                    status='TARGET_CHANGED';break
                 frames += 1
                 elapsed = monotonic()-start
                 cost = monotonic()-tick
@@ -96,7 +122,9 @@ class ContinuousVision:
                                    'automatic': automatic, 'target_fps': 1/interval,
                                    'last_sample_ms': cost*1000,
                                    'changed_grid_bbox': box, 'grid_size': (160, 90),
-                                   'observed_at': monotonic()}
+                                   'observed_at': sampled_at,'monitor':monitor,'rect':rect,
+                                   'last_change_at':last_change_at,'last_change_bbox':last_change_bbox,
+                                   'scene':scene}
                 self._stop.wait(max(0, min(deadline, tick+interval)-monotonic()))
         except Exception:
             status = 'CAPTURE_UNAVAILABLE'

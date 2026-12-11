@@ -32,7 +32,7 @@ async def start_automatic(kernel, *, wait_seconds=30, poll_seconds=.25):
                         return bool(kernel._runtime_tasks)
                 if not valid():break
                 result=manager.continuous_vision().start(rect=rect,capture=capture,valid=valid,
-                         seconds=None,fps=2,authorized=True,automatic=True,busy=busy)
+                         seconds=None,fps=2,authorized=True,automatic=True,busy=busy,monitor=1)
                 kernel._genesis_startup_status=result['status']
                 logger.info('[GENESIS] monitor=1 auto=true status=%s max_fps=2',result['status'])
                 return

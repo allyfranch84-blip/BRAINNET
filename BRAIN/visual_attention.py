@@ -54,7 +54,7 @@ class VisualAttentionManager:
         with self._lock:
             worker=getattr(self,'_continuous_vision',None)
             if worker is None:
-                worker=self._continuous_vision=ContinuousVision()
+                worker=self._continuous_vision=ContinuousVision(getattr(self.kernel,'vsa',None))
             return worker
     def _loop(self):
         while not self._stop_event.is_set():

@@ -56,6 +56,13 @@ def _encode(rows, engine, check):
     return np.exp(1j*np.angle(acc)).astype(np.complex64)
 
 
+def encode_observed_candidates(rows,engine,*,check=_noop):
+    """Compact bounded scene proposals using the existing FHRR engine.
+    Position-sensitive; no semantic claims or cleanup-memory registration."""
+    if not 1<=len(rows)<=28:raise ValueError('INVALID_OBSERVED_CANDIDATES')
+    ordered=sorted((r['source']+':'+r['kind'],tuple(r['box'])) for r in rows)
+    return _encode(ordered,engine,check)
+
 def compare_geometry(first, second, engine, *, check=_noop):
     """Similarity is a hint. Exact normalized comparison is an independent gate."""
     started = perf_counter()

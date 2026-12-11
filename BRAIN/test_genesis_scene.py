@@ -1,0 +1,60 @@
+from types import SimpleNamespace
+from threading import Event
+from PIL import Image,ImageDraw
+from hyperdimensional import FHRRHyperdimensionalEngine
+from genesis_scene import SceneAccumulator,associate,current_scene,planner_hint,render_scene
+from visual_continuity import ContinuousVision
+import time
+
+def shape(box,kind='square'):return {'kind':kind,'box':box}
+def update(acc,rows,t):return acc.update({'shape_candidates':rows},{'status':'DISABLED'},t)
+
+def test_tracking_and_hypervector_consumed_without_identity_claim():
+    engine=FHRRHyperdimensionalEngine(dimension=256)
+    acc=SceneAccumulator(engine)
+    a=update(acc,[shape([.1,.1,.3,.3])],1)
+    b=update(acc,[shape([.15,.1,.35,.3])],2)
+    assert a['fhrr_bytes']==256*8 and b['fhrr_similarity'] is not None
+    assert a['candidates'][0]['track']==b['candidates'][0]['track']
+    assert b['tracked']==1 and b['candidates'][0]['displacement']>0
+    assert not b['identity_verified'] and not b['memory_written']
+    c=update(acc,[shape([.15,.1,.35,.3])],20)
+    assert c['tracked']==0 and c['fhrr_similarity'] is None
+
+def test_ambiguity_no_track_reuse():
+    acc=SceneAccumulator()
+    update(acc,[shape([.1,.1,.3,.3]),shape([.11,.1,.31,.3])],1)
+    b=update(acc,[shape([.12,.1,.32,.3])],2)
+    assert b['tracked']==0 and b['unassociated_previous']==2
+
+def test_worker_scene_is_real_consumer_and_scoped():
+    worker=ContinuousVision(FHRRHyperdimensionalEngine(dimension=256))
+    frame=Image.new('RGB',(320,240),'white')
+    ImageDraw.Draw(frame).rectangle((60,60,140,140),outline='black',width=3)
+    rect=(0,0,320,240)
+    worker.start(rect=rect,capture=lambda r:frame.copy(),valid=lambda:True,seconds=None,
+        fps=2,authorized=True,automatic=True,monitor=1)
+    try:
+        end=time.monotonic()+5
+        while time.monotonic()<end and not worker.snapshot().get('scene'):time.sleep(.02)
+        s=worker.snapshot()
+        assert s['scene'] and any(r['kind']=='square' for r in s['scene']['candidates'])
+        snap={'channels':{'spatial':{'status':'OBSERVED','value':{'monitors':[{'device':'DISPLAY1','rect':rect}]}}}}
+        k=SimpleNamespace(visual_attention=SimpleNamespace(_continuous_vision=worker,allow_capture=True),
+            perceptual_present=SimpleNamespace(snapshot=lambda:snap))
+        r=current_scene(k,number=1)
+        assert r['status']=='OBSERVED_SAMPLE' and planner_hint(k)['candidate_count']>0
+        assert 'quadrado' in render_scene(r)
+        assert current_scene(k,number=2)['status']=='SCOPE_MISMATCH'
+        assert current_scene(k,clock=lambda:s['observed_at']+10)['status']=='STALE'
+        k.visual_attention.allow_capture=False
+        assert current_scene(k)['status']=='UNAVAILABLE'
+    finally:assert worker.close()
+
+def test_new_pixels_invalidate_old_semantic_scene():
+    rect=(0,0,320,240)
+    state={'status':'SAMPLING','monitor':1,'rect':rect,'observed_at':5,'last_change_at':5,
+           'frames':4,'changed_samples':1,'scene':{'observed_at':4,'candidates':[shape([.1,.1,.2,.2])]}}
+    k=SimpleNamespace(visual_attention=SimpleNamespace(allow_capture=True,_continuous_vision=SimpleNamespace(snapshot=lambda:state)),
+        perceptual_present=SimpleNamespace(snapshot=lambda:{'channels':{'spatial':{'status':'OBSERVED','value':{'monitors':[{'device':'DISPLAY1','rect':rect}]}}}}))
+    assert current_scene(k,clock=lambda:5)['scene'] is None

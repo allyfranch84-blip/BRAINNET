@@ -3046,12 +3046,18 @@ class BrainnetBridge:
         if number is None:
             return {'status':'PERCEPTION_INCOMPLETE','reply':'Não confirmei uma aba carregada nem um monitor único da janela em foco. Indique o monitor (por exemplo, /visao monitor 1). Não presumi que a tela esteja vazia.',
                     'observation_surface':'UNCONFIRMED','logs':[],'dispatched':False}
+        from genesis_scene import current_scene
+        from perception_route import report as genesis_report
+        from adaptive_resource_controller import current_task_budget as genesis_budget
+        hint=current_scene(self._kernel,number=number)
+        if hint['status']=='OBSERVED_SAMPLE':
+            genesis_report(self,genesis_budget.get(),'GENESIS_CONTEXT','OBSERVED','Amostra periférica disponível; reobservando pixels para responder ao objetivo atual.')
         result=self._read_visible_content(number=number,foreground_binding=binding,describe_pixels=True) if binding else self._read_visible_content(number=number,describe_pixels=True)
         if not isinstance(result,dict):
             return {'status':'PERCEPTION_INCOMPLETE','reply':'A leitura do monitor observado não foi confirmada.',
                     'observation_surface':'WINDOWS_MONITOR','logs':[],'dispatched':False}
         result={**result,'observation_surface':'WINDOWS_MONITOR','observed_monitor':number,
-                'dispatched':False,'goal_verified':False}
+                'dispatched':False,'goal_verified':False,'genesis_context':{'status':hint['status'],'fresh_capture_required':True}}
         # Explicit /visao commands remain extractive. Generic screen questions
         # may interpret the same captured evidence using the local model.
         from foveal_readout import screen_evidence
@@ -8206,6 +8212,30 @@ class BrainnetBridge:
                 raise ValueError("Somente links HTTP(S) sem credenciais")
             return {"ok":bool(webbrowser.open(url,new=2))}
         except Exception as exc:return {"ok":False,"error":str(exc)[:300]}
+
+    def get_genesis_status(self):
+        manager=getattr(self._kernel,'visual_attention',None)
+        worker=getattr(manager,'_continuous_vision',None)
+        if worker is None:return {'status':getattr(self._kernel,'_genesis_startup_status','IDLE')}
+        row=worker.snapshot()
+        return {k:row[k] for k in ('status','monitor','frames','sample_fps','automatic') if k in row}
+
+    def _read_genesis_changes(self):
+        from genesis_scene import current_scene,render_scene
+        from perceptual_present import read_foreground_display
+        from browser_context_read import observed_monitor_number
+        from adaptive_resource_controller import current_task_budget
+        from perception_route import report
+        kernel=self._kernel
+        present=getattr(kernel,'perceptual_present',None)
+        binding=read_foreground_display()
+        number=binding['number'] if binding else observed_monitor_number(present.snapshot() if present else {})
+        budget=current_task_budget.get()
+        if budget is not None:budget.check_active()
+        data=current_scene(kernel,number=number) if number is not None else {'status':'SCOPE_UNCONFIRMED','action_authorized':False}
+        report(self,budget,'GENESIS_TEMPORAL','OBSERVED' if data['status']=='OBSERVED_SAMPLE' else 'INCOMPLETE','Consultando amostras temporais da GÊNESE: '+data['status']+'. Sem nova captura ou atuação.')
+        return {'status':data['status'],'reply':render_scene(data,changes=True),'visual_continuity':data,
+                'semantic_learning_blocked':True,'logs':[],'dispatched':False}
 
     def get_voice_status(self):
         return self._ear.status()
