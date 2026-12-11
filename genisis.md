@@ -22,3 +22,5 @@ Antes de nomear a si, distinguir as consequências das próprias intervenções;
 O nome deixa de substituir o autoconhecimento: a identidade operacional consulta o corpo e os sentidos existentes, sem confundir modelo, sistema e competência observada.
 
 A identidade não é uma resposta congelada: reconstruir a descrição a partir do presente, compará-la ao estado anterior e revisar somente o que a evidência modifica.
+
+Atividade sem finalidade externa: preservar o ruído em laboratório isolado, medir regularidades e não confundir previsibilidade com significado.
