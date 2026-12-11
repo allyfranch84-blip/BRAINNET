@@ -37,3 +37,5 @@ Atividade sem finalidade externa: preservar o ruído em laboratório isolado, me
 - Merge preserva os dois ramos: laboratório espontâneo isolado e continuidade autobiográfica/adaptação funcional. Corrigido teste de affordance: campo editável precisa de evidência de foco e ausência de senha, não apenas rótulo de tipo. Nenhum relaxamento de segurança. Laboratório não é iniciado automaticamente e não alimenta fatos do H-MEM.
 
 - CI ampliado inicialmente registrou seis falhas temporais WAVES no Windows com Python 3.11 (timestamps empatados e intervalos sem duração). Mantidos testes focais em 3.11; gate WAVES passa a usar o ambiente previsto no workflow original, Python 3.13 e dependências fixadas. Não se afirma correção da resolução temporal de runtimes antigos nem funcionamento físico no Dell.
+
+O silêncio deixa de ser uma ordem externa: a geração experimental cessa quando não demonstra progresso preditivo; a experiência permanece recuperável, sem promoção semântica.

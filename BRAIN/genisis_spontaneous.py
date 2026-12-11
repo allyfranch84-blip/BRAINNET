@@ -43,7 +43,7 @@ def local_stream(payload, port):
 
 
 def collect(path, *, port=11435, rounds=16, seconds=300, tokens=128,
-            temperature=1.0, seed=42, stream=local_stream, clock=time.monotonic):
+            temperature=1.0, seed=42, stream=local_stream, clock=time.monotonic, regulated=False):
     if (type(port) is not int or port not in (11434, 11435)
             or type(rounds) is not int or not 1 <= rounds <= 100
             or type(seconds) is not int or not 1 <= seconds <= 3600
@@ -51,6 +51,10 @@ def collect(path, *, port=11435, rounds=16, seconds=300, tokens=128,
             or not math.isfinite(temperature) or not 0 <= temperature <= 2
             or type(seed) is not int or not 0 <= seed <= 2147483547):
         raise ValueError('INVALID_BUDGET')
+    regulator = None
+    if regulated:
+        from genisis_regulation import SpontaneousRegulation
+        regulator = SpontaneousRegulation()
     start = clock()
     tail = '\n'
     status = 'ROUND_LIMIT'
@@ -107,6 +111,12 @@ def collect(path, *, port=11435, rounds=16, seconds=300, tokens=128,
                 if empty >= 3:
                     status = 'NO_TEXT'
                     break
+                if regulator is not None:
+                    for receipt in regulator.observe(text):
+                        record({'kind':'regulation', 'round':i, **receipt})
+                    if regulator.quiet:
+                        status = 'QUIESCENT'
+                        break
                 tail = (tail+text)[-1024:] or '\n'
         except KeyboardInterrupt:
             status = 'STOPPED'
@@ -168,6 +178,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--analyze', type=Path)
     parser.add_argument('--run', action='store_true')
+    parser.add_argument('--regulated', action='store_true', help='Stop generation when predictive progress is not demonstrated.')
     parser.add_argument('--rounds', type=int, default=16)
     parser.add_argument('--seconds', type=int, default=300)
     parser.add_argument('--tokens', type=int, default=128)
@@ -182,7 +193,7 @@ def main():
         root.mkdir(parents=True, exist_ok=True)
         path = root/(uuid.uuid4().hex+'.jsonl')
         result = collect(path, port=args.port, rounds=args.rounds, seconds=args.seconds,
-                         tokens=args.tokens, temperature=args.temperature, seed=args.seed)
+                         tokens=args.tokens, temperature=args.temperature, seed=args.seed, regulated=args.regulated)
         result['analysis'] = analyze(path)
     else:
         parser.error('Choose exactly one: --run or --analyze PATH')
