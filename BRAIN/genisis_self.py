@@ -92,9 +92,13 @@ def _facts(state):
     return facts
 
 
-def revise(bridge, state):
-    """One volatile previous self-observation; no new persistent memory or authority."""
+def revise(bridge, state, *, source='QUERY', outcome=None, visual=None, structural=None):
+    """Compare runtime evidence, optionally using the existing durable H-MEM."""
     current = _facts(state)
+    store=getattr(bridge,'_genisis_continuity',None)
+    if store is not None:
+        durable=store.observe(current,source=source,outcome=outcome,visual=visual,structural=structural)
+        if durable is not None:return durable
     with _HISTORY_LOCK:
         previous, revision = getattr(bridge, '_genisis_self_previous', (None, 0))
         changes = [] if previous is None else [
@@ -103,8 +107,25 @@ def revise(bridge, state):
         revision += int(previous is None or bool(changes))
         bridge._genisis_self_previous = (current, revision)
     return {'revision': revision, 'baseline': previous is None, 'changes': changes,
-            'scope': 'SESSION_IDENTITY_QUERIES', 'learning_verified': False}
+            'scope': 'SESSION_IDENTITY_QUERIES', 'learning_verified': False,
+            'persistence':'UNAVAILABLE' if store is not None else 'SESSION_ONLY'}
 
+
+def report_history(bridge):
+    store=getattr(bridge,'_genisis_continuity',None)
+    state=store.summary() if store is not None else {'persistence':'SESSION_ONLY'}
+    rows=store.history() if store is not None else []
+    lines=['Histórico autobiográfico estrutural — '+state['persistence']+'.']
+    if state['persistence']=='H_MEM_LOCAL':
+        lines.append('Sessões: '+str(state['sessions'])+'; revisão: '+str(state['revision'])+
+                     '; resultados de tarefas contabilizados: '+str(state['outcome_count'])+'.')
+        for row in reversed(rows):
+            changes='; '.join(c['property']+': '+str(c['before'])+' → '+str(c['now']) for c in row['changes'][:8])
+            lines.append('Revisão '+str(row['revision'])+' ('+row['source']+'): '+(changes or 'estado inicial registrado')+'.')
+        lines.append('Registros anteriores não provam o estado atual nem competência geral.')
+    return {'status':'OBSERVED' if state['persistence']=='H_MEM_LOCAL' else 'UNAVAILABLE',
+            'reply':'\n\n'.join(lines),'self_history':rows,'self_continuity':state,
+            'semantic_learning_blocked':True,'logs':[],'dispatched':False,'goal_verified':False}
 
 def report_identity(bridge, settings, text=None):
     s = discover(bridge, settings)
@@ -118,16 +139,18 @@ def report_identity(bridge, settings, text=None):
         lines.append(f"Para inferência textual, tenho {s['configured_model']} configurado; esse recurso não define minha identidade.")
         if s['model_role'] in ('EMBEDDING_ONLY', 'NO_COMPLETION'):
             lines.append('A configuração indica um modelo sem geração de texto.')
+    if history.get('scope')=='PERSISTENT_HOST_METADATA':
+        lines.append('Minha continuidade estrutural no H-MEM registra '+str(history['sessions'])+' sessões e revisão '+str(history['revision'])+'. Estados anteriores são históricos, não observações atuais. Use /identidade historico para consultar revisões preservadas.')
     if history['baseline']:
-        lines.append('Esta é a primeira consulta comparativa de identidade desta sessão.')
+        lines.append('Esta é a primeira observação comparativa disponível.')
     elif history['changes']:
         changes = history['changes']
-        lines.append('Desde a consulta anterior, observei mudanças: '+
+        lines.append('Desde a observação anterior, registrei mudanças: '+
                      '; '.join(f"{c['property']}: {c['before']} → {c['now']}" for c in changes[:8])+'.')
         if len(changes) > 8:
             lines.append(f"Outras {len(changes)-8} mudanças constam no recibo estruturado.")
     else:
-        lines.append('Não observei mudanças nas propriedades consultadas desde a última descrição.')
+        lines.append('Não observei mudanças nas propriedades consultadas desde a última observação.')
     if active:
         lines.append('Minha estrutura atual inclui '+', '.join(active)+'. Instanciação não comprova funcionamento.')
     if absent:

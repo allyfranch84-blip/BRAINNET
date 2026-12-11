@@ -23,4 +23,15 @@ O nome deixa de substituir o autoconhecimento: a identidade operacional consulta
 
 A identidade não é uma resposta congelada: reconstruir a descrição a partir do presente, compará-la ao estado anterior e revisar somente o que a evidência modifica.
 
+## Continuidade autobiográfica e ciclo funcional inicial
+- H-MEM recebe uma tabela aditiva `hmem_self_continuity` no mesmo banco local, sem alterar nós ou índices anteriores. Retém último estado estrutural, até 32 revisões, contadores de resultados e até oito modelos com falha de transporte observada. Sem texto de chat, pixels, coordenadas, permissões ou conteúdo privado. Atualização transacional; erro de leitura não sobrescreve a memória anterior. Ativado pelo perfil supervisionado, opt-out BRAINNET_GENISIS_CONTINUITY=0.
+- Revisão em observação ociosa a cada 30 s, antes da tarefa e ao finalizar tarefa; consulta de identidade reconstrói estado atual e compara com o anterior inclusive após restart. Ausência ou erro não se torna prova de identidade ou competência.
+- Ciclo operacional inicial: observar → consultar história → executar rota existente → registrar resultado → ajustar escolha futura. Uma falha real HTTP 404 na inferência visual aprende a solicitar catálogo local antes de nova tentativa daquele modelo. Apenas ausência reconfirmada evita inferência; modelo presente permite caminho original. Não altera permissões, não autoimplanta código e não prova generalização estrutural ou uma espiral matemática global.
+- Regressão focal Linux/Windows hospedado e teste de reabertura em processo distinto. Windows físico, regressão integral, aprendizagem estrutural de conceitos gerais e unificação de todos os planos ainda não demonstrados.
+
+- Aprendizagem funcional inicial: após duas ocorrências de foco UIA confirmado com função reobservada, a estrutura abstrata (conceito de campo, sem rótulo, aplicativo ou coordenadas) pode priorizar um candidato único em uma futura localização somente de leitura, exigindo novamente evidência funcional atual e revalidação nativa. Ambiguidade mantém seleção anterior; falha da rota aprendida revoga a preferência. Não acelera atuação nem comprova identidade semântica. Histórico consultável via /identidade historico. Incluído runner WAVES de checkout completo na regressão Windows/Linux.
+
 Atividade sem finalidade externa: preservar o ruído em laboratório isolado, medir regularidades e não confundir previsibilidade com significado.
+
+## Integração única
+- Merge preserva os dois ramos: laboratório espontâneo isolado e continuidade autobiográfica/adaptação funcional. Corrigido teste de affordance: campo editável precisa de evidência de foco e ausência de senha, não apenas rótulo de tipo. Nenhum relaxamento de segurança. Laboratório não é iniciado automaticamente e não alimenta fatos do H-MEM.
