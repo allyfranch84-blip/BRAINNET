@@ -16,6 +16,43 @@ SCRIPT = """(() => {
  if(!v || v.paused || v.ended || v.readyState<2 || document.hidden ||
     !v.videoWidth || !v.getClientRects().length || document.querySelector('#movie_player.ad-showing'))
     return {status:'WAITING'};
+ const session='__SESSION__';
+ let audioStatus='OFF',pcm='';
+ if(session){
+   try{
+     let tap=window.__bnVideoAudio;
+     if(tap && (tap.video!==v || tap.session!==session)){tap.close();tap=null;}
+     if(!tap){
+       const stream=v.captureStream();
+       const tracks=stream.getAudioTracks();
+       if(!tracks.length){stream.getTracks().forEach(t=>t.stop());throw Error();}
+       stream.getVideoTracks().forEach(t=>t.stop());
+       const ac=new AudioContext({sampleRate:16000});
+       const source=ac.createMediaStreamSource(stream);
+       const node=ac.createScriptProcessor(4096,1,1);
+       tap={video:v,session,ac,parts:[],close(){
+         clearTimeout(this.timer);node.onaudioprocess=null;node.disconnect();source.disconnect();
+         stream.getTracks().forEach(t=>t.stop());ac.close();this.parts=[];
+         if(window.__bnVideoAudio===this)delete window.__bnVideoAudio;
+       }};
+       window.__bnVideoAudio=tap;
+       node.onaudioprocess=e=>{
+         if(v.paused||v.seeking||document.hidden||document.querySelector('#movie_player.ad-showing')){
+           tap.parts=[];return;
+         }
+         const data=e.inputBuffer.getChannelData(0);
+         const ints=Int16Array.from(data,x=>Math.round(Math.max(-1,Math.min(1,x))*32767));
+         tap.parts.push(String.fromCharCode(...new Uint8Array(ints.buffer)));
+         if(tap.parts.length>28)tap.parts.shift();
+       };
+       source.connect(node);node.connect(ac.destination);
+     }
+     clearTimeout(tap.timer);tap.timer=setTimeout(()=>tap.close(),3500);
+     if(tap.ac.state==='suspended')tap.ac.resume().catch(()=>{});
+     audioStatus=tap.ac.state;
+     if(tap.parts.length>=20){pcm=btoa(tap.parts.join(''));tap.parts=[];}
+   }catch{audioStatus='UNAVAILABLE';}
+ }
  const c=document.createElement('canvas');
  c.width=448;c.height=Math.max(1,Math.min(448,Math.round(448*v.videoHeight/v.videoWidth)));
  const caption=Array.from(document.querySelectorAll('#movie_player .ytp-caption-segment'))
@@ -26,8 +63,8 @@ SCRIPT = """(() => {
    const tiny=document.createElement('canvas');tiny.width=12;tiny.height=8;
    const ctx=tiny.getContext('2d');ctx.drawImage(c,0,0,12,8);
    const pixels=Array.from(ctx.getImageData(0,0,12,8).data);
-   return {status:'FRAME',at,caption,pixels,jpeg:c.toDataURL('image/jpeg',0.78).split(',')[1]};
- } catch {return {status:'PIXELS_UNAVAILABLE',at,caption};}
+   return {status:'FRAME',at,caption,pcm,audioStatus,pixels,jpeg:c.toDataURL('image/jpeg',0.78).split(',')[1]};
+ } catch {return {status:'PIXELS_UNAVAILABLE',at,caption,pcm,audioStatus};}
 })()"""
 
 
@@ -45,11 +82,20 @@ def sample(host, key, args):
             u.netloc not in ('www.youtube.com','youtube.com','m.youtube.com') or
             not (u.path == '/watch' or u.path.startswith(('/shorts/','/live/')))):
         return blocked
+    session = args.get("session")
+    if not isinstance(session,str) or len(session)!=36 or any(c not in "0123456789abcdef-" for c in session):
+        return blocked
+    script = SCRIPT.replace("__SESSION__", session if args.get("audio") is True else "")
+    if args.get("stop") is True:
+        row.pop("video_sample",None)
+        row.pop("video_previous",None)
+        core.ExecuteScriptAsync("(()=>{const t=window.__bnVideoAudio;if(t?.session==='"+session+"')t.close()})()")
+        return dict(ok=True,status="STOPPED")
     identity = (url, row['generation'], args.get('session'))
     job = row.get('video_sample')
     if not job or job[0] != identity:
         row['video_sample'] = (identity, time.monotonic(), core.ExecuteScriptAsync(
-            SCRIPT if args.get('infer') is True else SCRIPT.replace("c.toDataURL('image/jpeg',0.78).split(',')[1]", "''")))
+            script if args.get('infer') is True else script.replace("c.toDataURL('image/jpeg',0.78).split(',')[1]", "''")))
         return dict(ok=True, status='PENDING')
     _, start, task = job
     if time.monotonic()-start > 4:
@@ -58,7 +104,7 @@ def sample(host, key, args):
     if not task.IsCompleted:
         return dict(ok=True, status='PENDING')
     row.pop('video_sample')
-    if task.IsFaulted or task.IsCanceled or len(str(task.Result)) > 400000:
+    if task.IsFaulted or task.IsCanceled or len(str(task.Result)) > 710000:
         return dict(ok=False, status='READ_FAILED')
     data = json.loads(str(task.Result))
     if not isinstance(data,dict) or data.get('status') not in ('FRAME','WAITING','PIXELS_UNAVAILABLE'):
@@ -75,7 +121,8 @@ def sample(host, key, args):
         if old and old[0]==identity and 0 < at-old[1] < 3:
             change = round(sum(abs(a-b) for a,b in zip(old[2],pixels))/(288*255)*100,1)
         row['video_previous'] = (identity,at,pixels)
-    return dict(ok=True,change=change,status=data['status'],at=round(at,1),
+    return dict(ok=True,change=change,audio=str(data.get('audioStatus','OFF'))[:24],
+                pcm=str(data.get('pcm',''))[:310000] if args.get('audio') is True else '',status=data['status'],at=round(at,1),
                 caption=str(data.get('caption',''))[:400],jpeg=str(data.get('jpeg','')))
 
 
@@ -126,3 +173,89 @@ def describe(encoded):
         return {'status':'FRAME_ERROR'}
     finally:
         LOCK.release()
+
+# Offline worker in a dedicated interpreter. No microphone, networking or audio files.
+AUDIO_LOCK = threading.Lock()
+WORKER = None
+EXPIRY = None
+
+
+def _release_audio():
+    global WORKER
+    with AUDIO_LOCK:
+        if WORKER is not None:
+            WORKER.kill()
+            WORKER.wait()
+            WORKER = None
+
+
+def transcribe(encoded):
+    global WORKER, EXPIRY
+    if not isinstance(encoded,str) or not 1 <= len(encoded) <= 310000:
+        return {"status":"INVALID_AUDIO"}
+    if not AUDIO_LOCK.acquire(False):
+        return {"status":"BUSY"}
+    try:
+        reason = resource_gate()
+        if reason:
+            return {"status":reason}
+        raw = base64.b64decode(encoded,validate=True)
+        if not 16000 <= len(raw) <= 229376 or len(raw)%2:
+            return {"status":"INVALID_AUDIO"}
+        root = Path(os.getenv("BRAINNET_AUDIO_DIR",r"D:\Modelos\BRAINNET-Audio"))
+        python = root/"venv/Scripts/python.exe"
+        if not python.is_file() or not (root/"tiny/model.bin").is_file():
+            return {"status":"WHISPER_UNAVAILABLE"}
+        if EXPIRY:
+            EXPIRY.cancel()
+        if WORKER is None or WORKER.poll() is not None:
+            WORKER = subprocess.Popen([str(python),"-I","-u",str(Path(__file__).resolve()),str(root/"tiny")],
+                stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        start = time.monotonic()
+        watchdog = threading.Timer(30,WORKER.kill)
+        watchdog.daemon = True
+        watchdog.start()
+        try:
+            WORKER.stdin.write(encoded.encode("ascii")+b"\n")
+            WORKER.stdin.flush()
+            result = json.loads(WORKER.stdout.readline())
+        finally:
+            watchdog.cancel()
+            EXPIRY = threading.Timer(35,_release_audio)
+            EXPIRY.daemon = True
+            EXPIRY.start()
+        return {"status":"TRANSCRIBED" if result else "NO_SPEECH","text":result[:600],
+                "seconds":round(time.monotonic()-start,2),"duration":len(raw)/32000}
+    except Exception:
+        return {"status":"TRANSCRIPTION_FAILED"}
+    finally:
+        AUDIO_LOCK.release()
+
+
+def video_note(index, scope, video_id, note=None):
+    import hashlib
+    import re
+    if not scope or scope == 'semantic-public' or not isinstance(video_id,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{11}',video_id):
+        raise ValueError("INVALID_SCOPE_OR_VIDEO")
+    ref = 'youtube-' + hashlib.sha256(video_id.encode()).hexdigest()
+    if note is not None:
+        if not isinstance(note,str) or not 1 <= len(note.strip()) <= 1800:
+            raise ValueError("INVALID_NOTE")
+        index.ingest(scope,kind="document",reference=ref,label="Observação de vídeo · não verificada",
+                     text=note,proposals=[dict(kind="state",roles={"entity":ref,"state":"observação não verificada"},
+                     gloss=" ".join(note.split())[:380],start=0,end=len(note))])
+    rows=index.query(scope,ref,role="entity",source_kind="document",limit=4)
+    return [index.evidence(scope,row["unit_id"]) for row in rows if row["reference"]==ref]
+
+
+if __name__ == "__main__":
+    import sys
+    import numpy as np
+    from faster_whisper import WhisperModel
+    model = WhisperModel(sys.argv[1],device="cpu",compute_type="int8",cpu_threads=2,local_files_only=True)
+    for line in sys.stdin.buffer:
+        audio = np.frombuffer(base64.b64decode(line),dtype="<i2").astype(np.float32)/32768
+        segments,_ = model.transcribe(audio,beam_size=1,condition_on_previous_text=False,
+                                      vad_filter=True,language=None)
+        print(json.dumps(" ".join(s.text.strip() for s in segments)),flush=True)

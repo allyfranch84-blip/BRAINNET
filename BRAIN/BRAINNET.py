@@ -2955,6 +2955,24 @@ class BrainnetBridge:
             return {'ok':False,'status':'UNAVAILABLE'}
         return host.call('video_sample',key,args)
 
+    def video_note(self, chat_id, video_id, note=None):
+        from video_observation import video_note
+        try:
+            with self._kernel._runtime_task_lock:
+                if not chat_id or chat_id != getattr(self,"_active_workspace_chat",None):
+                    return {"ok":False,"status":"CHAT_CHANGED"}
+                memory=self._get_kiwix_hmem()
+                if memory is None:
+                    return {"ok":False,"status":"MEMORY_UNAVAILABLE"}
+                notes=video_note(memory.conceptual_index,chat_id,video_id,note)
+                return {"ok":True,"notes":notes,"verified":False}
+        except Exception:
+            return {"ok":False,"status":"MEMORY_ERROR"}
+
+    def transcribe_video_audio(self, pcm):
+        from video_observation import transcribe
+        return transcribe(pcm)
+
     def describe_video_frame(self, jpeg):
         from video_observation import describe
         return describe(jpeg)
