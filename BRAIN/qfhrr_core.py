@@ -286,21 +286,52 @@ class DensePhaseQuantizer:
         delta=(self._codes(u)-self._codes(v))&self.mask
         return float(np.mean(self.cos[delta],dtype=np.float64))
 
-    def bundle(self,vectors):
+    def _bundle_sum(self,vectors):
         if not isinstance(vectors,(tuple,list)) or not 1<=len(vectors)<=32:
             raise ValueError('INVALID_DENSE_PHASE_BUNDLE')
-        if len(vectors)==1:
-            return self._codes(vectors[0]).copy()
         x=np.zeros(self.dim,dtype=np.int32)
         y=np.zeros(self.dim,dtype=np.int32)
         for v in vectors:
             a=self._codes(v)
             x+=self.cos_int[a]
             y+=self.sin_int[a]
+        return x,y
+
+    def _bundle_codes(self,x,y):
         # Exactly cancelled coordinates have no direction; match the
         # original FHRR's phase-zero convention, not a sparse null marker.
         angle=np.arctan2(y,x)
         return (np.rint(angle*(self.levels/(2*np.pi))).astype(np.int32)&self.mask).astype(np.uint8)
+
+    def bundle(self,vectors):
+        if not isinstance(vectors,(tuple,list)) or not 1<=len(vectors)<=32:
+            raise ValueError('INVALID_DENSE_PHASE_BUNDLE')
+        if len(vectors)==1:
+            return self._codes(vectors[0]).copy()
+        return self._bundle_codes(*self._bundle_sum(vectors))
+
+    def bundle_with_error_bound(self,vectors):
+        """Codes and conservative mean chord-error bound versus raw FHRR.
+
+        Assumes inputs were nearest-phase quantizations of unit phasors
+        admitted by quantize(), each used once. Near-zero sums receive
+        the worst-case bound 2 rather than an unjustified direction.
+        The small slack covers accepted magnitude deviation, LUT and
+        float32 accumulation. Not a semantic or multi-stage certificate.
+        """
+        if not isinstance(vectors,(tuple,list)) or not 1<=len(vectors)<=32:
+            raise ValueError('INVALID_DENSE_PHASE_BUNDLE')
+        phase_error=2*np.sin(np.pi/(2*self.levels))
+        if len(vectors)==1:
+            return self._codes(vectors[0]).copy(),float(phase_error+.001)
+        x,y=self._bundle_sum(vectors)
+        mag=np.hypot(x.astype(np.float64),y.astype(np.float64))/16384.
+        delta=len(vectors)*(phase_error+.001)
+        # For nonzero sums, normalization is at most 2*delta/|s_quant|.
+        # A tiny or cancelled original sum is covered by the cap.
+        directional=np.divide(2*delta,mag,out=np.full_like(mag,2.),where=mag>0)
+        error=np.minimum(2.,directional+phase_error+.001)
+        return self._bundle_codes(x,y),float(np.mean(error))
 
     def prepare_query(self,q):
         """Full-precision query projected once to real components.

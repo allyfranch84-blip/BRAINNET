@@ -170,3 +170,28 @@ def test_dense_precision_gate_and_full_query_score():
     with pytest.raises(ValueError):q.quantize(a*2)
     with pytest.raises(ValueError):q.prepare_query(np.zeros(q.dim))
     with pytest.raises(ValueError):DensePhaseQuantizer.choose_precision(a,max_relative_error=0.)
+
+
+
+@pytest.mark.parametrize('bits',[4,6,8])
+@pytest.mark.parametrize('count',[1,2,6])
+def test_qfhrr_bundle_bound_includes_observed_complex_error(bits,count):
+    from qfhrr_core import DensePhaseQuantizer
+    codec=DensePhaseQuantizer(4096,bits)
+    rng=np.random.default_rng(773)
+    a=np.exp(1j*rng.uniform(-np.pi,np.pi,(count,codec.dim))).astype(np.complex64)
+    codes,bound=codec.bundle_with_error_bound([codec.quantize(v) for v in a])
+    exact=np.exp(1j*np.angle(np.sum(a,axis=0))).astype(np.complex64)
+    observed=float(np.mean(np.abs(exact-codec.reconstruct(codes))))
+    assert 0<=observed<=bound<=2.
+    np.testing.assert_array_equal(codes,codec.bundle([codec.quantize(v) for v in a]))
+
+
+def test_qfhrr_cancellation_has_worst_case_bound():
+    from qfhrr_core import DensePhaseQuantizer
+    q=DensePhaseQuantizer(64,8)
+    a=np.zeros(q.dim,dtype=np.uint8)
+    b=np.full(q.dim,128,dtype=np.uint8)
+    codes,bound=q.bundle_with_error_bound([a,b])
+    assert bound==2.
+    assert np.all(codes==0)

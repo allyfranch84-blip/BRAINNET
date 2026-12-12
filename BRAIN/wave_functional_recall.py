@@ -21,7 +21,7 @@ def _words(text):
     return set(''.join(c if c.isalnum() else ' ' for c in folded).split())-_STOP
 
 
-def _rank(rows, topic, question, engine, clock, planner, attention=None):
+def _rank(rows, topic, question, engine, clock, planner, attention=None, *, quantized_bits=None, quantization=None):
     started=clock()
     deadline=started+.025
     def guard():
@@ -52,21 +52,92 @@ def _rank(rows, topic, question, engine, clock, planner, attention=None):
                for a,b in zip(rows,rows[1:])):
         return rows,'NO_GROUP',0
     cache={}
-    def vector(words):
+    dense=None
+    if quantized_bits is not None:
+        from qfhrr_core import DensePhaseQuantizer
+        if type(quantized_bits) is not int or quantized_bits not in (4,6,8):
+            raise ValueError('INVALID_RECALL_PRECISION')
+        dense=DensePhaseQuantizer(engine.dim,quantized_bits)
+    def term_vector(term):
+        guard()
+        v=np.asarray(engine.generate_vector('waves:w7a:term:'+term),dtype=np.complex64)
+        if v.shape!=(engine.dim,) or not np.isfinite(v).all() or not np.allclose(np.abs(v),1.,atol=1e-4,rtol=0):
+            raise ValueError('INVALID_PHASOR')
+        return v
+    def exact_vector(words):
         total=np.zeros(engine.dim,dtype=np.complex64)
+        for term in sorted(words):
+            guard()
+            if dense is not None:
+                # Exact checks regenerate only the terms of that comparison;
+                # never retain a second full-precision term cache.
+                total+=term_vector(term)
+            else:
+                if term not in cache:
+                    if len(cache)>=24:
+                        raise ValueError('TERM_LIMIT')
+                    cache[term]=term_vector(term)
+                total+=cache[term]
+        if not words or not np.any(np.abs(total)>1e-8):
+            raise ValueError('EMPTY_PHASE')
+        return np.exp(1j*np.angle(total)).astype(np.complex64)
+    def vector(words):
+        if dense is None:
+            return exact_vector(words),0.
+        parts=[]
         for term in sorted(words):
             guard()
             if term not in cache:
                 if len(cache)>=24:
                     raise ValueError('TERM_LIMIT')
-                v=np.asarray(engine.generate_vector('waves:w7a:term:'+term),dtype=np.complex64)
-                if v.shape!=(engine.dim,) or not np.isfinite(v).all() or not np.allclose(np.abs(v),1.,atol=1e-4,rtol=0):
-                    raise ValueError('INVALID_PHASOR')
-                cache[term]=v
-            total+=cache[term]
-        if not words or not np.any(np.abs(total)>1e-8):
-            raise ValueError('EMPTY_PHASE')
-        return np.exp(1j*np.angle(total)).astype(np.complex64)
+                cache[term]=dense.pack(dense.quantize(term_vector(term)))
+                if quantization is not None:
+                    quantization['term_packets']=len(cache)
+                    quantization['term_payload_bytes']=sum(map(len,cache.values()))
+                    quantization['equivalent_complex_payload_bytes']=len(cache)*engine.dim*8
+            parts.append(dense.unpack(cache[term]))
+        guard()
+        codes,error=dense.bundle_with_error_bound(parts)
+        if quantization is not None:
+            quantization['bundles']+=1
+            quantization['max_bundle_error_bound']=max(quantization['max_bundle_error_bound'],error)
+        return codes,error
+    def similarity(a,b):
+        if dense is None:
+            return float(np.vdot(a[0],b[0]).real/engine.dim)
+        if quantization is not None:quantization['quantized_scores']+=1
+        return dense.similarity(a[0],b[0])
+    exact_scores={}
+    def exact_score(terms,query_terms):
+        key=(frozenset(terms),frozenset(query_terms))
+        if key not in exact_scores:
+            guard()
+            q_exact=exact_vector(query_terms)
+            v_exact=exact_vector(terms)
+            score=float(np.vdot(q_exact,v_exact).real/engine.dim)
+            if not np.isfinite(score):raise ValueError('INVALID_EXACT_SCORE')
+            exact_scores[key]=score
+            if quantization is not None:quantization['exact_scores']+=1
+        return exact_scores[key]
+    def improves(a,b,*,cue=False):
+        index=4 if cue else 2
+        delta=b[index]-a[index]
+        if dense is None:return delta>=.05
+        # The chord bound allows inexpensive rejection of clearly inferior
+        # pairs. Every proposed promotion (including ambiguous near-ties)
+        # must still pass the original complex64 comparison.
+        weight_factor=weight if cue else 1.
+        error=(a[6]+b[6]+2*(cue_vector[1] if cue else q[1]))*abs(weight_factor)+.001
+        if delta+error<.05:
+            if quantization is not None:quantization['bounded_rejections']+=1
+            return False
+        terms=cue_words if cue else query
+        verified_delta=weight_factor*(exact_score(b[5],terms)-exact_score(a[5],terms))
+        guard()
+        if quantization is not None:
+            quantization['exact_pair_checks']+=1
+            quantization['exact_promotions']+=int(verified_delta>=.05)
+        return verified_delta>=.05
     q=vector(query)
     cue_words, weight = attention if attention is not None else (frozenset(), 0.)
     cue_vector=vector(cue_words) if cue_words else None
@@ -87,12 +158,12 @@ def _rank(rows, topic, question, engine, clock, planner, attention=None):
                     return rows,'TERM_LIMIT',0
                 overlap=len(query&words)
                 v=vector(words)
-                score=float(np.vdot(q,v).real/engine.dim)
+                score=similarity(q,v)
                 cue_overlap=len(cue_words&words)
-                cue_score=weight*float(np.vdot(cue_vector,v).real/engine.dim) if cue_vector is not None else 0.
+                cue_score=weight*similarity(cue_vector,v) if cue_vector is not None else 0.
                 if not np.isfinite(score) or not np.isfinite(cue_score):
                     raise ValueError('INVALID_SCORE')
-                entries.append((c,overlap,score,cue_overlap,cue_score))
+                entries.append((c,overlap,score,cue_overlap,cue_score,frozenset(words),v[1]))
             # Stable, conservative adjacent promotion. The phase score must
             # improve AND exact cue coverage cannot decrease. No top-k pruning.
             for j in range(1,len(entries)):
@@ -100,9 +171,9 @@ def _rank(rows, topic, question, engine, clock, planner, attention=None):
                 while i>0:
                     a,b=entries[i-1],entries[i]
                     if cue_vector is None:
-                        if b[1]==0 or b[1]<a[1] or b[2]-a[2]<.05:
+                        if b[1]==0 or b[1]<a[1] or not improves(a,b):
                             break
-                    elif b[1]!=a[1] or b[3]<=a[3] or b[4]-a[4]<.05:
+                    elif b[1]!=a[1] or b[3]<=a[3] or not improves(a,b,cue=True):
                         # Independent foreground may break lexical ties only.
                         break
                     entries[i-1],entries[i]=b,a
@@ -129,24 +200,35 @@ def _rank(rows, topic, question, engine, clock, planner, attention=None):
     return tuple(output) if changed else rows,'REORDERED' if changed else 'UNCHANGED',evaluated
 
 
-def contextual_recall(rows, topic, question, engine, *, auxiliary, planner=None, clock=monotonic):
+def _quantization_receipt(bits):
+    return None if bits is None else {'bits':bits,'term_packets':0,'term_payload_bytes':0,
+        'equivalent_complex_payload_bytes':0,'bundles':0,'max_bundle_error_bound':0.,
+        'quantized_scores':0,'exact_scores':0,'exact_pair_checks':0,
+        'exact_promotions':0,'bounded_rejections':0,'action_authorized':False}
+
+
+def contextual_recall(rows, topic, question, engine, *, auxiliary, planner=None, clock=monotonic,
+                      quantized_bits=None):
     """Run only after host scope/recall selection; return original tuple on failure."""
     started=clock()
     result=None
+    quantization=_quantization_receipt(quantized_bits)
     if auxiliary is not None:
         try:
-            result=auxiliary.session().run(_rank,rows,topic,question,engine,clock,planner)
+            result=auxiliary.session().run(_rank,rows,topic,question,engine,clock,planner,
+                quantized_bits=quantized_bits,quantization=quantization)
         except Exception:
             pass
     selected,status,groups=result if result is not None else (rows,'BASELINE_FALLBACK',0)
     return selected,{'schema':'waves.functional_recall.v1','status':status,
         'candidates':len(rows),'groups':groups,'order_changed':status=='REORDERED',
         'elapsed_ms':max(0.,clock()-started)*1000,'facts_verified':False,
-        'identity_verified':False,'action_authorized':False}
+        'identity_verified':False,'action_authorized':False,
+        **({'quantization':quantization} if quantization is not None else {})}
 
 
 def contextual_plan(plan, rows, topic, question, engine, *, auxiliary, planner, clock=monotonic,
-                    perceptual_cue=None, perceptual_reader=None):
+                    perceptual_cue=None, perceptual_reader=None, quantized_bits=None):
     """Reorder only the root presentation after conventional expansion.
 
     The expanded evidence, traversal and related sections are not rebuilt.
@@ -154,6 +236,7 @@ def contextual_plan(plan, rows, topic, question, engine, *, auxiliary, planner, 
     """
     from dataclasses import replace
     started=clock()
+    quantization=_quantization_receipt(quantized_bits)
 
     def rank_and_apply():
         roots=[]
@@ -167,7 +250,8 @@ def contextual_plan(plan, rows, topic, question, engine, *, auxiliary, planner, 
             attention=attention_input(perceptual_cue,perceptual_reader,question,clock=clock)
             if attention is None:
                 return plan,'PERCEPTUAL_CONTEXT_UNAVAILABLE',0
-        chosen,status,groups=_rank(rows,topic,question,engine,clock,capture,attention)
+        chosen,status,groups=_rank(rows,topic,question,engine,clock,capture,attention,
+            quantized_bits=quantized_bits,quantization=quantization)
         if status!='REORDERED':
             return plan,status,groups
         if len(roots)!=2:
@@ -204,4 +288,5 @@ def contextual_plan(plan, rows, topic, question, engine, *, auxiliary, planner, 
         'elapsed_ms':max(0.,clock()-started)*1000,'expansion_order_changed':False,
         'perceptual_attention':perceptual_reader is not None,
         'semantic_identity_verified':False,
-        'facts_verified':False,'identity_verified':False,'action_authorized':False}
+        'facts_verified':False,'identity_verified':False,'action_authorized':False,
+        **({'quantization':quantization} if quantization is not None else {})}

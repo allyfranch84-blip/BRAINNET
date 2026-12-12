@@ -54,7 +54,8 @@ audio_perception visual_temporal wave_av_acquisition wave_av_memory moac_concept
 wave_perceptual_attention wave_supramodal_anchor wave_task_context'''.split())
 OPT_INS = ('BRAINNET_WAVES_FUNCTIONAL_RECALL', 'BRAINNET_WAVES_PERCEPTUAL_ATTENTION',
            'BRAINNET_WAVES_SUPRAMODAL_RECALL', 'BRAINNET_WAVES_MULTIMODAL_RECALL',
-           'BRAINNET_WAVES_MEMORY_OUTLINE', 'BRAINNET_WAVES_EPISODE_TIMELINE', 'BRAINNET_WAVES_AV_MEMORY')
+           'BRAINNET_WAVES_MEMORY_OUTLINE', 'BRAINNET_WAVES_EPISODE_TIMELINE', 'BRAINNET_WAVES_AV_MEMORY',
+           'BRAINNET_QFHRR_RECALL')
 
 
 def git(root, *args):

@@ -532,3 +532,20 @@ def test_c3_fit_plan_preserves_cooperative_cancellation():
         if len(calls)==3:raise Cancelled()
     with pytest.raises(Cancelled):
         bench.fit_plan(plan,800,check)
+
+
+
+@pytest.mark.parametrize('bits',[4,6,8])
+def test_quantized_plan_realizes_same_root_evidence(bits):
+    from wave_functional_recall import contextual_plan
+    topic='neurônio motor'; rows=root(topic,'axônio','terminal motor')
+    plan,refs,urls=memory_plan(topic,rows)
+    chosen,receipt=contextual_plan(plan,rows,topic,'O que é um neurônio motor?',PhasorFixture(),
+        auxiliary=gate(),planner=memory_plan,clock=lambda:0.,quantized_bits=bits)
+    assert receipt['status']=='REORDERED_ROOT_PRESENTATION'
+    assert chosen.sections[1][1][0].object=='terminal motor'
+    assert receipt['quantization']['exact_promotions']>=1
+    assert not receipt['expansion_order_changed'] and not receipt['facts_verified']
+    text,spans=realize(chosen)
+    assert verify_realization(chosen,text,spans)
+    assert 'terminal motor e axônio' in text

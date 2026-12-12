@@ -138,3 +138,52 @@ def test_plan_failure_falls_back_without_claiming_success():
     def broken(*args):raise ValueError('invalid plan')
     chosen,r=run(rows,check_plan=broken)
     assert chosen is rows and r['status']=='BASELINE_FALLBACK'
+
+
+
+@pytest.mark.parametrize('bits',[4,6,8])
+def test_quantized_recall_real_result_exact_promotion_and_payload(bits):
+    rows=setup()
+    chosen,receipt=contextual_recall(rows,'neurônio','neurônio dendrito',Engine(),
+        auxiliary=WaveAuxiliaryBudget(task_reader=lambda:None),planner=planner,
+        clock=lambda:0.,quantized_bits=bits)
+    assert chosen==(rows[0],rows[2],rows[1],rows[3])
+    r=receipt['quantization']
+    assert r['bits']==bits and r['quantized_scores']>=2
+    assert r['exact_pair_checks']>=1 and r['exact_promotions']>=1
+    assert r['term_payload_bytes']==r['term_packets']*(1024*bits//8)
+    assert r['term_payload_bytes']<r['equivalent_complex_payload_bytes']
+    assert not receipt['action_authorized']
+
+
+def test_quantized_recall_cannot_promote_on_false_approximate_score(monkeypatch):
+    from qfhrr_core import DensePhaseQuantizer
+    rows=setup()
+    # The original scores do not justify promotion, despite a fabricated
+    # favorable quantized score. Both candidates match a query term.
+    class Same(Engine):
+        def generate_vector(self,label):
+            return np.ones(self.dim,dtype=np.complex64)
+    scores=iter([-.9,.9])
+    monkeypatch.setattr(DensePhaseQuantizer,'similarity',lambda *a:next(scores))
+    chosen,receipt=contextual_recall(rows,'neurônio','neurônio axônio dendrito',Same(),
+        auxiliary=WaveAuxiliaryBudget(task_reader=lambda:None),planner=planner,
+        clock=lambda:0.,quantized_bits=8)
+    assert chosen is rows
+    assert receipt['quantization']['exact_pair_checks']==1
+    assert receipt['quantization']['exact_promotions']==0
+
+
+def test_quantized_recall_failure_and_pressure_preserve_rows(monkeypatch):
+    from qfhrr_core import DensePhaseQuantizer
+    rows=setup()
+    def fail(*args):raise ValueError('codec failure')
+    monkeypatch.setattr(DensePhaseQuantizer,'pack',fail)
+    chosen,receipt=contextual_recall(rows,'neurônio','neurônio dendrito',Engine(),
+        auxiliary=WaveAuxiliaryBudget(task_reader=lambda:None),planner=planner,
+        clock=lambda:0.,quantized_bits=8)
+    assert chosen is rows and receipt['status']=='BASELINE_FALLBACK'
+    chosen,receipt=contextual_recall(rows,'neurônio','neurônio dendrito',Engine(),
+        auxiliary=WaveAuxiliaryBudget(task_reader=lambda:None,receipt_reader=lambda:{'state':'CRITICAL'}),
+        planner=planner,clock=lambda:0.,quantized_bits=8)
+    assert chosen is rows and receipt['quantization']['term_packets']==0

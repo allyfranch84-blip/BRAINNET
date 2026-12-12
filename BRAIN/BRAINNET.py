@@ -5468,7 +5468,9 @@ class BrainnetBridge:
             plan,refs,urls,expansion=expand_memory_plan(name,rows,recall_concept,budget.check_active)
             # W7a.2: preserve baseline traversal, sources and expansion budget.
             # Apply optional wave priority only to presentation of root claims.
-            if (wave_question is not None and (wave_reader is not None or os.getenv('BRAINNET_WAVES_FUNCTIONAL_RECALL')=='1')
+            qfhrr_setting=os.getenv('BRAINNET_QFHRR_RECALL','')
+            qfhrr_bits=int(qfhrr_setting) if qfhrr_setting in ('4','6','8') else None
+            if (wave_question is not None and (wave_reader is not None or qfhrr_bits is not None or os.getenv('BRAINNET_WAVES_FUNCTIONAL_RECALL')=='1')
                     and isinstance(scope,str) and scope
                     and getattr(self,'_active_workspace_chat',None)==scope):
                 try:
@@ -5479,7 +5481,7 @@ class BrainnetBridge:
                         proposed,diagnostic=contextual_plan(
                             plan,rows,canonical(name),wave_question,engine,
                             auxiliary=engine.wave_monitor.auxiliary,planner=memory_plan,
-                            perceptual_cue=wave_cue,perceptual_reader=wave_reader)
+                            perceptual_cue=wave_cue,perceptual_reader=wave_reader,quantized_bits=qfhrr_bits)
                     if getattr(self,'_active_workspace_chat',None)==scope:
                         plan=proposed
                         meta['waves_functional_recall']=diagnostic
