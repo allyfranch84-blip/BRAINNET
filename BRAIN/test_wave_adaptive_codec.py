@@ -93,3 +93,21 @@ def test_turboquant_odd_dimensions_and_scope(monkeypatch):
     s.compare(a[0],a,lambda q,v:np.vdot(q,v).real/35)
     receipt=s.snapshot()['latest']['turboquant_fhrr']
     assert receipt['status']=='SHADOW_ONLY' and not receipt['action_authorized']
+
+
+def test_reusable_turboquant_packet_score_and_validation():
+    from wave_adaptive_codec import TurboQuantFHRR
+    rng=np.random.default_rng(23)
+    a=np.exp(1j*rng.uniform(-np.pi,np.pi,(4,10000))).astype(np.complex64)
+    codec=TurboQuantFHRR(10000)
+    packets=[codec.pack(v) for v in a]
+    assert all(isinstance(p,bytes) and len(p)==10016 for p in packets)
+    q=codec.prepare_query(a[0])
+    scores=np.array([codec.score(p,q) for p in packets])
+    exact=np.real(a@a[0].conj())/10000
+    assert scores.argmax()==0 and np.max(np.abs(scores-exact))<.25
+    assert codec.transform_bytes==65568
+    with pytest.raises(ValueError):codec.score(packets[0][:-1],q)
+    with pytest.raises(ValueError):codec.pack(a[0]*2)
+    bad=bytearray(packets[0]); bad[-4:]=np.float32(np.nan).tobytes()
+    with pytest.raises(ValueError):codec.score(bytes(bad),q)

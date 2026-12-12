@@ -59,6 +59,8 @@ class CognitiveContext:
         self._working_scope=None
         self._working_evictions=0
         self._working_anchor_evictions=0
+        # Derived, scope-local score packets only; never another memory store.
+        self._working_tq=None
 
     def remember_cognitive_turn(self, scope, task_id, source_row, result):
         """Keep evidence anchors, never executable plans or new authority."""
@@ -197,7 +199,13 @@ class CognitiveContext:
         # One most recent source, plus one older lexically relevant source.
         selected=[valid[-1]]
         older=[v for v in valid[:-1] if v[2]>0]
-        if older:selected.append(max(older,key=lambda v:(v[2],v[0]['at'])))
+        tq_receipt=None
+        if older:
+            chosen=max(older,key=lambda v:(v[2],v[0]['at']))
+            import os
+            if os.getenv('BRAINNET_TURBOQUANT_CONTEXT')=='1':
+                chosen,tq_receipt=self._turboquant_older(scope,query,older,chosen,valid,words)
+            selected.append(chosen)
         else:
             anchored=[v for v in valid[:-1] if v[0]['anchors']]
             if anchored:selected.append(anchored[-1])
@@ -210,8 +218,106 @@ class CognitiveContext:
             for anchor in anchors[:2]:
                 evidence.append({'source_id':row['source_id'],**anchor,'quote':source[anchor['start']:anchor['end']]})
         return {**empty,'turns':turns,'evidence':evidence,
+                **({'turboquant_context':tq_receipt} if tq_receipt is not None else {}),
                 'objective_candidates':[{'source_id':e['source_id'],'quote':e['quote'],
                     'kind':e['kind'],'status':'HISTORICAL_UNCONFIRMED'} for e in evidence if e['kind'] in ('objective','constraint')]}
+
+    def _turboquant_older(self,scope,query,older,baseline,valid,words,*,clock=time.perf_counter):
+        """Compact tie-break cache for existing source-validated working memory.
+
+        Lexical coverage and the latest source are not displaced. A proposed
+        promotion requires an exact FHRR comparison to the baseline as well.
+        Cooperative time bound; no LLM, no source writes, no factual promotion.
+        """
+        import hashlib
+        from collections import OrderedDict
+        started=clock()
+        receipt={'status':'BASELINE','packets':0,'payload_bytes':0,'transform_bytes':0,
+                 'equivalent_raw_payload_bytes':0,'cache_hits':0,'exact_checks':0,
+                 'source_changed':False,'action_authorized':False,'kv_replaced':False}
+        selected=baseline
+        with self._lock:
+            try:
+                if self._working_scope not in (None,scope):
+                    self._working_tq=None
+                    return baseline,receipt
+                if self._working_tq is not None and self._working_tq[0]!=scope:
+                    self._working_tq=None
+                ties=[v for v in older if v[2]==baseline[2]]
+                live={(r['source_id'],r['source_sha256']) for r,_,_ in valid}
+                if self._working_tq is not None:
+                    _,codec,cache=self._working_tq
+                    for key in list(cache):
+                        if key[:2] not in live:del cache[key]
+                if self.engine is None or not 2<=len(ties)<=4 or not 1<=len(query)<=8:
+                    return baseline,receipt
+                def guard():
+                    if clock()-started>=.15:raise TimeoutError('TQ_CONTEXT_SLICE')
+                guard()
+                if self._working_tq is None:
+                    from wave_adaptive_codec import TurboQuantFHRR
+                    self._working_tq=(scope,TurboQuantFHRR(self.engine.dim),OrderedDict())
+                _,codec,cache=self._working_tq
+                if codec.dim!=self.engine.dim:
+                    self._working_tq=None
+                    return baseline,receipt
+                def vector(terms):
+                    total=np.zeros(codec.dim,dtype=np.complex64)
+                    for term in sorted(terms):
+                        guard()
+                        v=np.asarray(self.engine.generate_vector('context:tq:term:'+term),dtype=np.complex64)
+                        if v.shape!=total.shape or not np.isfinite(v).all() or not np.allclose(np.abs(v),1,atol=1e-4,rtol=0):
+                            raise ValueError('INVALID_CONTEXT_PHASOR')
+                        total+=v
+                    if not terms or not np.any(np.abs(total)>1e-8):
+                        raise ValueError('EMPTY_CONTEXT_PHASOR')
+                    return np.exp(1j*np.angle(total)).astype(np.complex64)
+                q=vector(query)
+                prepared=codec.prepare_query(q)
+                ranked=[]
+                for item in ties:
+                    guard()
+                    row,source,_=item
+                    # Prefer exact historical anchors; cap representation work.
+                    snippets=[source[a['start']:a['end']] for a in row['anchors'][:2]]
+                    terms=tuple(sorted(words(' '.join(snippets) if snippets else source[:512]))[:8])
+                    key=(row['source_id'],row['source_sha256'],hashlib.sha256('\0'.join(terms).encode()).hexdigest())
+                    if key in cache:
+                        receipt['cache_hits']+=1
+                        cache.move_to_end(key)
+                    else:
+                        packet=codec.pack(vector(terms))
+                        while cache and (len(cache)>=8 or codec.transform_bytes+sum(map(len,cache.values()))+len(packet)>262144):
+                            cache.popitem(last=False)
+                        if codec.transform_bytes+len(packet)>262144:
+                            raise ValueError('TQ_CONTEXT_CAPACITY')
+                        cache[key]=packet
+                    ranked.append((codec.score(cache[key],prepared),item,terms))
+                guard()
+                top=max(ranked,key=lambda x:(x[0],x[1][0]['at']))
+                base=next(x for x in ranked if x[1] is baseline)
+                receipt['status']='SCORED_BASELINE'
+                # Approximate scores cannot by themselves change retrieval.
+                if top[1] is not baseline and top[0]-base[0]>=.05:
+                    proposed=float(np.vdot(q,vector(top[2])).real/codec.dim)
+                    original=float(np.vdot(q,vector(base[2])).real/codec.dim)
+                    receipt['exact_checks']=2
+                    guard()
+                    if proposed-original>=.05:
+                        selected=top[1]
+                        receipt['status']='VERIFIED_SCORE_PROMOTION'
+                        receipt['source_changed']=True
+            except (ValueError,TypeError,AttributeError,ArithmeticError,RuntimeError,TimeoutError):
+                selected=baseline
+                receipt['status']='BASELINE_FALLBACK'
+            finally:
+                if self._working_tq is not None and self._working_tq[0]==scope:
+                    _,codec,cache=self._working_tq
+                    receipt.update(packets=len(cache),payload_bytes=sum(map(len,cache.values())),
+                                   transform_bytes=codec.transform_bytes,
+                                   equivalent_raw_payload_bytes=len(cache)*codec.dim*8)
+                receipt['elapsed_ms']=max(0.,clock()-started)*1000
+        return selected,receipt
 
     def remember_goal(self, frame, *, scope, status, resource=None):
         from abstract_understanding import GoalFrame

@@ -90,3 +90,61 @@ def test_recall_definition_goal_recomposes_from_memory_not_generated_text():
     other={'role':'user','id':'q2','text':'Me conte o significado de motor'}
     memory.remember_cognitive_turn('chat','task2',other,{**result,'intent_translation':{'effect':'explain','concept_target':'motor'},'chat_vehicle':{'path':'LLM_FALLBACK'}})
     assert memory.recalled_definition_goal('chat',other['text'],[other]) is None
+
+
+def test_turboquant_context_uses_compact_scoped_cache_and_exact_guard(monkeypatch):
+    import hashlib
+    import cognitive_context
+    monkeypatch.setenv('BRAINNET_TURBOQUANT_CONTEXT','1')
+    class Engine:
+        dim=256
+        def generate_vector(self,label):
+            # Deliberately deterministic fixture: alpha and contexto align,
+            # beta is orthogonal. Actual semantic quality is not asserted.
+            if label.endswith('beta'):
+                return np.full(self.dim,1j,dtype=np.complex64)
+            return np.ones(self.dim,dtype=np.complex64)
+    m=CognitiveContext(Engine())
+    def archived(i,text):
+        return ({'role':'user','id':i,'text':text},
+                {'source_sha256':hashlib.sha256(text.encode()).hexdigest(),
+                 'anchors':[{'start':0,'end':len(text),'kind':'constraint'}]})
+    a=archived('a','alpha');b=archived('b','beta')
+    latest=archived('c','registro')
+    # Use a deterministic cooperative clock for the integration path.
+    original=m._turboquant_older
+    monkeypatch.setattr(m,'_turboquant_older',lambda *a,**kw:original(*a,**kw,clock=lambda:0.))
+    # Both candidates match exactly one query word. The recency baseline is b.
+    out=m.working_context('chat',[],'alpha beta contexto',archived=[a,b,latest])
+    r=out['turboquant_context']
+    assert r['packets']==2 and r['payload_bytes']==2*8*32
+    assert r['payload_bytes']<r['equivalent_raw_payload_bytes']
+    assert out['turns'][0]['source_id']=='c'
+    assert not out['action_authorized'] and not r['kv_replaced']
+    # A changed result can only follow the exact guard.
+    if r['source_changed']:
+        assert r['exact_checks']==2 and out['turns'][1]['source_id']=='a'
+    again=m.working_context('chat',[],'alpha beta contexto',archived=[a,b,latest])
+    assert again['turboquant_context']['cache_hits']==2
+    other=m.working_context('other',[],'alpha beta contexto',archived=[a,b,latest])
+    assert other['turboquant_context']['cache_hits']==0
+    assert m._working_tq[0]=='other'
+    # Corrupted or removed source cannot be selected from an old packet.
+    removed=m.working_context('other',[],'alpha beta contexto',archived=[b,latest])
+    assert all(t['source_id']!='a' for t in removed['turns'])
+    assert all(k[0]!='a' for k in m._working_tq[2])
+
+
+def test_turboquant_context_timeout_keeps_lexical_baseline(monkeypatch):
+    import hashlib
+    monkeypatch.setenv('BRAINNET_TURBOQUANT_CONTEXT','1')
+    m=CognitiveContext(FHRRHyperdimensionalEngine(dimension=256))
+    def row(i,text):
+        return ({'role':'user','id':i,'text':text},
+                {'source_sha256':hashlib.sha256(text.encode()).hexdigest(),'anchors':[]})
+    original=m._turboquant_older
+    ticks=iter([0.,1.,1.])
+    monkeypatch.setattr(m,'_turboquant_older',lambda *a,**kw:original(*a,**kw,clock=lambda:next(ticks)))
+    r=m.working_context('chat',[],'alpha beta',archived=[row('a','alpha'),row('b','beta'),row('c','latest')])
+    assert r['turns'][1]['source_id']=='b'
+    assert r['turboquant_context']['status']=='BASELINE_FALLBACK'

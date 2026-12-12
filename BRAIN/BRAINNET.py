@@ -5816,6 +5816,9 @@ class BrainnetBridge:
         if not cold and not independent:
             from cognitive_context import conversational_working_context
             working=conversational_working_context(self,question)
+            # Diagnostic receipts are not linguistic context.
+            tq_receipt=working.pop('turboquant_context',None)
+            if tq_receipt is not None:meta['turboquant_context']=tq_receipt
             budget.check_active()
             if getattr(self,'_active_workspace_chat',None)!=scope:
                 return result('UNAVAILABLE','O contexto da consulta mudou; recuperação descartada.',semantic_learning_blocked=True)

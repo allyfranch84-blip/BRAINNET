@@ -202,3 +202,76 @@ def turboquant_fhrr_probe(query, candidates, *, seed=42):
             'elapsed_ms':(perf_counter()-start)*1000,
             'production_result_changed':False,'action_authorized':False,
             'persistent_storage_changed':False,'kv_replaced':False}
+
+
+class TurboQuantFHRR:
+    """Reusable score-only 2-bit + QJL packet for unit FHRR phasors.
+
+    Packets contain 32 bytes per 64 real coordinates, with two float32
+    scales. Shared transforms are immutable and counted separately.
+    This is not an exact decoder or an algebra replacement.
+    """
+    def __init__(self, dimension, *, seed=42):
+        if type(dimension) is not int or not 2<=dimension<=16384:
+            raise ValueError('INVALID_DIMENSION')
+        self.dim=dimension
+        self.blocks=(2*dimension+63)//64
+        rng=np.random.default_rng(seed)
+        self.rotation=np.linalg.qr(rng.standard_normal((64,64)))[0]
+        self.gaussian=rng.standard_normal((64,64))
+        self.rotation.setflags(write=False)
+        self.gaussian.setflags(write=False)
+        self.levels=np.array([-1.5104,-.4528,.4528,1.5104])
+        self.levels.setflags(write=False)
+
+    @property
+    def transform_bytes(self):
+        return self.rotation.nbytes+self.gaussian.nbytes+self.levels.nbytes
+
+    @property
+    def packet_bytes(self):
+        return self.blocks*32
+
+    def _rotate(self,v):
+        v=np.asarray(v,dtype=np.complex64)
+        if v.shape!=(self.dim,) or not np.isfinite(v).all() or not np.allclose(np.abs(v),1,atol=1e-4,rtol=0):
+            raise ValueError('UNIT_PHASOR_REQUIRED')
+        x=np.stack((v.real,v.imag),axis=-1).reshape(-1).astype(np.float64)
+        x=np.pad(x,(0,self.blocks*64-len(x))).reshape(-1,64)
+        return np.einsum('bi,ij->bj',x,self.rotation,optimize=False)
+
+    def pack(self,v):
+        x=self._rotate(v)
+        rms=np.sqrt(np.mean(x*x,axis=-1)).astype('<f4')
+        scaled=np.divide(x,rms[:,None],out=np.zeros_like(x),where=rms[:,None]>0)
+        idx=np.digitize(scaled,[-.9816,0.,.9816]).astype(np.uint8)
+        packed=np.sum(idx.reshape(-1,16,4)<<np.array([0,2,4,6],dtype=np.uint8),axis=-1,dtype=np.uint8)
+        residual=x-self.levels[idx]*rms[:,None]
+        norm=np.linalg.norm(residual,axis=-1).astype('<f4')
+        signs=np.packbits(np.einsum('bi,ji->bj',residual,self.gaussian,optimize=False)>=0,axis=-1,bitorder='little')
+        return packed.tobytes()+signs.tobytes()+rms.tobytes()+norm.tobytes()
+
+    def prepare_query(self,v):
+        y=self._rotate(v)
+        return y,np.einsum('bi,ji->bj',y,self.gaussian,optimize=False)
+
+    def score(self,packet,prepared):
+        if not isinstance(packet,bytes) or len(packet)!=self.packet_bytes:
+            raise ValueError('INVALID_TQ_PACKET')
+        y,gy=prepared
+        if y.shape!=(self.blocks,64) or gy.shape!=y.shape or not np.isfinite(y).all() or not np.isfinite(gy).all():
+            raise ValueError('INVALID_TQ_QUERY')
+        n=self.blocks
+        p=np.frombuffer(packet,dtype=np.uint8,count=16*n).reshape(n,16)
+        idx=((p[...,None]>>np.array([0,2,4,6],dtype=np.uint8))&3).reshape(n,64)
+        signs=np.unpackbits(np.frombuffer(packet,dtype=np.uint8,count=8*n,offset=16*n).reshape(n,8),axis=-1,bitorder='little').astype(np.float64)*2-1
+        rms=np.frombuffer(packet,dtype='<f4',count=n,offset=24*n)
+        norm=np.frombuffer(packet,dtype='<f4',count=n,offset=28*n)
+        if not np.isfinite(rms).all() or not np.isfinite(norm).all() or np.any(rms<0) or np.any(norm<0):
+            raise ValueError('INVALID_TQ_SCALE')
+        base=np.sum(self.levels[idx]*rms[:,None]*y)
+        residual=(np.sqrt(np.pi/2)/64)*np.sum(norm*np.sum(signs*gy,axis=-1))
+        value=float((base+residual)/self.dim)
+        if not np.isfinite(value):
+            raise ValueError('INVALID_TQ_SCORE')
+        return value
