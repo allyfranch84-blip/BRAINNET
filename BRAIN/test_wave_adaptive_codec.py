@@ -63,3 +63,33 @@ def test_index_keeps_original_order_and_shadow_failure():
     def fail(*args): raise RuntimeError('shadow')
     e.wave_monitor.compression.compare=fail
     assert i.search('task','query')==r
+
+
+def test_turboquant_fhrr_packed_payload_and_metrics():
+    from wave_adaptive_codec import turboquant_fhrr_probe
+    rng=np.random.default_rng(19)
+    a=np.exp(1j*rng.uniform(-np.pi,np.pi,(8,10000))).astype(np.complex64)
+    r=turboquant_fhrr_probe(a[0],a)
+    assert r['original_bytes']==640000
+    assert r['turboquant_payload_bytes']==8*313*32
+    assert r['phase3_payload_bytes']==8*3750
+    assert r['turboquant']['top_changed'] is False
+    assert r['phase3']['top_changed'] is False
+    assert r['turboquant']['max_score_delta']<.25
+    assert not r['production_result_changed'] and not r['kv_replaced']
+    json.dumps(r,allow_nan=False)
+
+
+def test_turboquant_odd_dimensions_and_scope(monkeypatch):
+    from wave_adaptive_codec import turboquant_fhrr_probe
+    a=np.exp(1j*np.arange(35)[None,:]*np.arange(1,5)[:,None]).astype(np.complex64)
+    r=turboquant_fhrr_probe(a[0],a)
+    assert r['turboquant_payload_bytes']==4*2*32
+    assert r['phase3_payload_bytes']==4*14
+    with pytest.raises(ValueError):
+        turboquant_fhrr_probe(a[0],a*2)
+    monkeypatch.setenv('BRAINNET_TURBOQUANT_SHADOW','1')
+    s=ShadowCompression(clock=lambda:10.)
+    s.compare(a[0],a,lambda q,v:np.vdot(q,v).real/35)
+    receipt=s.snapshot()['latest']['turboquant_fhrr']
+    assert receipt['status']=='SHADOW_ONLY' and not receipt['action_authorized']

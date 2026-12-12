@@ -108,6 +108,13 @@ class ShadowCompression:
             with self._lock:
                 self._counts['invalid']+=1
             return
+        # Experimental comparison only; never replaces the existing rank.
+        import os
+        if os.getenv('BRAINNET_TURBOQUANT_SHADOW')=='1':
+            try:
+                row['turboquant_fhrr']=turboquant_fhrr_probe(query,a)
+            except Exception:
+                row['turboquant_fhrr']={'status':'UNAVAILABLE','production_result_changed':False}
         with self._lock:
             self._counts['evaluated']+=1
             self._counts['compressed']+=int(packet.codec=='harmonic')
@@ -119,3 +126,79 @@ class ShadowCompression:
             return {'schema':'waves.adaptive_codec.v1','status':'EXPERIMENTAL',
                     'counts':dict(self._counts),'latest':dict(self._latest) if self._latest else None,
                     'production_result_changed':False,'action_authorized':False}
+
+
+def turboquant_fhrr_probe(query, candidates, *, seed=42):
+    """Blockwise TurboQuant-inspired 2-bit centroid + 1-bit QJL score probe.
+
+    Realify complex unit phasors; use shared 64-coordinate orthogonal rotation
+    and independent Gaussian residual sketch. This is a bounded adaptation,
+    not the paper's full-dimensional distribution or a persistent codec.
+    Compare phase-only 3-bit quantization on the same exact ranking.
+    """
+    a=_channels(candidates)
+    q=np.asarray(query,dtype=np.complex64)
+    d=a.shape[1]
+    if (q.shape!=(d,) or not np.isfinite(q).all()
+            or not np.allclose(np.abs(a),1,atol=1e-4,rtol=0)
+            or not np.allclose(np.abs(q),1,atol=1e-4,rtol=0)):
+        raise ValueError('unit FHRR phasors required')
+    start=perf_counter()
+    width=64
+    pad=(-2*d)%width
+    def blocks(z):
+        z=np.stack((z.real,z.imag),axis=-1).reshape(-1,2*d)
+        return np.pad(z,((0,0),(0,pad))).reshape(len(z),-1,width).astype(np.float64)
+    rng=np.random.default_rng(seed)
+    rotation,_=np.linalg.qr(rng.standard_normal((width,width)))
+    gaussian=rng.standard_normal((width,width))
+    x=blocks(a)
+    y=blocks(q[None,:])[0]
+    xr=x@rotation
+    yr=y@rotation
+    rms=np.sqrt(np.mean(xr*xr,axis=-1))
+    scaled=np.divide(xr,rms[...,None],out=np.zeros_like(xr),where=rms[...,None]>0)
+    # Gaussian Lloyd-Max 2-bit centroids, approximate for finite blocks.
+    levels=np.array([-1.5104,-.4528,.4528,1.5104])
+    idx=np.digitize(scaled,[-.9816,0.,.9816]).astype(np.uint8)
+    # Actual packed representation: 4 two-bit codes per byte.
+    groups=idx.reshape(*idx.shape[:-1],-1,4)
+    packed=np.sum(groups<<np.array([0,2,4,6],dtype=np.uint8),axis=-1,dtype=np.uint8)
+    decoded=((packed[...,None]>>np.array([0,2,4,6],dtype=np.uint8))&3).reshape(idx.shape)
+    scale=rms.astype('<f4')
+    base=levels[decoded]*scale[...,None]
+    residual=xr-base
+    norm=np.linalg.norm(residual,axis=-1).astype('<f4')
+    signs=np.packbits(residual@gaussian.T>=0,axis=-1,bitorder='little')
+    decoded_sign=np.unpackbits(signs,axis=-1,bitorder='little').astype(np.float64)*2-1
+    # Estimate the real inner product, normalized like FHRR similarity.
+    raw_scores=np.sum(base*yr,axis=(1,2))/d
+    correction=(np.sqrt(np.pi/2)/width)*np.sum(
+        norm*np.sum(decoded_sign*(yr@gaussian.T),axis=-1),axis=-1)/d
+    scores=raw_scores+correction
+    exact=np.real(a@q.conj())/d
+    phases=np.rint(np.angle(a)*(8/(2*np.pi))).astype(np.int16)%8
+    phase_bits=np.packbits(((phases[...,None]>>np.arange(3))&1).astype(np.uint8)
+                          .reshape(len(a),-1),axis=-1,bitorder='little')
+    phase_decoded=np.unpackbits(phase_bits,axis=-1,bitorder='little')[:,:3*d].reshape(len(a),d,3)
+    phase_codes=phase_decoded@np.array([1,2,4])
+    phase_scores=np.real(np.exp(2j*np.pi*phase_codes/8)@q.conj())/d
+    def metrics(approx):
+        delta=approx-exact
+        k=min(3,len(a))
+        true_top=np.argsort(-exact,kind='stable')[:k]
+        approx_top=np.argsort(-approx,kind='stable')[:k]
+        return {'top_changed':bool(true_top[0]!=approx_top[0]),
+                'top3_overlap':len(set(true_top)&set(approx_top))/k,
+                'mean_absolute_score_error':float(np.mean(np.abs(delta))),
+                'max_score_delta':float(np.max(np.abs(delta)))}
+    return {'schema':'waves.turboquant_fhrr_probe.v1','status':'SHADOW_ONLY',
+            'dimensions':d,'channels':len(a),'original_bytes':a.nbytes,
+            'turboquant_payload_bytes':packed.nbytes+signs.nbytes+scale.nbytes+norm.nbytes,
+            'phase3_payload_bytes':phase_bits.nbytes,
+            'shared_transform_bytes':rotation.nbytes+gaussian.nbytes,
+            'block_width':width,'seed':seed,'base_only':metrics(raw_scores),
+            'turboquant':metrics(scores),'phase3':metrics(phase_scores),
+            'elapsed_ms':(perf_counter()-start)*1000,
+            'production_result_changed':False,'action_authorized':False,
+            'persistent_storage_changed':False,'kv_replaced':False}
