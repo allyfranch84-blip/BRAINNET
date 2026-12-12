@@ -75,3 +75,25 @@ def test_failed_write_cleans_temporary(tmp_path,monkeypatch):
     monkeypatch.setattr('wave_packet_store.os.replace',fail)
     with pytest.raises(OSError):s.put('t',np.ones((2,8)))
     assert list(tmp_path.iterdir())==[]
+
+
+def test_phase8_cold_roundtrip_legacy_compatibility_and_corruption(tmp_path):
+    rng=np.random.default_rng(5)
+    a=np.exp(1j*rng.uniform(-np.pi,np.pi,(2,10000))).astype(np.complex64)
+    s=WavePacketStore(tmp_path,cache_bytes=0)
+    legacy=s.put('s',a)
+    with pytest.raises(ValueError,match='INVALID_POLICY'):s.put('s',a,phase8=True)
+    compact=s.put('s',a,allow_lossy=True,phase8=True)
+    assert compact['codec']=='phase8'
+    assert compact['file_bytes']==HEADER.size+20000
+    assert legacy['file_bytes']==HEADER.size+160000
+    b=WavePacketStore(tmp_path,cache_bytes=0)
+    np.testing.assert_array_equal(b.get('s',legacy['key']),a)
+    restored=b.get('s',compact['key'],verify=True)
+    assert np.max(np.abs(restored-a))<.015
+    with pytest.raises(ValueError,match='SCOPE_MISMATCH'):b.get('other',compact['key'])
+    p=tmp_path/(compact['key']+'.bnwv')
+    raw=p.read_bytes()
+    assert raw[4:6]==bytes([2,2])
+    p.write_bytes(raw[:-1]+bytes([raw[-1]^1]))
+    with pytest.raises(ValueError,match='INTEGRITY_FAILURE'):b.get('s',compact['key'],verify=True)

@@ -70,9 +70,9 @@ class WavePacketIndex:
                 raise ValueError('FILE_LIMIT')
         return size,count
 
-    def put(self,scope,reference,anchor,values,*,allow_lossy=False):
+    def put(self,scope,reference,anchor,values,*,allow_lossy=False,phase8=False):
         ident=_scope(scope); reference=_label(reference); anchor=_label(anchor)
-        data,codec,metrics=_encode(values,ident,allow_lossy)
+        data,codec,metrics=_encode(values,ident,allow_lossy,phase8=phase8)
         key=sha256(data).hexdigest()
         with self._transaction() as con:
             prior=con.execute('SELECT anchor,packet FROM refs WHERE scope=? AND reference=?',(ident,reference)).fetchone()

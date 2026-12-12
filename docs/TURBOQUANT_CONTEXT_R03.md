@@ -1,0 +1,11 @@
+# HC02-TQ03 — persistent cold FHRR packets
+
+Base 2894e97bb39b2a21e0c4d275f37f565b60471748. HC02-TQ02 focused integration run 48925158707 completed successfully.
+
+The TurboQuant score-only packet is not a reconstructive FHRR codec. This increment extends the existing WavePacketStore / WavePacketIndex / SourceWaveMemory path with a complementary phase8 codec. Explicit admission only: SourceWaveMemory.admit(scope, unit_id, allow_lossy=True, phase8=True). Existing associative search reads it through the same catalog and source validation. No new database, service, migration, auto-admission, or source writes.
+
+Unit phasors only, actual roundtrip per-channel gate max relative error <= 0.015, cosine >= 0.9999; otherwise legacy harmonic/raw policy. One byte per complex coordinate, versus eight bytes original: 10000D = 10000 vs 80000 payload bytes. Two-channel derived relation = 20000 vs 160000 payload bytes. File header and SQLite references additional. Phase8 is not the TurboQuant algorithm; it complements its ranking role. No claim of lossless encoding or preservation of every ranking. Reconstructing cold vectors allocates full precision arrays; decoded cache behavior unchanged. No proven RSS, latency, native KV, or general cognitive improvement.
+
+Format: BNWV version 2 codec 2, immutable hash and scope validation. Version 1 raw/harmonic remains readable and byte-identical. Older software rejects new files; no destructive migration. Admission for an existing raw reference conflicts instead of overwriting it. regenerate_from_source() reconstructs current encoder full precision from an intact admitted source; it does not mathematically invert quantization. Source IDs, scope, original evidence and revocation controls remain. Existing source races across databases remain documented.
+
+Tests in existing WAVES gate: odd dimensions, fallback on nonunit, persistent roundtrip, scope, corruption, unchanged original DB, source removal, immutable reference and existing retrieval consumer. Native Dell test and paired ranking benchmark still pending. Cold storage adapter remains explicit host/laboratory API, not automatically invoked by minimal-mode conversations. To roll back, stop using phase8 admissions; keep a compatible reader for existing phase8 packets or regenerate them explicitly from their authoritative sources. No automatic file deletion.

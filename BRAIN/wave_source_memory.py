@@ -79,12 +79,16 @@ class SourceWaveMemory:
             raise ValueError('INVALID_DERIVATIVE')
         return a
 
-    def admit(self,scope,unit_id,*,allow_lossy=False):
+    def admit(self,scope,unit_id,*,allow_lossy=False,phase8=False):
+        if type(phase8) is not bool or (phase8 and allow_lossy is not True):
+            raise ValueError('INVALID_POLICY')
         unit=self._read(scope,unit_id)
         values=self._vectors(unit)
         if self._read(scope,unit_id)!=unit:
             raise ValueError('SOURCE_CHANGED')
-        receipt=self.catalog.put(scope,self._reference(unit_id),unit['roles']['subject'],values,allow_lossy=allow_lossy)
+        policy={'allow_lossy':allow_lossy}
+        if phase8:policy['phase8']=True
+        receipt=self.catalog.put(scope,self._reference(unit_id),unit['roles']['subject'],values,**policy)
         if self._read(scope,unit_id)!=unit:
             raise ValueError('SOURCE_CHANGED')
         return {**receipt,'unit_id':unit_id,'source_id':unit['source_id'],'representation':CODEC,
@@ -96,6 +100,18 @@ class SourceWaveMemory:
         if a.shape!=(2,self.dim) or self._read(scope,unit_id)!=unit:
             raise ValueError('SOURCE_CHANGED_OR_INVALID_PACKET')
         return a
+
+    def regenerate_from_source(self,scope,unit_id):
+        """Regenerate full precision with the current encoder, not inverse
+        quantization. Require an admitted, intact, source-bound packet.
+        No writeback, no guaranteed equivalence across encoder revisions.
+        """
+        unit=self._read(scope,unit_id)
+        self.get(scope,unit_id)
+        values=self._vectors(unit)
+        if self._read(scope,unit_id)!=unit:
+            raise ValueError('SOURCE_CHANGED')
+        return values
 
     def search(self,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds=2.,batch_probe=None):
         """Experimental bounded associative search; no automatic promotion."""

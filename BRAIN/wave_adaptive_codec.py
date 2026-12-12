@@ -25,6 +25,9 @@ def restore(packet):
     modes=packet.modes
     if packet.codec=='raw' and not modes and len(packet.payload)==k*d*8:
         out=np.frombuffer(packet.payload,dtype='<c8').reshape(k,d).copy()
+    elif packet.codec=='phase8' and not modes and len(packet.payload)==k*d:
+        phases=np.frombuffer(packet.payload,dtype=np.uint8).reshape(k,d)
+        out=np.exp((2j*np.pi/256)*phases.astype(np.float64)).astype(np.complex64)
     elif (packet.codec=='harmonic' and 1<=len(modes)<k and len(set(modes))==len(modes)
           and all(type(i) is int and 0<=i<k for i in modes) and len(packet.payload)==len(modes)*d*8):
         coeff=np.zeros((k,d),dtype=np.complex64)
@@ -72,6 +75,23 @@ def compress(values, *, max_error=.05, min_cosine=.999):
         if err<=max_error and cos>=min_cosine:
             return packet,{'max_relative_error':err,'min_cosine':cos}
     return raw,{'max_relative_error':0.,'min_cosine':1.}
+
+
+def compress_phase8(values):
+    """Cold unit-phasor codec. Reject magnitude-bearing data, check fidelity.
+
+    8-bit phase preserves the unit-circle algebra better than aggressive
+    coordinate quantization. Original evidence remains the authority.
+    Prefer the established harmonic/raw fallback when not eligible.
+    """
+    a=_channels(values)
+    if np.allclose(np.abs(a),1.,atol=1e-4,rtol=0):
+        codes=(np.rint(np.angle(a.astype(np.complex128))*(256/(2*np.pi))).astype(np.int32)%256).astype(np.uint8)
+        packet=WavePacket(a.shape,(),codes.tobytes(),'phase8')
+        err,cos=fidelity(a,restore(packet))
+        if err<=.015 and cos>=.9999:
+            return packet,{'max_relative_error':err,'min_cosine':cos}
+    return compress(a)
 
 
 class ShadowCompression:

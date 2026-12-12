@@ -72,3 +72,16 @@ def test_deadline_and_revoked_permission(source,monkeypatch):
         calls[0]+=1;return calls[0]<3
     a.scope_allowed=permitted
     with pytest.raises(PermissionError): a.search('chat',text='porta')
+
+
+def test_cold_phase8_packets_are_consumed_by_existing_search(source):
+    path,_,uid,_=source
+    a=adapter(source)
+    others=[add_unit(path,'carro','roda','carro roda motor'),add_unit(path,'livro','página','livro página papel')]
+    for u in [uid]+others:
+        assert a.admit('chat',u,allow_lossy=True,phase8=True)['codec']=='phase8'
+    b=adapter(source)
+    r=b.search('chat',roles={'object':'dobradiça'},text='porta possui',limit=2)
+    assert r['status']=='CANDIDATES' and r['ranked'][0]['unit_id']==uid
+    assert r['baseline'][0]==uid and r['eligible']==3
+    assert not r['facts_verified'] and not r['action_authorized']

@@ -7,7 +7,7 @@ import os
 import struct
 import tempfile
 import numpy as np
-from wave_adaptive_codec import WavePacket, compress, restore
+from wave_adaptive_codec import WavePacket, compress, compress_phase8, restore
 from wave_multipolar import _channels
 
 # Magic, version, codec, channels, modes, dimensions, scope digest, mode order,
@@ -28,17 +28,18 @@ def _key(value):
     return value
 
 
-def _encode(values, scope, allow_lossy):
+def _encode(values, scope, allow_lossy, *, phase8=False):
     a=_channels(values)
-    if type(allow_lossy) is not bool:
+    if type(allow_lossy) is not bool or type(phase8) is not bool or (phase8 and not allow_lossy):
         raise ValueError('INVALID_POLICY')
     if allow_lossy:
-        packet,metrics=compress(a)
+        packet,metrics=compress_phase8(a) if phase8 else compress(a)
     else:
         packet=WavePacket(a.shape,(),a.astype('<c8').tobytes(),'raw')
         metrics={'max_relative_error':0.,'min_cosine':1.}
     k,d=packet.shape
-    header=HEADER.pack(b'BNWV',1,int(packet.codec=='harmonic'),k,len(packet.modes),d,scope,
+    codec_id={'raw':0,'harmonic':1,'phase8':2}[packet.codec]
+    header=HEADER.pack(b'BNWV',2 if codec_id==2 else 1,codec_id,k,len(packet.modes),d,scope,
                        bytes(packet.modes).ljust(16,b'\0'),metrics['max_relative_error'],metrics['min_cosine'])
     return header+packet.payload, packet.codec, metrics
 
@@ -47,13 +48,15 @@ def _decode(data, scope, key):
     if not HEADER.size<=len(data)<=MAX_FILE or sha256(data).hexdigest()!=key:
         raise ValueError('INTEGRITY_FAILURE')
     magic,version,codec,k,m,d,stored_scope,order,err,cos=HEADER.unpack_from(data)
-    if magic!=b'BNWV' or version!=1 or codec not in (0,1) or not 2<=k<=16 or not 1<=d<=16384 or m>=k or any(order[m:]):
+    if magic!=b'BNWV' or (version,codec) not in ((1,0),(1,1),(2,2)) or not 2<=k<=16 or not 1<=d<=16384 or m>=k or any(order[m:]):
         raise ValueError('INVALID_HEADER')
     if stored_scope!=scope:
         raise ValueError('SCOPE_MISMATCH')
     if codec==0 and (m!=0 or err!=0. or cos!=1.) or codec==1 and (not 1<=m<k or not 0<=err<=.05 or not .999<=cos<=1.):
         raise ValueError('INVALID_FIDELITY_METADATA')
-    return restore(WavePacket((k,d),tuple(order[:m]),data[HEADER.size:],'harmonic' if codec else 'raw'))
+    if codec==2 and (m!=0 or not 0<=err<=.015 or not .9999<=cos<=1.):
+        raise ValueError('INVALID_FIDELITY_METADATA')
+    return restore(WavePacket((k,d),tuple(order[:m]),data[HEADER.size:],{0:'raw',1:'harmonic',2:'phase8'}[codec]))
 
 
 class WavePacketStore:
@@ -82,10 +85,10 @@ class WavePacketStore:
         with self._path(key).open('rb') as f:
             return f.read(MAX_FILE+1)
 
-    def put(self,scope,values,*,allow_lossy=False):
+    def put(self,scope,values,*,allow_lossy=False,phase8=False):
         """Explicit admission only. Original source stays authoritative."""
         ident=_scope(scope)
-        data,codec,metrics=_encode(values,ident,allow_lossy)
+        data,codec,metrics=_encode(values,ident,allow_lossy,phase8=phase8)
         return self._publish(data,codec,metrics)
 
     def _publish(self,data,codec,metrics):

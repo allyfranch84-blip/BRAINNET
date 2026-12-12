@@ -83,3 +83,22 @@ def test_episode_moved_and_revoked_scope(source):
     enabled[0]=True
     with sqlite3.connect(path) as c: c.execute("UPDATE hmem_nodes SET session_id='other'")
     with pytest.raises(ValueError,match='EPISODE_UNAVAILABLE'):a.get('chat',uid)
+
+
+def test_source_phase8_roundtrip_regenerate_and_no_mutation(source):
+    path,_,uid,_=source
+    digest=hashlib.sha256(path.read_bytes()).digest()
+    a=adapter(source)
+    original=a._vectors(a._read('chat',uid))
+    with pytest.raises(ValueError,match='INVALID_POLICY'):a.admit('chat',uid,phase8=True)
+    r=a.admit('chat',uid,allow_lossy=True,phase8=True)
+    assert r['codec']=='phase8'
+    b=adapter(source)
+    assert b.admit('chat',uid,allow_lossy=True,phase8=True)['deduplicated_reference']
+    assert b.compare_source('chat',uid)['min_cosine']>=.9999
+    np.testing.assert_array_equal(b.regenerate_from_source('chat',uid),original)
+    # No silent overwrite of immutable references, or migration of source data.
+    with pytest.raises(ValueError,match='REFERENCE_CONFLICT'):b.admit('chat',uid)
+    assert hashlib.sha256(path.read_bytes()).digest()==digest
+    with sqlite3.connect(path) as con:con.execute('DELETE FROM hmem_concept_units')
+    with pytest.raises(KeyError):b.regenerate_from_source('chat',uid)

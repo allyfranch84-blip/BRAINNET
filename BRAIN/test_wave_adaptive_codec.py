@@ -111,3 +111,20 @@ def test_reusable_turboquant_packet_score_and_validation():
     with pytest.raises(ValueError):codec.pack(a[0]*2)
     bad=bytearray(packets[0]); bad[-4:]=np.float32(np.nan).tobytes()
     with pytest.raises(ValueError):codec.score(bytes(bad),q)
+
+
+def test_phase8_fidelity_odd_shape_and_nonunit_fallback():
+    from wave_adaptive_codec import compress_phase8
+    rng=np.random.default_rng(123)
+    a=np.exp(1j*rng.uniform(-np.pi,np.pi,(4,10001))).astype(np.complex64)
+    p,m=compress_phase8(a)
+    assert p.codec=='phase8' and p.payload_bytes==40004
+    assert p.payload_bytes*8==a.nbytes
+    assert m['max_relative_error']<=.015 and m['min_cosine']>=.9999
+    b=restore(p)
+    np.testing.assert_allclose(np.abs(b),1,atol=1e-6)
+    assert fidelity(a,b)[0]<=.015
+    assert compress_phase8(a*2)[0].codec!='phase8'
+    assert compress_phase8(np.zeros_like(a))[0].codec!='phase8'
+    with pytest.raises(ValueError): restore(WavePacket(a.shape,(),p.payload[:-1],'phase8'))
+    with pytest.raises(ValueError): restore(WavePacket(a.shape,(0,),p.payload,'phase8'))
