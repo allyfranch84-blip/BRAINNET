@@ -935,6 +935,10 @@ class BrainnetBridge:
                     result=continuous_command(self,text,task_budget)
                 elif capability_query(text):
                     result=report(self,self.get_conversation_status())
+                elif not surface and (display_query := re.fullmatch(
+                        r'(?:o\s*que est[aá] no|descreva o) monitor ([1-9][0-9]?)[?.!]?',
+                        ' '.join(text.casefold().split()))):
+                    result=self._read_visible_content(number=int(display_query[1]),describe_pixels=True)
                 elif surface and surface["surface"]=="notes" and not text.strip().startswith("/"):
                     result=surface_turn(self,text,surface)
                     if result is not None:result["semantic_learning_blocked"]=True
@@ -1413,6 +1417,8 @@ class BrainnetBridge:
                 if budget is not None:budget.check_active()
                 return {'reply':f'Catálogo do Ollama indisponível ({type(exc).__name__}); nenhum modelo selecionado.', 'logs':[], 'status':'UNAVAILABLE'}
             if normalized == '/modelo listar':
+                if not models:
+                    return {'reply':'Ollama respondeu sem modelos. Verifique a porta e OLLAMA_MODELS do servidor.', 'logs':[], 'status':'UNAVAILABLE', 'models':[]}
                 labels={'EMBEDDING_ONLY':'embeddings, não conversa','TEXT_GENERATION':'texto (família/metadados)','VISION_TEXT':'visão/texto (família/metadados)','NO_COMPLETION':'sem geração declarada','UNKNOWN':'capacidade não verificada'}
                 return {'reply':'Modelos informados pelo Ollama:\n'+'\n'.join('- '+name+' — '+labels[roles[name]] for name in models),
                         'logs':[], 'status':'AVAILABLE', 'models':models,'model_roles':roles}

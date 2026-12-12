@@ -7,6 +7,7 @@ import re
 import threading
 import time
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.error import HTTPError
 
 from local_supervisor import mcp_request
 from control_dispatch import RUNTIME_READ,dispatch_runtime
@@ -197,6 +198,12 @@ def start_worker(logger, lifecycle=None):
                 if lifecycle is not None and getattr(lifecycle,'reload_requested',None) is not None and lifecycle.reload_requested.is_set():
                     return
                 delay = interval
+            except HTTPError as exc:
+                if exc.code == 401:
+                    logger.warning('[REMOTE_SUPERVISOR] GitHub HTTP 401: credencial recusada. Reconfigure o canal privado. Sincronização suspensa.')
+                    return
+                logger.warning('[REMOTE_SUPERVISOR] GitHub HTTP %s',exc.code)
+                delay = max(60,interval)
             except (OSError, RuntimeError, ValueError, KeyError) as exc:
                 logger.warning('[REMOTE_SUPERVISOR] %s',type(exc).__name__)
                 delay = max(60,interval)

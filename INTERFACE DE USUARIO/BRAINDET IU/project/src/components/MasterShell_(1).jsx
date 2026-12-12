@@ -2304,11 +2304,13 @@ export default function MasterShell() {
 
   const sendCommand = useCallback(async (text, experimentTimings, queueToken=null) => {
     if(typeof text!=="string")return;
+    let missingVideo=false;
     if(!queueToken && !experimentTimings){
       const request=text.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[.!?]+$/,"");
-      const start=/^(?:por favor,? )?(?:assista|veja)(?: (?:ao |o |a este |esse |este )?video)?(?: do youtube)?(?: e (?:descreva|narre)(?: em tempo real)?(?: o que (?:voce )?ve)?(?: em tempo real)?)?$/.test(request);
+      const start=/^(?:por favor,? )?(?:assista|veja)(?: (?:ao |o |a este |esse |este )?video)?(?: do youtube)?(?: no navegador(?: interno)?)?(?: e (?:descreva|narre)(?: em tempo real)?(?: o que (?:voce )?ve)?(?: em tempo real)?)?$/.test(request);
       const stop=/^pare de (assistir|descrever|narrar)$/.test(request);
       if((start||stop)&&!window.dispatchEvent(new CustomEvent("bn-watch-current",{cancelable:true,detail:start?"start":"stop"})))return {status:"VIDEO_REQUEST"};
+      missingVideo=start && request.includes("video");
     }
     if(text.trim().toLowerCase()==="/editor"&&!queueToken){
       setView("editor");return {status:"EDITOR_PANEL"};
@@ -2330,6 +2332,10 @@ export default function MasterShell() {
     try {
       await archive.append(archive.id,{role:"user",text});
       if(request!==executionRef.current.id||executionRef.current.stopping)return;
+      if(missingVideo){
+        await archive.append(archive.id,{role:"ai",text:"Não encontrei um vídeo do YouTube aberto na aba visível. Abra o vídeo no navegador interno, inicie a reprodução e peça novamente.",resultStatus:"VIDEO_REQUIRED"});
+        return {status:"VIDEO_REQUIRED"};
+      }
       const started = performance.now();
       requestStarted.current=started;
       const selected=browserTabsRef.current.find(t=>t.id===originView);
