@@ -514,6 +514,9 @@ class EmbeddedBrowser:
         if needs_native_authority(action,payload) and not native_authority_live(command_authority):
             return {'ok':False,'status':'AUTHORIZATION_REQUIRED'}
         from System.Drawing import Rectangle
+        if action=='video_sample':
+            from video_observation import sample
+            return sample(self,key,payload)
         if action=='status_all':
             return {'ok':True,'tabs':[{'id':k,'status':v['status'],'url':v['url']} for k,v in self.tabs.items()]}
         if action=='active_context':

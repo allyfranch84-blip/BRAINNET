@@ -2949,6 +2949,16 @@ class BrainnetBridge:
                 pass
         return {'status': 'ACTION_BLOCKED', 'reason': 'Cena indisponível, alterada, alvo ausente ou ambíguo após reobservação.'}
 
+    def video_observation(self, key, args):
+        host = getattr(self, '_embedded_browser', None)
+        if not host or not isinstance(args, dict) or not isinstance(key,str):
+            return {'ok':False,'status':'UNAVAILABLE'}
+        return host.call('video_sample',key,args)
+
+    def describe_video_frame(self, jpeg):
+        from video_observation import describe
+        return describe(jpeg)
+
     def browser_tab(self, action, key=None, payload=None):
         """Shell-facing subset; internal cognitive adapters call the native host."""
         # A GUI request cannot select internal motor jobs or their result channels.

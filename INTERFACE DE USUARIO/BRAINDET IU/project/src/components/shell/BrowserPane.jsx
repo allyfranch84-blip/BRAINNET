@@ -1,3 +1,4 @@
+import YouTubeObservation from './YouTubeObservation';
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {addressTarget,fixedSites,createReceiptFence} from './browserNavigation.mjs';
 import DocumentReader from './DocumentReader';
@@ -127,6 +128,7 @@ export default function BrowserPane({tab,kernel,onTitle,onClose,onBackChat,recen
    </form><button type="button" className="bn-browser-chat-toggle" aria-pressed={chatOpen} onClick={onToggleChat}>{nativePeek?"Expandir chat":chatOpen?"Ocultar chat":"Conversar"}</button><button type="button" className="bn-back-chat" onClick={onBackChat}>Voltar à conversa</button><button type="button" className="bn-browser-close" aria-label="Fechar somente navegador" onClick={onClose}>×</button></div>
    <div className="bn-browser-state" role="status">{target?'Chromium · '+(state.status||'INITIALIZING'):'Nova aba · página inicial local'} {error||state.error?' — '+(error||state.error):''}{nativePeek&&state.overlay_status==='UNAVAILABLE'?' — Sobreposição nativa indisponível; use Expandir chat.':''}{state.browser_goal_sequence?.detail?' — Objetivo: '+state.browser_goal_sequence.detail:''}{state.browser_task_progress?.detail?' — Tarefa: '+state.browser_task_progress.detail:''}</div>
    {!target?<div className="bn-browser-start"><h1>BRAINNET Web</h1><p>Pesquise na internet ou digite um endereço na barra acima.</p><div className="bn-browser-shortcuts">{fixedSites.map(([name,url])=><button key={name} onClick={()=>submit(url)}>{name}</button>)}</div><small>Nenhuma conexão é feita até você iniciar a navegação.</small><section className="bn-browser-recents"><header><strong>Acessos recentes</strong><button type="button" onClick={onClearRecent} disabled={!recentSites.length}>Limpar</button></header>{recentSites.length?<div className="bn-browser-shortcuts">{recentSites.map(site=><button key={site.url} onClick={()=>submit(site.url)}>{site.label}</button>)}</div>:<small>Nenhum acesso nesta sessão.</small>}<small>Somente domínios carregados nesta sessão; caminhos e pesquisas não são registrados.</small></section></div>:<>
+   <YouTubeObservation state={state} tabId={tab.id} kernel={kernel}/>
    <div className="bn-perception-summary">
      <button type="button" aria-expanded={toolsOpen} onClick={()=>setToolsOpen(v=>!v)}>Percepção {toolsOpen?'▴':'▾'}</button>
      <span>DOM: {observation?.status||'—'} · Visual: {capture?.status||'—'} · OCR: {state.fusion?.status||'—'}</span>
