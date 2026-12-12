@@ -20,7 +20,9 @@ def _words(s):
     return set(re.findall(r'\w+',s.casefold()))
 
 
-def search(memory,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds=2.,batch_probe=None):
+def search(memory,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds=2.,batch_probe=None,quantized=False):
+    if type(quantized) is not bool:
+        raise ValueError('INVALID_QUANTIZED_POLICY')
     roles={} if roles is None else roles
     if (not isinstance(roles,dict) or len(roles)>len(ROLES) or any(k not in ROLES or
             not isinstance(v,str) or not v.strip() or len(v)>256 or any(ord(c)<32 for c in v) for k,v in roles.items())
@@ -46,6 +48,13 @@ def search(memory,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds
     scores=[]; invalid=0; examined=0; timed_out=False
     probe_rows=[]; probe_scores=[]
     probe_queries=[q for q in (q_role,q_text) if q is not None]
+    dense=None; prepared_role=prepared_text=None; phase8_scored=0
+    # A batch probe explicitly requires complex channels. Preserve its path.
+    if quantized and batch_probe is None:
+        from qfhrr_core import DensePhaseQuantizer
+        dense=DensePhaseQuantizer(memory.dim,8)
+        prepared_role=dense.prepare_query(q_role) if q_role is not None else None
+        prepared_text=dense.prepare_query(q_text) if q_text is not None else None
     for reference in page['references']:
         if monotonic()>=deadline:
             timed_out=True; break
@@ -53,11 +62,16 @@ def search(memory,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds
         uid=reference[len(prefix):]
         try:
             unit=memory._read(scope,uid)
-            a=memory.get(scope,uid)
+            codec,a=memory.get_for_scoring(scope,uid) if dense is not None else ('decoded',memory.get(scope,uid))
             if memory._read(scope,uid)!=unit:
                 raise ValueError('SOURCE_CHANGED')
-            rc=_cosine(q_role,a[0]) if q_role is not None else None
-            tc=_cosine(q_text,a[1]) if q_text is not None else None
+            if codec=='phase8':
+                rc=dense.score_prepared(a[0],prepared_role) if prepared_role is not None else None
+                tc=dense.score_prepared(a[1],prepared_text) if prepared_text is not None else None
+                phase8_scored+=1
+            else:
+                rc=_cosine(q_role,a[0]) if q_role is not None else None
+                tc=_cosine(q_text,a[1]) if q_text is not None else None
             exact=sum(unit['roles'].get(k)==v for k,v in roles.items())/len(roles) if roles else None
             lexical=len(_words(text)&_words(unit['excerpt']))/len(_words(text)) if text is not None else None
             score=float(np.mean([x for x in (rc,tc) if x is not None]))
@@ -92,4 +106,8 @@ def search(memory,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds
             'ranked':[p[0] for p in ranked],'baseline':[p[0]['unit_id'] for p in baseline],
             'examined':examined,'eligible':len(scores),'invalid':invalid,'truncated':page['truncated'],
             'deadline_reached':timed_out,'batch_probe':probe_receipt,'elapsed_ms':(monotonic()-started)*1000,
+            **({'quantized_search':{'enabled':dense is not None,'phase8_scored':phase8_scored,
+                'decoded_scored':len(scores)-phase8_scored,'candidate_code_bytes':phase8_scored*2*memory.dim,
+                'equivalent_complex_payload_bytes':phase8_scored*2*memory.dim*8,
+                'action_authorized':False}} if quantized else {}),
             'identity_verified':False,'facts_verified':False,'action_authorized':False}

@@ -44,7 +44,7 @@ def _encode(values, scope, allow_lossy, *, phase8=False):
     return header+packet.payload, packet.codec, metrics
 
 
-def _decode(data, scope, key):
+def _validated_packet(data, scope, key):
     if not HEADER.size<=len(data)<=MAX_FILE or sha256(data).hexdigest()!=key:
         raise ValueError('INTEGRITY_FAILURE')
     magic,version,codec,k,m,d,stored_scope,order,err,cos=HEADER.unpack_from(data)
@@ -56,7 +56,11 @@ def _decode(data, scope, key):
         raise ValueError('INVALID_FIDELITY_METADATA')
     if codec==2 and (m!=0 or not 0<=err<=.015 or not .9999<=cos<=1.):
         raise ValueError('INVALID_FIDELITY_METADATA')
-    return restore(WavePacket((k,d),tuple(order[:m]),data[HEADER.size:],{0:'raw',1:'harmonic',2:'phase8'}[codec]))
+    return WavePacket((k,d),tuple(order[:m]),data[HEADER.size:],{0:'raw',1:'harmonic',2:'phase8'}[codec])
+
+
+def _decode(data, scope, key):
+    return restore(_validated_packet(data,scope,key))
 
 
 class WavePacketStore:
@@ -137,6 +141,23 @@ class WavePacketStore:
                 self._cache[cache_key]=(out.shape,out.astype('<c8').tobytes())
                 self._bytes+=out.nbytes
             return out
+
+    def get_for_scoring(self,scope,key):
+        """Fresh verified packet, without populating the decoded cache.
+
+        Phase8 returns read-only uint8 codes; legacy formats retain the
+        original complex decoding path. Never expose unvalidated payloads.
+        """
+        ident=_scope(scope)
+        key=_key(key)
+        with self._lock:
+            packet=_validated_packet(self._read(key),ident,key)
+            if packet.codec=='phase8':
+                k,d=packet.shape
+                if len(packet.payload)!=k*d:
+                    raise ValueError('INVALID_PHASE_PAYLOAD')
+                return 'phase8',np.frombuffer(packet.payload,dtype=np.uint8).reshape(k,d)
+            return packet.codec,restore(packet)
 
     def clear_cache(self):
         with self._lock:

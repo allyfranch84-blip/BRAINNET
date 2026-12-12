@@ -116,6 +116,14 @@ class WavePacketIndex:
                 raise KeyError('REFERENCE_NOT_FOUND')
             return self.store.get(scope,row[0],verify=verify)
 
+    def get_for_scoring(self,scope,reference):
+        with self._transaction() as con:
+            row=con.execute('SELECT packet FROM refs WHERE scope=? AND reference=?',
+                            (_scope(scope),_label(reference))).fetchone()
+            if row is None:
+                raise KeyError('REFERENCE_NOT_FOUND')
+            return self.store.get_for_scoring(scope,row[0])
+
     def release(self,scope,reference):
         """Unlink one derived reference explicitly; never delete source memory."""
         with self._transaction() as con:

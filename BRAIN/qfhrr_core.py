@@ -204,3 +204,152 @@ class QFHRRHyperdimensionalEngine:
             out[idx + 7] = (b2 >> 5) & 0x7
 
         return out[:target_dim]
+
+
+
+class DensePhaseQuantizer:
+    """Dense unit-phasor operations within the existing QFHRR module.
+
+    Unlike legacy sparse Z8, code 0 is a valid phase, not an absent value.
+    In-memory codes are uint8; pack() provides actual sub-byte storage.
+    Binding/unbinding/rotation use integer arithmetic; similarity uses LUTs.
+    Bundling uses integer LUT accumulation and one final real atan2 per
+    coordinate. No complex expansion is required for those operations.
+    """
+    PRECISIONS=(1,2,3,4,6,8)
+
+    def __init__(self, dimension, bits=8):
+        if type(dimension) is not int or not 1<=dimension<=16384 or type(bits) is not int or bits not in self.PRECISIONS:
+            raise ValueError('INVALID_DENSE_PHASE_CONFIG')
+        self.dim=dimension
+        self.bits=bits
+        self.levels=1<<bits
+        self.mask=self.levels-1
+        angles=np.arange(self.levels,dtype=np.float64)*(2*np.pi/self.levels)
+        self.cos=np.cos(angles).astype(np.float32)
+        self.sin=np.sin(angles).astype(np.float32)
+        self.cos_int=np.rint(self.cos*16384).astype(np.int32)
+        self.sin_int=np.rint(self.sin*16384).astype(np.int32)
+        for table in (self.cos,self.sin,self.cos_int,self.sin_int):
+            table.setflags(write=False)
+
+    @property
+    def packed_bytes(self):
+        return (self.dim*self.bits+7)//8
+
+    def _codes(self,v):
+        a=np.asarray(v)
+        if a.shape!=(self.dim,) or a.dtype!=np.uint8 or np.any(a>self.mask):
+            raise ValueError('INVALID_DENSE_PHASE_CODES')
+        return a
+
+    def quantize(self,v):
+        a=np.asarray(v,dtype=np.complex128)
+        if a.shape!=(self.dim,) or not np.isfinite(a).all() or not np.allclose(np.abs(a),1.,atol=1e-4,rtol=0):
+            raise ValueError('UNIT_PHASOR_REQUIRED')
+        return (np.rint(np.angle(a)*(self.levels/(2*np.pi))).astype(np.int32)&self.mask).astype(np.uint8)
+
+    def reconstruct(self,v):
+        a=self._codes(v)
+        return (self.cos[a]+1j*self.sin[a]).astype(np.complex64)
+
+    def pack(self,v):
+        a=self._codes(v)
+        if self.bits==8:
+            return a.tobytes()
+        planes=((a[:,None]>>np.arange(self.bits,dtype=np.uint8))&1).astype(np.uint8)
+        return np.packbits(planes.reshape(-1),bitorder='little').tobytes()
+
+    def unpack(self,payload):
+        if not isinstance(payload,bytes) or len(payload)!=self.packed_bytes:
+            raise ValueError('INVALID_DENSE_PHASE_PAYLOAD')
+        if self.bits==8:
+            return np.frombuffer(payload,dtype=np.uint8).copy()
+        flat=np.unpackbits(np.frombuffer(payload,dtype=np.uint8),bitorder='little')
+        n=self.dim*self.bits
+        if np.any(flat[n:]):
+            raise ValueError('NONCANONICAL_DENSE_PHASE_PADDING')
+        return np.sum(flat[:n].reshape(self.dim,self.bits)<<np.arange(self.bits,dtype=np.uint8),axis=1,dtype=np.uint8)
+
+    def bind(self,u,v):
+        return (self._codes(u)+self._codes(v))&self.mask
+
+    def unbind(self,u,v):
+        return (self._codes(u)-self._codes(v))&self.mask
+
+    def permute(self,v,shift=1):
+        if type(shift) is not int:
+            raise ValueError('INVALID_PHASE_SHIFT')
+        return np.roll(self._codes(v),shift)
+
+    def similarity(self,u,v):
+        delta=(self._codes(u)-self._codes(v))&self.mask
+        return float(np.mean(self.cos[delta],dtype=np.float64))
+
+    def bundle(self,vectors):
+        if not isinstance(vectors,(tuple,list)) or not 1<=len(vectors)<=32:
+            raise ValueError('INVALID_DENSE_PHASE_BUNDLE')
+        if len(vectors)==1:
+            return self._codes(vectors[0]).copy()
+        x=np.zeros(self.dim,dtype=np.int32)
+        y=np.zeros(self.dim,dtype=np.int32)
+        for v in vectors:
+            a=self._codes(v)
+            x+=self.cos_int[a]
+            y+=self.sin_int[a]
+        # Exactly cancelled coordinates have no direction; match the
+        # original FHRR's phase-zero convention, not a sparse null marker.
+        angle=np.arctan2(y,x)
+        return (np.rint(angle*(self.levels/(2*np.pi))).astype(np.int32)&self.mask).astype(np.uint8)
+
+    def prepare_query(self,q):
+        """Full-precision query projected once to real components.
+
+        Unlike quantized/quantized similarity, this does not quantize the
+        query a second time. Supports non-unit, nonzero finite queries.
+        """
+        q=np.asarray(q,dtype=np.complex128)
+        if q.shape!=(self.dim,) or not np.isfinite(q).all():
+            raise ValueError('INVALID_PHASE_QUERY')
+        den=float(np.linalg.norm(q))
+        if not np.isfinite(den) or den<=0:
+            raise ValueError('INVALID_PHASE_QUERY')
+        return (q.real.copy(),q.imag.copy(),den)
+
+    def score_prepared(self,codes,prepared):
+        a=self._codes(codes)
+        qr,qi,qn=prepared
+        if qr.shape!=(self.dim,) or qi.shape!=(self.dim,) or not np.isfinite(qn) or qn<=0:
+            raise ValueError('INVALID_PHASE_QUERY')
+        # No complex candidate is materialized. LUT values are the same
+        # float32 components used by reconstruction; normalize their norm.
+        cr,ci=self.cos[a].astype(np.float64),self.sin[a].astype(np.float64)
+        den=qn*np.sqrt(np.dot(cr,cr)+np.dot(ci,ci))
+        score=(np.dot(qr,cr)+np.dot(qi,ci))/den
+        if not np.isfinite(score):
+            raise ValueError('INVALID_PHASE_SCORE')
+        return float(np.clip(score,-1.,1.))
+
+    @classmethod
+    def choose_precision(cls,v,*,max_relative_error=.015,min_cosine=.9999):
+        """Smallest admitted precision on this individual vector.
+
+        A local reconstruction certificate, not a semantic or compositional
+        guarantee. Refuse if even 8-bit fails. No storage side effects.
+        """
+        if not 0<=max_relative_error<=.5 or not .8<=min_cosine<=1.:
+            raise ValueError('INVALID_PHASE_POLICY')
+        a=np.asarray(v,dtype=np.complex128)
+        if a.ndim!=1:
+            raise ValueError('INVALID_DENSE_PHASE_VECTOR')
+        for bits in cls.PRECISIONS:
+            codec=cls(len(a),bits)
+            codes=codec.quantize(a)
+            b=codec.reconstruct(codes).astype(np.complex128)
+            den=float(np.linalg.norm(a)*np.linalg.norm(b))
+            err=float(np.linalg.norm(a-b)/np.linalg.norm(a))
+            cos=float(np.clip(np.vdot(a,b).real/den,-1.,1.))
+            if err<=max_relative_error and cos>=min_cosine:
+                return codec,codes,{'bits':bits,'relative_error':err,'cosine':cos,
+                                    'packed_bytes':codec.packed_bytes,'action_authorized':False}
+        raise ValueError('PHASE_FIDELITY_UNAVAILABLE')

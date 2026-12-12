@@ -101,6 +101,13 @@ class SourceWaveMemory:
             raise ValueError('SOURCE_CHANGED_OR_INVALID_PACKET')
         return a
 
+    def get_for_scoring(self,scope,unit_id):
+        unit=self._read(scope,unit_id)
+        codec,a=self.catalog.get_for_scoring(scope,self._reference(unit_id))
+        if a.shape!=(2,self.dim) or self._read(scope,unit_id)!=unit:
+            raise ValueError('SOURCE_CHANGED_OR_INVALID_PACKET')
+        return codec,a
+
     def regenerate_from_source(self,scope,unit_id):
         """Regenerate full precision with the current encoder, not inverse
         quantization. Require an admitted, intact, source-bound packet.
@@ -113,10 +120,10 @@ class SourceWaveMemory:
             raise ValueError('SOURCE_CHANGED')
         return values
 
-    def search(self,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds=2.,batch_probe=None):
+    def search(self,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds=2.,batch_probe=None,quantized=False):
         """Experimental bounded associative search; no automatic promotion."""
         from wave_associative_search import search
-        return search(self,scope,roles=roles,text=text,limit=limit,max_candidates=max_candidates,seconds=seconds,batch_probe=batch_probe)
+        return search(self,scope,roles=roles,text=text,limit=limit,max_candidates=max_candidates,seconds=seconds,batch_probe=batch_probe,quantized=quantized)
 
     def compare_source(self,scope,unit_id):
         unit=self._read(scope,unit_id)

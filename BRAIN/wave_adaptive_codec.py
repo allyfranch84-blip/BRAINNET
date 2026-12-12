@@ -26,8 +26,10 @@ def restore(packet):
     if packet.codec=='raw' and not modes and len(packet.payload)==k*d*8:
         out=np.frombuffer(packet.payload,dtype='<c8').reshape(k,d).copy()
     elif packet.codec=='phase8' and not modes and len(packet.payload)==k*d:
+        from qfhrr_core import DensePhaseQuantizer
         phases=np.frombuffer(packet.payload,dtype=np.uint8).reshape(k,d)
-        out=np.exp((2j*np.pi/256)*phases.astype(np.float64)).astype(np.complex64)
+        quantizer=DensePhaseQuantizer(d,8)
+        out=np.stack([quantizer.reconstruct(row) for row in phases])
     elif (packet.codec=='harmonic' and 1<=len(modes)<k and len(set(modes))==len(modes)
           and all(type(i) is int and 0<=i<k for i in modes) and len(packet.payload)==len(modes)*d*8):
         coeff=np.zeros((k,d),dtype=np.complex64)

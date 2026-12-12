@@ -128,3 +128,45 @@ def test_phase8_fidelity_odd_shape_and_nonunit_fallback():
     assert compress_phase8(np.zeros_like(a))[0].codec!='phase8'
     with pytest.raises(ValueError): restore(WavePacket(a.shape,(),p.payload[:-1],'phase8'))
     with pytest.raises(ValueError): restore(WavePacket(a.shape,(0,),p.payload,'phase8'))
+
+
+
+@pytest.mark.parametrize('bits',[1,2,3,4,6,8])
+def test_dense_qfhrr_modular_algebra_and_packed_payload(bits):
+    from qfhrr_core import DensePhaseQuantizer
+    q=DensePhaseQuantizer(10003,bits)
+    rng=np.random.default_rng(71)
+    a=rng.integers(0,q.levels,q.dim,dtype=np.uint8)
+    b=rng.integers(0,q.levels,q.dim,dtype=np.uint8)
+    assert q.pack(a).__len__()==(q.dim*bits+7)//8
+    np.testing.assert_array_equal(q.unpack(q.pack(a)),a)
+    np.testing.assert_array_equal(q.unbind(q.bind(a,b),b),a)
+    np.testing.assert_array_equal(q.permute(q.permute(a,7),-7),a)
+    np.testing.assert_array_equal(q.bundle([a,a]),a)
+    np.testing.assert_allclose(q.reconstruct(q.bind(a,b)),q.reconstruct(a)*q.reconstruct(b),atol=4e-7)
+    assert abs(q.similarity(a,b)-float(np.vdot(q.reconstruct(a),q.reconstruct(b)).real/q.dim))<2e-6
+    assert q.similarity(a,a)==pytest.approx(1.)
+    zero=np.zeros(q.dim,dtype=np.uint8)
+    np.testing.assert_array_equal(q.bind(a,zero),a)
+    assert q.similarity(zero,zero)==1.
+    if bits!=8 and q.dim*bits%8:
+        raw=bytearray(q.pack(a));raw[-1]|=128
+        with pytest.raises(ValueError):q.unpack(bytes(raw))
+
+
+def test_dense_precision_gate_and_full_query_score():
+    from qfhrr_core import DensePhaseQuantizer
+    rng=np.random.default_rng(9)
+    a=np.exp(1j*rng.uniform(-np.pi,np.pi,10000)).astype(np.complex64)
+    q,codes,r=DensePhaseQuantizer.choose_precision(a)
+    assert q.bits==8 and r['packed_bytes']==10000
+    assert r['relative_error']<=.015 and r['cosine']>=.9999
+    assert DensePhaseQuantizer.choose_precision(np.ones(100,dtype=np.complex64))[0].bits==1
+    query=a*np.linspace(.1,2,len(a),dtype=np.float32)
+    b=q.reconstruct(codes).astype(np.complex128)
+    query=query.astype(np.complex128)
+    exact=np.vdot(query,b).real/(np.linalg.norm(query)*np.linalg.norm(b))
+    assert abs(q.score_prepared(codes,q.prepare_query(query))-exact)<1e-12
+    with pytest.raises(ValueError):q.quantize(a*2)
+    with pytest.raises(ValueError):q.prepare_query(np.zeros(q.dim))
+    with pytest.raises(ValueError):DensePhaseQuantizer.choose_precision(a,max_relative_error=0.)

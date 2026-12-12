@@ -85,3 +85,47 @@ def test_cold_phase8_packets_are_consumed_by_existing_search(source):
     assert r['status']=='CANDIDATES' and r['ranked'][0]['unit_id']==uid
     assert r['baseline'][0]==uid and r['eligible']==3
     assert not r['facts_verified'] and not r['action_authorized']
+
+
+
+def test_quantized_search_consumes_codes_without_complex_candidate_reconstruction(source,monkeypatch):
+    from wave_adaptive_codec import restore
+    import wave_packet_store
+    path,_,uid,_=source
+    a=adapter(source)
+    others=[add_unit(path,'carro','roda','carro roda motor'),add_unit(path,'livro','página','livro página papel')]
+    for u in [uid]+others:
+        assert a.admit('chat',u,allow_lossy=True,phase8=True)['codec']=='phase8'
+    b=adapter(source)
+    baseline=b.search('chat',roles={'object':'dobradiça'},text='porta possui',limit=3)
+    b.catalog.store.clear_cache()
+    def forbidden(*args,**kwargs):
+        raise AssertionError('complex candidate reconstruction on phase8 search')
+    monkeypatch.setattr(wave_packet_store,'restore',forbidden)
+    actual=b.search('chat',roles={'object':'dobradiça'},text='porta possui',limit=3,quantized=True)
+    assert actual['status']=='CANDIDATES'
+    assert [r['unit_id'] for r in actual['ranked']]==[r['unit_id'] for r in baseline['ranked']]
+    np.testing.assert_allclose([r['similarity'] for r in actual['ranked']],
+                               [r['similarity'] for r in baseline['ranked']],atol=1e-10)
+    r=actual['quantized_search']
+    assert r['phase8_scored']==3 and r['decoded_scored']==0
+    assert r['candidate_code_bytes']*8==r['equivalent_complex_payload_bytes']
+    assert b.catalog.store.snapshot()['cache_entries']==0
+    assert not actual['facts_verified'] and not actual['action_authorized']
+
+
+def test_quantized_search_mixed_legacy_and_corruption(source):
+    path,folder,uid,_=source
+    a=adapter(source)
+    legacy=add_unit(path,'livro','página','livro página papel')
+    a.admit('chat',legacy)
+    p=a.admit('chat',uid,allow_lossy=True,phase8=True)
+    r=a.search('chat',text='porta possui',quantized=True)
+    assert r['quantized_search']['phase8_scored']==1
+    assert r['quantized_search']['decoded_scored']==1
+    with pytest.raises(PermissionError):a.search('other',text='porta',quantized=True)
+    (folder/(p['key']+'.bnwv')).write_bytes(b'bad')
+    r=a.search('chat',text='porta possui',quantized=True)
+    assert r['invalid']==1 and r['status']=='INCOMPLETE'
+    assert r['quantized_search']['phase8_scored']==0
+    assert r['ranked'][0]['unit_id']==legacy
