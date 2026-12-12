@@ -73,3 +73,13 @@ class ShellBrowserBoundaryTests(unittest.TestCase):
 
 if __name__=='__main__':
     unittest.main()
+
+def test_persistent_profile_path(monkeypatch,tmp_path):
+    from embedded_browser import browser_profile_path
+    monkeypatch.delenv('BRAINNET_BROWSER_PROFILE',raising=False)
+    monkeypatch.setenv('LOCALAPPDATA',str(tmp_path))
+    expected=tmp_path/'BRAINNET'/'Navegador'/'WebView2'
+    assert browser_profile_path()==expected
+    monkeypatch.setenv('BRAINNET_BROWSER_PROFILE',str(expected))
+    monkeypatch.setenv('LOCALAPPDATA',str(tmp_path/'scratch'))
+    assert browser_profile_path()==expected

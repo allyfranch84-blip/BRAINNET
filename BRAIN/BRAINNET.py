@@ -2985,7 +2985,7 @@ class BrainnetBridge:
                 'show','hide','status','close','navigate','back','forward','reload','stop',
                 'observe','observe_off','read_page','capture_viewport','capture_preview',
                 'capture_clear','fuse_viewport','perception_auto_on','perception_auto_off',
-                'hit_test_sample'):
+                'hit_test_sample','extension_install'):
             return {'ok':False,'status':'ACTION_BLOCKED','error':'Operação fora da interface pública do navegador.'}
         from embedded_browser import EmbeddedBrowser
         if self._window is None:

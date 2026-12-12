@@ -106,6 +106,8 @@ class ExperimentalLifecycle:
                'BRAINNET_GLOBAL_PROPRIOCEPTION':'0','BRAINNET_ADAPTIVE_OBSERVE':'0',
                'BRAINNET_CONTROL_ENABLED':'0','BRAINNET_MINIMAL_GUI_PORT':'5198',
                'LOCALAPPDATA':str(self.scratch),'APPDATA':str(self.scratch)}
+        from embedded_browser import browser_profile_path
+        env['BRAINNET_BROWSER_PROFILE']=str(browser_profile_path())
         if self.evaluation_archive_path is not None:
             env['BRAINNET_EVALUATION_ARCHIVE']=str(self.evaluation_archive_path)
             env['BRAINNET_EDITOR_REVIEW_DIR']=str(self.evaluation_archive_path.parent/'EditorDrafts')

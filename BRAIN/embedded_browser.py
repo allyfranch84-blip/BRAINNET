@@ -5,7 +5,8 @@ host objects, web messaging handlers or arbitrary script evaluation.
 """
 import math
 import re
-import tempfile
+import os
+from pathlib import Path
 import time
 from browser_visual_capture import (validate_dimensions, prepare_capture, capture_summary,
     same_capture_context, MAX_BYTES, TTL_SECONDS, TIMEOUT_SECONDS)
@@ -17,6 +18,14 @@ from native_browser_authority import (capture_native_authority, native_authority
 
 MAX_TABS=3
 AUTO_PERCEPTION_INTERVAL=30
+
+
+def browser_profile_path():
+    explicit = os.getenv('BRAINNET_BROWSER_PROFILE')
+    local = os.getenv('LOCALAPPDATA')
+    if not explicit and not local:
+        raise RuntimeError('Perfil local do navegador indisponível.')
+    return Path(explicit or str(Path(local)/'BRAINNET'/'Navegador'/'WebView2')).resolve()
 
 def tab_id(value):
     if not isinstance(value,str) or not re.fullmatch(r'web-[a-f0-9-]{16,64}',value):
@@ -135,6 +144,8 @@ class EmbeddedBrowser:
         row=self.tabs.pop(key,None)
         if row is not None:
             self._discard_capture(row)
+            pending=row.pop('environment_timer',None)
+            if pending is not None:pending.Stop();pending.Dispose()
             if self.active==key:
                 self._hide_chat_overlay()
                 self.active=None
@@ -145,8 +156,8 @@ class EmbeddedBrowser:
             if control.Parent is not None:
                 control.Parent.Controls.Remove(control)
             control.Dispose()
-        # WebView2 can hold profile files after Dispose. Never delete a directory
-        # that was not created here; leave the generated temporary profile to OS cleanup.
+        # The persistent profile belongs to the browser, not an individual tab.
+        # Keep it intact when disposing a control.
 
     def _discard_capture(self,row):
         # CapturePreviewAsync cannot be cancelled via this API. Do not dispose
@@ -405,8 +416,11 @@ class EmbeddedBrowser:
             self.resize_hook=True
         control=WebView2()
         props=CoreWebView2CreationProperties()
-        props.UserDataFolder=tempfile.mkdtemp(prefix='brainnet-webtab-')
-        props.set_IsInPrivateModeEnabled(True)
+        profile=browser_profile_path()
+        profile.mkdir(parents=True,exist_ok=True)
+        props.UserDataFolder=str(profile)
+        props.set_IsInPrivateModeEnabled(False)
+        props.AreBrowserExtensionsEnabled=True
         control.CreationProperties=props
         control.Dock=getattr(DockStyle,'None')
         control.Visible=False
@@ -515,7 +529,32 @@ class EmbeddedBrowser:
         control.CoreWebView2InitializationCompleted += initialized
         try:
             form.Controls.Add(control)
-            control.EnsureCoreWebView2Async(None)
+            from Microsoft.Web.WebView2.Core import CoreWebView2Environment, CoreWebView2EnvironmentOptions
+            from System.Windows.Forms import Timer
+            options=CoreWebView2EnvironmentOptions()
+            options.AreBrowserExtensionsEnabled=True
+            environment=CoreWebView2Environment.CreateAsync(None,str(profile),options)
+            timer=Timer()
+            timer.Interval=50
+            row['environment_timer']=timer
+            started=time.monotonic()
+            def finish_environment(*_):
+                if not environment.IsCompleted and time.monotonic()-started<20 and self.tabs.get(key) is row:
+                    return
+                timer.Stop();timer.Dispose()
+                row.pop('environment_timer',None)
+                if self.tabs.get(key) is not row:return
+                try:
+                    if not environment.IsCompleted or environment.IsFaulted or environment.IsCanceled:
+                        raise RuntimeError('Ambiente WebView2 indisponível.')
+                    controller=environment.Result.CreateCoreWebView2ControllerOptions()
+                    controller.IsInPrivateModeEnabled=False
+                    control.EnsureCoreWebView2Async(environment.Result,controller)
+                except Exception as exc:
+                    row.update(status='UNAVAILABLE',error='Falha no perfil WebView2: '+type(exc).__name__)
+                    control.Visible=False
+            timer.Tick += finish_environment
+            timer.Start()
         except Exception:
             self._close(key)
             raise
@@ -703,11 +742,32 @@ class EmbeddedBrowser:
         if action=='capture_clear':
             self._discard_capture(row)
             return self._state(row)
-        if action not in ('navigate','back','forward','reload','stop','observe','observe_off','read_page','capture_viewport','capture_preview','fuse_viewport','perception_auto_on','perception_auto_off','hit_test_sample'):
+        if action not in ('navigate','back','forward','reload','stop','observe','observe_off','read_page','capture_viewport','capture_preview','fuse_viewport','perception_auto_on','perception_auto_off','hit_test_sample','extension_install'):
             raise ValueError('Operação não permitida.')
         if self.active!=key or not row['ready']:
             return {'ok':False,'error':'Aba precisa estar ativa e inicializada.'}
         core=row['control'].CoreWebView2
+        if action=='extension_install':
+            from System.Windows.Forms import FolderBrowserDialog, DialogResult, MessageBox, MessageBoxButtons
+            job=row.get('extension_job')
+            if job is not None and not job.IsCompleted:
+                return self._state(row)
+            dialog=FolderBrowserDialog()
+            try:
+                dialog.Description='Escolha a pasta da extensão confiável, contendo manifest.json.'
+                if dialog.ShowDialog(form)!=DialogResult.OK:
+                    return self._state(row)
+                folder=Path(str(dialog.SelectedPath))
+            finally:
+                dialog.Dispose()
+            if not (folder/'manifest.json').is_file():
+                return {'ok':False,'error':'A pasta precisa conter manifest.json.'}
+            if MessageBox.Show(form,'A extensão poderá ler e alterar páginas deste perfil. Instalar somente se você confia na origem.','BRAINNET · Extensão',MessageBoxButtons.OKCancel)!=DialogResult.OK:
+                return self._state(row)
+            if self.tabs.get(key) is not row or not row['ready']:
+                return {'ok':False,'error':'A aba foi encerrada.'}
+            row['extension_job']=core.Profile.AddBrowserExtensionAsync(str(folder))
+            return self._state(row)
         if action=='hit_test_sample':
             from browser_perceptual_fusion import hit_test_sample
             capture_id=payload.get('capture_id')
@@ -810,7 +870,11 @@ class EmbeddedBrowser:
             row['fusion']=None
             row['fusion_cache']=None
         core=row['control'].CoreWebView2 if row['ready'] else None
+        extension=row.get('extension_job')
+        extension_status=('IDLE' if extension is None else 'PENDING' if not extension.IsCompleted
+                          else 'FAILED' if extension.IsFaulted or extension.IsCanceled else 'INSTALLED')
         return {'ok':True,'status':row['status'],'url':row['url'],'error':row['error'],
+                'extension_status':extension_status,
                 'can_back':bool(core and core.CanGoBack),'can_forward':bool(core and core.CanGoForward),
                 'ready':row['ready'],'visible':bool(row['control'].Visible),'generation':row['generation'],
                 'overlay_status':self._chat_overlay_status,
