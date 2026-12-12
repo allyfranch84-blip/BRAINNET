@@ -102,6 +102,17 @@ def independent_question(text):
     return not bool(set(words(normalized))&references)
 
 
+def automatic_independent_question(text):
+    """Reuse existing read-only predicates before situated deliberation."""
+    from conversation_router import clearly_conversational, normalize
+    if not isinstance(text,str) or not independent_question(text):
+        return False
+    # Preserve compound and situated requests for the existing planner.
+    if re.search(r'[;\n]|[.!?]\s+\w|\b(?:depois|entao|em seguida|mas)\b', normalize(text)) or '\n' in text:
+        return False
+    return clearly_conversational(text)
+
+
 CONTINUE_COMMAND='/resposta continuar'
 PARTIAL_MARKERS=('⚠️ Resposta interrompida pelo limite de geração.',
                  '⚠️ Resposta parcial: prazo atingido; conclusão não confirmada.')

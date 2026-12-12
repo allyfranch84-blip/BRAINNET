@@ -127,9 +127,17 @@ def sample_visible_text(vision, rect, *, revalidate, cancelled=lambda:False, clo
         if preserve_historical is True and rows:
             return result('HISTORICAL_SAMPLE',reason='CONTEXT_CHANGED_AFTER_CAPTURE')
         return result('TARGET_CHANGED',discard=True,reason='CONTEXT_CHANGED_DURING_OCR')
+    def expired():
+        # Never admit a late tile. Previously completed, still valid rows are
+        # read-only partial evidence; revocation always wins.
+        if cancelled():return result('CANCELLED',discard=True)
+        if not revalidate():return changed()
+        if rows:return result('PARTIAL',reason='OCR_DEADLINE')
+        return result('BUDGET_EXHAUSTED',discard=True)
+
     for roi in tiles[:max_regions]:
         if cancelled():return result('CANCELLED',discard=True)
-        if clock()>=deadline:return result('BUDGET_EXHAUSTED',discard=True)
+        if clock()>=deadline:return expired()
         if not revalidate():return changed()
         try:
             image=frame.crop((roi[0]-left,roi[1]-top,roi[2]-left,roi[3]-top))
@@ -137,7 +145,7 @@ def sample_visible_text(vision, rect, *, revalidate, cancelled=lambda:False, clo
             detected=vision.extrair_texto_e_coordenadas(image)
             if cancelled():return result('CANCELLED',discard=True)
             if not revalidate():return changed()
-            if clock()>=deadline:return result('BUDGET_EXHAUSTED',discard=True)
+            if clock()>=deadline:return expired()
             if not isinstance(detected,list):return result('PARTIAL' if rows else 'UNAVAILABLE')
             processed.append(roi)
             for row in detected:
@@ -155,11 +163,11 @@ def sample_visible_text(vision, rect, *, revalidate, cancelled=lambda:False, clo
                 except (KeyError,TypeError,AttributeError,ValueError):continue
         except Exception:
             if cancelled():return result('CANCELLED',discard=True)
-            if clock()>=deadline:return result('BUDGET_EXHAUSTED',discard=True)
+            if clock()>=deadline:return expired()
             if not revalidate():return changed()
             return result('PARTIAL' if rows else 'UNAVAILABLE')
     if cancelled():return result('CANCELLED',discard=True)
-    if clock()>=deadline:return result('BUDGET_EXHAUSTED',discard=True)
+    if clock()>=deadline:return expired()
     return result('OBSERVED_SAMPLE' if rows else 'EMPTY_SAMPLE')
 
 

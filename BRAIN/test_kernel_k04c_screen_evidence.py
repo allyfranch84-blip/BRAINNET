@@ -156,3 +156,33 @@ def test_ocr_invalid_result_after_revocation_never_returns_partial():
     v.extrair_texto_e_coordenadas.side_effect=ocr
     r=run(v,cancelled=lambda:state['cancelled'],max_regions=2)
     assert r['status']=='CANCELLED' and not r['rows']
+
+
+@pytest.mark.parametrize('failure',[False,True])
+def test_deadline_preserves_only_previously_completed_valid_tile(failure):
+    v=vision(); now=[10.]
+    def ocr(image):
+        if v.extrair_texto_e_coordenadas.call_count == 1:
+            return [{'texto':'completed','x':5,'y':5,'w':100,'h':20,'confianca':.99}]
+        now[0]=12.
+        if failure:raise RuntimeError('fixture')
+        return [{'texto':'late','x':5,'y':5,'w':100,'h':20,'confianca':.99}]
+    v.extrair_texto_e_coordenadas.side_effect=ocr
+    r=run(v,clock=lambda:now[0],deadline_seconds=1,max_regions=2)
+    assert r['status']=='PARTIAL' and r['reason']=='OCR_DEADLINE'
+    assert r['regions']==1 and r['ocr_calls']==2
+    assert [row['text'] for row in r['rows']]==['completed']
+    assert screen_evidence(r)['action_authorized'] is False
+
+
+def test_deadline_and_context_change_do_not_deliver_current_rows():
+    v=vision(); state={'time':10.,'valid':True}
+    def ocr(image):
+        if v.extrair_texto_e_coordenadas.call_count==2:
+            state.update(time=12.,valid=False)
+        return [{'texto':'fixture','x':5,'y':5,'w':100,'h':20,'confianca':.99}]
+    v.extrair_texto_e_coordenadas.side_effect=ocr
+    r=run(v,clock=lambda:state['time'],deadline_seconds=1,max_regions=2,
+          revalidate=lambda:state['valid'])
+    assert r['status']=='TARGET_CHANGED' and not r['rows']
+    assert screen_evidence(r) is None

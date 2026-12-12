@@ -987,11 +987,12 @@ class BrainnetBridge:
                     if (result is None and getattr(kernel,'minimal_mode',False)
                             and isinstance(command_chat_scope,str)
                             and not getattr(self,'_workspace_context_ids',())):
-                        from conversation_policy import independent_question
+                        from conversation_policy import independent_question, automatic_independent_question
                         from moac_vehicle import definition_topic, explanation_topic
                         from moac_public_study import relation_topics
                         if (definition_topic(text) or explanation_topic(text) or (chat_mode=='auto' and relation_topics(text))
-                                or discourse_request or (chat_mode!='auto' and independent_question(text))):
+                                or discourse_request or (chat_mode!='auto' and independent_question(text))
+                                or (chat_mode=='auto' and automatic_independent_question(text))):
                             # A literal request for an explanation is read-only,
                             # even when its subject happens to name an action.
                             self._push_event('aios:reasoning',{'task_id':task_budget.task_id,'source':'BrainnetBridge.router',
