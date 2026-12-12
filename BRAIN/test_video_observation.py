@@ -61,9 +61,20 @@ def test_temporal_filter_scope_and_expiry(monkeypatch):
     assert frame(28,9)['jpeg']
     assert frame(29,200)['jpeg']
     assert av.current_signal(host)['status']=='CHANGED'
+    args.update(question=True)
+    assert frame(30,200)['jpeg']
+    args.update(question=False)
+    assert not frame(31,200)['jpeg']
+    assert av.current_signal(host)['status']=='STABLE'
     clock[0]+=5
     assert av.current_signal(host)['status']=='STALE'
     assert frame(1,200)['jpeg']  # seek
     sample(host,'a',dict(args,stop=True))
     assert av.current_signal(host)['status']=='IDLE'
     assert not any(k.startswith('video_') for k in row)
+
+
+def test_block_oversized_or_invalid_question_before_inference():
+    from video_observation import describe
+    for question,context in [('x'*401,''),('?', 'x'*801),(None,''),('a\x00b','')]:
+        assert describe('',question,context)['status']=='INVALID_QUESTION'

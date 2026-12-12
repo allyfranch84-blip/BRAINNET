@@ -936,9 +936,10 @@ class BrainnetBridge:
                 elif capability_query(text):
                     result=report(self,self.get_conversation_status())
                 elif not surface and (display_query := re.fullmatch(
-                        r'(?:o\s*que est[aá] no|descreva o) monitor ([1-9][0-9]?)[?.!]?',
+                        r'(?:o\s*que est[aá] (?:no monitor|na tela)|descreva (?:o monitor|a tela)) ([1-9][0-9]?)[?.!]?',
                         ' '.join(text.casefold().split()))):
-                    result=self._read_visible_content(number=int(display_query[1]),describe_pixels=True)
+                    result=self._read_visible_content(number=int(display_query[1]),
+                        describe_pixels=text.strip().casefold().startswith('descreva'))
                 elif surface and surface["surface"]=="notes" and not text.strip().startswith("/"):
                     result=surface_turn(self,text,surface)
                     if result is not None:result["semantic_learning_blocked"]=True
@@ -2175,7 +2176,7 @@ class BrainnetBridge:
             if contextual is not None:return contextual
         from browser_context_read import read_surface_request
         if not physical_lab and read_surface_request(prompt_raw) is not None:
-            return self._read_situated_interface(prompt_raw)
+            return self._read_situated_interface(prompt_raw, quick=focus_query in ('o que esta na tela','oque esta na tela'))
         if focus_query in ('/foco', 'o que esta em foco', 'oque esta em foco', 'qual janela esta em foco'):
             from perceptual_present import describe_focus
             present = getattr(self._kernel, 'perceptual_present', None)
@@ -2979,9 +2980,9 @@ class BrainnetBridge:
         from video_observation import transcribe
         return transcribe(pcm)
 
-    def describe_video_frame(self, jpeg):
+    def describe_video_frame(self, jpeg, question='', context=''):
         from video_observation import describe
-        return describe(jpeg)
+        return describe(jpeg,question,context)
 
     def browser_tab(self, action, key=None, payload=None):
         """Shell-facing subset; internal cognitive adapters call the native host."""
@@ -3086,7 +3087,7 @@ class BrainnetBridge:
                 'commands':['/navegador','/navegador observar','/pagina ler'],
                 'content_observed_for_this_turn':False}
 
-    def _read_situated_interface(self,question):
+    def _read_situated_interface(self,question,*,quick=False):
         """Resolve read-only surface before selecting a sensor; no motor fallback."""
         from browser_context_read import read_surface_request,interface_read_intent,observed_monitor_number
         from situated_web_intent import situation
@@ -3121,12 +3122,15 @@ class BrainnetBridge:
         hint=current_scene(self._kernel,number=number)
         if hint['status']=='OBSERVED_SAMPLE':
             genesis_report(self,genesis_budget.get(),'GENESIS_CONTEXT','OBSERVED','Amostra periférica disponível; reobservando pixels para responder ao objetivo atual.')
-        result=self._read_visible_content(number=number,foreground_binding=binding,describe_pixels=True) if binding else self._read_visible_content(number=number,describe_pixels=True)
+        detailed=not quick
+        result=self._read_visible_content(number=number,foreground_binding=binding,describe_pixels=detailed) if binding else self._read_visible_content(number=number,describe_pixels=detailed)
         if not isinstance(result,dict):
             return {'status':'PERCEPTION_INCOMPLETE','reply':'A leitura do monitor observado não foi confirmada.',
                     'observation_surface':'WINDOWS_MONITOR','logs':[],'dispatched':False}
         result={**result,'observation_surface':'WINDOWS_MONITOR','observed_monitor':number,
                 'dispatched':False,'goal_verified':False,'genesis_context':{'status':hint['status'],'fresh_capture_required':True}}
+        if quick:
+            return result
         # Explicit /visao commands remain extractive. Generic screen questions
         # may interpret the same captured evidence using the local model.
         from foveal_readout import screen_evidence

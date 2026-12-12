@@ -50,7 +50,8 @@ def make_bridge(snap=None):
               _embedded_browser=None,_read_contextual_browser=Mock(return_value=None),
               _read_visible_content=Mock(return_value={'status':'OBSERVED_SAMPLE','reply':'synthetic OCR','dispatched':False}))
 
-def test_no_browser_uses_observed_monitor():
+def test_no_browser_uses_observed_monitor(monkeypatch):
+    monkeypatch.setattr('perceptual_present.read_foreground_display',lambda:None)
     ns,shell=bridge_methods();b=make_bridge(snapshot(rect=(900,20,1200,500)))
     out=ns['_read_situated_interface'](b,'O que está na tela?')
     assert out['observation_surface']=='WINDOWS_MONITOR' and out['observed_monitor']==2
@@ -64,11 +65,20 @@ def test_no_browser_no_explicit_page_fallback():
     assert out['status']=='TARGET_REQUIRED'
     b._read_visible_content.assert_not_called()
 
-def test_no_known_monitor_does_not_capture():
+def test_no_known_monitor_does_not_capture(monkeypatch):
+    monkeypatch.setattr('perceptual_present.read_foreground_display',lambda:None)
     ns,shell=bridge_methods();b=make_bridge(snapshot(rect=(700,10,900,500)))
     out=ns['_read_situated_interface'](b,'O que está na tela?')
     assert out['status']=='PERCEPTION_INCOMPLETE'
     b._read_visible_content.assert_not_called()
+
+def test_quick_screen_read_keeps_native_binding_and_skips_models(monkeypatch):
+    binding={'number':1,'rect':(0,0,800,600)}
+    monkeypatch.setattr('perceptual_present.read_foreground_display',lambda:binding)
+    ns,_=bridge_methods();b=make_bridge(snapshot(rect=(900,20,1200,500)))
+    out=ns['_read_situated_interface'](b,'O que está na tela?',quick=True)
+    b._read_visible_content.assert_called_once_with(number=1,foreground_binding=binding,describe_pixels=False)
+    assert out['observed_monitor']==1 and 'screen_interpretation' not in out
 
 def test_loaded_native_tab_uses_existing_reader_only():
     ns,shell=bridge_methods();b=make_bridge(snapshot())

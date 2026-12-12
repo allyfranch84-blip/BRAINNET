@@ -2309,7 +2309,8 @@ export default function MasterShell() {
       const request=text.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[.!?]+$/,"");
       const start=/^(?:por favor,? )?(?:assista|veja)(?: (?:ao |o |a este |esse |este )?video)?(?: do youtube)?(?: no navegador(?: interno)?)?(?: e (?:descreva|narre)(?: em tempo real)?(?: o que (?:voce )?ve)?(?: em tempo real)?)?$/.test(request);
       const stop=/^pare de (assistir|descrever|narrar)$/.test(request);
-      if((start||stop)&&!window.dispatchEvent(new CustomEvent("bn-watch-current",{cancelable:true,detail:start?"start":"stop"})))return {status:"VIDEO_REQUEST"};
+      const videoMode=stop?"stop":/\b(descreva|narre)\b/.test(request)?"describe":"start";
+      if((start||stop)&&!window.dispatchEvent(new CustomEvent("bn-watch-current",{cancelable:true,detail:videoMode})))return {status:"VIDEO_REQUEST"};
       missingVideo=start && request.includes("video");
     }
     if(text.trim().toLowerCase()==="/editor"&&!queueToken){
