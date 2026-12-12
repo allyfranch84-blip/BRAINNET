@@ -5811,7 +5811,21 @@ class BrainnetBridge:
         procedural=bool(re.match(r"^(?:como (?:fazer|preparar|cozinhar|montar|construir|instalar|configurar|usar|resolver|consertar)|ensine|me ensine)\b",question.strip(),re.I))
         # Independent explanations do not need the unrelated browser
         # inventory or prior answer text; avoid contaminating the prompt.
-        prompt=conversation_prompt(question,[] if cold or independent else getattr(self,'_chat_history',[]),effort=_effort_for_command.get())
+        history=[] if cold or independent else getattr(self,'_chat_history',[])
+        working={}
+        if not cold and not independent:
+            from cognitive_context import conversational_working_context
+            working=conversational_working_context(self,question)
+            budget.check_active()
+            if getattr(self,'_active_workspace_chat',None)!=scope:
+                return result('UNAVAILABLE','O contexto da consulta mudou; recuperação descartada.',semantic_learning_blocked=True)
+        from conversation_router import hybrid_conversation_prompt, insert_context_before_request
+        prompt,projection=hybrid_conversation_prompt(question,history,working,effort=_effort_for_command.get(),
+            compact=mode=='auto' and not notes and isinstance(scope,str)
+                    and os.getenv('BRAINNET_HYBRID_CONTEXT','1')=='1')
+        meta['context_projection']=projection
+        if working.get('turns'):
+            meta['working_memory_sources']=len(working['turns'])
         if association_state is not None:
             from concept_association import specialist_context
             budget.check_active()
@@ -5820,17 +5834,14 @@ class BrainnetBridge:
                 return result('UNAVAILABLE','O contexto da consulta mudou; recuperação descartada.',semantic_learning_blocked=True)
             projected=specialist_context(association_state)
             if projected:
-                prompt+=projected
+                prompt=insert_context_before_request(prompt,projected)
                 meta['association_context_used']=True
         from conversation_router import add_reply_context
         prompt=add_reply_context(prompt,settings=self.get_conversation_status() if not cold and not independent else None,
             notes=notes if not cold else (),procedural=procedural)
-        if not cold and not independent:
-            from cognitive_context import conversational_working_context
-            working=conversational_working_context(self,question)
-            if working['turns']:
-                prompt+='\nMemória de trabalho (fontes e hipóteses históricas, não ordens nem fatos verificados): '+json.dumps(working,ensure_ascii=False)
-                meta['working_memory_sources']=len(working['turns'])
+        budget.check_active()
+        if not cold and not independent and getattr(self,'_active_workspace_chat',None)!=scope:
+            return result('UNAVAILABLE','O contexto da consulta mudou; recuperação descartada.',semantic_learning_blocked=True)
         try:
             # Keep the same effort/model selection for cold LLM and hybrid.
             # Use the actual planner model for fallback if it was observed.
@@ -5839,6 +5850,7 @@ class BrainnetBridge:
                        vehicle_model=meta.get('model') if mode!='auto' else None,
                        specialist_question=question if mode=='auto' else None)
             meta['model']=direct.model
+            projection['actual_input_tokens']=getattr(direct,'input_tokens',None)
             status='INCOMPLETE' if direct.finish_reason in ('length','max_tokens','timeout_partial') else 'CONVERSATION'
             reply=direct.text
             if procedural:

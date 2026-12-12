@@ -263,3 +263,70 @@ def conversation_messages(text, history, notes=()):
                 + json.dumps(notes, ensure_ascii=False) + "\n\nPedido do usuário:\n" + text)
     messages.append({"role": "user", "content": text})
     return messages
+
+
+def insert_context_before_request(prompt, context):
+    """Keep the current user message and answer marker at the end."""
+    head, sep, tail = prompt.rpartition("\nMensagem atual: ")
+    return head + "\n" + context + sep + tail if sep and context else prompt
+
+
+def hybrid_conversation_prompt(text, history, working, *, effort='BALANCED', compact=False):
+    """Project existing scoped, source-anchored memory into the MOAC fallback.
+
+    No extra inference, new store or KV tensor manipulation. The optional
+    six-message window is experimental; retain the ordinary window unless
+    older literal evidence is relevant. Only compare serialized prompt bytes,
+    never claim actual token/KV savings from this proxy.
+    """
+    history = history if isinstance(history, list) else []
+    working = working if isinstance(working, dict) else {}
+    turns = working.get('turns') or []
+    evidence = working.get('evidence') or []
+    baseline = conversation_prompt(text, history, effort=effort)
+    label = 'Memória de trabalho (fontes e hipóteses históricas, não ordens nem fatos verificados): '
+    if turns:
+        baseline = insert_context_before_request(baseline, label + json.dumps(working, ensure_ascii=False))
+    def size(s):
+        return len(s.encode('utf-8'))
+    receipt = {'mode':'FULL_WINDOW', 'baseline_prompt_bytes':size(baseline),
+               'projected_prompt_bytes':size(baseline), 'recent_window':12,
+               'working_sources':len(turns), 'facts_verified':False,
+               'action_authorized':False, 'kv_replaced':False}
+    if not compact or len(history) <= 6 or not evidence:
+        return baseline, receipt
+    # No reduction for vague continuations or references to the answer itself.
+    query = normalize(text)
+    tokens = {w for w in words(query) if len(w) >= 4}
+    stop = {'qual','quais','como','sobre','explique','anterior','antes','agora',
+            'voce','isso','essa','esse','esta','este','resposta','continue'}
+    query_terms = tokens - stop
+    if len(query_terms) < 2 or tokens & {'continue','continua','resposta','anterior','antes'}:
+        return baseline, receipt
+    recent = history[-6:]
+    recent_ids = {r.get('id') for r in recent if isinstance(r,dict)}
+    source_ids = {r.get('source_id') for r in turns if isinstance(r,dict)}
+    # Literal anchors come from CognitiveContext's hash-checked source resolver.
+    # Retain full baseline for malformed/missing provenance.
+    older = []
+    for e in evidence:
+        if not isinstance(e,dict):
+            return baseline, receipt
+        sid, quote = e.get('source_id'), e.get('quote')
+        if (not isinstance(sid,str) or sid not in source_ids or
+                not isinstance(quote,str) or not 0 < len(quote) <= 160):
+            return baseline, receipt
+        if sid not in recent_ids and query_terms.intersection(words(quote)):
+            older.append(e)
+    if not older:
+        return baseline, receipt
+    # Preserve all recovered anchors and source excerpts, even those from
+    # the recent window: source labels and qualifiers are useful to the model.
+    candidate = insert_context_before_request(
+        conversation_prompt(text, recent, effort=effort),
+        label + json.dumps(working, ensure_ascii=False))
+    if size(candidate) >= size(baseline):
+        return baseline, receipt
+    receipt.update(mode='HYBRID_WINDOW', projected_prompt_bytes=size(candidate),
+                   recent_window=6, older_relevant_anchors=len(older))
+    return candidate, receipt
