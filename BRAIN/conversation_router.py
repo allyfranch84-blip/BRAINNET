@@ -94,6 +94,7 @@ def local_conversation(text, *, randint=None, model_settings=None):
         if isinstance(model,str) and model:
             from model_role import generation_blocked
             if generation_blocked(model):body='Sou a interface do ambiente cognitivo BRAINNET. O modelo configurado para conversa não é gerador de texto.'
+            else:body+=' O modelo é um componente integrado para inferência. Não precisei consultá-lo para responder.'
             body+=' Modelo configurado: '+model+'.'
             if model_settings.get('automatic'):body+=' A seleção automática pode escolher outro modelo por tarefa.'
         return reply(body,'identity')

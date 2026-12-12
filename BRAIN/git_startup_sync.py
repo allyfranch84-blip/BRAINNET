@@ -73,7 +73,11 @@ def inspect_update(*, reviewed_sha=None, restore_startup_document=False,
                 and re.fullmatch('[a-f0-9]{40}',reviewed_sha or '')):
             git('merge','--ff-only',remote)
             local,status = git('rev-parse','HEAD'),'UPDATED'
-        return dict(status=status,branch=branch,local=local,remote=remote,dirty=dirty,ahead=ahead,behind=behind)
+        result = dict(status=status,branch=branch,local=local,remote=remote,dirty=dirty,ahead=ahead,behind=behind)
+        if dirty:
+            result['reason'] = 'LOCAL_CHANGES_BLOCK_UPDATE' if behind else 'LOCAL_CHANGES_BLOCK_START'
+            result['hint'] = 'Revise git status --short e preserve as mudanças locais antes de sincronizar.'
+        return result
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         return dict(status='CHECK_UNAVAILABLE',reason=type(exc).__name__)
 

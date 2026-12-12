@@ -50,6 +50,20 @@ def test_actual_git_wrong_branch_and_origin(checkout):
     assert sync.inspect_update(offline_fallback=True)['status']=='UNEXPECTED_ORIGIN'
 
 
+def test_dirty_checkout_behind_keeps_changes_and_explains_block(checkout):
+    remote=Path(sync.ORIGIN)
+    git(checkout,'clone','--bare',str(checkout),str(remote))
+    old=git(checkout,'rev-parse','HEAD')
+    new=git(checkout,'commit-tree','HEAD^{tree}','-p',old,'-m','remote update')
+    git(checkout,'push','origin',new+':refs/heads/'+sync.BRANCH)
+    (checkout/'local.txt').write_text('local work')
+    result=sync.inspect_update(reviewed_sha=new)
+    assert result['reason']=='LOCAL_CHANGES_BLOCK_UPDATE'
+    assert result['dirty'] and result['behind']==1 and result['local']==old
+    assert (checkout/'local.txt').read_text()=='local work'
+    assert 'local.txt' not in str(result)
+
+
 def test_shared_deadline_fetch_budget(checkout,monkeypatch):
     actual=subprocess.run; calls=[]
     def run(args,**kwargs):

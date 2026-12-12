@@ -39,7 +39,7 @@ def _facts_safe(facts):
     keys=components|caps|{'profile','configured_model','model_role','automatic_model_selection',
         'vision.reader','vision.status','audio.reader','audio.status','body.reader','body.status',
         'body.own_cursor_status','body.own_cursor_source','perception.reader','perception.spatial',
-        'perception.windows','perception.uia'}
+        'perception.windows','perception.uia','video.status','video.audio'}
     result={}
     for k,v in facts.items():
         if k not in keys:continue

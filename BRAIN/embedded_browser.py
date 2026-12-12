@@ -122,9 +122,11 @@ class EmbeddedBrowser:
             self._chat_overlay_status='UNAVAILABLE'
 
     def _hide(self):
+        from video_observation import clear_video
         self._hide_chat_overlay()
         self.active=None
         for row in self.tabs.values():
+            clear_video(row)
             self._discard_capture(row)
             row['control'].Visible=False
 
@@ -426,6 +428,8 @@ class EmbeddedBrowser:
                 settings.IsPasswordAutosaveEnabled=False
                 settings.IsGeneralAutofillEnabled=False
                 def starting(_,e):
+                    from video_observation import clear_video
+                    clear_video(row)
                     self._discard_capture(row)
                     row.pop('expected_popup',None)
                     if not allowed_navigation(e.Uri):
@@ -476,7 +480,14 @@ class EmbeddedBrowser:
                 def external(_,e):
                     e.Cancel=True
                 def source_changed(_,e):
+                    from video_observation import clear_video
+                    clear_video(row)
                     self._discard_capture(row)
+                    # History API changes may not produce NavigationCompleted.
+                    # Publish the current address without transferring consent.
+                    source = str(core.Source)
+                    if row['status']=='LOADED' and allowed_navigation(source):
+                        row['url'] = source
                     if row.get('auto_perception_url') and str(core.Source)!=row['auto_perception_url']:row['auto_perception_url']=None
                     if row.get('observe_url') and str(core.Source)!=row['observe_url']:
                         row['observe_url']=None

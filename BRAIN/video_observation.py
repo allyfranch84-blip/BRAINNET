@@ -68,6 +68,27 @@ SCRIPT = """(() => {
 })()"""
 
 
+def clear_video(row):
+    for name in ('video_sample','video_previous','video_reference','video_signal','video_pcm_at'):
+        row.pop(name,None)
+
+
+def current_signal(host):
+    """Only coarse recent states may reach GÊNESE. No WebView calls here."""
+    key = host.active
+    row = host.tabs.get(key)
+    signal = row.get('video_signal') if row else None
+    if not signal or host.active != key or row.get('generation') != signal[0]:
+        return {'status':'IDLE','audio':'NOT_OBSERVED'}
+    if not 0 <= time.monotonic()-signal[1] <= 4:
+        return {'status':'STALE','audio':'STALE'}
+    return {'status':signal[2],'audio':signal[3]}
+
+
+def _difference(a,b):
+    return round(sum(abs(x-y) for i,(x,y) in enumerate(zip(a,b)) if i%4!=3)/(288*255)*100,1)
+
+
 def sample(host, key, args):
     row = host.tabs.get(key)
     blocked = dict(ok=False, status='TARGET_CHANGED')
@@ -87,8 +108,7 @@ def sample(host, key, args):
         return blocked
     script = SCRIPT.replace("__SESSION__", session if args.get("audio") is True else "")
     if args.get("stop") is True:
-        row.pop("video_sample",None)
-        row.pop("video_previous",None)
+        clear_video(row)
         core.ExecuteScriptAsync("(()=>{const t=window.__bnVideoAudio;if(t?.session==='"+session+"')t.close()})()")
         return dict(ok=True,status="STOPPED")
     identity = (url, row['generation'], args.get('session'))
@@ -110,20 +130,48 @@ def sample(host, key, args):
     if not isinstance(data,dict) or data.get('status') not in ('FRAME','WAITING','PIXELS_UNAVAILABLE'):
         return dict(ok=False, status='INVALID_SAMPLE')
     if data['status']=='WAITING':
+        clear_video(row)
         return dict(ok=True,status='WAITING')
     at = float(data['at'])
     if not 0 <= at < 1e9:
         return blocked
     pixels = data.get('pixels')
     change = None
-    if isinstance(pixels,list) and len(pixels)==384 and all(type(x)==int and 0<=x<=255 for x in pixels):
+    jpeg = ''
+    state = 'UNAVAILABLE'
+    if data['status']=='FRAME' and isinstance(pixels,list) and len(pixels)==384 and all(type(x)==int and 0<=x<=255 for x in pixels):
         old = row.get('video_previous')
         if old and old[0]==identity and 0 < at-old[1] < 3:
-            change = round(sum(abs(a-b) for a,b in zip(old[2],pixels))/(288*255)*100,1)
+            change = _difference(old[2],pixels)
+        else:
+            row.pop('video_reference',None)
         row['video_previous'] = (identity,at,pixels)
+        state = 'BASELINE' if change is None else ('CHANGED' if change>=3 else 'STABLE')
+        # Relative to the last forwarded thumbnail, so gradual drift also counts.
+        ref = row.get('video_reference')
+        if args.get('infer') is True and data.get('jpeg') and (
+                not ref or at-ref[0]>=25 or _difference(ref[1],pixels)>=3):
+            jpeg = str(data['jpeg'])
+            row['video_reference'] = (at,pixels)
+    else:
+        clear_video(row)
+    audio = 'NOT_OBSERVED'
+    if args.get('audio') is True:
+        pcm = data.get('pcm')
+        if isinstance(pcm,str) and 0 < len(pcm) <= 310000:
+            try:
+                size = len(base64.b64decode(pcm,validate=True))
+                if 16000 <= size <= 229376 and size%2 == 0:
+                    row['video_pcm_at'] = (identity,start)
+            except ValueError:
+                pass
+        previous = row.get('video_pcm_at')
+        if data.get('audioStatus')=='running' and previous and previous[0]==identity and 0<=start-previous[1]<8:
+            audio = 'LAST_OBSERVED'
+    row['video_signal'] = (row['generation'],start,state,audio)
     return dict(ok=True,change=change,audio=str(data.get('audioStatus','OFF'))[:24],
                 pcm=str(data.get('pcm',''))[:310000] if args.get('audio') is True else '',status=data['status'],at=round(at,1),
-                caption=str(data.get('caption',''))[:400],jpeg=str(data.get('jpeg','')))
+                caption=str(data.get('caption',''))[:400],jpeg=jpeg)
 
 
 def resource_gate():

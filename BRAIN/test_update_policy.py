@@ -1,4 +1,4 @@
-import os
+from types import SimpleNamespace
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,7 +11,8 @@ class UpdatePolicyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             env={'LOCALAPPDATA':tmp,'BRAINNET_CONTROL_ALLOW_RESTART':'1',
                  'BRAINNET_CONTROL_RELOAD_PROTOCOL':'1'}
-            with patch.dict(os.environ,env,clear=True):
+            # Clearing os.environ can drop empty Git config values on Windows.
+            with patch('update_policy.os', SimpleNamespace(getenv=env.get)):
                 self.assertFalse(automatic_updates_enabled())
                 self.assertFalse(update_authorized(sha,None))
                 self.assertTrue(update_authorized(sha,sha))
@@ -24,7 +25,7 @@ class UpdatePolicyTest(unittest.TestCase):
                 self.assertFalse(update_authorized(sha,None))
 
     def test_requires_restart_and_reload_capability(self):
-        with patch.dict(os.environ,{},clear=True):
+        with patch('update_policy.os', SimpleNamespace(getenv={}.get)):
             self.assertFalse(automatic_updates_enabled())
 
 if __name__=='__main__':

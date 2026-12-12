@@ -121,3 +121,20 @@ def test_external_result_cannot_mutate_baseline(bridge):
     r = report_identity(bridge, {})
     r['self_discovery']['vision']['status'] = 'STOPPED'
     assert not report_identity(bridge, {})['self_revision']['changes']
+
+
+def test_video_signal_revised_without_content(bridge,tmp_path):
+    import time
+    from genisis_continuity import SelfContinuity
+    bridge._genisis_continuity=SelfContinuity(tmp_path/'test.db')
+    row={'generation':3,'video_signal':(3,time.monotonic(),'CHANGED','LAST_OBSERVED'),
+         'url':'never_archive_url','caption':'never_archive_caption'}
+    bridge._embedded_browser=NS(active='a',tabs={'a':row})
+    first=report_identity(bridge,{})
+    assert first['self_discovery']['video']=={'status':'CHANGED','audio':'LAST_OBSERVED'}
+    row['generation']+=1
+    second=report_identity(bridge,{})
+    assert second['self_discovery']['video']['status']=='IDLE'
+    assert any(c['property']=='video.status' for c in second['self_revision']['changes'])
+    assert 'never_archive' not in str(first)+str(second)
+    assert b'never_archive' not in (tmp_path/'test.db').read_bytes()

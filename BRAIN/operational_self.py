@@ -18,7 +18,7 @@ def operational_state(bridge,model=None):
         'interface_observation':cap('_read_contextual_browser',browser,'Observar DOM e controles da aba carregada'),
         'visual_diagram':cap('_generate_explanatory_visual',True,'Produzir diagramas e ilustrações vetoriais declarativas'),
         'observed_drawing':cap('_draw_situated_browser',browser or (sensor('perceptual_present') and vision),'Reconstruir estrutura observada da página ou amostra geométrica do monitor'),
-        'video_comprehension':{'status':'NO_GENERAL_ADAPTER','effect':'Compreensão audiovisual contínua de vídeos não demonstrada no perfil atual; OCR de um quadro não equivale a assistir'},
+        'video_comprehension':{'status':'NO_GENERAL_ADAPTER','effect':'No YouTube do navegador interno, Assistir e descrever permite amostrar quadros e áudio da aba ativa. Descrição e transcrição dependem de modelos locais. A amostragem não comprova compreensão geral.'},
         'visual_imagination':cap('_generate_explanatory_visual',True,'Compor representações conceituais vetoriais a partir de ideias, sem afirmar experiência subjetiva ou geração raster'),
         'own_selector':cap('_select_own_shell_option',shell,'Identificar opção de controle registrado da interface própria e verificar estado; não clique físico'),
         'image_generation':{'status':'NO_VERIFIED_PROVIDER','effect':'Geração de foto ou imagem raster por IA sem provedor verificado'},

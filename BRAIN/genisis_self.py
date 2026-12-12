@@ -63,6 +63,11 @@ def discover(bridge, settings):
     perception = {k: _status(channels[k].get('status'))
                   for k in ('spatial', 'windows', 'uia') if isinstance(channels.get(k), dict)}
     vision, vs = _snapshot(getattr(bridge, 'get_genesis_status', None))
+    browser = getattr(bridge, '_embedded_browser', None)
+    from video_observation import current_signal
+    video = {'status':'IDLE','audio':'NOT_OBSERVED'}
+    if browser is not None:
+        video, _ = _snapshot(lambda: current_signal(browser))
     voice, aus = _snapshot(getattr(getattr(bridge, '_ear', None), 'status', None))
     body, bs = _snapshot(getattr(getattr(bridge, '_global_proprioception', None), 'snapshot', None))
     cursors = body.get('cursors', [])
@@ -74,6 +79,7 @@ def discover(bridge, settings):
             'components': components, 'capabilities': {k: v['status'] for k, v in base['capabilities'].items()},
             'perception': {'reader': ps, 'channels': perception},
             'vision': {'reader': vs, 'status': _status(vision.get('status'))},
+            'video': {'status': _status(video.get('status')), 'audio': _status(video.get('audio'))},
             'audio': {'reader': aus, 'status': _status(voice.get('state'))},
             'body': {'reader': bs, 'status': _status(body.get('status')),
                      'own_cursor_status': _status(own[0].get('status')) if len(own) == 1 else 'UNKNOWN',
@@ -85,7 +91,7 @@ def discover(bridge, settings):
 def _facts(state):
     facts = {k: state[k] for k in ('profile', 'configured_model', 'model_role',
                                     'automatic_model_selection')}
-    for group in ('components', 'capabilities', 'vision', 'audio', 'body'):
+    for group in ('components', 'capabilities', 'vision', 'audio', 'body', 'video'):
         facts.update((group+'.'+k, v) for k, v in state[group].items())
     facts.update(('perception.'+k, v) for k, v in state['perception']['channels'].items())
     facts['perception.reader'] = state['perception']['reader']
@@ -158,6 +164,10 @@ def report_identity(bridge, settings, text=None):
     for label, key in (('Visão', 'vision'), ('Audição', 'audio')):
         item = s[key]
         lines.append(label+(': '+item['status']+'.' if item['reader'] == 'READ' else ': estado não confirmado.'))
+    video=s['video']
+    if video['status']!='IDLE':
+        lines.append(f"Vídeo da aba ativa: amostra visual {video['status']}, áudio {video['audio']}. "
+                     "Esses sinais não confirmam compreensão nem transcrição.")
     if s['body']['own_cursor_source'] == 'EXISTING_OWNERSHIP_REGISTRY':
         lines.append('Meu cursor lógico consta no registro de propriedade; estado '+s['body']['own_cursor_status']+'. Isso não comprova autoria causal.')
     else:

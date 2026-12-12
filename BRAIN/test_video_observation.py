@@ -29,3 +29,41 @@ def test_video_sample_refuses_other_sites_and_stale_scope():
         assert sample(host,"a",{**args,**override})["status"] == "TARGET_CHANGED"
     host.active="b"
     assert sample(host,"a",args)["status"] == "TARGET_CHANGED"
+
+
+def test_temporal_filter_scope_and_expiry(monkeypatch):
+    import json
+    import video_observation as av
+    clock = [100.]
+    monkeypatch.setattr(av, 'time', SimpleNamespace(monotonic=lambda:clock[0]))
+    url = 'https://www.youtube.com/watch?v=jNQXAC9IVRw'
+    task = SimpleNamespace(IsCompleted=True, IsFaulted=False, IsCanceled=False)
+    core = SimpleNamespace(Source=url, ExecuteScriptAsync=lambda _:task)
+    row = dict(control=SimpleNamespace(Visible=True,CoreWebView2=core),
+               ready=True, generation=1, status='LOADED')
+    host = SimpleNamespace(active='a', tabs={'a':row})
+    args = dict(authorized=True,session='1'*36,url=url,generation=1,infer=True,audio=True)
+
+    def frame(at,level):
+        task.Result=json.dumps(dict(status='FRAME',at=at,pixels=[level]*384,
+                                    jpeg='frame',caption='private',audioStatus='running'))
+        assert sample(host,'a',args)['status']=='PENDING'
+        clock[0]+=0.1
+        return sample(host,'a',args)
+
+    assert frame(0,0)['jpeg']
+    assert not frame(1,3)['jpeg']
+    assert not frame(2,6)['jpeg']
+    assert frame(3,9)['jpeg']  # drift relative to the last forwarded image
+    assert av.current_signal(host)=={'status':'STABLE','audio':'NOT_OBSERVED'}
+    for i in range(4,28):
+        assert not frame(i,9)['jpeg']
+    assert frame(28,9)['jpeg']
+    assert frame(29,200)['jpeg']
+    assert av.current_signal(host)['status']=='CHANGED'
+    clock[0]+=5
+    assert av.current_signal(host)['status']=='STALE'
+    assert frame(1,200)['jpeg']  # seek
+    sample(host,'a',dict(args,stop=True))
+    assert av.current_signal(host)['status']=='IDLE'
+    assert not any(k.startswith('video_') for k in row)
