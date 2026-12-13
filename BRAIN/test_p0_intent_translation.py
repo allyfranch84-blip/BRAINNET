@@ -207,3 +207,46 @@ def test_genesis_temporal_intent_consumes_reader_not_answer_or_action():
     result=planner.deliberate(b,'o que mudou na página?',Budget(),{'kind':'NATIVE_TAB'})
     assert calls==['genesis'] and result['status']=='PERCEPTION_INCOMPLETE'
     assert intent.parse(encoded('observe_change','abstract'),'o que mudou?')[0] is None
+
+
+
+def test_intent_uses_shared_working_memory_without_second_lookup(monkeypatch):
+    historical={'turns':[{'source_id':'a','user_excerpt':'restrição anterior'}],
+                'evidence':[{'source_id':'a','quote':'não alterar o original'}],
+                'facts_verified':False,'action_authorized':False}
+    monkeypatch.setattr(cognitive_context,'deliberation_context',lambda *a,**k:{
+        'working_memory':historical})
+    def forbidden(*a,**k):raise AssertionError('duplicate archive lookup')
+    monkeypatch.setattr(cognitive_context,'conversational_working_context',forbidden)
+    b=Bridge(encoded('answer','abstract'))
+    prompts=[]
+    def infer(prompt,**kwargs):
+        prompts.append(prompt)
+        return SimpleNamespace(text=b.raw,finish_reason='stop',model='local',output_tokens=10)
+    b._budgeted_conversation=infer
+    goal,receipt=intent.translate(b,'qual a restrição?',Budget())
+    assert goal['effect']=='answer' and receipt['working_memory_sources']==1
+    assert 'não alterar o original' in prompts[0]
+
+
+def test_scope_change_during_intent_rejects_proposal_and_reconsideration():
+    b=Bridge(encoded('access','digital','gemini'))
+    def infer(prompt,**kwargs):
+        b.calls.append(prompt)
+        b._active_workspace_chat='other'
+        return SimpleNamespace(text=b.raw,finish_reason='stop',model='local',output_tokens=10)
+    b._budgeted_conversation=infer
+    r=planner.deliberate(b,'coloque o gemini',Budget(),{'kind':'NATIVE_TAB'})
+    assert r['code']=='DELIBERATION_SCOPE_CHANGED'
+    assert len(b.calls)==1 and b._browser_task_plan is None and not r['dispatched']
+
+
+def test_scope_change_during_web_plan_discards_steps():
+    b=Bridge(json.dumps({'route':'web','recipient':'','steps':[{'op':'search','value':'neuronios'}]}))
+    def infer(prompt,**kwargs):
+        b._active_workspace_chat='other'
+        return SimpleNamespace(text=b.raw,finish_reason='stop',model='local',output_tokens=10)
+    b._budgeted_conversation=infer
+    r=planner.propose(b,'pesquise neuronios',Budget())
+    assert r['code']=='DELIBERATION_SCOPE_CHANGED'
+    assert b._browser_task_plan is None and not r['dispatched']

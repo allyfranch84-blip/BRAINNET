@@ -309,10 +309,17 @@ def propose_named_discovery(bridge,text,budget,context,*,reason,semantic_target=
 def propose(bridge,text,budget,context=None,*,recovery=False):
     def blocked(message):return {'status':'CLARIFICATION_REQUIRED','reply':message,'logs':[],'dispatched':False}
     if budget is None:return blocked('Orçamento cognitivo indisponível.')
+    scope=getattr(bridge,'_active_workspace_chat',None)
+    memory=getattr(bridge,'_cognitive_context',None)
+    def same_scope():
+        return (getattr(bridge,'_active_workspace_chat',None)==scope
+                and getattr(bridge,'_cognitive_context',None) is memory)
     try:
         from cognitive_context import deliberation_context
         state=state_summary(bridge,context)
         state['shared_context']=deliberation_context(bridge,text,context,budget.check_active)
+        if not same_scope():
+            return {**blocked('A conversa mudou; proposta descartada.'),'code':'DELIBERATION_SCOPE_CHANGED'}
         result=bridge._budgeted_conversation(proposal_prompt(text,state,recovery=recovery),return_result=True,structured_intent=True,intent_schema=intent_schema())
         decision=None if getattr(result,'finish_reason',None) in ('length','max_tokens','timeout_partial') else parse_decision(result.text,text)
     except Exception as exc:
@@ -324,6 +331,8 @@ def propose(bridge,text,budget,context=None,*,recovery=False):
     else:
         failure='INVALID_INTENT_SCHEMA'
     budget.check_active()
+    if not same_scope():
+        return {**blocked('A conversa mudou; proposta descartada.'),'code':'DELIBERATION_SCOPE_CHANGED'}
     if decision is None:
         return {**blocked('A interpretação do plano web não foi confirmada ('+failure+'). Nenhuma ação executada.'),'code':failure}
     if decision['route']=='entity':
@@ -398,7 +407,8 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,con
     situated_question = (question_request(text) and context
             and context.get('kind') in ('NATIVE_TAB','SELECTED_TAB_UNCONFIRMED')
             and (decision is None or decision['effect'] in ('access','search','web_plan','specialist','uncertain')))
-    if not diagnostic_only and not recovery and (invalid_observation or situated_question):
+    if (receipt.get('code')!='DELIBERATION_SCOPE_CHANGED'
+            and not diagnostic_only and not recovery and (invalid_observation or situated_question)):
         # A failed classification is not an instruction. One bounded second
         # interpretation, restricted to informational effects, can recover.
         first=receipt

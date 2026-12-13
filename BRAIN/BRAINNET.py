@@ -3698,10 +3698,18 @@ class BrainnetBridge:
                 return None
             stage('DESKTOP_CONTEXT','OBSERVED',str(len(windows))+' janelas elegíveis; falta vincular o objetivo ao alvo.')
             baseline=last_input_snapshot()
+            planning_scope=getattr(self,'_active_workspace_chat',None)
+            planning_memory=getattr(self,'_cognitive_context',None)
             def infer(prompt):
                 budget.check_active()
+                if (getattr(self,'_active_workspace_chat',None)!=planning_scope
+                        or getattr(self,'_cognitive_context',None) is not planning_memory):
+                    raise ValueError('DELIBERATION_SCOPE_CHANGED')
                 output=self._budgeted_conversation(prompt,return_result=True,structured_intent=True)
                 budget.check_active()
+                if (getattr(self,'_active_workspace_chat',None)!=planning_scope
+                        or getattr(self,'_cognitive_context',None) is not planning_memory):
+                    raise ValueError('DELIBERATION_SCOPE_CHANGED')
                 if getattr(output,'finish_reason',None) in ('length','max_tokens','timeout_partial'):return ''
                 return output.text
             from cognitive_context import deliberation_context

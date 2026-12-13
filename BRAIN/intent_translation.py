@@ -118,6 +118,8 @@ def translate(bridge,text,budget,context=None,*,recovery=False,read_only=False):
              'output_tokens':None,'output_chars':None,'context':'UNAVAILABLE',
              'action_authorized':False}
     state={}
+    scope=getattr(bridge,'_active_workspace_chat',None)
+    memory=getattr(bridge,'_cognitive_context',None)
     try:
         from cognitive_context import deliberation_context
         shared=deliberation_context(bridge,text,context,budget.check_active,entity_lookup=True)
@@ -135,9 +137,8 @@ def translate(bridge,text,budget,context=None,*,recovery=False,read_only=False):
             state['recent_turns']=[{'role':row['role'],'text':row['text'][:240]}
                 for row in getattr(bridge,'_chat_history',[])[-4:]
                 if isinstance(row,dict) and row.get('role') in ('user','ai','assistant') and isinstance(row.get('text'),str)]
-        from cognitive_context import conversational_working_context
-        working=conversational_working_context(bridge,text)
-        if working['turns']:
+        working=shared.get('working_memory',{})
+        if working.get('turns'):
             state['working_memory']=working
             receipt['working_memory_sources']=len(working['turns'])
         receipt['entity_memory_status']=state['entity_memory']['status']
@@ -146,6 +147,12 @@ def translate(bridge,text,budget,context=None,*,recovery=False,read_only=False):
     except Exception as exc:
         budget.check_active()
         receipt['context']='UNAVAILABLE_'+type(exc).__name__.upper()
+    def same_scope():
+        return (getattr(bridge,'_active_workspace_chat',None)==scope
+                and getattr(bridge,'_cognitive_context',None) is memory)
+    if not same_scope():
+        receipt['code']='DELIBERATION_SCOPE_CHANGED'
+        return None,receipt
     decision=None
     snapshot=getattr(budget,'snapshot',None)
     before=snapshot() if callable(snapshot) else {}
@@ -156,6 +163,9 @@ def translate(bridge,text,budget,context=None,*,recovery=False,read_only=False):
         receipt.update(model=getattr(result,'model',None),
                        finish_reason=getattr(result,'finish_reason',None),
                        output_tokens=getattr(result,'output_tokens',None))
+        if not same_scope():
+            receipt['code']='DELIBERATION_SCOPE_CHANGED'
+            return None,receipt
         raw=getattr(result,'text',None)
         receipt['output_chars']=len(raw) if isinstance(raw,str) else None
         if receipt['finish_reason'] in ('length','max_tokens','timeout_partial'):

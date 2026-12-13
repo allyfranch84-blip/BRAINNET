@@ -90,3 +90,34 @@ def test_moac_and_waves_share_minimal_resource_pressure(monkeypatch):
     # Same actual consumer boundary in the kernel; not a physical run.
     source=(Path(__file__).parent/'BRAINNET.py').read_text(encoding='utf8')
     assert "resources = resource_receipt(kernel)" in source
+
+
+
+def test_existing_deliberation_context_projects_scoped_history_once(monkeypatch):
+    import cognitive_context as context
+    import moac_taught_relations
+    import genesis_scene
+    from types import SimpleNamespace
+    monkeypatch.setattr(moac_taught_relations,'reviewed_planning_relations',lambda *a:())
+    monkeypatch.setattr(genesis_scene,'planner_hint',lambda *a:{})
+    monkeypatch.setattr(context,'shared_public_planning_memory',lambda *a:{})
+    memory=object()
+    b=SimpleNamespace(_active_workspace_chat='chat',_cognitive_context=memory)
+    calls=[]
+    def working(bridge,request):
+        calls.append((bridge,request))
+        return {'turns':[{'source_id':'a'}],'evidence':[{'quote':'restrição literal'}],
+                'facts_verified':False,'action_authorized':False,
+                'turboquant_context':{'status':'DIAGNOSTIC'}}
+    monkeypatch.setattr(context,'conversational_working_context',working)
+    shared=context.deliberation_context(b,'pedido',None,snapshot={})
+    assert len(calls)==1 and shared['working_memory']['evidence'][0]['quote']=='restrição literal'
+    assert 'turboquant_context' not in shared['working_memory']
+    assert not shared['action_authorized']
+    import pytest
+    def changed(*a):
+        b._active_workspace_chat='other'
+        return working(*a)
+    monkeypatch.setattr(context,'conversational_working_context',changed)
+    with pytest.raises(ValueError,match='DELIBERATION_SCOPE_CHANGED'):
+        context.deliberation_context(b,'pedido',None,snapshot={})

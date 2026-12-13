@@ -636,6 +636,8 @@ def deliberation_context(bridge, request, browser, check=lambda: None, *, snapsh
     """
     from urllib.parse import urlsplit
     from moac_taught_relations import reviewed_planning_relations
+    scope=getattr(bridge,'_active_workspace_chat',None)
+    memory=getattr(bridge,'_cognitive_context',None)
     check()
     if snapshot is None:
         present = getattr(getattr(bridge, '_kernel', None), 'perceptual_present', None)
@@ -675,6 +677,16 @@ def deliberation_context(bridge, request, browser, check=lambda: None, *, snapsh
     from genesis_scene import planner_hint
     genesis=planner_hint(getattr(bridge,'_kernel',None))
     continuity=getattr(bridge,'_genisis_continuity',None)
+    public_memory=shared_public_planning_memory(bridge,nominated,check)
+    entity_memory=shared_public_entity_memory(bridge,request,check) if entity_lookup else None
+    # All existing deliberation consumers receive the same scoped historical
+    # projection. The archive and CognitiveContext remain the sole owners.
+    working=conversational_working_context(bridge,request)
+    working.pop('turboquant_context',None)  # diagnostics are not model input
+    check()
+    if (getattr(bridge,'_active_workspace_chat',None)!=scope
+            or getattr(bridge,'_cognitive_context',None) is not memory):
+        raise ValueError('DELIBERATION_SCOPE_CHANGED')
     return {
         'self_continuity':continuity.summary() if continuity is not None else {'persistence':'SESSION_ONLY'},
         'genesis':genesis,
@@ -685,8 +697,9 @@ def deliberation_context(bridge, request, browser, check=lambda: None, *, snapsh
                              'status': browser.get('status', 'UNCONFIRMED'),
                              'host': host, 'preference': preference},
         'concept_candidates': nominated,
-        'public_memory': shared_public_planning_memory(bridge, nominated, check),
-        **({'entity_memory': shared_public_entity_memory(bridge, request, check)} if entity_lookup else {}),
+        'public_memory': public_memory,
+        **({'entity_memory':entity_memory} if entity_lookup else {}),
+        **({'working_memory':working} if working.get('turns') else {}),
         'perceptual_version': snapshot.get('version'),
         'action_authorized': False,
     }
