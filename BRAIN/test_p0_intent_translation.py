@@ -250,3 +250,19 @@ def test_scope_change_during_web_plan_discards_steps():
     r=planner.propose(b,'pesquise neuronios',Budget())
     assert r['code']=='DELIBERATION_SCOPE_CHANGED'
     assert b._browser_task_plan is None and not r['dispatched']
+
+
+
+def test_intent_receives_goal_continuity_but_cannot_reuse_historical_target(monkeypatch):
+    continuity={'workspace_goal':{'operation':'search','status':'PENDING','missing':['scope'],
+        'requires_revalidation':True,'action_authorized':False}}
+    monkeypatch.setattr(cognitive_context,'deliberation_context',lambda *a,**k:{
+        'goal_continuity':continuity})
+    b=Bridge(encoded('search','digital','consulta anterior'))
+    def infer(prompt,**kwargs):
+        assert 'goal_continuity' in prompt and '"missing": ["scope"]' in prompt
+        return SimpleNamespace(text=b.raw,finish_reason='stop',model='local',output_tokens=10)
+    b._budgeted_conversation=infer
+    result=planner.deliberate(b,'e agora?',Budget())
+    assert result['code']=='TARGET_NOT_LITERAL'
+    assert b._browser_task_plan is None and not result['dispatched']

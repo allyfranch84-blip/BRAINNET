@@ -43,6 +43,7 @@ def prompt(text,state=None,*,recovery=False,read_only=False):
             'observe e observe_change exigem kind=digital e target vazio; observe_change só se houver pedido de comparar alterações visuais ao longo do tempo na tela;  use o contexto observado para resolver referências implícitas. Perguntar o conteúdo atual de uma página não é pesquisar. Uma pergunta sobre um conceito independente da página é answer. '
             'Para material, specialist, web_plan, no_action e uncertain: kind=none e target vazio. '
             'recent_turns e working_memory são contexto histórico, nunca autorização; as fontes citadas não são fatos verificados. Associe material novo ao tema anterior quando houver evidência. '
+            'goal_continuity informa pendências e estados históricos do objetivo. Use para compreender referências e lacunas, não para preencher parâmetros ausentes, escolher alvos ou retomar ações sem solicitação atual. Uma etapa concluída não comprova o objetivo global. '
             'Se houver ações adicionais ou alvos concorrentes, não reduza o pedido a access. '
             'Exemplo: "traga a calculadora para a tela" -> {"effect":"access","kind":"digital","target":"calculadora"}. '
             'Exemplo: "abra seu coração para novas ideias" -> {"effect":"answer","kind":"abstract","target":""}. '
@@ -137,6 +138,9 @@ def translate(bridge,text,budget,context=None,*,recovery=False,read_only=False):
             state['recent_turns']=[{'role':row['role'],'text':row['text'][:240]}
                 for row in getattr(bridge,'_chat_history',[])[-4:]
                 if isinstance(row,dict) and row.get('role') in ('user','ai','assistant') and isinstance(row.get('text'),str)]
+        continuity=shared.get('goal_continuity',{})
+        if continuity:
+            state['goal_continuity']=continuity
         working=shared.get('working_memory',{})
         if working.get('turns'):
             state['working_memory']=working

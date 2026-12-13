@@ -121,3 +121,52 @@ def test_existing_deliberation_context_projects_scoped_history_once(monkeypatch)
     monkeypatch.setattr(context,'conversational_working_context',changed)
     with pytest.raises(ValueError,match='DELIBERATION_SCOPE_CHANGED'):
         context.deliberation_context(b,'pedido',None,snapshot={})
+
+
+
+def test_shared_goal_continuity_uses_existing_workspace_and_browser_owners(monkeypatch):
+    from types import SimpleNamespace
+    from abstract_understanding import GoalFrame
+    import cognitive_context as context
+    import moac_taught_relations
+    import genesis_scene
+    monkeypatch.setattr(moac_taught_relations,'reviewed_planning_relations',lambda *a:())
+    monkeypatch.setattr(genesis_scene,'planner_hint',lambda *a:{})
+    monkeypatch.setattr(context,'shared_public_planning_memory',lambda *a:{})
+    memory=context.CognitiveContext(None)
+    memory.remember_goal(GoalFrame('browser','search',(('query','PRIVATE_QUERY'),),
+        ('scope',),('results_observed',)),scope='chat',status='PENDING')
+    b=SimpleNamespace(_active_workspace_chat='chat',_cognitive_context=memory,
+        _browser_task_progress={'task_id':'private-task','chat':'chat','tab_id':'tab',
+        'status':'PLAN_COMPLETED','detail':'PRIVATE_DETAIL'})
+    browser={'kind':'NATIVE_TAB','tab_id':'tab','status':'LOADED','url':'https://example.org/'}
+    shared=context.deliberation_context(b,'o que falta?',browser,snapshot={})
+    continuity=shared['goal_continuity']
+    assert continuity['workspace_goal']['missing']==['scope']
+    assert continuity['workspace_goal']['status']=='PENDING'
+    assert continuity['browser_progress']['status']=='PLAN_COMPLETED'
+    assert not continuity['browser_progress']['goal_verified']
+    assert not continuity['workspace_goal']['action_authorized']
+    assert 'PRIVATE' not in repr(continuity) and 'private-task' not in repr(continuity)
+    assert 'browser_progress' not in context.deliberation_context(b,'pedido',
+        {**browser,'tab_id':'other'},snapshot={})['goal_continuity']
+    b._active_workspace_chat='other'
+    assert 'goal_continuity' not in context.deliberation_context(b,'pedido',browser,snapshot={})
+    b._active_workspace_chat='chat'
+    memory.clear_goal_focus('chat')
+    assert 'workspace_goal' not in context.deliberation_context(b,'pedido',browser,snapshot={})['goal_continuity']
+
+
+def test_existing_verified_note_reference_is_not_live_evidence():
+    from abstract_understanding import GoalFrame
+    from cognitive_context import CognitiveContext
+    m=CognitiveContext(None)
+    m.remember_goal(GoalFrame('note','read',(('title','private title'),),
+        postconditions=('present_in_reply',),origin='VERIFIED_RESOURCE'),
+        scope='chat',status='VERIFIED_REFERENCE',
+        resource={'id':'private-id','title':'private title','revision':1})
+    p=m.goal_projection('chat')
+    assert p['status']=='VERIFIED_REFERENCE'
+    assert p['requires_revalidation'] and not p['goal_verified']
+    assert 'private' not in repr(p)
+    assert m.goal_projection('other') is None

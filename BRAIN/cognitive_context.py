@@ -358,6 +358,21 @@ class CognitiveContext:
                 return None
             return deepcopy(row)
 
+    def goal_projection(self,scope):
+        """A bounded projection of the existing typed goal, never authority.
+
+        Do not expose slot values, note bodies, queries, resource IDs or an
+        executable plan. A previous readback is not a current observation.
+        """
+        row=self.goal_focus(scope)
+        if row is None:return None
+        frame=row['frame']
+        return {'resource_kind':frame.resource_kind,'operation':frame.operation,
+                'status':row['status'],'missing':list(frame.missing),
+                'postconditions':list(frame.postconditions),
+                'origin':frame.origin,'requires_revalidation':True,
+                'goal_verified':False,'action_authorized':False}
+
     def clear_goal_focus(self, scope):
         with self._lock:
             if self._goal_focus is not None and self._goal_focus['scope']==scope:
@@ -683,6 +698,26 @@ def deliberation_context(bridge, request, browser, check=lambda: None, *, snapsh
     # projection. The archive and CognitiveContext remain the sole owners.
     working=conversational_working_context(bridge,request)
     working.pop('turboquant_context',None)  # diagnostics are not model input
+    # Keep continuity in the existing goal frame and browser progress owners.
+    # Their projections are informational, not a second task registry.
+    continuity_state={}
+    project=getattr(memory,'goal_projection',None)
+    if isinstance(scope,str) and scope and callable(project):
+        goal=project(scope)
+        if goal is not None:continuity_state['workspace_goal']=goal
+    if (isinstance(scope,str) and scope and browser.get('kind')=='NATIVE_TAB'
+            and isinstance(browser.get('tab_id'),str) and browser['tab_id']):
+        from browser_task_continuation import public_task_progress
+        progress=public_task_progress(bridge,browser['tab_id'])
+        if isinstance(progress,dict):
+            status=progress.get('status')
+            if status in ('WAIT_SEARCH','SELECTING','PLAN_COMPLETED','PLAN_WAITING',
+                          'PARTIAL','CANCELLED_OR_EXPIRED','CONFIRMATION_REQUIRED',
+                          'TARGET_CHANGED','TARGET_REQUIRED','CANCELLED','UNAVAILABLE',
+                          'DESTINATION_LOADED','SEARCH_LOADED','OBSERVED'):
+                continuity_state['browser_progress']={'status':status,
+                    'historical_only':True,'requires_revalidation':True,
+                    'goal_verified':False,'action_authorized':False}
     check()
     if (getattr(bridge,'_active_workspace_chat',None)!=scope
             or getattr(bridge,'_cognitive_context',None) is not memory):
@@ -700,6 +735,7 @@ def deliberation_context(bridge, request, browser, check=lambda: None, *, snapsh
         'public_memory': public_memory,
         **({'entity_memory':entity_memory} if entity_lookup else {}),
         **({'working_memory':working} if working.get('turns') else {}),
+        **({'goal_continuity':continuity_state} if continuity_state else {}),
         'perceptual_version': snapshot.get('version'),
         'action_authorized': False,
     }
