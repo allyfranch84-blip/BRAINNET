@@ -215,3 +215,28 @@ def prose_recovery_model(models, failed_model):
     available=generation_candidates(models)
     return next((name for name in ('brainnet-qwen35:4b-q4','qwen3:4b-instruct','qwen2.5:7b','qwen2.5:1.5b', 'brainnet-qwen3:0.6b-q8')
                  if name in available and name!=failed_model),None)
+
+
+
+def hybrid_memory_policy(mode, scope, notes, effort, *, settings=None):
+    """One selection for the existing automatic conversational memory path.
+
+    No new controller, cache, memory or inference authority. Explicit legacy
+    switches are preserved; the hybrid switch controls automatic defaults.
+    Auxiliary work remains subject to the existing WAVES resource gate.
+    """
+    import os
+    env=os.environ if settings is None else settings
+    eligible=mode=='auto' and isinstance(scope,str) and bool(scope) and not notes
+    hybrid=eligible and env.get('BRAINNET_HYBRID_CONTEXT','1')=='1'
+    tq=env.get('BRAINNET_TURBOQUANT_CONTEXT')
+    qf=env.get('BRAINNET_QFHRR_RECALL')
+    # Use a conservative default; lower precision remains exact-score guarded.
+    bits=6 if effort=='FAST' else 8
+    if qf in ('4','6','8'):
+        bits=int(qf)
+    elif qf is not None or not hybrid:
+        bits=None
+    return {'compact':bool(hybrid),
+            'turboquant':bool(eligible and (tq=='1' if tq is not None else hybrid)),
+            'qfhrr_bits':bits if eligible else None}

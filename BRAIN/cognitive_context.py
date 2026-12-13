@@ -163,7 +163,7 @@ class CognitiveContext:
             bound=set(source_ids)
             self._working_turns=deque((r for r in self._working_turns if r['source_id'] not in bound),maxlen=12)
 
-    def working_context(self, scope, history, request, *, archived=()):
+    def working_context(self, scope, history, request, *, archived=(), turboquant=None, auxiliary=None):
         """Retrieve literal evidence from current chat only. No replay."""
         import hashlib
         import re
@@ -203,7 +203,19 @@ class CognitiveContext:
         if older:
             chosen=max(older,key=lambda v:(v[2],v[0]['at']))
             import os
-            if os.getenv('BRAINNET_TURBOQUANT_CONTEXT')=='1':
+            if turboquant is True:
+                # Production uses the same cooperative resource/cancellation
+                # gate as MOAC recall. No independent budget or worker.
+                outcome=None
+                if auxiliary is not None:
+                    outcome=auxiliary.session().run(self._turboquant_older,scope,query,older,chosen,valid,words,slice_seconds=.025)
+                if outcome is not None:
+                    chosen,tq_receipt=outcome
+                else:
+                    tq_receipt={'status':'RESOURCE_GATE_FALLBACK','source_changed':False,
+                                'action_authorized':False,'kv_replaced':False}
+            elif turboquant is None and os.getenv('BRAINNET_TURBOQUANT_CONTEXT')=='1':
+                # Preserve the explicit standalone laboratory API.
                 chosen,tq_receipt=self._turboquant_older(scope,query,older,chosen,valid,words)
             selected.append(chosen)
         else:
@@ -222,7 +234,7 @@ class CognitiveContext:
                 'objective_candidates':[{'source_id':e['source_id'],'quote':e['quote'],
                     'kind':e['kind'],'status':'HISTORICAL_UNCONFIRMED'} for e in evidence if e['kind'] in ('objective','constraint')]}
 
-    def _turboquant_older(self,scope,query,older,baseline,valid,words,*,clock=time.perf_counter):
+    def _turboquant_older(self,scope,query,older,baseline,valid,words,*,clock=time.perf_counter,slice_seconds=.15):
         """Compact tie-break cache for existing source-validated working memory.
 
         Lexical coverage and the latest source are not displaced. A proposed
@@ -252,7 +264,7 @@ class CognitiveContext:
                 if self.engine is None or not 2<=len(ties)<=4 or not 1<=len(query)<=8:
                     return baseline,receipt
                 def guard():
-                    if clock()-started>=.15:raise TimeoutError('TQ_CONTEXT_SLICE')
+                    if clock()-started>=slice_seconds:raise TimeoutError('TQ_CONTEXT_SLICE')
                 guard()
                 if self._working_tq is None:
                     from wave_adaptive_codec import TurboQuantFHRR
@@ -585,7 +597,7 @@ def shared_public_entity_memory(bridge, request, check=lambda: None):
     return result
 
 
-def conversational_working_context(bridge, request, *, archive_reader=None):
+def conversational_working_context(bridge, request, *, archive_reader=None, turboquant=None):
     memory=getattr(bridge,'_cognitive_context',None)
     scope=getattr(bridge,'_active_workspace_chat',None)
     empty={'turns':[],'evidence':[],'facts_verified':False,'action_authorized':False}
@@ -601,7 +613,13 @@ def conversational_working_context(bridge, request, *, archive_reader=None):
             archived=archive_reader(scope)
         except (ValueError,OSError,sqlite3.Error):
             archived=[]
-        result=memory.working_context(scope,list(history),request,archived=archived)
+        if turboquant is None:
+            result=memory.working_context(scope,list(history),request,archived=archived)
+        else:
+            monitor=getattr(getattr(memory,'engine',None),'wave_monitor',None)
+            auxiliary=getattr(monitor,'auxiliary',None)
+            result=memory.working_context(scope,list(history),request,archived=archived,
+                                          turboquant=turboquant,auxiliary=auxiliary)
         # Discard on chat change; source text never crosses a scope boundary.
         if getattr(bridge,'_active_workspace_chat',None)!=scope or getattr(bridge,'_cognitive_context',None) is not memory:
             return empty

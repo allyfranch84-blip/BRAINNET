@@ -5468,8 +5468,9 @@ class BrainnetBridge:
             plan,refs,urls,expansion=expand_memory_plan(name,rows,recall_concept,budget.check_active)
             # W7a.2: preserve baseline traversal, sources and expansion budget.
             # Apply optional wave priority only to presentation of root claims.
-            qfhrr_setting=os.getenv('BRAINNET_QFHRR_RECALL','')
-            qfhrr_bits=int(qfhrr_setting) if qfhrr_setting in ('4','6','8') else None
+            from conversation_policy import hybrid_memory_policy
+            memory_policy=hybrid_memory_policy(mode,scope,notes,_effort_for_command.get())
+            qfhrr_bits=memory_policy['qfhrr_bits']
             if (wave_question is not None and (wave_reader is not None or qfhrr_bits is not None or os.getenv('BRAINNET_WAVES_FUNCTIONAL_RECALL')=='1')
                     and isinstance(scope,str) and scope
                     and getattr(self,'_active_workspace_chat',None)==scope):
@@ -5815,9 +5816,11 @@ class BrainnetBridge:
         # inventory or prior answer text; avoid contaminating the prompt.
         history=[] if cold or independent else getattr(self,'_chat_history',[])
         working={}
+        from conversation_policy import hybrid_memory_policy
+        memory_policy=hybrid_memory_policy(mode,scope,notes,_effort_for_command.get())
         if not cold and not independent:
             from cognitive_context import conversational_working_context
-            working=conversational_working_context(self,question)
+            working=conversational_working_context(self,question,turboquant=memory_policy['turboquant'])
             # Diagnostic receipts are not linguistic context.
             tq_receipt=working.pop('turboquant_context',None)
             if tq_receipt is not None:meta['turboquant_context']=tq_receipt
@@ -5826,8 +5829,7 @@ class BrainnetBridge:
                 return result('UNAVAILABLE','O contexto da consulta mudou; recuperação descartada.',semantic_learning_blocked=True)
         from conversation_router import hybrid_conversation_prompt, insert_context_before_request
         prompt,projection=hybrid_conversation_prompt(question,history,working,effort=_effort_for_command.get(),
-            compact=mode=='auto' and not notes and isinstance(scope,str)
-                    and os.getenv('BRAINNET_HYBRID_CONTEXT','1')=='1')
+            compact=memory_policy['compact'])
         meta['context_projection']=projection
         if working.get('turns'):
             meta['working_memory_sources']=len(working['turns'])

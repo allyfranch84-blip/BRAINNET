@@ -71,3 +71,21 @@ def test_hybrid_rejects_recent_only_and_unbound_anchor_for_compaction():
             w['turns']=[{'source_id':'8'}]
         _,receipt=hybrid_conversation_prompt('Considere o limite de memória Dell',history,w,compact=True)
         assert receipt['mode']=='FULL_WINDOW'
+
+
+
+def test_integrated_memory_policy_auto_and_explicit_rollback():
+    from conversation_policy import hybrid_memory_policy
+    assert hybrid_memory_policy('auto','chat',[],'FAST',settings={})=={
+        'compact':True,'turboquant':True,'qfhrr_bits':6}
+    assert hybrid_memory_policy('auto','chat',[],'DEEP',settings={})['qfhrr_bits']==8
+    for mode,scope,notes in [('llm','chat',[]),('memoria','chat',[]),('auto',None,[]),('auto','chat',['note'])]:
+        assert hybrid_memory_policy(mode,scope,notes,'BALANCED',settings={})=={
+            'compact':False,'turboquant':False,'qfhrr_bits':None}
+    assert hybrid_memory_policy('auto','chat',[],'FAST',settings={'BRAINNET_HYBRID_CONTEXT':'0'})=={
+        'compact':False,'turboquant':False,'qfhrr_bits':None}
+    assert hybrid_memory_policy('auto','chat',[],'FAST',settings={'BRAINNET_HYBRID_CONTEXT':'0',
+        'BRAINNET_TURBOQUANT_CONTEXT':'1','BRAINNET_QFHRR_RECALL':'4'})=={
+        'compact':False,'turboquant':True,'qfhrr_bits':4}
+    assert hybrid_memory_policy('auto','chat',[],'FAST',settings={'BRAINNET_TURBOQUANT_CONTEXT':'0',
+        'BRAINNET_QFHRR_RECALL':'0'})=={'compact':True,'turboquant':False,'qfhrr_bits':None}

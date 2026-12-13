@@ -97,12 +97,12 @@ def test_quantized_search_consumes_codes_without_complex_candidate_reconstructio
     for u in [uid]+others:
         assert a.admit('chat',u,allow_lossy=True,phase8=True)['codec']=='phase8'
     b=adapter(source)
-    baseline=b.search('chat',roles={'object':'dobradiça'},text='porta possui',limit=3)
+    baseline=b.search('chat',roles={'object':'dobradiça'},text='porta possui',limit=3,quantized=False)
     b.catalog.store.clear_cache()
     def forbidden(*args,**kwargs):
         raise AssertionError('complex candidate reconstruction on phase8 search')
     monkeypatch.setattr(wave_packet_store,'restore',forbidden)
-    actual=b.search('chat',roles={'object':'dobradiça'},text='porta possui',limit=3,quantized=True)
+    actual=b.search('chat',roles={'object':'dobradiça'},text='porta possui',limit=3)
     assert actual['status']=='CANDIDATES'
     assert [r['unit_id'] for r in actual['ranked']]==[r['unit_id'] for r in baseline['ranked']]
     np.testing.assert_allclose([r['similarity'] for r in actual['ranked']],

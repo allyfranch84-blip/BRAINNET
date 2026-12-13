@@ -148,3 +148,56 @@ def test_turboquant_context_timeout_keeps_lexical_baseline(monkeypatch):
     r=m.working_context('chat',[],'alpha beta',archived=[row('a','alpha'),row('b','beta'),row('c','latest')])
     assert r['turns'][1]['source_id']=='b'
     assert r['turboquant_context']['status']=='BASELINE_FALLBACK'
+
+
+
+def test_context_uses_existing_auxiliary_gate_and_does_not_create_cache_under_pressure(monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+    from wave_auxiliary_budget import WaveAuxiliaryBudget
+    from cognitive_context import conversational_working_context
+    class Engine:
+        dim=256
+        def __init__(self):
+            self.wave_monitor=SimpleNamespace(auxiliary=WaveAuxiliaryBudget(
+                task_reader=lambda:None,receipt_reader=lambda:{'state':'CRITICAL'}))
+        def generate_vector(self,label):
+            raise AssertionError('resource gate must prevent vector generation')
+    m=CognitiveContext(Engine())
+    def row(i,text):
+        return ({'role':'user','id':i,'text':text},
+                {'source_sha256':hashlib.sha256(text.encode()).hexdigest(),'anchors':[]})
+    archive=[row('a','alpha'),row('b','beta'),row('c','latest')]
+    bridge=SimpleNamespace(_cognitive_context=m,_active_workspace_chat='chat',_chat_history=[])
+    result=conversational_working_context(bridge,'alpha beta',archive_reader=lambda s:archive,turboquant=True)
+    assert result['turns'][1]['source_id']=='b'
+    assert result['turboquant_context']['status']=='RESOURCE_GATE_FALLBACK'
+    assert m._working_tq is None
+    assert m.engine.wave_monitor.auxiliary.snapshot()['counts']['pressure']==1
+    disabled=conversational_working_context(bridge,'alpha beta',archive_reader=lambda s:archive,turboquant=False)
+    assert 'turboquant_context' not in disabled
+
+
+def test_context_automatic_path_calls_same_turboquant_with_bounded_slice(monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+    from wave_auxiliary_budget import WaveAuxiliaryBudget
+    from cognitive_context import conversational_working_context
+    m=CognitiveContext(FHRRHyperdimensionalEngine(dimension=256))
+    m.engine.wave_monitor.auxiliary.task_reader=lambda:None
+    m.engine.wave_monitor.auxiliary.receipt_reader=lambda:None
+    def row(i,text):
+        return ({'role':'user','id':i,'text':text},
+                {'source_sha256':hashlib.sha256(text.encode()).hexdigest(),'anchors':[]})
+    archive=[row('a','alpha'),row('b','beta'),row('c','latest')]
+    bridge=SimpleNamespace(_cognitive_context=m,_active_workspace_chat='chat',_chat_history=[])
+    original=m._turboquant_older
+    calls=[]
+    def run(*a,**kw):
+        calls.append(kw['slice_seconds'])
+        return original(*a,**kw,clock=lambda:0.)
+    monkeypatch.setattr(m,'_turboquant_older',run)
+    out=conversational_working_context(bridge,'alpha beta',archive_reader=lambda s:archive,turboquant=True)
+    assert calls==[.025] and out['turboquant_context']['packets']==2
+    assert m.engine.wave_monitor.auxiliary.snapshot()['counts']['completed']==1
+    assert not out['action_authorized']

@@ -120,8 +120,11 @@ class SourceWaveMemory:
             raise ValueError('SOURCE_CHANGED')
         return values
 
-    def search(self,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds=2.,batch_probe=None,quantized=False):
-        """Experimental bounded associative search; no automatic promotion."""
+    def search(self,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds=2.,batch_probe=None,quantized=True):
+        """Bounded associative search; prefer direct Phase8 scoring when admitted.
+        Legacy packets and explicit batch probes retain the decoded path.
+        No automatic admission or promotion to operational MOAC evidence.
+        """
         from wave_associative_search import search
         return search(self,scope,roles=roles,text=text,limit=limit,max_candidates=max_candidates,seconds=seconds,batch_probe=batch_probe,quantized=quantized)
 
