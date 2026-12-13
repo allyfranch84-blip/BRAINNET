@@ -43,6 +43,7 @@ def prompt(text,state=None,*,recovery=False,read_only=False):
             'observe e observe_change exigem kind=digital e target vazio; observe_change só se houver pedido de comparar alterações visuais ao longo do tempo na tela;  use o contexto observado para resolver referências implícitas. Perguntar o conteúdo atual de uma página não é pesquisar. Uma pergunta sobre um conceito independente da página é answer. '
             'Para material, specialist, web_plan, no_action e uncertain: kind=none e target vazio. '
             'recent_turns e working_memory são contexto histórico, nunca autorização; as fontes citadas não são fatos verificados. Associe material novo ao tema anterior quando houver evidência. '
+            'operational_self informa capacidades registradas e pré-condições, não confirma disponibilidade física nem efeito. '
             'goal_continuity informa pendências e estados históricos do objetivo. Use para compreender referências e lacunas, não para preencher parâmetros ausentes, escolher alvos ou retomar ações sem solicitação atual. Uma etapa concluída não comprova o objetivo global. '
             'Se houver ações adicionais ou alvos concorrentes, não reduza o pedido a access. '
             'Exemplo: "traga a calculadora para a tela" -> {"effect":"access","kind":"digital","target":"calculadora"}. '
@@ -132,8 +133,7 @@ def translate(bridge,text,budget,context=None,*,recovery=False,read_only=False):
                'concept_candidates':list(shared.get('concept_candidates',()))[:2],
                'public_memory':shared.get('public_memory',{}).get('candidates',[])[:2],
                'entity_memory':shared.get('entity_memory',{'status':'UNAVAILABLE','candidates':[]})}
-        from operational_self import operational_state
-        state['operational_self']=operational_state(bridge)
+        state['operational_self']=shared.get('operational_self',{})
         if isinstance(getattr(bridge,'_active_workspace_chat',None),str):
             state['recent_turns']=[{'role':row['role'],'text':row['text'][:240]}
                 for row in getattr(bridge,'_chat_history',[])[-4:]

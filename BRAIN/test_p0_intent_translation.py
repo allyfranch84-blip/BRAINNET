@@ -266,3 +266,19 @@ def test_intent_receives_goal_continuity_but_cannot_reuse_historical_target(monk
     result=planner.deliberate(b,'e agora?',Budget())
     assert result['code']=='TARGET_NOT_LITERAL'
     assert b._browser_task_plan is None and not result['dispatched']
+
+
+
+def test_intent_consumes_shared_capability_inventory_once(monkeypatch):
+    import operational_self
+    state={'capabilities':{'desktop_control_focus':{'status':'REGISTERED_PRECONDITION_MISSING'}},
+           'action_authorized':False,'effect_verified':False}
+    monkeypatch.setattr(cognitive_context,'deliberation_context',lambda *a,**k:{'operational_self':state})
+    monkeypatch.setattr(operational_self,'operational_state',lambda *a,**k:pytest.fail('duplicate inventory'))
+    b=Bridge(encoded('answer','abstract'))
+    def infer(prompt,**kwargs):
+        assert 'REGISTERED_PRECONDITION_MISSING' in prompt
+        return SimpleNamespace(text=b.raw,finish_reason='stop',model='local',output_tokens=10)
+    b._budgeted_conversation=infer
+    goal,receipt=intent.translate(b,'o que falta?',Budget())
+    assert goal['effect']=='answer' and receipt['context']=='AVAILABLE'

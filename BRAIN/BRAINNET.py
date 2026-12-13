@@ -3417,6 +3417,19 @@ class BrainnetBridge:
                 and original.get('dispatched') is False and site and not evidence['external_scope_requested']
                 and (native_ok or local_ok or can_create)):
             methods.append({'id':'navigate_original_site','description':'Alcançar o destino web original pelo navegador interno: reutilizar uma aba válida ou criar uma nova já com o endereço.'})
+        # Reuse the same read-only capability inventory as the planners.
+        # This is explanatory evidence only; the method allowlist above is
+        # still determined by current observations and the literal request.
+        try:
+            from operational_self import operational_state
+            state=operational_state(self)
+            evidence['registered_capabilities']={k:v['status'] for k,v in state['capabilities'].items()}
+        except Exception:
+            evidence['registered_capabilities']={}
+        from cognitive_reflection import historical_failure_hint
+        # Existing journal only: no new storage or extra inference.
+        evidence['historical_failure']=historical_failure_hint(
+            getattr(self,'_reflection_journal',None),original.get('code'))
         review.update(status='OBSERVED',evidence=evidence,methods=[m['id'] for m in methods])
         result['logs'].append({'level':'INFO','core':'Reflection','msg':'Revisão contextual: '+str(code)+' · '+evidence['native_browser']+' · inventário '+evidence['app_inventory']})
         if budget.cancellation_event.is_set() or budget.deadline_monotonic-time.monotonic()<5:

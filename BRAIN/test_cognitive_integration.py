@@ -170,3 +170,35 @@ def test_existing_verified_note_reference_is_not_live_evidence():
     assert p['requires_revalidation'] and not p['goal_verified']
     assert 'private' not in repr(p)
     assert m.goal_projection('other') is None
+
+
+
+def test_shared_deliberation_uses_actual_registered_capabilities(monkeypatch):
+    from types import SimpleNamespace
+    import cognitive_context as context
+    import moac_taught_relations
+    import genesis_scene
+    monkeypatch.setattr(moac_taught_relations,'reviewed_planning_relations',lambda *a:())
+    monkeypatch.setattr(genesis_scene,'planner_hint',lambda *a:{})
+    monkeypatch.setattr(context,'shared_public_planning_memory',lambda *a:{})
+    b=SimpleNamespace(_active_workspace_chat='chat',_window=object(),
+        _kernel=SimpleNamespace(minimal_mode=True,eye=object()),
+        _translate_desktop_goal=lambda *a:None)
+    shared=context.deliberation_context(b,'pedido',None,snapshot={})
+    state=shared['operational_self']
+    assert state['capabilities']['desktop_control_focus']['status']=='AVAILABLE_TO_REQUEST'
+    assert state['capabilities']['browser_navigation']['status']=='NOT_REGISTERED'
+    assert not state['action_authorized'] and not state['effect_verified']
+
+
+def test_existing_failure_journal_projects_only_relevant_recurrence():
+    from cognitive_reflection import ReflectionJournal,historical_failure_hint
+    journal=ReflectionJournal()
+    for code in ('APP_NOT_ENUMERATED','OPEN_APP_NOT_GROUNDED','APP_NOT_ENUMERATED'):
+        journal.record({'status':'ACTION_BLOCKED','code':code,'reply':'PRIVATE'},'PRIVATE_TASK')
+    hint=historical_failure_hint(journal,'APP_NOT_ENUMERATED')
+    assert hint['prior_count']==2 and hint['requires_revalidation']
+    assert not hint['goal_verified'] and not hint['execution_authorized']
+    assert 'PRIVATE' not in repr(hint) and 'task_id' not in hint
+    assert historical_failure_hint(journal,'UNKNOWN') is None
+    assert historical_failure_hint(None,'APP_NOT_ENUMERATED') is None

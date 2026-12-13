@@ -698,6 +698,10 @@ def deliberation_context(bridge, request, browser, check=lambda: None, *, snapsh
     # projection. The archive and CognitiveContext remain the sole owners.
     working=conversational_working_context(bridge,request)
     working.pop('turboquant_context',None)  # diagnostics are not model input
+    # Read the existing capability inventory once at the shared boundary.
+    # It is registration/precondition evidence, not a live effect receipt.
+    from operational_self import operational_state
+    capabilities=operational_state(bridge)
     # Keep continuity in the existing goal frame and browser progress owners.
     # Their projections are informational, not a second task registry.
     continuity_state={}
@@ -732,6 +736,7 @@ def deliberation_context(bridge, request, browser, check=lambda: None, *, snapsh
                              'status': browser.get('status', 'UNCONFIRMED'),
                              'host': host, 'preference': preference},
         'concept_candidates': nominated,
+        'operational_self': capabilities,
         'public_memory': public_memory,
         **({'entity_memory':entity_memory} if entity_lookup else {}),
         **({'working_memory':working} if working.get('turns') else {}),
