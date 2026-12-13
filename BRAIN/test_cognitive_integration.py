@@ -82,7 +82,7 @@ def test_moac_and_waves_share_minimal_resource_pressure(monkeypatch):
     assert evidence['state']=='CRITICAL'
     gate=WaveAuxiliaryBudget(task_reader=lambda:None,receipt_reader=lambda:resource_receipt(kernel))
     assert gate.session().run(lambda:'optional work') is None
-    focus=CognitiveFocus()
+    focus=CognitiveFocus(clock=lambda:10.)
     decisions=focus.observe_task({'status':'CONVERSATION','reply':'Texto de teste.'},
         {'task_id':'fixture','inflight':0,'inference_calls_used':1,'backend':'ollama'},
         resources=evidence,chat_scope='chat')
