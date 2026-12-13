@@ -35,6 +35,10 @@ def on_demand_telemetry(kernel):
         hw['cpu_process_pct']=proc.cpu_percent(interval=.10)
     except (OSError,psutil.Error):
         pass
+    # Reuse the CPU measurement already requested by the GUI. No second
+    # blocking CPU measurement in the cognitive path.
+    if 'cpu_total_pct' in hw:
+        kernel._last_on_demand_cpu=(time.monotonic(),hw['cpu_total_pct'])
     lock=getattr(kernel,'_runtime_task_lock',None)
     active=[]; recent=[]
     if lock is not None:
@@ -42,3 +46,46 @@ def on_demand_telemetry(kernel):
             active=[v.snapshot() for v in getattr(kernel,'_runtime_tasks',{}).values()]
             recent=[v.snapshot() for v in getattr(kernel,'_runtime_recent_tasks',())]
     return {'available':True,'source':'psutil · sob demanda','timestamp':time.time(),'stale':False,'hardware':hw,'inference':{},'kernel':{'running':bool(getattr(kernel,'is_running',False)),'active_tasks':active,'recent_tasks':recent}}
+
+
+
+def auxiliary_resource_receipt(kernel, *, clock=time.monotonic, memory_reader=None):
+    """Minimal-profile pressure evidence without a worker or screen capture.
+
+    Reuse existing controller thresholds and recent measured CPU telemetry
+    when available. Missing metrics remain unknown; this is an instantaneous
+    pressure veto for optional work, not a second adaptive controller.
+    One lightweight RAM sample per second at most in serial consumers.
+    """
+    from adaptive_resource_controller import ControllerConfig
+    config=ControllerConfig()
+    now=clock()
+    cached=getattr(kernel,'_auxiliary_ram_sample',None)
+    if isinstance(cached,tuple) and len(cached)==2 and 0<=now-cached[0]<1.:
+        ram=cached[1]
+    else:
+        try:
+            if memory_reader is None:
+                import psutil
+                memory_reader=lambda:psutil.virtual_memory().available
+            raw=memory_reader()
+            ram=float(raw)/(1024*1024) if _finite_measurement(raw) else None
+        except Exception:
+            ram=None
+        kernel._auxiliary_ram_sample=(now,ram)
+    cpu=None
+    cpu_sample=getattr(kernel,'_last_on_demand_cpu',None)
+    if isinstance(cpu_sample,tuple) and len(cpu_sample)==2 and 0<=now-cpu_sample[0]<=config.max_sample_age_seconds:
+        value=cpu_sample[1]
+        if _finite_measurement(value) and value<=100:cpu=float(value)
+    state=('CRITICAL' if ram is not None and ram<config.ram_critical_mb else
+           'HIGH_LOAD' if cpu is not None and cpu>=config.cpu_high else
+           'NORMAL' if ram is not None and cpu is not None else 'UNKNOWN')
+    return {'state':state,'timestamp':now,'source':'on_demand_resource_pressure',
+            'ram_available_mb':ram,'cpu_pct':cpu,'action_authorized':False}
+
+
+def _finite_measurement(value):
+    """Finite nonnegative numeric measurement, not a boolean or a guess."""
+    import math
+    return type(value) in (int,float) and math.isfinite(value) and value>=0

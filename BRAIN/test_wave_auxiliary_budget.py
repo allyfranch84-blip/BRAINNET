@@ -72,3 +72,48 @@ def test_terminal_inference_intervals_no_payload():
     assert r['history']['host_inference'][-1]['status']=='PARTIAL'
     assert r['concurrency']['groups']['inference']['covered_ms']==4000
     assert 'secret' not in repr(r)
+
+
+
+def test_minimal_resource_receipt_without_observer_blocks_optional_work(monkeypatch):
+    import workspace_runtime
+    from wave_auxiliary_budget import resource_receipt
+    import sys
+    now=[10.]
+    readings=[]
+    ram=[512*1024*1024]
+    def virtual():
+        readings.append(1)
+        return SimpleNamespace(available=ram[0])
+    monkeypatch.setitem(sys.modules,'psutil',SimpleNamespace(virtual_memory=virtual))
+    # Inject the same clock for sampling only; no physical measurement.
+    original=workspace_runtime.auxiliary_resource_receipt
+    monkeypatch.setattr(workspace_runtime,'auxiliary_resource_receipt',
+        lambda k:original(k,clock=lambda:now[0]))
+    kernel=SimpleNamespace(_adaptive_observer=None)
+    gate=WaveAuxiliaryBudget(clock=lambda:now[0],task_reader=lambda:None,
+                            receipt_reader=lambda:resource_receipt(kernel))
+    assert gate.session().run(lambda:1) is None
+    assert gate.session().run(lambda:2) is None
+    assert len(readings)==1
+    assert resource_receipt(kernel)['state']=='CRITICAL'
+    assert resource_receipt(kernel)['cpu_pct'] is None
+    now[0]+=2
+    ram[0]=4096*1024*1024
+    assert resource_receipt(kernel)['state']=='UNKNOWN'
+    assert gate.session().run(lambda:3)==3
+    kernel._last_on_demand_cpu=(now[0],91.)
+    assert gate.session().run(lambda:4) is None
+    now[0]+=11
+    assert resource_receipt(kernel)['state']=='UNKNOWN'
+    assert gate.snapshot()['counts']['pressure']==3
+
+
+def test_existing_observer_pressure_cannot_be_overridden(monkeypatch):
+    from wave_auxiliary_budget import resource_receipt
+    import workspace_runtime
+    def forbidden(*a,**k):raise AssertionError('no duplicate collection under observer veto')
+    monkeypatch.setattr(workspace_runtime,'auxiliary_resource_receipt',forbidden)
+    receipt={'state':'HIGH_LOAD','timestamp':1.}
+    kernel=SimpleNamespace(_adaptive_observer=SimpleNamespace(latest_resource_receipt=lambda:receipt))
+    assert resource_receipt(kernel)==receipt

@@ -1190,8 +1190,8 @@ class BrainnetBridge:
         result['task_budget'] = task_budget.snapshot()
         try:
             focus = self._get_moac_focus()
-            observer = getattr(kernel, '_adaptive_observer', None)
-            resources = observer.latest_resource_receipt() if observer is not None else None
+            # Same pressure evidence used by WAVES and contextual recovery.
+            resources = resource_receipt(kernel)
             decisions = focus.observe_task(result, result['task_budget'], resources=resources,
                                            chat_scope=command_chat_scope)
             if decisions:

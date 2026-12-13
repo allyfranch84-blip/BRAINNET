@@ -13,7 +13,15 @@ def current_budget():
 
 def resource_receipt(kernel):
     observer=getattr(kernel,'_adaptive_observer',None)
-    return observer.latest_resource_receipt() if observer is not None else None
+    observed=observer.latest_resource_receipt() if observer is not None else None
+    # Preserve the existing observer's conservative pressure veto.
+    if isinstance(observed,dict) and observed.get('state') in ('HIGH_LOAD','CRITICAL'):
+        return observed
+    from workspace_runtime import auxiliary_resource_receipt
+    current=auxiliary_resource_receipt(kernel)
+    if current['state'] in ('HIGH_LOAD','CRITICAL'):
+        return current
+    return observed if observed is not None else current
 
 
 class WaveAuxiliaryBudget:

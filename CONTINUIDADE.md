@@ -1,6 +1,14 @@
 # CONTINUIDADE — BRAINNET
 **Entrada única para a frente semântica/neuro-hiperdimensional.** Leia este arquivo no início de uma nova conversa, confirme HEADs e diffs reais; não presuma que a instalação local já foi atualizada. Este índice não substitui as diretrizes nem é prova de execução. Atualizar ao encerrar cada rodada, com evidência e pendências; manter histórico técnico nos checkpoints e Git, não transcrições integrais. Não inserir segredos, conversas privadas ou bancos pessoais.
 
+## Integração global incremental — 13/12/2026
+
+Ordem do operador: conectar a BRAINNET inteira em etapas, sem novos módulos, bancos, coordenadores ou serviços; preservar componentes aposentados, experimentos negativos, autoridade e inicialização sob demanda. A raiz local mais recentemente informada é C:\BRAINNET (Dell i5-7200U/8 GB); não verificada nesta sessão. Base operacional 41937b3043c95f459eda55853b523746529552ed; run 49140742402 concluído com sucesso. Nenhuma validação nativa do Dell nesta rodada.
+
+G01 — Recursos compartilhados: conexão do consumo MOAC e WAVES à mesma evidência de pressão, inclusive no perfil mínimo sem AdaptiveObserver. RAM sob demanda via psutil, amostra reaproveitada por 1 s; CPU somente quando já medida pela telemetria da GUI, com validade de 10 s; métricas ausentes UNKNOWN. Usa limiares ControllerConfig existentes, preserva veto do observador; não inicia sensor, worker, captura ou modelo. Alterações focais em workspace_runtime, wave_auxiliary_budget, BRAINNET.py e testes existentes. Candidato a validação CI, não alegar economia global.
+
+Mapa de etapas restantes (não novos subsistemas): G02 ciclo objetivo/roteamento/planejamento e continuidade; G03 percepção UIA/DOM, visual, áudio e estado compartilhado; G04 execução autorizada, reobservação e verificador; G05 H-MEM, MOAC, FHRR/QFHRR/TurboQuant, P-DAG e reuso verificável; G06 reflexão, aprendizagem, metacognição e manutenção supervisionada; G07 inferência, residência, contexto e otimização; G08 GUI, supervisão, regressão integrada e 12 cenários K01–K05. Auditar consumidor real, duplicações, custo e compatibilidade antes de cada patch. Não ligar componentes legados desativados só por existirem. Preservar modo mínimo, sem autoimplantação, sem migração de dados. Uma versão operacional, fast-forward com SHA esperado. Critérios: efeito observável, teste negativo, isolamento, retorno seguro, CI e evidência física quando disponível. Mapa parcial, não inventário completo de dependências.
+
 ## Organização vigente — quatro chats (08/12/2026)
 
 A divisão de trabalho foi ampliada pelo operador de dois para quatro chats. O [mapa vigente de tarefas e propriedade](docs/FOUR_CHAT_INTEGRATION_MAP.md) substitui, para novas entregas, as distribuições de responsabilidade de duas frentes registradas historicamente abaixo. Não reverter nem apagar entregas antigas. A identidade de cada chat é atribuída pelo operador; este índice não autodesigna agentes.

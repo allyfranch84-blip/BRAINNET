@@ -66,3 +66,27 @@ def test_consumer_wiring_is_present_not_runtime_proof():
     assert "ranked=rank_public_neighbors(name,neighbors,budget)" in source
     assert "BRAINNET_WAVES_ROLE_SHADOW','1'" in source
     assert "self._kernel.get_foveal_attention()" in source
+
+
+
+def test_moac_and_waves_share_minimal_resource_pressure(monkeypatch):
+    import workspace_runtime
+    from wave_auxiliary_budget import resource_receipt,WaveAuxiliaryBudget
+    from moac_focus import CognitiveFocus
+    from types import SimpleNamespace
+    kernel=SimpleNamespace(_adaptive_observer=None)
+    original=workspace_runtime.auxiliary_resource_receipt
+    monkeypatch.setattr(workspace_runtime,'auxiliary_resource_receipt',
+        lambda k:original(k,clock=lambda:10.,memory_reader=lambda:512*1024*1024))
+    evidence=resource_receipt(kernel)
+    assert evidence['state']=='CRITICAL'
+    gate=WaveAuxiliaryBudget(task_reader=lambda:None,receipt_reader=lambda:resource_receipt(kernel))
+    assert gate.session().run(lambda:'optional work') is None
+    focus=CognitiveFocus()
+    decisions=focus.observe_task({'status':'CONVERSATION','reply':'Texto de teste.'},
+        {'task_id':'fixture','inflight':0,'inference_calls_used':1,'backend':'ollama'},
+        resources=evidence,chat_scope='chat')
+    assert decisions and 'CATALOGED' not in decisions
+    # Same actual consumer boundary in the kernel; not a physical run.
+    source=(Path(__file__).parent/'BRAINNET.py').read_text(encoding='utf8')
+    assert "resources = resource_receipt(kernel)" in source
