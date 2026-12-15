@@ -7595,8 +7595,14 @@ class BrainnetBridge:
         # Observe only already enabled sensor metadata after an uncertain attempt.
         # This does not retry, verify the original effect or resume dependent steps.
         from motor_sequence import reobserve_uncertain_effect
+        investigation_started=time.monotonic()
         investigation = reobserve_uncertain_effect(outcome, present, budget)
         if investigation is not None:
+            # Report only the completed investigation interval, not a
+            # confirmed effect, and keep the original task correlation.
+            publish_temporal(self._kernel,'host_verification',
+                'PARTIAL' if investigation['status']=='FRESH_METADATA' else 'UNAVAILABLE',
+                investigation_started,time.monotonic())
             outcome['effect_investigation'] = investigation
             if investigation['status'] == 'FRESH_METADATA':
                 outcome['reply'] += '\nReobservei metadados posteriores à tentativa, mas o efeito ainda não foi comprovado. É necessário replanejar; não repeti a ação.'

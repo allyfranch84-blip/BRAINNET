@@ -103,3 +103,20 @@ def test_malformed_receipt_is_not_evidence():
             return {'clock': 'UTC', 'channels': {}}
     result = reobserve_uncertain_effect({'status': 'INPUT_SENT'}, Invalid(), budget, clock=budget.clock)
     assert result['status'] == 'UNAVAILABLE' and result['channels'] == {}
+
+
+
+def test_actual_reobservation_receipt_is_shared_without_replay():
+    from cognitive_reflection import ReflectionJournal,uncertain_effect_code
+    from moac_focus import CognitiveFocus
+    for mode,code in (('fresh','MOTOR_EFFECT_METADATA_ONLY'),('old','MOTOR_EFFECT_OBSERVATION_MISSING')):
+        receipt,present,budget=invoke(mode=mode)
+        outcome={'status':'INPUT_SENT','dispatched':True,'effect_investigation':receipt}
+        assert uncertain_effect_code(outcome)==code
+        row=ReflectionJournal().record(outcome,'motor-test')
+        assert row['code']==code and row['status']=='GOAL_UNVERIFIED'
+        f=CognitiveFocus()
+        assert f.observe_task(outcome,{'task_id':'motor-test','inflight':0,'inference_calls_used':0})==['CATALOGED']
+        assert f.snapshot()['by_kind']=={'FAILURE':1}
+        assert not receipt['replay_allowed'] and not receipt['effect_verified']
+        assert present.calls<=16

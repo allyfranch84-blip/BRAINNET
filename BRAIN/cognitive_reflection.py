@@ -11,6 +11,8 @@ from contextlib import closing
 
 FAILURES=frozenset(('ACTION_BLOCKED','UNAVAILABLE','TARGET_REQUIRED','TARGET_CHANGED','GOAL_UNVERIFIED','CAPABILITY_REQUIRED','BUDGET_EXHAUSTED','FAILED_FACTUAL'))
 HINTS={
+    'MOTOR_EFFECT_METADATA_ONLY':'Metadados posteriores à tentativa existem, mas não comprovam o efeito. Revalidar a pós-condição do alvo antes de propor nova ação; não repetir automaticamente.',
+    'MOTOR_EFFECT_OBSERVATION_MISSING':'Não há metadados posteriores suficientes. Verificar a disponibilidade do sensor e a pós-condição específica, sem repetir automaticamente a entrada.',
     'REASONING_LOOP':'Verificar canais de resposta e pensamento, template, limite e repetição. Recuperar somente texto independente, após término remoto confirmado e com orçamento disponível.',
     'OPEN_APP_NOT_GROUNDED':'Conferir se o aplicativo foi mencionado como alvo já existente; distinguir referência a janela de pedido de abertura.',
     'SITUATED_TARGET_UNCONFIRMED':'Preservar a janela e o efeito desejado; reobservar controle, geometria, oclusão e adaptador.',
@@ -25,10 +27,36 @@ HINTS={
     'NO_REGISTERED_PHYSICAL_ACTUATOR':'Inventariar adaptadores físicos registrados; não inferir inexistência de hardware.',
     'BROWSER_INVENTORY_EMPTY':'Investigar registro de aplicativos e atalhos; ausência no inventário não prova ausência no computador.',
 }
+def uncertain_effect_code(result):
+    """Classify the existing structured reobservation, not free-form replies."""
+    if not isinstance(result,dict) or result.get('status') not in (
+            'INPUT_SENT','EFFECT_UNVERIFIED','GOAL_UNVERIFIED','PARTIAL'):
+        return None
+    if result.get('dispatched') is False:
+        return None
+    r=result.get('effect_investigation')
+    if not isinstance(r,dict) or any(r.get(k) is not False for k in (
+            'effect_verified','goal_verified','action_authorized','replay_allowed')):
+        return None
+    if r.get('requires_replan') is not True or not isinstance(r.get('channels'),dict):
+        return None
+    state=r.get('status')
+    if state=='FRESH_METADATA' and r['channels']:
+        return 'MOTOR_EFFECT_METADATA_ONLY'
+    if state in ('NO_FRESH_METADATA','UNAVAILABLE') and not r['channels']:
+        return 'MOTOR_EFFECT_OBSERVATION_MISSING'
+    return None
+
+
 def receipt(result,task_id=None):
     status=result.get('status')
+    uncertainty=uncertain_effect_code(result)
+    if uncertainty is not None:
+        # A partial or input-only result belongs in the existing failure
+        # journal as an unverified goal, never in verified competence memory.
+        status='GOAL_UNVERIFIED'
     if status not in FAILURES:return None
-    code=result.get('code') or status
+    code=uncertainty or result.get('code') or status
     if not isinstance(code,str) or not re.fullmatch(r'[A-Z][A-Z0-9_]{0,79}',code):code=status
     return {'id':uuid.uuid4().hex[:12],'time':time.time(),'task_id':str(task_id or '')[:80],
             'status':status,'code':code,'dispatched':result.get('dispatched') is True,

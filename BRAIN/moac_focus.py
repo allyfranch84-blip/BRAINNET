@@ -111,7 +111,11 @@ class CognitiveFocus:
         status=_tag(result.get("status"))
         calls=_int(budget.get("inference_calls_used"))
         events=[]
-        if status in FAILURES or result.get("sucesso_real") is False and result.get("code"):
+        uncertainty=None
+        if "effect_investigation" in result:
+            from cognitive_reflection import uncertain_effect_code
+            uncertainty=uncertain_effect_code(result)
+        if uncertainty is not None or status in FAILURES or result.get("sucesso_real") is False and result.get("code"):
             # Preserve category of failure; repeat of a *code* is not identical
             # experience. Do not merge separate tasks by code.
             events.append(self._event(task,"FAILURE",status,"FAILURE_RECEIPT",task,calls))
@@ -124,7 +128,7 @@ class CognitiveFocus:
                 event=replace(event,digest=self._digest("TEXT","SCOPED",chat_scope+":"+event.digest,task))
             events.append(event)
         visual=result.get("visual")
-        if isinstance(visual,dict) and visual.get("type") in VISUAL_TYPES and status not in FAILURES:
+        if isinstance(visual,dict) and visual.get("type") in VISUAL_TYPES and status not in FAILURES and uncertainty is None:
             # Structural output receipt, not a rendered observation.
             events.append(self._event(task,"VISUAL",status,"ARTIFACT_RECEIPT",task,calls,visual["type"],False))
         decisions=[]

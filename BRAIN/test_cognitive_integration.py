@@ -202,3 +202,49 @@ def test_existing_failure_journal_projects_only_relevant_recurrence():
     assert 'PRIVATE' not in repr(hint) and 'task_id' not in hint
     assert historical_failure_hint(journal,'UNKNOWN') is None
     assert historical_failure_hint(None,'APP_NOT_ENUMERATED') is None
+
+
+
+def test_uncertain_motor_effect_reaches_existing_reflection_and_moac(tmp_path):
+    from cognitive_reflection import ReflectionJournal,historical_failure_hint
+    from moac_focus import CognitiveFocus
+    path=tmp_path/'failures.sqlite3'
+    journal=ReflectionJournal(path)
+    focus=CognitiveFocus(clock=lambda:10.)
+    investigation={'status':'FRESH_METADATA','channels':{'spatial':{'version':1}},
+        'effect_verified':False,'goal_verified':False,'action_authorized':False,
+        'requires_replan':True,'replay_allowed':False}
+    outcome={'status':'INPUT_SENT','dispatched':True,'reply':'PRIVATE_REPLY',
+             'effect_investigation':investigation,'visual':{'type':'scene'}}
+    row=journal.record(outcome,'task1')
+    assert row['status']=='GOAL_UNVERIFIED'
+    assert row['code']=='MOTOR_EFFECT_METADATA_ONLY'
+    assert not row['goal_verified'] and not row['execution_authorized']
+    assert focus.observe_task(outcome,{'task_id':'task1','inflight':0,'inference_calls_used':0},
+        resources={'state':'CRITICAL','timestamp':10.})==['CATALOGED']
+    assert focus.snapshot()['by_kind']=={'FAILURE':1}
+    assert focus.snapshot()['facts_promoted']==0
+    hint=historical_failure_hint(ReflectionJournal(path),row['code'])
+    assert hint['prior_count']==1 and hint['requires_revalidation']
+    assert b'PRIVATE_REPLY' not in path.read_bytes()
+    assert outcome['status']=='INPUT_SENT' and outcome['effect_investigation']==investigation
+    for result in ({**outcome,'status':'EFFECT_VERIFIED'},
+                   {**outcome,'dispatched':False},
+                   {**outcome,'effect_investigation':{**investigation,'replay_allowed':True}},
+                   {'status':'PARTIAL','dispatched':True}):
+        assert journal.record(result,'other') is None
+
+
+def test_missing_reobservation_does_not_create_verified_competence():
+    from cognitive_reflection import ReflectionJournal
+    from moac_focus import CognitiveFocus
+    investigation={'status':'NO_FRESH_METADATA','channels':{},
+        'effect_verified':False,'goal_verified':False,'action_authorized':False,
+        'requires_replan':True,'replay_allowed':False}
+    result={'status':'PARTIAL','dispatched':None,'effect_investigation':investigation}
+    r=ReflectionJournal().record(result,'task')
+    assert r['status']=='GOAL_UNVERIFIED' and r['code']=='MOTOR_EFFECT_OBSERVATION_MISSING'
+    assert not r['goal_verified']
+    f=CognitiveFocus()
+    assert f.observe_task(result,{'task_id':'task','inflight':0,'inference_calls_used':0})==['CATALOGED']
+    assert f.snapshot()['by_kind']=={'FAILURE':1}
