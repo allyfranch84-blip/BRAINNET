@@ -122,3 +122,27 @@ def test_peripheral_terminal_invalidation_survives_contention_and_equal_clock():
     assert b.snapshot()['channels']['visual_peripheral']['status']=='CANCELLED'
     assert not b.publish('visual_peripheral','STABLE',9.9,10.)
     assert not b.publish('audio_output','OBSERVED',9.9,10.,terminal=True)
+
+
+
+def test_perceptual_hint_is_bounded_nonblocking_and_does_not_reuse_stale_receipts():
+    now=[10.]
+    b=TemporalEvidence(clock=lambda:now[0])
+    assert b.publish('visual_peripheral','BASELINE',9.7,9.8)
+    assert b.publish('audio_output','OBSERVED',9.8,9.9,metrics={'rms':.4})
+    assert b.publish('host_inference','COMPLETED',9.,9.5)
+    r=b.perceptual_hint()
+    assert r['status']=='RECEIPTS_ONLY'
+    assert r['channels']['visual_peripheral']=={'status':'BASELINE','age_ms':200}
+    assert r['channels']['audio_output']=={'status':'OBSERVED','age_ms':100}
+    assert 'rms' not in repr(r) and 'host_inference' not in repr(r)
+    assert r['historical_receipts_only'] and r['requires_fresh_grounding']
+    assert not r['same_source_verified'] and not r['action_authorized']
+    with b._lock:
+        assert b.perceptual_hint()['status']=='BUSY'
+    assert b.publish('visual_peripheral','CANCELLED',10.,10.,terminal=True)
+    assert b.perceptual_hint()['channels']['visual_peripheral']['status']=='CANCELLED'
+    now[0]=15.
+    r=b.perceptual_hint()
+    assert r['status']=='UNAVAILABLE'
+    assert r['channels']['audio_output']=={'status':'STALE'}

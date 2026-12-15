@@ -237,6 +237,13 @@ def contextual_plan(plan, rows, topic, question, engine, *, auxiliary, planner, 
     from dataclasses import replace
     started=clock()
     quantization=_quantization_receipt(quantized_bits)
+    # Optional attention may be unavailable before any cue was acquired.
+    # Keep the already-enabled quantized recall route eligible in that
+    # case. An acquired cue that later changes still invalidates the proposal.
+    no_cue_fallback=(quantized_bits is not None and perceptual_reader is not None
+                     and perceptual_cue is None)
+    if no_cue_fallback:
+        perceptual_reader=None
 
     def rank_and_apply():
         roots=[]
@@ -287,6 +294,7 @@ def contextual_plan(plan, rows, topic, question, engine, *, auxiliary, planner, 
         'candidates':len(rows),'groups':groups,'order_changed':selected is not plan,
         'elapsed_ms':max(0.,clock()-started)*1000,'expansion_order_changed':False,
         'perceptual_attention':perceptual_reader is not None,
+        **({'perceptual_status':'NO_CUE_QUANTIZED_FALLBACK'} if no_cue_fallback else {}),
         'semantic_identity_verified':False,
         'facts_verified':False,'identity_verified':False,'action_authorized':False,
         **({'quantization':quantization} if quantization is not None else {})}

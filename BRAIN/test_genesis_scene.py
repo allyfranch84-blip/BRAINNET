@@ -67,3 +67,22 @@ def test_detector_candidate_enters_same_temporal_and_fhrr_path():
     assert b['candidates'][0]['source']=='YOLOX' and b['tracked']==1
     assert a['fhrr_bytes'] and b['fhrr_similarity'] is not None
     assert b['semantic_verified'] is False
+
+
+
+def test_planner_hint_reuses_temporal_receipts_without_observation_or_full_snapshot(monkeypatch):
+    from temporal_evidence import TemporalEvidence
+    b=TemporalEvidence(clock=lambda:10.)
+    b.publish('audio_output','OBSERVED',9.7,9.9,metrics={'rms':.4})
+    b.publish('visual_peripheral','BASELINE',9.7,9.8)
+    def forbidden(*a,**k):
+        raise AssertionError('no full temporal snapshot or sensor start')
+    monkeypatch.setattr(b,'snapshot',forbidden)
+    k=SimpleNamespace(vsa=SimpleNamespace(wave_monitor=SimpleNamespace(temporal=b)),
+        get_foveal_attention=forbidden)
+    r=planner_hint(k)
+    assert r['status']=='UNAVAILABLE' and not r['scene_current']
+    assert r['temporal_receipts']['channels']['audio_output']['status']=='OBSERVED'
+    assert r['temporal_receipts']['channels']['visual_peripheral']['status']=='BASELINE'
+    assert not r['temporal_receipts']['semantic_verified']
+    assert not r['action_authorized']

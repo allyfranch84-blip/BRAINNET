@@ -119,6 +119,34 @@ class TemporalEvidence:
         finally:
             self._lock.release()
 
+    def perceptual_hint(self):
+        """Small read-only host receipt projection for existing deliberation.
+
+        No sensor capture, full history, payload, IDs, application identity
+        or inferred audio/visual semantic relationship. Nonblocking read.
+        A fresh receipt is a historical observation, not current permission.
+        """
+        result={'status':'UNAVAILABLE','channels':{},
+                'historical_receipts_only':True,'requires_fresh_grounding':True,
+                'same_source_verified':False,'semantic_verified':False,
+                'action_authorized':False}
+        if not self._lock.acquire(blocking=False):
+            return {**result,'status':'BUSY'}
+        try:
+            now=self.clock()
+            for source in ('visual_peripheral','visual_roi','microphone','audio_output'):
+                q=self._history[source]
+                row=q[-1] if q else None
+                age=now-row['ended'] if row is not None else None
+                if age is None or not 0<=age<=min(self.window,SOURCES[source][1]):
+                    result['channels'][source]={'status':'STALE' if row is not None else 'UNAVAILABLE'}
+                else:
+                    result['channels'][source]={'status':row['status'],'age_ms':round(age*1000)}
+            result['status']='RECEIPTS_ONLY' if any('age_ms' in v for v in result['channels'].values()) else 'UNAVAILABLE'
+            return result
+        finally:
+            self._lock.release()
+
     def snapshot(self, *, tolerance_ms=120):
         tolerance = max(0.0,min(500.0,float(tolerance_ms))) / 1000
         with self._lock:

@@ -184,3 +184,27 @@ def test_persisted_hmem_perceptual_waves_moac_contract(tmp_path):
         perceptual_cue=cue,perceptual_reader=changed)
     assert fallback is baseline and other['status']=='PERCEPTUAL_CONTEXT_UNAVAILABLE'
     assert dump()==before
+
+
+
+def test_absent_optional_cue_does_not_disable_existing_quantized_recall():
+    rows,plan=setup()
+    kwargs=dict(auxiliary=gate(),planner=memory_plan,clock=lambda:10.,quantized_bits=8)
+    baseline,r=contextual_plan(plan,rows,'programa','programa editor',PhasorFixture(),**kwargs)
+    def forbidden():raise AssertionError('no new observation without acquired cue')
+    chosen,receipt=contextual_plan(plan,rows,'programa','programa editor',PhasorFixture(),
+        perceptual_cue=None,perceptual_reader=forbidden,**{**kwargs,'auxiliary':gate()})
+    assert chosen==baseline and receipt['status']==r['status']
+    assert receipt['perceptual_status']=='NO_CUE_QUANTIZED_FALLBACK'
+    assert not receipt['perceptual_attention'] and not receipt['action_authorized']
+    assert receipt['quantization']['quantized_scores']>0
+
+
+def test_acquired_cue_expiry_does_not_fall_back_to_unguarded_promotion():
+    rows,plan=setup()
+    cue=capture_application(lambda:observed(),clock=lambda:10.)
+    chosen,r=contextual_plan(plan,rows,'programa','O que é um programa?',PhasorFixture(),
+        auxiliary=gate(),planner=memory_plan,clock=lambda:10.7,quantized_bits=8,
+        perceptual_cue=cue,perceptual_reader=lambda:observed(10.7))
+    assert chosen is plan and r['status']=='PERCEPTUAL_CONTEXT_UNAVAILABLE'
+    assert r['perceptual_attention'] and not r['action_authorized']

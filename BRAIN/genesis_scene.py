@@ -114,14 +114,24 @@ def current_scene(kernel,*,number=None,clock=monotonic):
 
 def planner_hint(kernel):
     try:r=current_scene(kernel)
-    except (ValueError,TypeError,AttributeError,RuntimeError):return {'status':'UNAVAILABLE','action_authorized':False}
+    except (ValueError,TypeError,AttributeError,RuntimeError):r={'status':'UNAVAILABLE','action_authorized':False}
     scene=r.get('scene') or {}
+    # Existing shared WAVES receipts are useful even if no scene is current.
+    # They describe completed host observations, never a live sensor grant.
+    temporal_hint={'status':'UNAVAILABLE','action_authorized':False}
+    try:
+        temporal=getattr(getattr(getattr(kernel,'vsa',None),'wave_monitor',None),'temporal',None)
+        if temporal is not None:
+            temporal_hint=temporal.perceptual_hint()
+    except (ValueError,TypeError,AttributeError,RuntimeError):
+        pass
     return {'status':r['status'],'monitor':r.get('monitor'),'age_ms':r.get('age_ms'),
         'changed_samples':r.get('changed_samples'),'last_change_bbox':r.get('last_change_bbox'),
         'scene_status':scene.get('status',r.get('analysis_status','REQUIRES_OBSERVATION')),
         'scene_current':bool(scene),
         'candidate_count':len(scene.get('candidates',[])),
         'tracked_candidates':scene.get('tracked',0),'detector_status':scene.get('detector_status','UNKNOWN'),
+        'temporal_receipts':temporal_hint,
         'requires_fresh_grounding':True,'action_authorized':False}
 
 def render_scene(r,*,changes=False):
