@@ -84,3 +84,17 @@ class TemporalEvidenceTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+
+
+def test_peripheral_samples_do_not_become_focal_audio_pairs():
+    b=TemporalEvidence(clock=lambda:10.)
+    assert b.publish('visual_peripheral','BASELINE',9.7,9.8,metrics={'private':'image'})
+    assert b.publish('audio_output','OBSERVED',9.75,9.9)
+    s=b.snapshot()
+    assert s['candidates']==[]
+    assert s['channels']['visual_roi']['status']=='UNAVAILABLE'
+    assert s['channels']['visual_peripheral']['metrics']=={}
+    assert s['concurrency']['groups']['perception']['intervals']==1
+    assert any(p['a']=='perception' and p['b']=='audio' for p in s['concurrency']['pairs'])
+    assert not s['concurrency']['parallel_execution_verified']

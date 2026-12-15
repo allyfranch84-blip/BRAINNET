@@ -21,7 +21,16 @@ class ContinuousVision:
     def stop(self):
         with self._lock:
             self._stop.set()
+            was_live=self._state.get('status') in ('STARTING','SAMPLING')
             self._state = {'status': 'STOPPED'}
+            if was_live:
+                try:
+                    temporal=getattr(getattr(self.engine,'wave_monitor',None),'temporal',None)
+                    if temporal is not None:
+                        ended=monotonic()
+                        temporal.publish('visual_peripheral','CANCELLED',ended,ended)
+                except Exception:
+                    pass
         return self.snapshot()
 
     def close(self, timeout=2):
@@ -59,6 +68,7 @@ class ContinuousVision:
         frames = changed = stable = 0
         status = 'COMPLETED'
         scene=None;last_change_at=0;last_change_bbox=None;last_analysis=None;analysis_status='NOT_RUN'
+        last_temporal=None
         if automatic:
             from genesis_scene import SceneAccumulator
             accumulator=SceneAccumulator(self.engine)
@@ -79,6 +89,7 @@ class ContinuousVision:
                     break
                 small = frame.convert('RGB').resize((160, 90), Image.Resampling.BOX)
                 box = None
+                baseline=previous is None
                 if previous is not None:
                     # Exact difference in reduced RGB space, not proof of full-frame stability.
                     box = ImageChops.difference(previous, small).getbbox()
@@ -127,6 +138,19 @@ class ContinuousVision:
                                    'observed_at': sampled_at,'monitor':monitor,'rect':rect,
                                    'last_change_at':last_change_at,'last_change_bbox':last_change_bbox,
                                    'scene':scene,'analysis_status':analysis_status}
+                    # Reuse the actual already-acquired frame interval, not
+                    # analysis/inference time. Bounded metadata only. Keep
+                    # focal ROI evidence separate from peripheral sampling.
+                    if last_temporal is None or sampled_at-last_temporal>=.5:
+                        last_temporal=sampled_at
+                        try:
+                            temporal=getattr(getattr(self.engine,'wave_monitor',None),'temporal',None)
+                            if temporal is not None:
+                                temporal.publish('visual_peripheral',
+                                    'BASELINE' if baseline else 'CHANGED' if box is not None else 'STABLE',
+                                    tick,sampled_at)
+                        except Exception:
+                            pass
                 self._stop.wait(max(0, min(deadline, tick+interval)-monotonic()))
         except Exception:
             status = 'CAPTURE_UNAVAILABLE'
@@ -134,6 +158,16 @@ class ContinuousVision:
             previous = None
             with self._lock:
                 if not self._stop.is_set():
+                    # A terminal stream is not a live sample; invalidate
+                    # freshness even if its last frame is only milliseconds old.
+                    try:
+                        temporal=getattr(getattr(self.engine,'wave_monitor',None),'temporal',None)
+                        if temporal is not None:
+                            ended=monotonic()
+                            temporal.publish('visual_peripheral',
+                                'CONTEXT_CHANGED' if status=='TARGET_CHANGED' else 'UNAVAILABLE',ended,ended)
+                    except Exception:
+                        pass
                     self._state = {'status': status, 'frames': frames, 'changed_samples': changed,
                                    'requested_fps': fps, 'automatic': automatic,
                                    'sample_fps': frames/max(monotonic()-start, 1e-9)}

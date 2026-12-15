@@ -4,7 +4,7 @@ from functools import wraps
 from time import monotonic
 
 GROUPS = {
-    'perception': ('spatial','windows','uia','visual_roi'),
+    'perception': ('spatial','windows','uia','visual_roi','visual_peripheral'),
     'audio': ('microphone','audio_output'),
     'memory': ('moac','situation','hmem_recall','hmem_record','pdag_recall','pdag_update'),
     'motor': ('motor',),
@@ -135,6 +135,7 @@ def perception_during_inference(history, now, window):
     coverage=sum(b-a for a,b in merged)
     good={'spatial':('OBSERVED','PARTIAL'),'windows':('OBSERVED','PARTIAL'),
           'uia':('OBSERVED','PARTIAL'),'visual_roi':('BASELINE','CHANGED','STABLE'),
+          'visual_peripheral':('BASELINE','CHANGED','STABLE'),
           'microphone':('CAPTURED',),'audio_output':('OBSERVED',)}
     sources={}
     for name,statuses in good.items():

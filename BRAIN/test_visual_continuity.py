@@ -69,3 +69,44 @@ class TestContinuity(unittest.TestCase):
     def test_unbounded_manual_and_fast_automatic_refused(self):
         for args in ({'seconds':None},{'seconds':None,'fps':60,'automatic':True}):
             with self.assertRaises(ValueError):self.start(ContinuousVision(),**args)
+
+
+
+def test_existing_continuous_worker_publishes_metadata_to_shared_waves():
+    from types import SimpleNamespace
+    from temporal_evidence import TemporalEvidence
+    temporal=TemporalEvidence()
+    engine=SimpleNamespace(wave_monitor=SimpleNamespace(temporal=temporal))
+    observer=ContinuousVision(engine)
+    args=dict(rect=(0,0,64,64),capture=lambda r:Image.new('RGB',(64,64)),
+              valid=lambda:True,seconds=2,fps=30,authorized=True)
+    start=time.monotonic()
+    observer.start(**args)
+    try:
+        end=start+1.5
+        while time.monotonic()<end and temporal.snapshot()['channels']['visual_peripheral']['accepted']<2:
+            time.sleep(.01)
+        s=temporal.snapshot()
+        assert s['channels']['visual_peripheral']['accepted']>=2
+        assert s['channels']['visual_peripheral']['status']=='STABLE'
+        assert s['channels']['visual_roi']['accepted']==0
+        assert s['channels']['visual_peripheral']['metrics']=={}
+        assert s['concurrency']['groups']['perception']['intervals']>=2
+    finally:
+        observer.close()
+    assert temporal.snapshot()['channels']['visual_peripheral']['status']=='CANCELLED'
+
+
+def test_rejected_capture_does_not_publish_good_peripheral_evidence():
+    from types import SimpleNamespace
+    from temporal_evidence import TemporalEvidence
+    temporal=TemporalEvidence()
+    observer=ContinuousVision(SimpleNamespace(wave_monitor=SimpleNamespace(temporal=temporal)))
+    checks=iter((True,False))
+    observer.start(rect=(0,0,64,64),capture=lambda r:Image.new('RGB',(64,64)),
+                   valid=lambda:next(checks),seconds=1,fps=30,authorized=True)
+    observer._thread.join(2)
+    s=temporal.snapshot()
+    assert s['channels']['visual_peripheral']['status']=='CONTEXT_CHANGED'
+    assert all(e['status']=='CONTEXT_CHANGED' for e in s['history']['visual_peripheral'])
+    assert observer.snapshot()['frames']==0

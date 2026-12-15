@@ -68,3 +68,21 @@ def test_runtime_counts_and_nonblocking_registry():
     assert r['registered_tasks']==1 and r['actuator_workers']==1 and 'private' not in repr(r)
     with lock:
         assert runtime_activity(kernel,object())['registered_tasks'] is None
+
+
+
+def test_peripheral_continuity_during_completed_inference():
+    b=TemporalEvidence(clock=lambda:10.)
+    b.publish('host_inference','COMPLETED',8.,9.9)
+    # A normal publish at clock 10 cannot establish delivery during an
+    # earlier completed interval; use the real receipt clock sequence.
+    now=[8.5];b=TemporalEvidence(clock=lambda:now[0])
+    b.publish('visual_peripheral','BASELINE',8.1,8.4)
+    now[0]=9.0
+    b.publish('visual_peripheral','STABLE',8.6,8.9)
+    now[0]=10.
+    b.publish('host_inference','COMPLETED',8.,9.9)
+    p=b.snapshot()['perceptual_continuity']
+    assert p['sources']['visual_peripheral']['acquired_and_delivered']==2
+    assert p['sources']['visual_roi']['acquired_and_delivered']==0
+    assert not p['physical_parallelism_verified']

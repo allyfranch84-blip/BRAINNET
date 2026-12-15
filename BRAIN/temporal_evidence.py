@@ -13,6 +13,7 @@ SOURCES = {
     "windows": ("HOST_ACQUISITION", 2.0),
     "uia": ("HOST_ACQUISITION", 4.0),
     "visual_roi": ("HOST_ROI_INTERVAL", 2.0),
+    "visual_peripheral": ("HOST_PERIPHERAL_FRAME_INTERVAL", 4.0),
     "microphone": ("HOST_LISTEN_INTERVAL", 30.0),
     "audio_output": ("HOST_POLL_READ_INTERVAL", 2.0),
     "motor": ("HOST_COMMAND_INTERVAL", 5.0),
