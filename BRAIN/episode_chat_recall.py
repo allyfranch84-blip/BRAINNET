@@ -113,7 +113,7 @@ def _reply(status, text):
     return {'status':status,'reply':text,'logs':[],'dispatched':False}
 
 
-def reconstruct_chat(host, argument, *, default_path, scope_available):
+def reconstruct_chat(host, argument, *, default_path, scope_available, integrated=False):
     """Existing lifecycle lock guards chat scope, including deletion and switching."""
     try:
         cues = parse_cues(argument)
@@ -169,12 +169,16 @@ def reconstruct_chat(host, argument, *, default_path, scope_available):
                                            expand_label_anchors=expand_labels)
             check()
             reconstruction=None
-            if os.getenv('BRAINNET_WAVES_MULTIMODAL_RECALL')=='1' and result['status']=='RECALLED_PROPOSALS':
+            # The explicit host reconstruction command requests the existing
+            # multimodal read path as a whole. Direct laboratory callers keep
+            # their prior opt-in defaults. Explicit 0 still disables each view.
+            default='1' if integrated is True else '0'
+            if os.getenv('BRAINNET_WAVES_MULTIMODAL_RECALL',default)=='1' and result['status']=='RECALLED_PROPOSALS':
                 from wave_multimodal_recall import reconstruct_views
                 reconstruction=reconstruct_views(reader,result['episode'],scope,
                     render_outline=os.getenv('BRAINNET_WAVES_MEMORY_OUTLINE')=='1',
-                    include_timeline=os.getenv('BRAINNET_WAVES_EPISODE_TIMELINE')=='1',
-                    include_acquisitions=os.getenv('BRAINNET_WAVES_AV_MEMORY')=='1')
+                    include_timeline=os.getenv('BRAINNET_WAVES_EPISODE_TIMELINE',default)=='1',
+                    include_acquisitions=os.getenv('BRAINNET_WAVES_AV_MEMORY',default)=='1')
             check()
             read_status={'RECALLED_PROPOSALS':'OBSERVED','NO_MATCH':'EMPTY',
                          'AMBIGUOUS':'PARTIAL','SEARCH_INCOMPLETE':'PARTIAL'}.get(result['status'],'UNAVAILABLE')

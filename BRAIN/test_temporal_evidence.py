@@ -98,3 +98,27 @@ def test_peripheral_samples_do_not_become_focal_audio_pairs():
     assert s['concurrency']['groups']['perception']['intervals']==1
     assert any(p['a']=='perception' and p['b']=='audio' for p in s['concurrency']['pairs'])
     assert not s['concurrency']['parallel_execution_verified']
+
+
+
+def test_peripheral_terminal_invalidation_survives_contention_and_equal_clock():
+    from threading import Event,Thread
+    b=TemporalEvidence(clock=lambda:10.)
+    assert b.publish('visual_peripheral','STABLE',9.9,10.)
+    entered=Event();finished=Event();result=[]
+    def invalidate():
+        entered.set()
+        result.append(b.publish('visual_peripheral','CANCELLED',10.,10.,terminal=True))
+        finished.set()
+    with b._lock:
+        t=Thread(target=invalidate)
+        t.start()
+        assert entered.wait(1.)
+        assert not finished.is_set()
+        # Hot-path producers still drop rather than wait on the lock.
+        assert not b.publish('visual_peripheral','STABLE',9.9,10.)
+    t.join(2.)
+    assert not t.is_alive() and result==[True]
+    assert b.snapshot()['channels']['visual_peripheral']['status']=='CANCELLED'
+    assert not b.publish('visual_peripheral','STABLE',9.9,10.)
+    assert not b.publish('audio_output','OBSERVED',9.9,10.,terminal=True)

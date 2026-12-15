@@ -2289,7 +2289,7 @@ class BrainnetBridge:
             parts=prompt_raw.split(maxsplit=2)
             return reconstruct_chat(self,parts[2] if len(parts)==3 else '',
                                     default_path=Path(__file__).resolve().with_name('hmem_memory.db'),
-                                    scope_available=archive.concept_scope_available)
+                                    scope_available=archive.concept_scope_available,integrated=True)
         if p_norm.startswith('/memory recall '):
             from pathlib import Path
             from memory_recall import recall

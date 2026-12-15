@@ -74,10 +74,16 @@ class TemporalEvidence:
         # CPython; no additional application lock or payload on the hot path.
         self._contention = {k: deque(maxlen=LOSS_CAPACITY) for k in SOURCES}
 
-    def publish(self, source, status, started, ended, *, metrics=None):
+    def publish(self, source, status, started, ended, *, metrics=None, terminal=False):
         if not isinstance(source,str) or source not in SOURCES:
             return False
-        if not self._lock.acquire(blocking=False):
+        # Peripheral lifecycle control is distinct from the droppable hot
+        # sampling path. Serialize its terminal invalidation with snapshots.
+        # The stream owner serializes stop/restart; never wait on capture here.
+        if type(terminal) is not bool or (terminal and
+                (source!='visual_peripheral' or status not in ('CANCELLED','CONTEXT_CHANGED','UNAVAILABLE'))):
+            return False
+        if not self._lock.acquire(blocking=terminal):
             self._contention[source].append(self.clock())
             return False  # never wait for the evidence lock
         try:
@@ -93,7 +99,7 @@ class TemporalEvidence:
                 self._rejection_reasons[source]["expired"] += 1
                 return False
             q = self._history[source]
-            if q and ended <= q[-1]["ended"]:
+            if q and (ended < q[-1]["ended"] or (ended == q[-1]["ended"] and not terminal)):
                 self._rejected[source] += 1
                 reason = "equal_end" if ended == q[-1]["ended"] else "out_of_order"
                 self._rejection_reasons[source][reason] += 1

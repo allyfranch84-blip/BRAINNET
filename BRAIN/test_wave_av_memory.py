@@ -155,3 +155,43 @@ def test_reconstruction_av_uses_same_selected_anchor(stored,monkeypatch):
     r=reconstruct_views(reader,episode,'chat',include_acquisitions=True)
     assert r['acquisitions']['status']=='ANCHOR_CHANGED'
     assert r['acquisitions']['records']==[]
+
+
+
+def test_integrated_host_reconstruction_reads_existing_views_without_capture(stored,monkeypatch):
+    assert capture(stored)['persisted']
+    import wave_av_acquisition
+    def forbidden(*a,**k):pytest.fail('recall must not capture audio or image')
+    monkeypatch.setattr(memory,'acquire_pair',forbidden)
+    monkeypatch.setattr(wave_av_acquisition,'acquire_pair',forbidden)
+    for flag in ('BRAINNET_WAVES_MULTIMODAL_RECALL','BRAINNET_WAVES_EPISODE_TIMELINE',
+                 'BRAINNET_WAVES_AV_MEMORY','BRAINNET_WAVES_MEMORY_OUTLINE'):
+        monkeypatch.delenv(flag,raising=False)
+    host=SimpleNamespace(_kernel=SimpleNamespace(),_active_workspace_chat='chat')
+    kwargs=dict(default_path=stored,scope_available=lambda s:s=='chat',integrated=True)
+    before=hashlib.sha256(stored.read_bytes()).digest()
+    r=reconstruct_chat(host,'janela',**kwargs)
+    assert r['status']=='RECALLED_PROPOSALS'
+    v=r['reconstruction']
+    assert v['visual']['status']=='RECONSTRUCTED_CONSISTENT'
+    assert v['timeline']['status']=='STORED_RECORD_NEIGHBORHOOD'
+    assert v['acquisitions']['status']=='STORED_ACQUISITIONS'
+    assert not v['acquisitions']['sensor_sync_verified'] and not v['execution_authorized']
+    assert 'visual' not in r and not r['dispatched']
+    assert '1 pares sequenciais, 0 somente visuais' in r['reply']
+    monkeypatch.setenv('BRAINNET_WAVES_AV_MEMORY','0')
+    assert 'acquisitions' not in reconstruct_chat(host,'janela',**kwargs)['reconstruction']
+    monkeypatch.setenv('BRAINNET_WAVES_MULTIMODAL_RECALL','0')
+    assert 'reconstruction' not in reconstruct_chat(host,'janela',**kwargs)
+    assert hashlib.sha256(stored.read_bytes()).digest()==before
+
+
+def test_integrated_host_command_selects_existing_multimodal_reader():
+    import ast
+    from pathlib import Path
+    tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8-sig'))
+    calls=[n for n in ast.walk(tree) if isinstance(n,ast.Call)
+           and isinstance(n.func,ast.Name) and n.func.id=='reconstruct_chat']
+    assert len(calls)==1
+    assert any(k.arg=='integrated' and isinstance(k.value,ast.Constant)
+               and k.value.value is True for k in calls[0].keywords)

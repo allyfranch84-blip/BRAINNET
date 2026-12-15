@@ -28,7 +28,7 @@ class ContinuousVision:
                     temporal=getattr(getattr(self.engine,'wave_monitor',None),'temporal',None)
                     if temporal is not None:
                         ended=monotonic()
-                        temporal.publish('visual_peripheral','CANCELLED',ended,ended)
+                        temporal.publish('visual_peripheral','CANCELLED',ended,ended,terminal=True)
                 except Exception:
                     pass
         return self.snapshot()
@@ -165,7 +165,7 @@ class ContinuousVision:
                         if temporal is not None:
                             ended=monotonic()
                             temporal.publish('visual_peripheral',
-                                'CONTEXT_CHANGED' if status=='TARGET_CHANGED' else 'UNAVAILABLE',ended,ended)
+                                'CONTEXT_CHANGED' if status=='TARGET_CHANGED' else 'UNAVAILABLE',ended,ended,terminal=True)
                     except Exception:
                         pass
                     self._state = {'status': status, 'frames': frames, 'changed_samples': changed,
