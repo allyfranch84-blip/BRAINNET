@@ -79,3 +79,20 @@ def test_unknown_schema_and_invalid_reference(tmp_path):
     with pytest.raises(ValueError):a.put('s','','x',values())
     with sqlite3.connect(a.path) as con: con.execute('PRAGMA user_version=2')
     with pytest.raises(ValueError,match='UNSUPPORTED_INDEX_VERSION'):WavePacketIndex(tmp_path)
+
+
+
+def test_existing_read_only_index_never_initializes_or_mutates(tmp_path):
+    missing=tmp_path/'missing';missing.mkdir()
+    with pytest.raises(sqlite3.Error):WavePacketIndex(missing,read_only=True)
+    assert not list(missing.iterdir())
+    a=WavePacketIndex(tmp_path,quota_bytes=4096)
+    r=a.put('s','a','x',values(),allow_lossy=True,phase8=True)
+    before={p:p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
+    b=WavePacketIndex(tmp_path,read_only=True,cache_bytes=0)
+    assert b.quota_bytes==4096 and b.find('s','x')['status']=='CANDIDATES'
+    codec,codes=b.get_for_scoring('s','a')
+    assert codec=='phase8' and codes.shape==(2,16)
+    for action in (lambda:b.put('s','b','x',values()),lambda:b.release('s','a'),lambda:b.reclaim(r['key'])):
+        with pytest.raises(PermissionError):action()
+    assert {p:p.read_bytes() for p in before}==before

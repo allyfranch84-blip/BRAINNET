@@ -20,7 +20,9 @@ def _label(value):
 
 
 class WavePacketIndex:
-    def __init__(self,directory,*,quota_bytes=256*1024*1024,cache_bytes=8*1024*1024):
+    def __init__(self,directory,*,quota_bytes=256*1024*1024,cache_bytes=8*1024*1024,read_only=False):
+        if type(read_only) is not bool:raise ValueError('INVALID_READ_POLICY')
+        self.read_only=read_only
         if type(quota_bytes) is not int or not 1<=quota_bytes<=1024**4:
             raise ValueError('INVALID_QUOTA')
         self.store=WavePacketStore(directory,cache_bytes=cache_bytes)
@@ -29,6 +31,7 @@ class WavePacketIndex:
         with self._transaction() as con:
             version=con.execute('PRAGMA user_version').fetchone()[0]
             if version==0:
+                if self.read_only:raise ValueError('UNINITIALIZED_INDEX')
                 if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").fetchone():
                     raise ValueError('UNRECOGNIZED_INDEX')
                 con.execute('CREATE TABLE policy (quota INTEGER NOT NULL)')
@@ -41,13 +44,30 @@ class WavePacketIndex:
                 con.execute('PRAGMA user_version=1')
             elif version!=1:
                 raise ValueError('UNSUPPORTED_INDEX_VERSION')
-            if con.execute('SELECT quota FROM policy').fetchall()!=[(quota_bytes,)]:
+            policy=con.execute('SELECT quota FROM policy').fetchall()
+            if self.read_only:
+                if (len(policy)!=1 or type(policy[0][0]) is not int
+                        or not 1<=policy[0][0]<=1024**4):
+                    raise ValueError('INVALID_QUOTA_POLICY')
+                self.quota_bytes=policy[0][0]
+            elif policy!=[(quota_bytes,)]:
                 raise ValueError('QUOTA_POLICY_MISMATCH')
 
     @contextmanager
     def _transaction(self):
         # Serialize catalog writers across instances; filesystem and SQL are
         # not one atomic transaction. Interrupted admission may leave an orphan.
+        if self.read_only:
+            # Never create a catalog or acquire a writer reservation for recall.
+            with closing(sqlite3.connect(self.path.resolve().as_uri()+'?mode=ro',
+                                         uri=True,timeout=.1,isolation_level=None)) as con:
+                con.execute('PRAGMA query_only=ON')
+                con.execute('BEGIN')
+                try:
+                    yield con
+                finally:
+                    con.execute('ROLLBACK')
+            return
         with closing(sqlite3.connect(self.path,timeout=2.,isolation_level=None)) as con:
             con.execute('BEGIN IMMEDIATE')
             try:
@@ -71,6 +91,7 @@ class WavePacketIndex:
         return size,count
 
     def put(self,scope,reference,anchor,values,*,allow_lossy=False,phase8=False):
+        if self.read_only:raise PermissionError('READ_ONLY_INDEX')
         ident=_scope(scope); reference=_label(reference); anchor=_label(anchor)
         data,codec,metrics=_encode(values,ident,allow_lossy,phase8=phase8)
         key=sha256(data).hexdigest()
@@ -126,12 +147,14 @@ class WavePacketIndex:
 
     def release(self,scope,reference):
         """Unlink one derived reference explicitly; never delete source memory."""
+        if self.read_only:raise PermissionError('READ_ONLY_INDEX')
         with self._transaction() as con:
             n=con.execute('DELETE FROM refs WHERE scope=? AND reference=?',(_scope(scope),_label(reference))).rowcount
         return bool(n)
 
     def reclaim(self,key):
         """Explicit host maintenance of a named, unreferenced derived packet."""
+        if self.read_only:raise PermissionError('READ_ONLY_INDEX')
         path=self.store._path(_key(key))
         with self._transaction() as con:
             if con.execute('SELECT 1 FROM refs WHERE packet=? LIMIT 1',(key,)).fetchone():

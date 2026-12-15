@@ -240,3 +240,26 @@ def hybrid_memory_policy(mode, scope, notes, effort, *, settings=None):
     return {'compact':bool(hybrid),
             'turboquant':bool(eligible and (tq=='1' if tq is not None else hybrid)),
             'qfhrr_bits':bits if eligible else None}
+
+
+
+def inference_residency_policy(resources, *, automatic, minimal, clock=None):
+    """Use the shared RAM veto for Ollama post-generation keep_alive.
+
+    This does not load/evict a model directly, change context or reduce output.
+    Actual unloading depends on backend behavior and other requests.
+    Unknown/stale data and explicit model selection retain existing defaults.
+    """
+    import math
+    import time
+    from adaptive_resource_controller import ControllerConfig
+    now=(clock or time.monotonic)()
+    r=resources if isinstance(resources,dict) else {}
+    stamp=r.get('timestamp')
+    fresh=type(stamp) in (int,float) and math.isfinite(stamp) and 0<=now-stamp<=ControllerConfig().max_sample_age_seconds
+    pressure=fresh and r.get('state')=='CRITICAL'
+    shorten=automatic is True and minimal is True and pressure
+    return {'keep_alive':0 if shorten else 120,
+            'reason':'SHARED_CRITICAL_PRESSURE' if shorten else 'EXISTING_DEFAULT',
+            'resource_state':r.get('state','UNKNOWN') if fresh else 'UNKNOWN',
+            'weights_evicted_verified':False,'kv_replaced':False,'action_authorized':False}

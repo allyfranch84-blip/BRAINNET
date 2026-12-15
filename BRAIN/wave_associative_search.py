@@ -20,7 +20,9 @@ def _words(s):
     return set(re.findall(r'\w+',s.casefold()))
 
 
-def search(memory,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds=2.,batch_probe=None,quantized=False):
+def search(memory,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds=2.,batch_probe=None,quantized=False,check_active=None):
+    check_active=check_active or (lambda:None)
+    check_active()
     if type(quantized) is not bool:
         raise ValueError('INVALID_QUANTIZED_POLICY')
     roles={} if roles is None else roles
@@ -56,6 +58,7 @@ def search(memory,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds
         prepared_role=dense.prepare_query(q_role) if q_role is not None else None
         prepared_text=dense.prepare_query(q_text) if q_text is not None else None
     for reference in page['references']:
+        check_active()
         if monotonic()>=deadline:
             timed_out=True; break
         examined+=1
@@ -96,10 +99,12 @@ def search(memory,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds
             probe_receipt={'status':'UNAVAILABLE','production_result_changed':False}
     # Do not expose a selected source that disappeared or changed during ranking.
     for item,unit in ranked+baseline:
+        check_active()
         if memory._read(scope,item['unit_id'])!=unit:
             raise ValueError('SOURCE_CHANGED')
     if memory.scope_allowed(scope) is not True:
         raise PermissionError('SCOPE_UNAVAILABLE')
+    check_active()
     timed_out=timed_out or monotonic()>=deadline
     incomplete=page['truncated'] or timed_out or invalid>0
     return {'schema':'waves.associative_search.v1','status':'INCOMPLETE' if incomplete else 'CANDIDATES' if ranked else 'NO_MATCH',

@@ -389,3 +389,45 @@ def test_verified_experience_shared_between_existing_journal_and_moac(tmp_path):
     assert ExperienceJournal(tmp_path).append('bad',plan,bad) is None
     assert experience_projection(plan,{**outcome,'effect_investigation':{}}) is None
     assert focus.observe_task({**result,'status':'INPUT_SENT'},{**budget,'task_id':'bad'})==[]
+
+
+
+def test_shared_pressure_drives_only_automatic_minimal_residency():
+    from conversation_policy import inference_residency_policy
+    evidence={'state':'CRITICAL','timestamp':10.}
+    opts=dict(automatic=True,minimal=True,clock=lambda:10.)
+    r=inference_residency_policy(evidence,**opts)
+    assert r['keep_alive']==0 and not r['weights_evicted_verified'] and not r['kv_replaced']
+    assert inference_residency_policy(evidence,**{**opts,'automatic':False})['keep_alive']==120
+    assert inference_residency_policy(evidence,**{**opts,'minimal':False})['keep_alive']==120
+    assert inference_residency_policy(evidence,**{**opts,'clock':lambda:21.})['keep_alive']==120
+    assert inference_residency_policy({'state':'HIGH_LOAD','timestamp':10.},**opts)['keep_alive']==120
+    source=(Path(__file__).parent/'BRAINNET.py').read_text(encoding='utf8')
+    assert "keep_alive=residency_policy['keep_alive']" in source
+
+
+def test_runtime_integration_receipt_reads_existing_owners_only(monkeypatch):
+    from types import SimpleNamespace
+    from workspace_runtime import integration_receipt
+    from moac_focus import CognitiveFocus
+    from temporal_evidence import TemporalEvidence
+    from wave_auxiliary_budget import WaveAuxiliaryBudget
+    import wave_auxiliary_budget
+    monkeypatch.setattr(wave_auxiliary_budget,'resource_receipt',lambda k:{'state':'CRITICAL','timestamp':10.})
+    temporal=TemporalEvidence(clock=lambda:10.)
+    temporal.publish('visual_peripheral','BASELINE',9.7,9.8)
+    auxiliary=WaveAuxiliaryBudget(task_reader=lambda:None)
+    kernel=SimpleNamespace(vsa=SimpleNamespace(wave_monitor=SimpleNamespace(temporal=temporal,auxiliary=auxiliary)),
+        inference_supervisor=SimpleNamespace(status=lambda:{'state':'READY','backend':'ollama','model':'local','ownership':'owned','restarts':0}))
+    focus=CognitiveFocus()
+    b=SimpleNamespace(_kernel=kernel,_moac_focus=focus)
+    r=integration_receipt(b)
+    assert r['resources']['state']=='CRITICAL'
+    assert r['supervisor']['state']=='READY' and r['moac']['status']=='INITIALIZED'
+    assert r['perception']['channels']['visual_peripheral']['status']=='BASELINE'
+    assert r['auxiliary']['counts']['completed']==0
+    assert not r['native_validation_verified'] and not r['action_authorized']
+    b=SimpleNamespace(_kernel=SimpleNamespace())
+    r=integration_receipt(b)
+    assert r['supervisor']['state']=='NOT_INITIALIZED' and r['moac']['status']=='NOT_INITIALIZED'
+    assert not hasattr(b,'_moac_focus')

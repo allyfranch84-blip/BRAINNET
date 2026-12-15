@@ -269,3 +269,55 @@ def _read_record(directory,table,record_id,*,seconds,budget):
         result['route_provenance']=provenance
     _guard(deadline,budget)
     return result
+
+
+
+def public_wave_recall(source_path,packet_dir,engine,query,*,scope_available,budget=None,resources=None):
+    """Supplement explicit historical recall with existing public BNWV packets.
+
+    Read only, cooperative bound, no automatic admission or factual promotion.
+    Public source validation and current conversation gate are independent of
+    the approximate score. No packet catalog is created if missing.
+    """
+    empty={'status':'UNAVAILABLE','matches':[],'facts_verified':False,'execution_authorized':False}
+    if not isinstance(query,str) or not query.strip() or len(query)>200:return empty
+    if not callable(scope_available):return empty
+    if isinstance(resources,dict) and resources.get('state') in ('HIGH_LOAD','CRITICAL'):
+        return {**empty,'status':'RESOURCE_DEFERRED'}
+    deadline=_deadline(.5,budget)
+    def guard():
+        _guard(deadline,budget)
+        if scope_available() is not True:raise PermissionError('SCOPE_UNAVAILABLE')
+    try:
+        guard()
+        from moac_conceptual_memory import PUBLIC_SCOPE
+        from wave_packet_index import WavePacketIndex
+        from wave_source_memory import SourceWaveMemory
+        index=WavePacketIndex(packet_dir,read_only=True,cache_bytes=0)
+        memory=SourceWaveMemory(source_path,engine,index,
+                                scope_allowed=lambda s:s==PUBLIC_SCOPE and scope_available() is True)
+        # Reuse source-bound direct Phase8 scoring. This is a bounded search
+        # across a previously admitted catalog, not the ordinary answer path.
+        remaining=deadline-time.monotonic()
+        if remaining<.05:return {**empty,'status':'INCONCLUSIVE'}
+        found=memory.search(PUBLIC_SCOPE,text=query,limit=5,max_candidates=8,
+                            seconds=min(.25,remaining),quantized=True,check_active=guard)
+        matches=[]
+        for item in found['ranked']:
+            guard()
+            unit=memory._read(PUBLIC_SCOPE,item['unit_id'])
+            if unit['source_kind']!='public' or unit['source_id']!=item['source_id']:
+                continue
+            # Require a lexical link as well as a score, not a naked nearest
+            # neighbor. Original source remains available by its immutable ID.
+            if not item.get('lexical_fraction'):continue
+            roles=unit['roles']
+            matches.append({'unit_id':item['unit_id'],'source_id':unit['source_id'],
+                'subject':roles['subject'],'predicate':roles['predicate'],'object':roles['object'],
+                'similarity':item['similarity'],'facts_verified':False,'execution_authorized':False})
+        guard()
+        return {**empty,'status':'INCOMPLETE' if found['status']=='INCOMPLETE' else 'CANDIDATES' if matches else 'NO_MATCH',
+                'matches':matches,'examined':found['examined'],'quantized_search':found['quantized_search']}
+    except _Interrupted as exc:return {**empty,'status':str(exc)}
+    except PermissionError:return {**empty,'status':'SCOPE_UNAVAILABLE'}
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,sqlite3.Error):return empty

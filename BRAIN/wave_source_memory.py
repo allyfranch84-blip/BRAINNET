@@ -42,7 +42,7 @@ def read_unit(path, scope, unit_id):
         excerpt=text[start:end]
         if len(excerpt)>4096:
             raise ValueError('EXCERPT_LIMIT')
-        return {'source_id':sid,'unit_id':unit_id,'roles':roles,'excerpt':excerpt}
+        return {'source_id':sid,'unit_id':unit_id,'source_kind':source_kind,'roles':roles,'excerpt':excerpt}
 
 
 class SourceWaveMemory:
@@ -120,13 +120,13 @@ class SourceWaveMemory:
             raise ValueError('SOURCE_CHANGED')
         return values
 
-    def search(self,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds=2.,batch_probe=None,quantized=True):
+    def search(self,scope,*,roles=None,text=None,limit=5,max_candidates=32,seconds=2.,batch_probe=None,quantized=True,check_active=None):
         """Bounded associative search; prefer direct Phase8 scoring when admitted.
         Legacy packets and explicit batch probes retain the decoded path.
         No automatic admission or promotion to operational MOAC evidence.
         """
         from wave_associative_search import search
-        return search(self,scope,roles=roles,text=text,limit=limit,max_candidates=max_candidates,seconds=seconds,batch_probe=batch_probe,quantized=quantized)
+        return search(self,scope,roles=roles,text=text,limit=limit,max_candidates=max_candidates,seconds=seconds,batch_probe=batch_probe,quantized=quantized,check_active=check_active)
 
     def compare_source(self,scope,unit_id):
         unit=self._read(scope,unit_id)

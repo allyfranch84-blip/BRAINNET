@@ -2312,6 +2312,27 @@ class BrainnetBridge:
                 lines.append('Nenhum registro correspondente encontrado nas fontes consultadas.')
             for entry in outcome['sources']:
                 lines.append(f"{entry['table']}: {entry['status']} ({entry.get('scanned',0)} examinados)" + ('; limite atingido' if entry.get('possibly_truncated') else ''))
+            # Reuse the existing explicit memory reader, not a parallel memory.
+            # A host-configured, already-existing BNWV catalog is optional.
+            packet_dir=os.getenv('BRAINNET_WAVE_PACKET_DIR')
+            scope=getattr(self,'_active_workspace_chat',None)
+            if packet_dir and isinstance(scope,str) and scope and outcome['status'] not in ('CANCELLED_OR_EXPIRED','INCONCLUSIVE'):
+                from memory_recall import public_wave_recall
+                import workspace_chat_archive as archive
+                memory=getattr(self._kernel,'_kiwix_hmem',None)
+                source_path=(memory.conceptual_index.db_path if memory is not None else
+                             Path(__file__).resolve().with_name('hmem_memory.db'))
+                budget=current_task_budget.get()
+                waves=public_wave_recall(source_path,packet_dir,self._kernel.vsa,query,
+                    scope_available=lambda:getattr(self,'_active_workspace_chat',None)==scope and archive.concept_scope_available(scope),
+                    budget=budget,resources=resource_receipt(self._kernel))
+                outcome['public_wave_recall']=waves
+                if waves['status']=='CANDIDATES' and outcome['status']=='UNAVAILABLE':
+                    outcome['status']='OBSERVED'
+                lines.append('Pacotes públicos WAVES: '+waves['status']+'; candidatos, não fatos verificados.')
+                for item in waves['matches']:
+                    lines.append('Relação pública '+item['unit_id']+' | '+item['subject']+' | '+item['predicate']+' | '+item['object']+
+                                 ' | similaridade '+format(item['similarity'],'.3f'))
             return {'status':outcome['status'],'reply':'\n'.join(lines),'memory_recall':outcome,'logs':[],'dispatched':False}
         if p_norm.startswith('/memory concept '):
             from pathlib import Path
@@ -2401,6 +2422,13 @@ class BrainnetBridge:
             lines.append(f"Árvore contextual FHRR: {mem['events']}/{mem['capacity']} recibos; {mem['contexts']} nós; {mem['leaf_bytes']} bytes de folhas; RAM.")
             lines.append(f"Diário de experiências: {'habilitado' if os.getenv('BRAINNET_PERSIST_EXPERIENCES','0')=='1' else 'desabilitado'} (efeitos verificados; sem replay automático).")
             lines.append(f"REM de manutenção habilitado: {getattr(k,'rem_maintenance_enabled',False)}.")
+            from workspace_runtime import integration_receipt
+            integration=integration_receipt(self)
+            lines.append('Recursos compartilhados: '+integration['resources']['state']+
+                         '; supervisor de inferência: '+integration['supervisor']['state']+
+                         '; MOAC: '+integration['moac']['status']+
+                         '; evidência perceptual: '+integration['perception']['status']+'.')
+            lines.append('Catálogo de pacotes WAVES: '+integration['wave_catalog']+' (configuração, não integridade).')
             lines.append('Arquivos locais (presença não comprova integridade):')
             for name in ('core1_pdag.db','hmem_memory.db'):
                 p=Path(__file__).resolve().parent/name
@@ -6230,6 +6258,12 @@ class BrainnetBridge:
         if plain_prose:
             limits={**limits,'timeout':prose_timeout(budget.reasoning_mode,limits['timeout'])}
         limits=thinking_prose_limits(limits,model,vehicle_stage,settings.get('automatic') and not vehicle_model)
+        # Shared resource evidence, not a second residency manager. Keep
+        # generation/context limits intact; only influence post-call residency.
+        from conversation_policy import inference_residency_policy
+        residency_policy=inference_residency_policy(resource_receipt(self._kernel),
+            automatic=bool(settings.get('automatic') and not vehicle_model),
+            minimal=bool(getattr(self._kernel,'minimal_mode',False)))
         budget.check_active()
         if not structured_intent and not visual_generation and vehicle_stage in (None,'chat_direct','chat_quality'):
             from conversation_policy import independent_question
@@ -6259,6 +6293,7 @@ class BrainnetBridge:
                              'timestamp': time.time(), 'state': 'INFERENCE_RUNNING', 'kind': 'model_selected',
                              'model': model, 'backend': 'ollama', 'native_thinking': 'UNKNOWN',
                              'specialist_role':specialist_role,'residency_before':residency_before,
+                             'residency_policy':residency_policy,
                              'stage':cognitive_stage,'summary':cognitive_purpose+' Modelo selecionado: '+model+'. Ollama carrega sob demanda.'})
             from conversation_policy import conversation_seconds
             timeout=limits['timeout'] if plain_prose else (extended['timeout'] if extended else (conversation_seconds(budget.reasoning_mode) if getattr(self._kernel,'minimal_mode',False) else limits['timeout']))
@@ -6302,7 +6337,7 @@ class BrainnetBridge:
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
                 context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse','editor_project','cog01_extract','ac01_extract','research_plan','research_explain','research_audit'),json_schema=schema,
                 cancellation_event=budget.cancellation_event,
-                keep_alive=120)
+                keep_alive=residency_policy['keep_alive'])
             if visual_generation:
                 # Structured content remains private until the whole proposal
                 # passes the compiler. Report operational progress, not JSON.
@@ -8061,9 +8096,13 @@ class BrainnetBridge:
             from workspace_runtime import on_demand_telemetry
             result=on_demand_telemetry(self._kernel)
             result['proprioception']=self._get_global_proprioception().snapshot()
+            from workspace_runtime import integration_receipt
+            result['integration']=integration_receipt(self)
             return result
         result = sampler.snapshot()
         result['proprioception']=self._get_global_proprioception().snapshot()
+        from workspace_runtime import integration_receipt
+        result['integration']=integration_receipt(self)
         lock = getattr(self._kernel, '_runtime_task_lock', None)
         registry = getattr(self._kernel, '_runtime_tasks', {})
         if lock is not None:

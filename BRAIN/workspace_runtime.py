@@ -89,3 +89,47 @@ def _finite_measurement(value):
     """Finite nonnegative numeric measurement, not a boolean or a guess."""
     import math
     return type(value) in (int,float) and math.isfinite(value) and value>=0
+
+
+
+def integration_receipt(bridge):
+    """Small status projection of already-initialized owners; no new workers.
+
+    Report readiness separately from observed effect, and avoid querying
+    model servers, reading databases or initiating sensor capture here.
+    """
+    kernel=getattr(bridge,'_kernel',None)
+    from wave_auxiliary_budget import resource_receipt
+    try:
+        resources=resource_receipt(kernel)
+        resources={k:resources.get(k) for k in ('state','ram_available_mb','cpu_pct','timestamp')}
+        if resources['state'] not in ('IDLE','NORMAL','FOCUSED','HIGH_LOAD','CRITICAL'):
+            resources['state']='UNKNOWN'
+    except Exception:resources={'state':'UNKNOWN'}
+    supervisor={'state':'NOT_INITIALIZED'}
+    try:
+        owner=getattr(kernel,'inference_supervisor',None)
+        if owner is not None:
+            s=owner.status()
+            supervisor={k:s.get(k) for k in ('state','backend','model','ownership','restarts')}
+    except Exception:supervisor={'state':'UNAVAILABLE'}
+    moac={'status':'NOT_INITIALIZED'}
+    try:
+        focus=getattr(bridge,'_moac_focus',None)
+        if focus is not None:
+            s=focus.snapshot()
+            moac={'status':'INITIALIZED','queued':s['queued'],'by_kind':s['by_kind'],
+                  'facts_promoted':s['facts_promoted']}
+    except Exception:moac={'status':'UNAVAILABLE'}
+    perception={'status':'UNAVAILABLE'}
+    auxiliary={'status':'UNAVAILABLE'}
+    monitor=getattr(getattr(kernel,'vsa',None),'wave_monitor',None)
+    if monitor is not None:
+        try:perception=monitor.temporal.perceptual_hint()
+        except Exception:pass
+        try:auxiliary=monitor.auxiliary.snapshot()
+        except Exception:pass
+    return {'resources':resources,'supervisor':supervisor,'moac':moac,
+            'perception':perception,'auxiliary':auxiliary,
+            'wave_catalog':'CONFIGURED' if os.getenv('BRAINNET_WAVE_PACKET_DIR') else 'NOT_CONFIGURED',
+            'native_validation_verified':False,'action_authorized':False}

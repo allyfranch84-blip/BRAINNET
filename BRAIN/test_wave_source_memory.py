@@ -102,3 +102,36 @@ def test_source_phase8_roundtrip_regenerate_and_no_mutation(source):
     assert hashlib.sha256(path.read_bytes()).digest()==digest
     with sqlite3.connect(path) as con:con.execute('DELETE FROM hmem_concept_units')
     with pytest.raises(KeyError):b.regenerate_from_source('chat',uid)
+
+
+
+def test_public_wave_recall_reads_existing_catalog_without_mutation(tmp_path):
+    from memory_recall import public_wave_recall
+    from moac_conceptual_memory import PUBLIC_SCOPE
+    path=tmp_path/'hmem_memory.db';folder=tmp_path/'derived';folder.mkdir()
+    text='A porta possui dobradiça.';raw=text.encode();digest=_sha(text)
+    roles={'subject':'porta','predicate':'has_part','object':'dobradiça'}
+    unit=dict(kind='relation',roles=roles,gloss='',start=0,end=len(text))
+    reference='https://example.org/porta'
+    sid=_sha(_json(['public',reference,digest]));uid=_sha(_json([sid,unit]))
+    with sqlite3.connect(path) as con:
+        con.executescript('''CREATE TABLE hmem_concept_sources(scope TEXT,source_id TEXT,kind TEXT,reference TEXT,label TEXT,digest TEXT,compressed BLOB,chars INT,raw_bytes INT,created REAL,PRIMARY KEY(scope,source_id));
+          CREATE TABLE hmem_concept_units(scope TEXT,unit_id TEXT,source_id TEXT,kind TEXT,roles TEXT,gloss TEXT,start INT,end INT,ordinal INT,PRIMARY KEY(scope,unit_id));''')
+        con.execute('INSERT INTO hmem_concept_sources VALUES (?,?,?,?,?,?,?,?,?,?)',(PUBLIC_SCOPE,sid,'public',reference,'porta',digest,zlib.compress(raw),len(text),len(raw),1.))
+        con.execute('INSERT INTO hmem_concept_units VALUES (?,?,?,?,?,?,?,?,?)',(PUBLIC_SCOPE,uid,sid,'relation',_json(roles),'',0,len(text),0))
+    engine=Engine()
+    catalog=WavePacketIndex(folder)
+    memory=SourceWaveMemory(path,engine,catalog,scope_allowed=lambda s:s==PUBLIC_SCOPE)
+    assert memory.admit(PUBLIC_SCOPE,uid,allow_lossy=True,phase8=True)['codec']=='phase8'
+    before={p:p.read_bytes() for p in [path,*folder.iterdir()] if p.is_file()}
+    r=public_wave_recall(path,folder,engine,'porta',scope_available=lambda:True)
+    assert r['status']=='CANDIDATES' and r['matches'][0]['unit_id']==uid
+    assert r['quantized_search']['phase8_scored']==1
+    assert not r['matches'][0]['facts_verified'] and not r['execution_authorized']
+    assert {p:p.read_bytes() for p in before}==before
+    assert public_wave_recall(path,folder,engine,'porta',scope_available=lambda:False)['status']=='SCOPE_UNAVAILABLE'
+    assert public_wave_recall(path,folder,engine,'porta',scope_available=lambda:True,
+        resources={'state':'CRITICAL'})['status']=='RESOURCE_DEFERRED'
+    missing=tmp_path/'missing'
+    assert public_wave_recall(path,missing,engine,'porta',scope_available=lambda:True)['status']=='UNAVAILABLE'
+    assert not missing.exists()
