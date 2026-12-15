@@ -117,3 +117,26 @@ def test_snapshot_cannot_mutate_live_registry():
     snapshot['cursors'][0]['position']=(0,0)
     assert len(state.snapshot()['monitors'])==2
     assert state.snapshot()['cursors'][0]['position']==(-400,500)
+
+
+
+def test_planner_body_hint_is_read_only_and_never_claims_visible_marker():
+    state,t,reader=make()
+    state.sample()
+    state.record_agent((100,100),adapter='WINDOWS_VISUAL')
+    before=reader.call_count
+    r=state.planner_hint()
+    assert r['agent_monitor_assignment_available']
+    assert r['agent_status']=='LAST_OBSERVED'
+    assert r['monitor_count']==2 and not r['marker_visibility_verified']
+    assert 'position' not in repr(r) and 'hwnd' not in repr(r)
+    assert reader.call_count==before
+    state.record_agent(None,adapter='CHROMIUM_CDP',local=(40,60))
+    r=state.planner_hint()
+    assert r['agent_coordinate_space']=='BROWSER_CSS_VIEWPORT'
+    assert not r['agent_monitor_assignment_available']
+    assert not r['page_effect_verified'] and not r['action_authorized']
+    t[0]+=5
+    r=state.planner_hint()
+    assert r['topology']=='UNAVAILABLE' and r['monitor_count'] is None
+    assert r['human_status']=='STALE' and reader.call_count==before

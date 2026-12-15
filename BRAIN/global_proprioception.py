@@ -193,6 +193,24 @@ class GlobalProprioception:
                 'sampling':'PASSIVE_RAM_ONLY','worker_running':bool(self._thread and self._thread.is_alive()),
                 'keyboard_effectors':[],'last_error':self._last_error})
 
+    def planner_hint(self):
+        """Read the existing registry, without coordinates or native sampling.
+
+        A stored marker position is not evidence that it is still visible,
+        and a browser-local position is not a global screen projection.
+        """
+        s=self.snapshot()
+        agent=next((r for r in s['cursors'] if r['id']=='agent_0'),{})
+        human=next((r for r in s['cursors'] if r['id']=='human_0'),{})
+        return {'topology':s['status'],'monitor_count':len(s['monitors']) if s['status']=='OBSERVED' else None,
+                'agent_status':agent.get('status','NOT_OBSERVED'),
+                'agent_adapter':agent.get('adapter'),
+                'agent_coordinate_space':agent.get('coordinate_space'),
+                'agent_monitor_assignment_available':bool(agent.get('monitor_id')),
+                'human_status':human.get('status','NOT_OBSERVED'),
+                'marker_visibility_verified':False,'page_effect_verified':False,
+                'requires_revalidation':True,'action_authorized':False}
+
     def _loop(self):
         while not self._stop.is_set():
             self.sample()

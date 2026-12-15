@@ -23,8 +23,18 @@ def operational_state(bridge,model=None):
         'own_selector':cap('_select_own_shell_option',shell,'Identificar opção de controle registrado da interface própria e verificar estado; não clique físico'),
         'image_generation':{'status':'NO_VERIFIED_PROVIDER','effect':'Geração de foto ou imagem raster por IA sem provedor verificado'},
     }
+    # Same read-only proprioceptive state for intent, browser/desktop plans
+    # and self inspection. Do not instantiate a registry here.
+    body={'status':'UNAVAILABLE','action_authorized':False}
+    registry=getattr(bridge,'_global_proprioception',None)
+    if registry is None:registry=getattr(kernel,'global_proprioception',None)
+    try:
+        if registry is not None:body=registry.planner_hint()
+    except (AttributeError,TypeError,ValueError,RuntimeError):
+        pass
     from model_role import role
     return {'model':model if isinstance(model,str) and model else 'NOT_SELECTED','model_role':role(model),'host':'BRAINNET',
+            'proprioception':body,
             'profile':'minimal' if getattr(kernel,'minimal_mode',False) else 'other_or_unknown',
             'capabilities':caps,'action_authorized':False,'effect_verified':False}
 

@@ -4369,6 +4369,7 @@ class BrainnetBridge:
         token=budget.cancellation_event if budget is not None else threading.Event()
         deadline=min(time.monotonic()+6,budget.deadline_monotonic) if budget is not None else time.monotonic()+6
         result=controller.run(gesture,distance,getattr(self,'_own_pointer_position',None),token,deadline)
+        verification_started=time.monotonic()
         observed=result.get('trajectory') or []
         if observed:
             self._own_pointer_position=tuple(observed[-1])
@@ -4410,6 +4411,11 @@ class BrainnetBridge:
                 message='Meu cursor já está no limite nessa direção. Não executei movimento nem alterei a direção.'
             elif not verified:
                 message='Ainda não confirmei o deslocamento planejado do cursor próprio.'
+        # Measure the existing position/postcondition check, not pixel
+        # verification or physical mouse movement.
+        publish_temporal(self._kernel,'host_verification',
+            'PARTIAL' if partial else 'OBSERVED' if verified else 'UNAVAILABLE',
+            verification_started,time.monotonic())
         return reply('PARTIAL_EFFECT_VERIFIED' if partial else 'EFFECT_VERIFIED' if verified else ('GOAL_UNVERIFIED' if result.get('status')=='PATH_OBSERVED' else result.get('status','GOAL_UNVERIFIED')),
             message,goal_verified=bool(verified and not partial),motion_plan=motion,
             own_cursor={'identity':'brainnet','adapter':'WINDOWS_VISUAL','coordinate_space':'WIN32_SCREEN',
@@ -4479,8 +4485,12 @@ class BrainnetBridge:
                     cancel.wait(.03)
         finally:
             if result.get('status')=='PENDING':cancel.set()
+        verification_started=time.monotonic()
         if is_event:
             sent=result.get('ok') and result.get('status')=='EVENT_DISPATCHED'
+            # Dispatch alone cannot establish a page postcondition.
+            publish_temporal(self._kernel,'host_verification',
+                'PARTIAL' if sent else 'UNAVAILABLE',verification_started,time.monotonic())
             return reply('BROWSER_REQUESTED' if sent else 'GOAL_UNVERIFIED',
                 ('Enviei o evento de clique/rolagem ao Chromium, na posição do meu cursor interno. O efeito na página ainda não foi verificado.'
                  if sent else 'Não confirmei a execução completa do evento interno; não repeti a ação.'),
@@ -4490,20 +4500,29 @@ class BrainnetBridge:
         if observed and screen_rect:
             try:
                 live=host.call('active_context')
-                if all(live.get(k)==ctx.get(k) for k in ('tab_id','url','generation','screen_rect')):
+                if (live.get('ok') is True and live.get('scope')=='INTERNAL_BROWSER'
+                        and live.get('status')=='LOADED'
+                        and all(live.get(k)==ctx.get(k) for k in ('tab_id','url','generation','screen_rect'))):
                     projected=browser_to_screen(observed[-1],screen_rect,width,height)
-                    self._own_pointer_position=projected
             except Exception:pass
-        if observed:self._get_global_proprioception().record_agent(projected,adapter='CHROMIUM_CDP',local=observed[-1])
+        if observed:
+            # Local observation supersedes the previous screen position.
+            # On a failed projection do not keep routing from stale global
+            # coordinates. The local trajectory remains historical evidence.
+            self._own_pointer_position=projected
+            self._get_global_proprioception().record_agent(projected,adapter='CHROMIUM_CDP',local=observed[-1])
         verified=(result.get('ok') and result.get('status')=='PATH_OBSERVED' and len(observed)==len(points)
                   and all(abs(a[0]-b[0])<=2 and abs(a[1]-b[1])<=2 for a,b in zip(observed,points))
                   and len({tuple(x) for x in observed})>1)
+        publish_temporal(self._kernel,'host_verification',
+            'OBSERVED' if verified else 'UNAVAILABLE',verification_started,time.monotonic())
         return reply('EFFECT_VERIFIED' if verified else 'GOAL_UNVERIFIED',
             (f'Executei o gesto {direction} com {len(observed)} posições observadas no navegador. O cursor físico não foi usado.'
              if verified else 'Não confirmei a trajetória completa do cursor interno.'),
             browser_cursor={'before':observed[0] if observed else None,'after':observed[-1] if observed else None,
                 'trajectory':observed,'coordinate_space':'BROWSER_CSS_VIEWPORT','physical_input_dispatched':False,
-                'event_dispatched':bool(result.get('events_dispatched')),'marker_dom_verified':bool(verified),'pixels_verified':False},
+                'event_dispatched':bool(result.get('events_dispatched')),'marker_dom_verified':bool(verified),
+                'global_projection_verified':projected is not None,'pixels_verified':False},
             logs=[{'level':'INFO','core':'BrowserMotor','msg':f'Gesto {direction}: {len(observed)} pontos observados'}])
 
     def get_browser_preference(self):

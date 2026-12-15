@@ -248,3 +248,27 @@ def test_missing_reobservation_does_not_create_verified_competence():
     f=CognitiveFocus()
     assert f.observe_task(result,{'task_id':'task','inflight':0,'inference_calls_used':0})==['CATALOGED']
     assert f.snapshot()['by_kind']=={'FAILURE':1}
+
+
+
+def test_deliberation_reuses_existing_proprioception_without_new_sensor(monkeypatch):
+    from types import SimpleNamespace
+    from global_proprioception import GlobalProprioception
+    import cognitive_context as context
+    import moac_taught_relations
+    import genesis_scene
+    monkeypatch.setattr(moac_taught_relations,'reviewed_planning_relations',lambda *a:())
+    monkeypatch.setattr(genesis_scene,'planner_hint',lambda *a:{})
+    monkeypatch.setattr(context,'shared_public_planning_memory',lambda *a:{})
+    def forbidden():raise AssertionError('no native sampling')
+    body=GlobalProprioception(topology_reader=forbidden,human_reader=forbidden)
+    body.record_agent(None,adapter='CHROMIUM_CDP',local=(40,60))
+    b=SimpleNamespace(_kernel=SimpleNamespace(global_proprioception=body),
+        _active_workspace_chat='chat')
+    r=context.deliberation_context(b,'pedido',None,snapshot={})
+    hint=r['operational_self']['proprioception']
+    assert hint['agent_adapter']=='CHROMIUM_CDP'
+    assert hint['agent_coordinate_space']=='BROWSER_CSS_VIEWPORT'
+    assert not hint['agent_monitor_assignment_available']
+    assert not hint['marker_visibility_verified'] and not hint['action_authorized']
+    assert not hasattr(b,'_global_proprioception')
