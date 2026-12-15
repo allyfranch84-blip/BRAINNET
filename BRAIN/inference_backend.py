@@ -829,3 +829,33 @@ def create_backend(config=None):
             raise ConfigurationError("llama-server exige porta propria, diferente de 11434 e 11435")
         return HTTPInferenceBackend(endpoint, config.get("model"), "llamacpp", supervisor=config.get("supervisor"))
     raise ConfigurationError("backend deve ser ollama ou llamacpp")
+
+
+
+def supervised_conversation_backend(supervisor, endpoint, model):
+    """Use the current Ollama owner if configured, without implicit failover.
+
+    The legacy independent llama.cpp motor backend is not a conversation
+    backend. Preserve the explicitly configured Ollama conversation path
+    for that case, rather than silently changing models/protocols.
+    """
+    if supervisor is not None and getattr(supervisor,'kind',None)=='ollama':
+        if _local_endpoint(supervisor.endpoint)!=_local_endpoint(endpoint):
+            raise ConfigurationError('Conversation and supervisor endpoints differ')
+        return supervisor.backend(model)
+    return HTTPInferenceBackend(endpoint,model,'ollama')
+
+
+def report_conversation_failure(supervisor,exc,budget):
+    """Only forward eligible failures with sufficient existing task margin."""
+    if (supervisor is None or getattr(supervisor,'kind',None)!='ollama'
+            or not isinstance(exc,(BackendUnavailable,ProcessFailed))):
+        return
+    try:
+        import time
+        if budget.cancellation_event.is_set() or budget.deadline_monotonic-time.monotonic()<3.5:
+            return
+        supervisor.report_failure(exc)
+    except Exception:
+        # Keep the original inference error and completed budget receipt.
+        pass

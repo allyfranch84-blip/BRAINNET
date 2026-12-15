@@ -1163,6 +1163,10 @@ class BrainnetBridge:
                     if recent is not None and not awaiting_approval:
                         recent.append(task_budget)
         if getattr(kernel,'minimal_mode',False):
+            if not awaiting_approval:
+                from workspace_runtime import reclaim_reproducible_cache
+                cache_receipt=reclaim_reproducible_cache(kernel)
+                if cache_receipt is not None:result['cache_reclamation']=cache_receipt
             failure=self._failure_journal().record(result,task_budget.task_id)
             if failure:
                 result['reflection_id']=failure['id']
@@ -2429,6 +2433,14 @@ class BrainnetBridge:
                          '; MOAC: '+integration['moac']['status']+
                          '; evidência perceptual: '+integration['perception']['status']+'.')
             lines.append('Catálogo de pacotes WAVES: '+integration['wave_catalog']+' (configuração, não integridade).')
+            lines.append('Manutenção pública: '+integration['maintenance']['status']+
+                         '; P-DAG: '+integration['legacy']['pdag']+
+                         '; verificador cibernético: '+integration['legacy']['verifier']+
+                         '; REM: '+integration['legacy']['rem']+'.')
+            reclaimed=integration.get('cache_reclamation') or {}
+            if reclaimed.get('status')=='CACHE_RECLAIMED':
+                lines.append('Última recuperação do cache FHRR: '+str(reclaimed['released_payload_bytes'])+
+                             ' bytes de vetores reproduzíveis; RSS não medido.')
             lines.append('Arquivos locais (presença não comprova integridade):')
             for name in ('core1_pdag.db','hmem_memory.db'):
                 p=Path(__file__).resolve().parent/name
@@ -6277,7 +6289,8 @@ class BrainnetBridge:
             prompt = ('Responda de forma direta e completa; indique incertezas e não afirme ações ou fatos sem evidência.\n' + prompt)
         from cognitive_trace import purpose
         cognitive_stage,cognitive_purpose=purpose(vehicle_stage,structured_intent,visual_generation)
-        backend = HTTPInferenceBackend(OLLAMA_GENERATE_URL.removesuffix('/api/generate'), model, 'ollama')
+        from inference_backend import supervised_conversation_backend
+        supervisor=getattr(self._kernel,'inference_supervisor',None)
         inference_started = time.perf_counter()
         message_id = None
         sequence = 0
@@ -6288,6 +6301,7 @@ class BrainnetBridge:
         # From reservation onward, all fallible setup belongs to the same try.
         operation_id=budget.begin_inference(estimated_tokens=limits['num_predict'])
         try:
+            backend=supervised_conversation_backend(supervisor,OLLAMA_GENERATE_URL.removesuffix('/api/generate'),model)
             budget.record_inference('ollama', model, 'INFERENCE_RUNNING')
             self._push_event('aios:reasoning', {'task_id': budget.task_id, 'source': 'BrainnetBridge._budgeted_conversation',
                              'timestamp': time.time(), 'state': 'INFERENCE_RUNNING', 'kind': 'model_selected',
@@ -6541,6 +6555,10 @@ class BrainnetBridge:
                 reported_tokens=terminal.get('output_tokens') if terminal else None,
                 reported_input_tokens=terminal.get('input_tokens') if terminal else None)
             budget.record_inference('ollama', model, 'INFERENCE_FAILED')
+            # Reuse the supervisor's health-confirmed recovery path, never
+            # restart on timeout/invalid output and never extend the task.
+            from inference_backend import report_conversation_failure
+            report_conversation_failure(supervisor,exc,budget)
             if message_id:
                 self._push_event('aios:stream', {'task_id':budget.task_id, 'message_id':message_id,
                     'sequence':sequence, 'channel':'OPERATIONAL', 'text':'',

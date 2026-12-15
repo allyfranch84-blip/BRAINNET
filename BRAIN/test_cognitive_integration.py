@@ -431,3 +431,54 @@ def test_runtime_integration_receipt_reads_existing_owners_only(monkeypatch):
     r=integration_receipt(b)
     assert r['supervisor']['state']=='NOT_INITIALIZED' and r['moac']['status']=='NOT_INITIALIZED'
     assert not hasattr(b,'_moac_focus')
+
+
+
+def test_idle_critical_pressure_reuses_exact_fhrr_cache_maintenance(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from workspace_runtime import reclaim_reproducible_cache
+    import wave_auxiliary_budget
+    from hyperdimensional import FHRRHyperdimensionalEngine
+    now=[10.]
+    monkeypatch.setattr(wave_auxiliary_budget,'resource_receipt',
+        lambda k:{'state':'CRITICAL','timestamp':10.})
+    engine=FHRRHyperdimensionalEngine(dimension=256)
+    before=engine._cached_token('fixture')
+    # Simulate the existing LRU owner's exact operation with a small
+    # target to exercise actual eviction and deterministic regeneration.
+    original=engine.maintain_token_cache
+    maintain=Mock(side_effect=lambda **kw:original(**{**kw,'target_bytes':0}))
+    engine.maintain_token_cache=maintain
+    k=SimpleNamespace(vsa=engine,_runtime_task_lock=threading.Lock(),_runtime_tasks={'active':object()})
+    assert reclaim_reproducible_cache(k,clock=lambda:now[0]) is None
+    maintain.assert_not_called()
+    k._runtime_tasks.clear()
+    with k._runtime_task_lock:
+        assert reclaim_reproducible_cache(k,clock=lambda:now[0]) is None
+    assert reclaim_reproducible_cache(k,clock=lambda:now[0])['released_payload_bytes']==before.nbytes
+    maintain.assert_called_once_with(target_bytes=32*1024**2,max_evict=128,probe=False)
+    import numpy as np
+    np.testing.assert_array_equal(engine._cached_token('fixture'),before)
+    assert k._last_cache_reclamation['facts_verified'] is False
+    now[0]=21.
+    assert reclaim_reproducible_cache(k,clock=lambda:now[0]) is None
+    assert maintain.call_count==1
+
+
+def test_integration_receipt_exposes_existing_maintenance_and_dormant_legacy(monkeypatch,tmp_path):
+    from types import SimpleNamespace
+    from workspace_runtime import integration_receipt
+    from memory_maintenance_worker import Maintenance
+    import wave_auxiliary_budget
+    monkeypatch.setattr(wave_auxiliary_budget,'resource_receipt',lambda k:{'state':'NORMAL','timestamp':10.})
+    kernel=SimpleNamespace(pdag=None,verifier=object(),rem_maintenance_enabled=False)
+    job=Maintenance(kernel,tmp_path/'not-created.db',lambda:{})
+    bridge=SimpleNamespace(_kernel=kernel,_memory_maintenance=job)
+    r=integration_receipt(bridge)
+    assert r['maintenance']['status']=='PAUSED'
+    assert not r['maintenance']['running'] and 'queue' not in r['maintenance']
+    assert r['legacy']=={'pdag':'NOT_INITIALIZED','verifier':'INITIALIZED','rem':'DISABLED'}
+    with job._lock:
+        assert integration_receipt(bridge)['maintenance']=={'status':'BUSY'}
+    assert not (tmp_path/'not-created.db').exists()

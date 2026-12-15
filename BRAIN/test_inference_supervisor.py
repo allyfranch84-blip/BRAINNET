@@ -92,3 +92,38 @@ def test_supervisor_refuses_nonlocal_endpoint_before_opening_transport():
         with pytest.raises(ConfigurationError):
             supervisor._json('/api/version')
         factory.assert_not_called()
+
+
+
+def test_conversation_reuses_supervisor_and_never_implicitly_falls_back():
+    from inference_backend import supervised_conversation_backend,BackendUnavailable,ConfigurationError
+    import pytest
+    s=InferenceSupervisor()
+    s.kind='ollama';s.endpoint='http://127.0.0.1:11435'
+    s.external=True;s.state='AVAILABLE'
+    backend=supervised_conversation_backend(s,s.endpoint,'local')
+    assert backend.model=='local'
+    s.state='UNAVAILABLE'
+    with pytest.raises(BackendUnavailable):
+        supervised_conversation_backend(s,s.endpoint,'local')
+    with pytest.raises(ConfigurationError):
+        supervised_conversation_backend(s,'http://127.0.0.1:11434','local')
+
+
+def test_conversation_failure_reaches_existing_health_guard_only_with_margin():
+    from inference_backend import report_conversation_failure,BackendUnavailable,InferenceTimeout
+    from types import SimpleNamespace
+    from threading import Event
+    import time
+    s=InferenceSupervisor();s.kind='ollama';s.state='READY'
+    budget=SimpleNamespace(cancellation_event=Event(),deadline_monotonic=time.monotonic()+60)
+    with patch.object(s,'_json',side_effect=OSError('offline')) as health:
+        report_conversation_failure(s,InferenceTimeout('slow'),budget)
+        health.assert_not_called()
+        budget.cancellation_event.set()
+        report_conversation_failure(s,BackendUnavailable('offline'),budget)
+        health.assert_not_called()
+        budget.cancellation_event.clear()
+        report_conversation_failure(s,BackendUnavailable('offline'),budget)
+        health.assert_called_once()
+        assert s.recovery_requested.is_set()

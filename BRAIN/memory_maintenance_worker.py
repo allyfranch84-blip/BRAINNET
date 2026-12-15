@@ -62,6 +62,18 @@ class Maintenance:
     def status(self):
         with self._lock:return self._snapshot()
 
+    def integration_hint(self):
+        """Nonblocking maintenance status without queue contents or source text."""
+        if not self._lock.acquire(blocking=False):
+            return {'status':'BUSY'}
+        try:
+            return {'status':self._phase,
+                    'running':bool(self._thread and self._thread.is_alive() and not self._stop.is_set()),
+                    'cache_released_bytes':self._counts['cache_released_bytes'],
+                    'cache_evicted':self._counts['cache_evicted'],
+                    'original_sources_deleted':0,'facts_verified':False,'action_authorized':False}
+        finally:self._lock.release()
+
     def enqueue(self,values):
         from public_link_research import queue_item
         if not isinstance(values,list) or not 1<=len(values)<=32:

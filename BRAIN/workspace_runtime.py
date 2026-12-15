@@ -129,7 +129,52 @@ def integration_receipt(bridge):
         except Exception:pass
         try:auxiliary=monitor.auxiliary.snapshot()
         except Exception:pass
+    maintenance={'status':'NOT_INITIALIZED'}
+    job=getattr(bridge,'_memory_maintenance',None)
+    if job is not None:
+        try:maintenance=job.integration_hint()
+        except Exception:maintenance={'status':'UNAVAILABLE'}
+    # Do not lazily instantiate dormant legacy engines for status.
+    owned=vars(kernel) if kernel is not None and hasattr(kernel,'__dict__') else {}
+    legacy={'pdag':'INITIALIZED' if owned.get('pdag') is not None else 'NOT_INITIALIZED',
+            'verifier':'INITIALIZED' if owned.get('verifier') is not None else 'NOT_INITIALIZED',
+            'rem':'ENABLED' if owned.get('rem_maintenance_enabled') is True else 'DISABLED'}
     return {'resources':resources,'supervisor':supervisor,'moac':moac,
+            'maintenance':maintenance,'legacy':legacy,
+            'cache_reclamation':owned.get('_last_cache_reclamation'),
             'perception':perception,'auxiliary':auxiliary,
             'wave_catalog':'CONFIGURED' if os.getenv('BRAINNET_WAVE_PACKET_DIR') else 'NOT_CONFIGURED',
             'native_validation_verified':False,'action_authorized':False}
+
+
+
+def reclaim_reproducible_cache(kernel, *, clock=time.monotonic):
+    """Reuse the exact FHRR LRU maintenance at an idle task boundary.
+
+    Critical memory pressure is a reason to reclaim, not permission to
+    perform optional semantic work. No compression probe or learned data
+    deletion. One bounded batch, no worker, no forced GC.
+    """
+    from wave_auxiliary_budget import resource_receipt
+    from adaptive_resource_controller import ControllerConfig
+    try:
+        resources=resource_receipt(kernel)
+        stamp=resources.get('timestamp')
+        if (resources.get('state')!='CRITICAL' or not _finite_measurement(stamp)
+                or not 0<=clock()-stamp<=ControllerConfig().max_sample_age_seconds):
+            return None
+        lock=getattr(kernel,'_runtime_task_lock',None)
+        if lock is None or not lock.acquire(blocking=False):return None
+        try:
+            if getattr(kernel,'_runtime_tasks',{}):return None
+            engine=getattr(kernel,'vsa',None)
+            maintain=getattr(engine,'maintain_token_cache',None)
+            if maintain is None:return None
+            row=maintain(target_bytes=32*1024**2,max_evict=128,probe=False)
+            if row.get('status')=='CACHE_RECLAIMED':
+                kernel._last_cache_reclamation=dict(row)
+                return row
+            return None
+        finally:lock.release()
+    except Exception:
+        return None
