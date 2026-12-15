@@ -7627,9 +7627,16 @@ class BrainnetBridge:
                 outcome['reply'] += '\nReobservei metadados posteriores à tentativa, mas o efeito ainda não foi comprovado. É necessário replanejar; não repeti a ação.'
             else:
                 outcome['reply'] += '\nNão confirmei nova evidência perceptiva após a tentativa. Não repeti a ação nem avancei etapas dependentes.'
+        # Share the existing journal's admission contract with MOAC, even
+        # when optional disk persistence is disabled. Never expose steps,
+        # coordinates or historical execution authority in this projection.
+        from experience_journal import experience_projection
+        experience=experience_projection(plan,outcome)
+        if experience is not None:
+            outcome['motor_experience']=experience
         # Journal only the complete top-level outcome, not individual subplans.
         # Opt-in; no changes to existing databases or native-action authority.
-        if os.getenv('BRAINNET_PERSIST_EXPERIENCES','0')=='1':
+        if experience is not None and os.getenv('BRAINNET_PERSIST_EXPERIENCES','0')=='1':
             try:
                 from pathlib import Path
                 from experience_journal import ExperienceJournal

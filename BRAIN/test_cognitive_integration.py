@@ -272,3 +272,120 @@ def test_deliberation_reuses_existing_proprioception_without_new_sensor(monkeypa
     assert not hint['agent_monitor_assignment_available']
     assert not hint['marker_visibility_verified'] and not hint['action_authorized']
     assert not hasattr(b,'_global_proprioception')
+
+
+import pytest
+
+
+def test_planner_body_hint_is_read_only_and_never_claims_visible_marker():
+    from global_proprioception import GlobalProprioception
+    from unittest.mock import Mock
+    t=[10.]
+    reader=Mock(return_value={'position':(-400,500)})
+    state=GlobalProprioception(clock=lambda:t[0],human_reader=reader,
+        topology_reader=lambda:{'interactive_desktop_verified':True,'session_id':1,'desktop':'Default',
+            'monitors':[{'device':'DISPLAY1','monitor_rect':(0,0,1920,1080)},
+                        {'device':'DISPLAY2','monitor_rect':(-1280,100,0,1124)}]})
+    state.sample()
+    state.record_agent((100,100),adapter='WINDOWS_VISUAL')
+    before=reader.call_count
+    r=state.planner_hint()
+    assert r['agent_monitor_assignment_available']
+    assert r['agent_status']=='LAST_OBSERVED'
+    assert r['monitor_count']==2 and not r['marker_visibility_verified']
+    assert 'position' not in repr(r) and 'hwnd' not in repr(r)
+    assert reader.call_count==before
+    state.record_agent(None,adapter='CHROMIUM_CDP',local=(40,60))
+    r=state.planner_hint()
+    assert r['agent_coordinate_space']=='BROWSER_CSS_VIEWPORT'
+    assert not r['agent_monitor_assignment_available']
+    assert not r['page_effect_verified'] and not r['action_authorized']
+    t[0]+=5
+    r=state.planner_hint()
+    assert r['topology']=='UNAVAILABLE' and r['monitor_count'] is None
+    assert r['human_status']=='STALE' and reader.call_count==before
+
+
+@pytest.mark.parametrize('changed',[False,True])
+def test_browser_projection_revalidates_context_and_updates_owned_registry(changed):
+    from global_proprioception import GlobalProprioception
+    from types import SimpleNamespace
+    from temporal_evidence import TemporalEvidence
+    from unittest.mock import Mock
+    from contextvars import ContextVar
+    from temporal_evidence import publish_temporal
+    # Load the exact method AST, without importing the Windows/GUI host.
+    # Its dependencies are real portable modules; only the browser adapter
+    # is controlled. This is not a native host or WebView test.
+    tree=ast.parse((Path(__file__).parent/'BRAINNET.py').read_text(encoding='utf8'))
+    klass=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='BrainnetBridge')
+    method=next(n for n in klass.body if isinstance(n,ast.FunctionDef) and n.name=='_move_browser_cursor')
+    namespace={'time':time,'threading':threading,'publish_temporal':publish_temporal,
+        '_shell_browser_for_command':ContextVar('test_shell',default=None)}
+    exec(compile(ast.Module(body=[method],type_ignores=[]),'<host-method-test>','exec'),namespace)
+    b=SimpleNamespace(_kernel=SimpleNamespace(),_embedded_browser=Mock())
+    b._move_browser_cursor=lambda *a,**kw:namespace['_move_browser_cursor'](b,*a,**kw)
+    registry=GlobalProprioception()
+    registry.record_agent((100,100),adapter='WINDOWS_VISUAL')
+    b._global_proprioception=registry
+    b._get_global_proprioception=lambda:registry
+    b._own_pointer_position=(100,100)
+    temporal=TemporalEvidence()
+    b._kernel.vsa=SimpleNamespace(wave_monitor=SimpleNamespace(temporal=temporal))
+    c={'ok':True,'scope':'INTERNAL_BROWSER','status':'LOADED','url':'https://www.youtube.com/',
+       'generation':3,'tab_id':'web-'+'a'*32,'screen_rect':(0,0,800,600)}
+    pending={};reads=[]
+    def call(action,key=None,data=None):
+        if action=='active_context':
+            reads.append(1)
+            return {**c,'generation':4} if changed and len(reads)>1 else c
+        if action=='local_motor_start':
+            return {'ok':True,'status':'PENDING','request_id':'viewport'}
+        if action=='local_motor_poll':
+            return {'ok':True,'status':'OBSERVED','url':c['url'],'width':800,'height':600}
+        if action=='pointer_job_start':
+            pending.update(data)
+            return {'ok':True,'status':'PENDING','request_id':'path'}
+        assert action=='pointer_job_poll'
+        return {'ok':True,'status':'PATH_OBSERVED','trajectory':pending['points'],'events_dispatched':len(pending['points'])-1}
+    b._embedded_browser.call.side_effect=call
+    r=b._move_browser_cursor('direita')
+    assert r['status']=='EFFECT_VERIFIED'  # local path, not page effect
+    assert r['browser_cursor']['global_projection_verified'] is (not changed)
+    agent=registry.snapshot()['cursors'][1]
+    assert agent['adapter']=='CHROMIUM_CDP'
+    assert b._own_pointer_position==agent['position']
+    assert (b._own_pointer_position is None) is changed
+    assert agent['coordinate_space']==('BROWSER_CSS_VIEWPORT' if changed else 'WIN32_SCREEN')
+    assert not r['browser_cursor']['physical_input_dispatched']
+    assert temporal.snapshot()['channels']['host_verification']['status']=='OBSERVED'
+
+
+
+def test_verified_experience_shared_between_existing_journal_and_moac(tmp_path):
+    from experience_journal import experience_projection,ExperienceJournal,describe_experience
+    from moac_focus import CognitiveFocus
+    plan={'status':'execute','steps':[{'action':'open_app','target':'paint'}]}
+    outcome={'status':'EFFECT_VERIFIED','dispatched':True,
+             'context_window':{'app':'mspaint.exe'}}
+    projection=experience_projection(plan,outcome)
+    assert projection['step_count']==1 and projection['effect_verified']
+    assert not projection['goal_verified'] and not projection['execution_authorized']
+    assert list(tmp_path.iterdir())==[]
+    result={**outcome,'motor_experience':projection}
+    budget={'task_id':'motor','inflight':0,'inference_calls_used':0}
+    focus=CognitiveFocus()
+    assert focus.observe_task(outcome,budget)==[]
+    assert focus.observe_task(result,budget)==['CATALOGED']
+    assert focus.observe_task(result,budget)==['DUPLICATE']
+    assert focus.snapshot()['by_kind']=={'MOTOR':1}
+    assert focus.snapshot()['facts_promoted']==0
+    record=ExperienceJournal(tmp_path).append('motor',plan,result)
+    card=describe_experience(tmp_path,record)
+    assert card['status']=='OBSERVED' and not card['execution_authorized']
+    assert not card['goal_verified']
+    bad={**outcome,'motor_results':[{'action':'open_app','status':'INPUT_SENT'}]}
+    assert experience_projection(plan,bad) is None
+    assert ExperienceJournal(tmp_path).append('bad',plan,bad) is None
+    assert experience_projection(plan,{**outcome,'effect_investigation':{}}) is None
+    assert focus.observe_task({**result,'status':'INPUT_SENT'},{**budget,'task_id':'bad'})==[]

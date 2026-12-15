@@ -29,7 +29,9 @@ def operational_state(bridge,model=None):
     registry=getattr(bridge,'_global_proprioception',None)
     if registry is None:registry=getattr(kernel,'global_proprioception',None)
     try:
-        if registry is not None:body=registry.planner_hint()
+        if registry is not None:
+            candidate=registry.planner_hint()
+            if isinstance(candidate,dict):body=candidate
     except (AttributeError,TypeError,ValueError,RuntimeError):
         pass
     from model_role import role

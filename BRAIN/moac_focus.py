@@ -119,6 +119,20 @@ class CognitiveFocus:
             # Preserve category of failure; repeat of a *code* is not identical
             # experience. Do not merge separate tasks by code.
             events.append(self._event(task,"FAILURE",status,"FAILURE_RECEIPT",task,calls))
+        elif status=="EFFECT_VERIFIED" and isinstance(result.get("motor_experience"),dict):
+            # Only the existing motor executor's admission projection, not
+            # an arbitrary success label or a persisted procedure's claim.
+            experience=result["motor_experience"]
+            n=experience.get("step_count")
+            if (experience.get("status")=="COMPLETE_EFFECT_RECEIPT"
+                    and experience.get("effect_verified") is True
+                    and experience.get("goal_verified") is False
+                    and experience.get("execution_authorized") is False
+                    and experience.get("context_revalidation_required") is True
+                    and type(n) is int and 1<=n<=100
+                    and result.get("dispatched") is not False
+                    and result.get("effect_investigation") is None):
+                events.append(self._event(task,"MOTOR",status,"TASK_RECEIPT",task,calls))
         elif result.get("learning_acquired") is True and result.get("cognition_lab") and status in ("LAB_ASSUMED_IN_SCOPE","LAB_DECLARED_IN_SCOPE","LAB_ALREADY_ASSUMED","LAB_ALREADY_DECLARED"):
             # Declaration acknowledgment text is generic; dedup by task only.
             events.append(self._event(task,"DECLARATION",status,"DECLARATION_RECEIPT",task,calls))

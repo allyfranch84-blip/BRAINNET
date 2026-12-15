@@ -63,3 +63,19 @@ def test_concept_card_reopens_real_sqlite_and_has_no_replay_parameters(tmp_path)
     assert card['stages'] == ['Disponibilizar janela']
     assert card['execution_authorized'] is False and card['goal_verified'] is False
     assert 'steps' not in card and 'hwnd' not in card
+
+
+
+def test_projection_and_persistence_share_negative_evidence_gate(tmp_path):
+    from experience_journal import experience_projection
+    p=plan(OPEN)
+    result={'status':'EFFECT_VERIFIED','dispatched':True}
+    assert experience_projection(p,result)['status']=='COMPLETE_EFFECT_RECEIPT'
+    for change in ({'dispatched':False},{'effect_verified':False},
+                   {'input_only_steps':1},{'effect_investigation':{}},
+                   {'motor_results':[]},
+                   {'motor_results':[{'action':'open_app','status':'INPUT_SENT'}]}):
+        r={**result,**change}
+        assert experience_projection(p,r) is None
+        assert ExperienceJournal(tmp_path).append('no',p,r) is None
+    assert not list(tmp_path.iterdir())

@@ -36,6 +36,18 @@ def verified_receipt(plan,result):
     steps=plan['steps']
     if plan['status']!='execute' or result.get('status')!='EFFECT_VERIFIED':
         return None
+    if (result.get('dispatched') is False or result.get('effect_verified') is False
+            or result.get('effect_investigation') is not None
+            or result.get('input_only_steps',0)!=0):
+        return None
+    # If the existing adapter supplies individual motor results, a
+    # contradictory or incomplete receipt must not enter the journal.
+    motor=result.get('motor_results')
+    if motor is not None:
+        if (not isinstance(motor,list) or not motor or len(motor)!=len(steps)
+                or any(not isinstance(r,dict) or r.get('status')!='EFFECT_VERIFIED'
+                       or r.get('action')!=step['action'] for r,step in zip(motor,steps))):
+            return None
     if any(s['action'] not in ALLOWED for s in steps):
         return None
     groups=result.get('sequence_results')
@@ -79,6 +91,19 @@ def verified_receipt(plan,result):
              'scope':'complete_effect_receipt',
              'source':'motor_executor','context_revalidation_required':True}
     return label,payload
+
+def experience_projection(plan,result):
+    """Reuse verified receipt admission; no GHRR encoding or disk access."""
+    try:
+        receipt=verified_receipt(plan,result)
+    except (ValueError,KeyError,TypeError,AttributeError):
+        return None
+    if receipt is None:return None
+    _,payload=receipt
+    return {'status':'COMPLETE_EFFECT_RECEIPT','step_count':len(payload['steps']),
+            'effect_verified':True,'goal_verified':False,
+            'execution_authorized':False,'context_revalidation_required':True}
+
 
 def encode_steps(steps):
     from ghrr_core import GHRRHyperdimensionalEngine
