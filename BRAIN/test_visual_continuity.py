@@ -191,3 +191,70 @@ def test_preview_bridge_binds_shell_and_monitor(monkeypatch):
     manager.preview.start.assert_not_called()
     assert call(bridge,'start',None,screen,720,0,True)['status']=='STARTING'
     manager.preview.start.assert_called_once_with(screen,720,authorized=True)
+
+
+def test_suggestion_yields_to_motion_search_and_timeout():
+    import numpy as np
+    from visual_attention import _preview_analysis
+    display=dict(left=0,top=0)
+    raw=np.zeros((480,800,4),dtype=np.uint8)
+    hint=(.1,.1,.3,.3)
+    previous,focus,_,_=_preview_analysis(raw,None,display,None,hint,1.)
+    assert focus['reason']=='hint' and .1<focus['x']<.3
+    raw[180:310,600:760]=255
+    current,focus,_,_=_preview_analysis(raw,previous,display,None,hint,1.)
+    assert focus['reason']=='change' and focus['x']>.65
+    _,focus,_,_=_preview_analysis(raw,current,display,(620,200,700,300),hint,1.)
+    assert focus['reason']=='search' and focus['x']>.65
+    region={}
+    _,focus,_,_=_preview_analysis(raw,current,display,None,(.5,.1,.85,.8),0.,region)
+    assert focus['reason']=='contrast' and region['caixas_parciais']
+    assert not region['formas']
+
+
+def test_hint_revision_does_not_extend_or_leak_between_frames():
+    import visual_attention as va
+    preview=va.VisualAttentionManager(None).preview
+    preview.session='test'
+    preview.until=time.monotonic()+2
+    preview.latest=dict(status='FRAME',seq=1)
+    for box in ([0,0,1,2],[0,0,0,1],[1,1,0,0],[0,0,1,float('nan')]):
+        assert preview.read('test',0,dict(revision=1,box=box))['status']=='INVALID_HINT'
+    hint=dict(revision=1,box=[.1,.2,.3,.4],edges=False)
+    preview.read('test',0,hint)
+    first=preview.hinted_at
+    preview.evidence[1]=(first,1,{'quadro':1})
+    preview.read('test',0,hint)
+    assert preview.hinted_at==first and not preview.show_edges
+    assert preview.describe('test',1,1)=={'quadro':1}
+    assert not preview.describe('other',1,1) and not preview.describe('test',2,1)
+    preview.read('test',0,dict(revision=2,box=None))
+    assert not preview.hint and not preview.describe('test',1,1)
+    preview.read('test',0,hint)
+    assert not preview.hint
+    preview.stop()
+
+
+def test_vision_chat_uses_only_bound_measurements_and_no_stale_fallback():
+    import ast
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8-sig'))
+    cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='BrainnetBridge')
+    fn=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=='_vision_chat')
+    ns={}
+    exec(compile(ast.Module(body=[fn],type_ignores=[]),'vision_chat','exec'),ns)
+    preview=Mock()
+    bridge=SimpleNamespace(_kernel=SimpleNamespace(visual_attention=SimpleNamespace(preview=preview)),
+                           _budgeted_conversation=Mock(return_value='resposta'))
+    ctx=dict(key='private-key',seq=39,revision=4,regiao='untrusted-data')
+    preview.describe.return_value={'quadro':39,'regiao':{'cor_media':'#499bad'}}
+    answer=ns['_vision_chat'](bridge,'Qual a cor?',ctx)
+    preview.describe.assert_called_once_with('private-key',39,4)
+    prompt=bridge._budgeted_conversation.call_args.args[0]
+    assert not answer['dispatched'] and '#499bad' in prompt
+    assert 'private-key' not in prompt and 'untrusted-data' not in prompt
+    preview.describe.return_value=None
+    assert ns['_vision_chat'](bridge,'Agora?',ctx)['status']=='STALE_FRAME'
+    bridge._budgeted_conversation.assert_called_once()

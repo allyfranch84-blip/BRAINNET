@@ -926,7 +926,9 @@ class BrainnetBridge:
                 from browser_task_plan import candidate_request,grounded_fast_path,deliberate
                 from operational_self import capability_query,report
                 from genisis_self import identity_query,report_identity,report_history
-                if text.strip().casefold()=='/identidade historico':
+                if isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision':
+                    result=self._vision_chat(text,workspace_context)
+                elif text.strip().casefold()=='/identidade historico':
                     result=report_history(self)
                 elif identity_query(text):
                     result=report_identity(self,self.get_conversation_status())
@@ -8431,6 +8433,30 @@ class BrainnetBridge:
             return {"ok":bool(webbrowser.open(url,new=2))}
         except Exception as exc:return {"ok":False,"error":str(exc)[:300]}
 
+    def _vision_chat(self,text,context):
+        """Read-only local conversation. No image, raw selection or capability key in prompts."""
+        import json
+        result={'logs':[],'dispatched':False,'semantic_learning_blocked':True}
+        data=None
+        if context.get('key') is not None:
+            manager=getattr(self._kernel,'visual_attention',None)
+            if manager is not None:
+                data=manager.preview.describe(context['key'],context.get('seq'),context.get('revision'))
+            if not data:
+                return {**result,'status':'STALE_FRAME','reply':'A seleção ou o quadro mudou. Aguarde a atualização da prévia e envie novamente.'}
+        history=[(m.get('role'),str(m.get('text',''))[:240]) for m in getattr(self,'_chat_history',[])[-4:]]
+        prompt=('Converse em português. Você está na aba de visão local, apenas para conversa. '
+                'Não execute ações nem afirme que as executou. Para perguntas visuais, use somente as medidas atuais. '
+                'A região marcada é uma sugestão do usuário. O foco pode estar fora dela. '
+                'As coordenadas são frações da tela a partir do canto superior esquerdo. '
+                'Formas são hipóteses geométricas, não identificam objetos. Não há OCR nem leitura de pixels pelo modelo. '
+                'Se faltarem dados, explique o limite. Para outros assuntos responda normalmente.\n'
+                'Histórico: '+json.dumps(history,ensure_ascii=False)+'\n'
+                'Medidas atuais: '+(json.dumps(data,ensure_ascii=False) if data else 'prévia desligada')+
+                '\nUsuário: '+text+'\nBrainNet:')
+        answer=self._budgeted_conversation(prompt)
+        return {**result,'status':'CONVERSATION','reply':answer}
+
     def vision_preview(self, action, key=None, display=None, height=None, after=0, authorized=False):
         """Trusted MasterShell only. No exposure through the remote tool dispatcher."""
         try:
@@ -8438,7 +8464,7 @@ class BrainnetBridge:
                 manager=getattr(self._kernel,'visual_attention',None)
                 if not manager or not isinstance(key,str) or not key:
                     return {'status':'STOPPED'}
-                return manager.preview.stop(key) if action=='stop' else manager.preview.read(key,after)
+                return manager.preview.stop(key) if action=='stop' else manager.preview.read(key,after,display)
             origin=getattr(self,'_preview_origin',None)
             if not origin or self._window.get_current_url().split('?',1)[0].split('#',1)[0].rstrip('/')!=origin:
                 return {'status':'DENIED'}

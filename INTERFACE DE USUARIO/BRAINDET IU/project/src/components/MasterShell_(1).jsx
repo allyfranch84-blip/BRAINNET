@@ -2302,10 +2302,10 @@ export default function MasterShell() {
     };
   }, [kernel.call, pushLog, pushMessage]);
 
-  const sendCommand = useCallback(async (text, experimentTimings, queueToken=null) => {
+  const sendCommand = useCallback(async (text, experimentTimings, queueToken=null, visionContext=null) => {
     if(typeof text!=="string")return;
     let missingVideo=false;
-    if(!queueToken && !experimentTimings){
+    if(!visionContext && !queueToken && !experimentTimings){
       const request=text.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[.!?]+$/,"");
       const start=/^(?:por favor,? )?(?:assista|veja)(?: (?:ao |o |a este |esse |este )?video)?(?: do youtube)?(?: no navegador(?: interno)?)?(?: e (?:descreva|narre)(?: em tempo real)?(?: o que (?:voce )?ve)?(?: em tempo real)?)?$/.test(request);
       const stop=/^pare de (assistir|descrever|narrar)$/.test(request);
@@ -2313,10 +2313,10 @@ export default function MasterShell() {
       if((start||stop)&&!window.dispatchEvent(new CustomEvent("bn-watch-current",{cancelable:true,detail:videoMode})))return {status:"VIDEO_REQUEST"};
       missingVideo=start && request.includes("video");
     }
-    if(text.trim().toLowerCase()==="/editor"&&!queueToken){
+    if(text.trim().toLowerCase()==="/editor"&&!queueToken&&!visionContext){
       setView("editor");return {status:"EDITOR_PANEL"};
     }
-    if(text.trim().toLowerCase()==="/fila"&&!queueToken){
+    if(text.trim().toLowerCase()==="/fila"&&!queueToken&&!visionContext){
       setQueueOpen(true);setView("chat");return {status:"QUEUE_PANEL"};
     }
     if(executionRef.current.queue && executionRef.current.queue!==queueToken)return;
@@ -2341,7 +2341,7 @@ export default function MasterShell() {
       requestStarted.current=started;
       const selected=browserTabsRef.current.find(t=>t.id===originView);
       const isNote=originView==="notes"||originView.startsWith("note-");
-      const context=selected?{tab_id:selected.id,local_start:!selected.url}:isNote?
+      const context=visionContext?.surface==="vision"?visionContext:selected?{tab_id:selected.id,local_start:!selected.url}:isNote?
         {surface:"notes",note_id:originNote}:originView==="editor"?{surface:"editor"}:null;
       const res = await kernel.call("send_command", text, context);
       const roundtripMs = performance.now() - started;
@@ -2772,7 +2772,7 @@ export default function MasterShell() {
                   </motion.div>
                 ) : v === "vision" ? (
                   <motion.div key="vision" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}>
-                    <GuiRecoveryBoundary scope="vision" onBack={()=>navigate("home")}><VisionPreview /></GuiRecoveryBoundary>
+                    <GuiRecoveryBoundary scope="vision" onBack={()=>navigate("home")}><VisionPreview messages={messages} pending={pending||archive.busy} onSend={sendCommand} /></GuiRecoveryBoundary>
                   </motion.div>
                 ) : v === "waves" ? (
                   <motion.div key="waves" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><GuiRecoveryBoundary scope="waves" onBack={()=>navigate("home")}><Suspense fallback={<p role="status">Carregando ondas…</p>}><WaveViewer kernel={kernel} lite={lite}/></Suspense></GuiRecoveryBoundary></motion.div>
@@ -2860,7 +2860,7 @@ export default function MasterShell() {
 }
 
 const visionNames={square:"Quadrado",rectangle:"Retângulo",triangle:"Triângulo",round:"Forma circular"};
-const visionReasons={search:"Busca foveal recente",change:"Mudança local",contrast:"Contraste"};
+const visionReasons={hint:"Sugestão da seleção",search:"Busca foveal recente",change:"Mudança local",contrast:"Contraste"};
 const visionErrors={TARGET_CHANGED:"O monitor mudou. Atualize a lista.",BUSY:"Uma prévia já está ativa. Aguarde dois segundos.",STOPPED:"A captura foi interrompida.",DENIED:"Captura não autorizada.",INVALID_SIZE:"Resolução indisponível.",CAPTURE_FAILED:"Falha ao capturar o monitor.",UNAVAILABLE:"Abra esta aba na Master Shell com o Kernel atualizado."};
 
 async function previewImage(data,type="jpeg"){
@@ -2903,11 +2903,86 @@ function paintVision(canvas,frame,image,edge,options){
   ctx.restore();
 }
 
-function VisionPreview(){
+function VisionPreview({messages=[],pending=false,onSend}={}){
   const canvas=useRef(null),options=useRef({focus:true,shapes:true,edges:false});
   const [layers,setLayers]=useState(options.current);
   const [displays,setDisplays]=useState([]),[number,setNumber]=useState(0),[height,setHeight]=useState(480);
   const [run,setRun]=useState(false),[error,setError]=useState(""),[stats,setStats]=useState(null);
+  const hint=useRef({revision:0,box:null}),drag=useRef(null),shown=useRef(null);
+  const [box,setBox]=useState(null),[draft,setDraft]=useState(""),[expanded,setExpanded]=useState(false);
+  const [notice,setNotice]=useState("");
+  const thread=useRef(null);
+  const selectBox=next=>{
+    hint.current={revision:hint.current.revision+1,box:next};
+    setBox(next);setNotice("");
+  };
+  const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
+  function locate(e,clip=false){
+    const c=canvas.current;
+    if(!c||!c.width||!c.height)return null;
+    const rect=c.getBoundingClientRect(),scale=Math.min(rect.width/c.width,rect.height/c.height);
+    if(!scale)return null;
+    const u=(e.clientX-rect.left-(rect.width-c.width*scale)/2)/(c.width*scale);
+    const v=(e.clientY-rect.top-(rect.height-c.height*scale)/2)/(c.height*scale);
+    if(!clip&&(u<0||v<0||u>1||v>1))return null;
+    return [clamp(u),clamp(v)];
+  }
+  function centered(x,y,w,h){
+    const l=clamp(x-w/2,0,1-w),t=clamp(y-h/2,0,1-h);
+    return [l,t,Math.min(1,l+w),Math.min(1,t+h)];
+  }
+  function gesture(e,finish=false){
+    const a=drag.current,p=locate(e,true);
+    if(!a||a.id!==e.pointerId||!p)return;
+    const [x,y]=p,dx=x-a.x,dy=y-a.y;
+    let next;
+    if(Math.max(Math.abs(dx),Math.abs(dy))<.008){
+      next=centered(x,y,.18,.18);
+    }else if(a.move){
+      const [l,t,r,b]=a.move;
+      next=centered((l+r)/2+dx,(t+b)/2+dy,r-l,b-t);
+    }else{
+      next=centered((a.x+x)/2,(a.y+y)/2,Math.max(.012,Math.abs(dx)),Math.max(.012,Math.abs(dy)));
+    }
+    if(finish){drag.current=null;selectBox(next);}
+    else setBox(next);
+  }
+  function begin(e){
+    const p=locate(e);
+    if(!p||e.button!==0||drag.current)return;
+    const [x,y]=p,b=hint.current.box;
+    drag.current={x,y,id:e.pointerId,move:b&&!e.shiftKey&&x>=b[0]&&x<=b[2]&&y>=b[1]&&y<=b[3]?b:null};
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+  useEffect(()=>{
+    const el=canvas.current;
+    if(!run||!el){
+      shown.current=null;drag.current=null;hint.current={revision:0,box:null};setBox(null);
+      return;
+    }
+    const wheel=e=>{
+      const point=locate(e);
+      if(!point||drag.current||e.ctrlKey||!e.deltaY)return;
+      e.preventDefault();
+      const b=hint.current.box,k=e.deltaY>0?1.16:1/1.16;
+      const [x,y]=b?[(b[0]+b[2])/2,(b[1]+b[3])/2]:point;
+      selectBox(centered(x,y,clamp((b?b[2]-b[0]:.24)*k,.02,1),clamp((b?b[3]-b[1]:.24)*k,.02,1)));
+    };
+    el.addEventListener("wheel",wheel,{passive:false});
+    return ()=>el.removeEventListener("wheel",wheel);
+  },[run]);
+  useEffect(()=>{if(thread.current)thread.current.scrollTop=thread.current.scrollHeight;},[messages,expanded,pending]);
+  async function ask(e){
+    e.preventDefault();
+    const text=draft.trim(),snapshot=shown.current;
+    if(!text||pending)return;
+    if(run&&(!snapshot||snapshot.revision!==hint.current.revision||drag.current)){
+      setNotice("Aguarde a seleção aparecer no próximo quadro.");return;
+    }
+    setNotice("");setDraft("");
+    const result=await onSend(text,null,null,{surface:"vision",...(run?snapshot:{})});
+    if(!result||result.status==="STALE_FRAME")setDraft(old=>old||text);
+  }
   const [refresh,setRefresh]=useState(0);
   const display=displays.find(d=>d.number===number);
   useEffect(()=>{
@@ -2940,7 +3015,7 @@ function VisionPreview(){
         if(!alive){stop();return;}
         since=performance.now();
         // Overlap only one bridge read with decoding. Never buffer a sequence of pictures.
-        const pull=()=>api.vision_preview("read",key,null,null,seq).catch(()=>({status:"UNAVAILABLE"}));
+        const pull=()=>api.vision_preview("read",key,{...hint.current,edges:options.current.edges},null,seq).catch(()=>({status:"UNAVAILABLE"}));
         let pending=pull();
         while(alive){
           const frame=await pending;
@@ -2950,14 +3025,15 @@ function VisionPreview(){
           seq=frame.seq;
           pending=pull();
           const opts=options.current;
-          const [image,edge]=await Promise.all([previewImage(frame.image),opts.edges?previewImage(frame.edges,"png"):null]);
+          const [image,edge]=await Promise.all([previewImage(frame.image),opts.edges&&frame.edges?previewImage(frame.edges,"png"):null]);
           if(!alive||!canvas.current)break;
           paintVision(canvas.current,frame,image,edge,opts);
+          shown.current={key,seq,revision:frame.revision??0};
           count++;
           const now=performance.now();
           if(now-since>=1000){fps=(count*1000/(now-since)).toFixed(1);count=0;since=now;}
           if(now-last>=160){
-            setStats({fps,seq,w:image.naturalWidth,h:image.naturalHeight,focus:frame.focus,shapes:frame.shapes,objects:frame.objects});
+            setStats({fps,seq,region:frame.region,revision:frame.revision,w:image.naturalWidth,h:image.naturalHeight,focus:frame.focus,shapes:frame.shapes,objects:frame.objects});
             last=now;
           }
         }
@@ -2968,6 +3044,14 @@ function VisionPreview(){
     return ()=>{document.removeEventListener("visibilitychange",hide);stop();};
   },[run,display,height]);
   const focus=stats?.focus,objects=stats?.objects;
+  const region=box&&stats?.revision===hint.current.revision?stats.region:null;
+  const outline=()=>{
+    const el=canvas.current;
+    if(!el||!stats||!box)return null;
+    const w=el.clientWidth,h=el.clientHeight,z=Math.min(w/el.width,h/el.height);
+    const [x,y,r,b]=box;
+    return <div aria-label="Região sugerida" style={{position:"absolute",pointerEvents:"none",left:(w-el.width*z)/2+x*el.width*z,top:(h-el.height*z)/2+y*el.height*z,width:(r-x)*el.width*z,height:(b-y)*el.height*z,border:"2px dashed #b9a4ff",background:"#9671ff1a",boxShadow:"0 0 0 1px #271d4b"}}/>;
+  };
   return <section className="bn-eye" aria-label="Visão ao vivo">
     <style>{`
       .bn-eye{height:100%;overflow:auto;background:#0b121b;color:#e2edf6;border:1px solid #283948;border-radius:20px;padding:clamp(12px,2vw,26px);font-size:14px;line-height:1.5}
@@ -2983,7 +3067,13 @@ function VisionPreview(){
       .bn-eye .layout{display:flex;gap:20px;flex-wrap:wrap;margin:20px 0}
       .bn-eye .screen{flex:3 1 460px;min-width:0}
       .bn-eye .stage{position:relative;display:grid;place-items:center;border:1px solid #2a3a49;border-radius:14px;background:radial-gradient(ellipse at center,#132836,#070d14);overflow:hidden;min-height:210px}
-      .bn-eye .stage canvas{display:block;max-height:58vh;width:100%;object-fit:contain}
+      .bn-eye .stage canvas{display:block;max-height:46vh;width:100%;object-fit:contain;touch-action:none;cursor:crosshair}
+      .bn-eye .stage:has(canvas){min-height:0}
+      .bn-eye .eye-chat{border-top:1px solid #263747;margin:10px 0;padding-top:9px}
+      .bn-eye .eye-chat form{display:flex;gap:8px;margin-top:8px}
+      .bn-eye .eye-chat input{min-width:0;flex:1;padding:9px 12px;background:#101f2b;border:1px solid #385369;border-radius:9px;color:inherit}
+      .bn-eye .eye-chat input:focus{outline:1px solid #74eadb}
+      .bn-eye .eye-chat .controls button,.bn-eye .layers button{padding:4px 9px;font-size:12px}
       .bn-eye .data{flex:1 1 235px;min-width:0}
       .bn-eye .metric{font:12px monospace;color:#91ebdc;padding:12px 0}
       .bn-eye h3{font-size:14px;font-weight:600;margin:0 0 8px}
@@ -3011,7 +3101,9 @@ function VisionPreview(){
     <div className="layout">
       <div className="screen">
         <div className="stage" style={{aspectRatio:run&&stats?"auto":"16/9"}}>
-          {run&&<canvas ref={canvas} aria-label="Tela capturada com sobreposições de atenção" style={{display:stats?"block":"none"}}/>}
+          {run&&<canvas ref={canvas} onPointerDown={begin} onPointerMove={e=>gesture(e)} onPointerUp={e=>gesture(e,true)}
+            onLostPointerCapture={()=>{if(drag.current){drag.current=null;setBox(hint.current.box);}}} aria-label="Tela capturada com sobreposições de atenção" style={{display:stats?"block":"none"}}/>}
+          {run&&outline()}
           {!stats&&<div style={{textAlign:"center",padding:24}}>
             <svg width="64" height="44" viewBox="0 0 64 44" fill="none" stroke="#74eadb" strokeWidth="1.7" style={{margin:"0 auto 16px"}}><path d="M3 22Q32 -16 61 22Q32 60 3 22Z"/><circle cx="32" cy="22" r="10"/><circle cx="32" cy="22" r="3" fill="#74eadb"/></svg>
             <strong>{run?"Aguardando o primeiro quadro…":"Prévia desligada"}</strong>
@@ -3020,9 +3112,34 @@ function VisionPreview(){
         </div>
         <div className="metric"><span>{stats?"AO VIVO · "+stats.w+" × "+stats.h:"SEM TRANSMISSÃO"}</span><span>{stats?.fps??"—"} fps · Quadro {stats?.seq??"—"}</span></div>
         <div className="layers">{[["focus","Foco"],["shapes","Formas"],["edges","Bordas"]].map(([id,label])=><label key={id}><input type="checkbox" checked={layers[id]} onChange={()=>{options.current={...layers,[id]:!layers[id]};setLayers(options.current);}}/>{label}</label>)}</div>
-        <p className="caption" style={{marginTop:14}}>O foco aparece só na prévia. Para evitar o efeito de espelho, deixe a BrainNet em outro monitor. Sair da aba interrompe a prévia.</p>
+        {run&&<div className="layers" style={{marginTop:8}}>
+          <small>Arraste para marcar ou mover. Use a roda para ajustar o tamanho.</small>
+          {box&&<><button type="button" onClick={()=>selectBox(box)}>Sugerir de novo</button><button type="button" onClick={()=>selectBox(null)}>Limpar região</button></>}
+        </div>}
+        <div className="eye-chat">
+          <div className="controls" style={{justifyContent:"space-between"}}>
+            <strong>Conversa local</strong>
+            <small>{run?(box?"Região marcada":"Monitor "+number):"Sem imagem"} · Somente conversa</small>
+            <button type="button" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded?"Recolher":"Histórico"}</button>
+          </div>
+          <div ref={thread} role="log" aria-live="polite" style={{maxHeight:expanded?230:82,overflow:"auto",overflowWrap:"anywhere"}}>
+            {messages.filter(m=>m.role==="ai"||m.role==="user").slice(expanded?0:-2).map((m,i)=><p key={m.id??i} style={{margin:"6px 0",whiteSpace:"pre-wrap"}}><b style={{color:m.role==="ai"?"#74eadb":"#bdcafa"}}>{m.role==="ai"?"BrainNet":"Você"} · </b>{m.text}</p>)}
+            {pending&&<small>Processando…</small>}
+          </div>
+          <form onSubmit={ask}>
+            <input aria-label="Conversa local" value={draft} onChange={e=>setDraft(e.target.value)} placeholder={box?"Pergunte sobre a região marcada…":"Converse com a BrainNet…"} maxLength={4000}/>
+            <button type="submit" className="start" disabled={pending||!draft.trim()}>Enviar</button>
+          </form>
+          {notice&&<small role="status">{notice}</small>}
+        </div>
       </div>
       <div className="data">
+        {box&&<div className="block"><h3 style={{color:"#c9b7ff"}}>Região sugerida</h3>
+          <div>{!region?"Atualizando…":region.prioridade_s>0?"Prioridade por "+Math.ceil(region.prioridade_s)+" s":"Atenção livre · região no chat"}</div>
+          {region&&<><div className="row"><span style={{background:region.cor_media,width:16,height:16,borderRadius:4}}/>Média {region.cor_media}</div>
+            <small>{region.formas.map(kind=>visionNames[kind]||kind).join(" · ")||"Sem formas internas identificadas"}</small>
+            {!!region.caixas_parciais?.length&&<p className="caption">Caixas parcialmente incluídas · {region.caixas_parciais.map(k=>visionNames[k]||k).join(", ")}</p>}</>}
+        </div>}
         <div className="block"><h3 style={{color:"#ffca61"}}>Foco de atenção</h3>
           {focus?<><div>{visionReasons[focus.reason]} · {Math.round(focus.x*100)}%, {Math.round(focus.y*100)}%</div>
             <div className="row"><span style={{background:focus.color,width:16,height:16,borderRadius:4,border:"1px solid #738da3"}}/>Cor média {focus.color} <small>Contraste {focus.contrast}</small></div></>:<small>Sem foco detectado</small>}

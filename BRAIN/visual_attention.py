@@ -533,7 +533,7 @@ def preview_displays():
     return sorted(displays, key=lambda row:row['number'])
 
 
-def _preview_analysis(frame, previous, display, search):
+def _preview_analysis(frame, previous, display, search, hint=None, weight=0., region=None):
     """Fast peripheral scan; the selected region drives a full-resolution detail sample."""
     import cv2
     import numpy as np
@@ -558,6 +558,32 @@ def _preview_analysis(frame, previous, display, search):
         u,v = ((x+r)/2-display['left'])/width, ((y+b)/2-display['top'])/height
         if 0<=u<1 and 0<=v<1:
             focus = (u,v,'search')
+    # A screen-wide search or strong movement can outrank the user's suggestion.
+    # Keep an autonomous peripheral pass even on a stationary screen.
+    if hint:
+        left,top,right,bottom=hint
+        x0,y0=int(left*width),int(top*height)
+        patch=frame[y0:math.ceil(bottom*height),x0:math.ceil(right*width)]
+        scale=min(1.,320/max(patch.shape[:2]))
+        local=cv2.resize(patch,(max(1,round(patch.shape[1]*scale)),max(1,round(patch.shape[0]*scale))))
+        mono=cv2.cvtColor(local,cv2.COLOR_BGR2GRAY)
+        local_edges=cv2.Canny(mono,45,120)
+        if region is not None:
+            local_shapes=shape_candidates(mono,edges=local_edges)
+            crossing=[]
+            for shape in shapes:
+                l,t,r,b=shape['box']
+                if (min(r,right)>max(l,left) and min(b,bottom)>max(t,top)
+                        and not (left<=l and top<=t and right>=r and bottom>=b)):
+                    crossing.append(shape['kind'])
+            region.update(box=list(hint),cor_media='#'+''.join('%02x'%round(c) for c in cv2.mean(local)[:3][::-1]),
+                          formas=[s['kind'] for s in local_shapes],caixas_parciais=crossing)
+    if focus is None and hint and weight>0 and not (reason=='change' and salience.max()>=60*weight):
+        detail_map=cv2.resize(local_edges,(8,8),interpolation=cv2.INTER_AREA)
+        _,peak,_,(i,j)=cv2.minMaxLoc(detail_map)
+        if reason!='contrast' or salience.max()<weight*280+peak:
+            u,v=((i+.5)/8,(j+.5)/8) if peak else (.5,.5)
+            focus=(left+u*(right-left),top+v*(bottom-top),'hint')
     if focus is None and salience.max() >= 3:
         _,_,_,(i,j) = cv2.minMaxLoc(cv2.GaussianBlur(salience,(3,3),0))
         focus = ((i+.5)/32,(j+.5)/18,reason)
@@ -581,11 +607,17 @@ class LivePreview:
         self.session = None
         self.latest = None
         self.until = 0.
+        self.hint = None
+        self.revision = 0
+        self.hinted_at = 0.
+        self.show_edges = True
+        self.evidence = OrderedDict()
 
     def stop(self, key=None):
         with self.condition:
             if key is None or key == self.session:
-                self.session = self.latest = None
+                self.session = self.latest = self.hint = None
+                self.evidence.clear()
                 self.condition.notify_all()
         return {'status':'STOPPED'}
 
@@ -598,6 +630,9 @@ class LivePreview:
             if self.session and self.until>time.monotonic():
                 return {'status':'BUSY'}
             key = self.session = secrets.token_hex(16)
+            self.revision,self.hint=0,None
+            self.show_edges=True
+            self.evidence.clear()
             self.latest = None
             self.until = time.monotonic()+2
             threading.Thread(target=self._run,args=(key,display,height),
@@ -607,13 +642,40 @@ class LivePreview:
     def _active(self,key):
         return self.session==key and self.until>time.monotonic() and self.manager.allow_capture
 
-    def read(self,key,after):
+    def describe(self, key, seq, revision):
+        # Only bounded measurements for the exact frame shown when Send was pressed.
+        with self.condition:
+            if (not key or not self._active(key) or type(seq) is not int
+                    or type(revision) is not int or revision!=self.revision):
+                return None
+            row=self.evidence.get(seq)
+            if not row or row[1]!=revision or time.monotonic()-row[0]>2:
+                return None
+            return row[2]
+
+    def read(self,key,after,guidance=None):
         with self.condition:
             if not key or key!=self.session or type(after) is not int:
                 return {'status':'STOPPED'}
             if self.until<=time.monotonic():
                 self.stop(key)
                 return {'status':'STOPPED'}
+            if guidance is not None:
+                if not isinstance(guidance,dict):
+                    return {'status':'INVALID_HINT'}
+                rev,box=guidance.get('revision'),guidance.get('box')
+                if type(rev) is not int or not 0<=rev<=2**53-1:
+                    return {'status':'INVALID_HINT'}
+                if box is not None and not (isinstance(box,list) and len(box)==4
+                        and all(type(v) in (float,int) and 0<=v<=1 and math.isfinite(v) for v in box)
+                        and box[2]-box[0]>=.009 and box[3]-box[1]>=.009):
+                    return {'status':'INVALID_HINT'}
+                self.show_edges=guidance.get('edges',True) is True
+                if rev>self.revision:
+                    self.hint=tuple(box) if box else None
+                    self.hinted_at=time.monotonic()
+                    self.revision=rev
+                    self.evidence.clear()
             self.until=time.monotonic()+2
             self.condition.wait_for(lambda:key!=self.session or (self.latest and self.latest['seq']>after),.5)
             if key!=self.session:
@@ -633,6 +695,13 @@ class LivePreview:
         def publish(row):
             with self.condition:
                 if self._active(key):
+                    if row['status']=='FRAME':
+                        if row['revision']!=self.revision:return
+                        region=row.get('region')
+                        evidence=dict(monitor=display['number'],quadro=row['seq'],foco=row['focus'],
+                                      regiao=region,formas_na_tela=[s['kind'] for s in row['shapes']])
+                        self.evidence[row['seq']]=(time.monotonic(),self.revision,evidence)
+                        if len(self.evidence)>50:self.evidence.popitem(last=False)
                     self.latest=row
                     self.condition.notify_all()
         try:
@@ -672,7 +741,13 @@ class LivePreview:
                     seq+=1
                     gaze=self.manager._last_foveal_sample
                     search=gaze[1] if gaze and 0<=self.manager.clock()-gaze[0]<.45 else None
-                    previous,focus,shapes,edges=_preview_analysis(raw,previous,display,search)
+                    with self.condition:
+                        hint,revision,started=self.hint,self.revision,self.hinted_at
+                    age=time.monotonic()-started
+                    remaining=max(0.,12-age) if hint else 0.
+                    weight=min(1.,remaining/5) if age%2<1.6 else 0.
+                    region=dict(prioridade_s=round(remaining,1)) if hint else None
+                    previous,focus,shapes,edges=_preview_analysis(raw,previous,display,search,hint,weight,region)
                     if time.monotonic()>=next_detection and (detector is None or not detector.is_alive()):
                         next_detection=time.monotonic()+2
                         ratio=min(1,480/display['width'],480/display['height'])
@@ -681,7 +756,8 @@ class LivePreview:
                         detector.start()
                     scaled=cv2.resize(raw,(width,height)) if height!=display['height'] else raw
                     jpeg=encode('.jpg',cv2.cvtColor(scaled,cv2.COLOR_BGRA2BGR),[cv2.IMWRITE_JPEG_QUALITY,76])
-                    publish(dict(status='FRAME',seq=seq,image=jpeg,edges=encode('.png',edges),
+                    publish(dict(status='FRAME',seq=seq,image=jpeg,edges=encode('.png',edges) if self.show_edges else None,
+                                 revision=revision,region=region,
                                  shapes=shapes,focus=focus,objects=sample.get('result'),action_authorized=False))
                     next_tick=max(next_tick+.04,time.monotonic())
                     with self.condition:
