@@ -88,5 +88,64 @@ class PerceptualConceptBridgeTest(unittest.TestCase):
         self.recall.assert_not_called()
 
 
+
+
+class ObjectConceptBridgeTest(unittest.TestCase):
+    def setUp(self):
+        self.scene = {'status': 'OBSERVED_SAMPLE', 'monitor': 1, 'scene': {
+            'observed_at': 10, 'detector_status': 'CANDIDATES',
+            'candidates': [{'track': 1, 'source': 'YOLOX', 'kind': 'apple',
+                            'score': .9, 'box': [0, 0, .5, .5]}]}}
+        self.recall = Mock(return_value={'scope': 'public', 'status': 'CANDIDATES',
+                                         'candidates': [{'unit_id': 'fruit'}]})
+
+    def call(self, **overrides):
+        from perceptual_concept_bridge import recall_revalidated_object
+        args = dict(track=1, scope='public', recall=self.recall,
+                    read_scene=lambda: deepcopy(self.scene),
+                    check_active=lambda: True, scope_allowed=lambda s: s == 'public',
+                    context_authorized=True, clock=lambda: 11)
+        args.update(overrides)
+        return recall_revalidated_object(**args)
+
+    def test_attributed_read(self):
+        result = self.call()
+        self.recall.assert_called_once_with('public', 'apple', role='subject', limit=8)
+        self.assertEqual(result['status'], 'CANDIDATES')
+        self.assertTrue(result['context_rechecked'])
+        self.assertFalse(result['identity_verified'])
+        self.assertFalse(result['facts_verified'])
+        self.assertFalse(result['action_authorized'])
+
+    def test_no_match(self):
+        self.recall.return_value = {'scope': 'public', 'status': 'NO_MATCH', 'candidates': []}
+        self.assertEqual(self.call()['status'], 'NO_MATCH')
+
+    def test_ambiguous_stale_and_unauthorized(self):
+        self.assertEqual(self.call(context_authorized=False)['status'], 'AUTHORIZATION_REQUIRED')
+        self.assertEqual(self.call(clock=lambda: 17)['status'], 'CONTEXT_CHANGED')
+        self.scene['scene']['candidates'].append(deepcopy(self.scene['scene']['candidates'][0]))
+        self.assertEqual(self.call()['status'], 'CONTEXT_CHANGED')
+        self.recall.assert_not_called()
+
+    def test_changed_during_recall(self):
+        def change(*args, **kwargs):
+            self.scene['scene']['observed_at'] = 11
+            return {'scope': 'public', 'status': 'CANDIDATES'}
+        self.recall.side_effect = change
+        result = self.call()
+        self.assertEqual(result['status'], 'CONTEXT_CHANGED')
+        self.assertIsNone(result['memory'])
+        self.assertIsNone(result['provenance'])
+
+    def test_wrong_scope_and_low_score(self):
+        self.recall.return_value = {'scope': 'other', 'status': 'CANDIDATES'}
+        self.assertEqual(self.call()['status'], 'MEMORY_UNAVAILABLE')
+        self.recall.reset_mock()
+        self.scene['scene']['candidates'][0]['score'] = .1
+        self.assertEqual(self.call()['status'], 'CONTEXT_CHANGED')
+        self.recall.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()
