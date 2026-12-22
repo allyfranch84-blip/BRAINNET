@@ -2903,11 +2903,78 @@ function paintVision(canvas,frame,image,edge,options){
   ctx.restore();
 }
 
+// Infer a relation between shapes from observations. Never store a cursor path.
+function observedPair(frame,area){
+  const [l,t,r,b]=area||[0,0,1,1];
+  const rows=frame.shapes.filter(({box:[x,y,u,v]})=>x>=l&&y>=t&&u<=r&&v<=b);
+  if(rows.length!==2||rows[0].kind===rows[1].kind)return null;
+  return rows.map(({kind,box:[x,y,u,v]})=>({kind,x:(x+u)/2,y:(y+v)/2,w:u-x,h:v-y})).sort((a,b)=>a.kind.localeCompare(b.kind));
+}
+function inferPlacement(samples){
+  if(samples.length<6)return null;
+  const first=samples[0],last=samples.at(-1);
+  const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+  if(samples.some(pair=>pair.some((p,i)=>p.kind!==first[i].kind||Math.abs(p.w/first[i].w-1)>.25||Math.abs(p.h/first[i].h-1)>.25)))return null;
+  const moved=first.map((p,i)=>distance(p,last[i]));
+  const i=moved[0]>moved[1]?0:1;
+  if(moved[i]<.035||samples.some(pair=>distance(pair[1-i],first[1-i])>.015)||
+     samples.slice(-3).some(pair=>distance(pair[i],last[i])>.012))return null;
+  const a=last[i],b=last[1-i];
+  const dx=2*(a.x-b.x)/(a.w+b.w),dy=2*(a.y-b.y)/(a.h+b.h);
+  if(Math.max(Math.abs(dx),Math.abs(dy))<.95||Math.min(Math.abs(dx),Math.abs(dy))>.45)return null;
+  const horizontal=Math.abs(dx)>Math.abs(dy);
+  return {source:a.kind,anchor:b.kind,dx:horizontal?dx:0,dy:horizontal?0:dy,
+    side:horizontal?(dx>0?"à direita":"à esquerda"):(dy>0?"abaixo":"acima")};
+}
+function transferPlacement(rule,pair,area){
+  const a=pair?.find(p=>p.kind===rule.source),b=pair?.find(p=>p.kind===rule.anchor);
+  if(!a||!b)return null;
+  const x=b.x+rule.dx*(a.w+b.w)/2,y=b.y+rule.dy*(a.h+b.h)/2;
+  const [l,t,r,d]=area||[0,0,1,1];
+  return x-a.w/2<l||y-a.h/2<t||x+a.w/2>r||y+a.h/2>d?null:{a,x,y};
+}
+function simulatePlacement(canvas,plan,fraction){
+  const ctx=canvas.getContext("2d"),{a,x,y}=plan,w=canvas.width,h=canvas.height;
+  const u=(a.x+(x-a.x)*fraction)*w,v=(a.y+(y-a.y)*fraction)*h;
+  ctx.save();ctx.strokeStyle="#ff96da";ctx.lineWidth=3;ctx.setLineDash([6,4]);
+  ctx.beginPath();ctx.moveTo(a.x*w,a.y*h);ctx.lineTo(x*w,y*h);ctx.stroke();
+  ctx.setLineDash([]);ctx.fillStyle="rgba(255,125,200,.4)";
+  ctx.beginPath();
+  const rx=a.w*w/2,ry=a.h*h/2;
+  if(a.kind==="round")ctx.ellipse(u,v,rx,ry,0,0,Math.PI*2);
+  else if(a.kind==="triangle"){ctx.moveTo(u,v-ry);ctx.lineTo(u-rx,v+ry);ctx.lineTo(u+rx,v+ry);ctx.closePath();}
+  else ctx.rect(u-rx,v-ry,2*rx,2*ry);
+  ctx.fill();ctx.stroke();ctx.restore();
+}
 function VisionPreview({messages=[],pending=false,onSend}={}){
   const canvas=useRef(null),options=useRef({focus:true,shapes:true,edges:false});
   const [layers,setLayers]=useState(options.current);
   const [displays,setDisplays]=useState([]),[number,setNumber]=useState(0),[height,setHeight]=useState(480);
   const [run,setRun]=useState(false),[error,setError]=useState(""),[stats,setStats]=useState(null);
+  const lesson=useRef({}),[lab,setLab]=useState({note:""});
+  const resetDemo=()=>{lesson.current={};setLab({note:""});};
+  function demonstrate(){
+    const d=lesson.current;
+    if(!d.samples){
+      if(!box||!d.pair||d.revision!==hint.current.revision){
+        setLab({note:"Marque duas formas diferentes e inteiras na mesma região."});return;
+      }
+      d.samples=[d.pair];d.play=null;d.invalid=false;d.start=performance.now();
+      setLab({recording:true,note:"Mova uma das formas na tela observada, deixe a outra parada e aguarde a imagem estabilizar."});
+    }else{
+      const rule=!d.invalid&&inferPlacement(d.samples);
+      d.samples=null;
+      if(rule)d.rule=rule;
+      setLab({note:rule?"Relação inferida nesta sessão. Mude a posição das formas e simule.":"Demonstração inconclusiva. Mova apenas uma forma e termine alinhado à outra."});
+    }
+  }
+  function replay(){
+    const d=lesson.current;
+    const plan=d.revision===hint.current.revision&&transferPlacement(d.rule,d.pair,box);
+    if(!plan){setLab({note:"Confira as duas formas e o espaço para o destino dentro da região."});return;}
+    d.play={started:performance.now(),revision:d.revision,pair:d.pair,plan};
+    setLab({note:"Simulação em rosa na prévia. O mouse do Windows permanece livre."});
+  }
   const hint=useRef({revision:0,box:null}),drag=useRef(null),shown=useRef(null);
   const [box,setBox]=useState(null),[draft,setDraft]=useState(""),[expanded,setExpanded]=useState(false);
   const [notice,setNotice]=useState("");
@@ -2957,6 +3024,7 @@ function VisionPreview({messages=[],pending=false,onSend}={}){
   useEffect(()=>{
     const el=canvas.current;
     if(!run||!el){
+      resetDemo();
       shown.current=null;drag.current=null;hint.current={revision:0,box:null};setBox(null);
       return;
     }
@@ -3021,13 +3089,25 @@ function VisionPreview({messages=[],pending=false,onSend}={}){
           const frame=await pending;
           if(!alive)break;
           if(frame.status==="WAITING"){pending=pull();continue;}
-          if(frame.status!=="FRAME")throw new Error(visionErrors[frame.status]||visionErrors.CAPTURE_FAILED);
+          if(frame.status!=="FRAME")throw new Error((visionErrors[frame.status]||visionErrors.CAPTURE_FAILED)+" ("+[frame.status,frame.reason].filter(Boolean).join(" · ")+")");
           seq=frame.seq;
           pending=pull();
           const opts=options.current;
           const [image,edge]=await Promise.all([previewImage(frame.image),opts.edges&&frame.edges?previewImage(frame.edges,"png"):null]);
           if(!alive||!canvas.current)break;
           paintVision(canvas.current,frame,image,edge,opts);
+          const d=lesson.current;
+          d.revision=frame.revision;
+          d.pair=frame.revision===hint.current.revision?observedPair(frame,hint.current.box):null;
+          if(d.samples){
+            if(!d.pair||performance.now()-d.start>30000||d.samples.length>=800)d.invalid=true;
+            else d.samples.push(d.pair);
+          }
+          if(d.play){
+            const elapsed=performance.now()-d.play.started;
+            if(elapsed>3500||d.play.revision!==d.revision||!d.pair||d.pair.some((p,i)=>p.kind!==d.play.pair[i].kind||Math.hypot(p.x-d.play.pair[i].x,p.y-d.play.pair[i].y)>.02))d.play=null;
+            else simulatePlacement(canvas.current,d.play.plan,Math.min(1,elapsed/1100));
+          }
           shown.current={key,seq,revision:frame.revision??0};
           count++;
           const now=performance.now();
@@ -3134,6 +3214,13 @@ function VisionPreview({messages=[],pending=false,onSend}={}){
         </div>
       </div>
       <div className="data">
+        {run&&<div className="block"><h3>Demonstração visual</h3>
+          <div className="layers"><button disabled={!stats} onClick={demonstrate}>{lab.recording?"Concluir":"Observar movimento"}</button>
+          {lesson.current.rule&&!lab.recording&&<button onClick={replay}>Simular</button>}
+          {(lab.recording||lesson.current.rule)&&<button onClick={resetDemo}>Limpar</button>}</div>
+          {lesson.current.rule&&<p style={{color:"#ff96da"}}>{visionNames[lesson.current.rule.source]} {lesson.current.rule.side} de {visionNames[lesson.current.rule.anchor].toLowerCase()}</p>}
+          <small role="status">{lab.note||"Marque uma região com duas formas diferentes e demonstre um deslocamento."}</small>
+        </div>}
         {box&&<div className="block"><h3 style={{color:"#c9b7ff"}}>Região sugerida</h3>
           <div>{!region?"Atualizando…":region.prioridade_s>0?"Prioridade por "+Math.ceil(region.prioridade_s)+" s":"Atenção livre · região no chat"}</div>
           {region&&<><div className="row"><span style={{background:region.cor_media,width:16,height:16,borderRadius:4}}/>Média {region.cor_media}</div>
