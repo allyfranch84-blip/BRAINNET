@@ -15,6 +15,24 @@ def wave_step(level, fraction, dt, *, busy, economy, attention):
     return 0. if level<.005 else level
 
 
+def peripheral_vector(small, dimension, geometry=None):
+    """Encode coarse spatial color with fixed position/phase bindings, no token cache."""
+    import numpy as np
+    if type(dimension) is not int or not 1<=dimension<=16384:
+        raise ValueError('INVALID_VISUAL_DIMENSION')
+    color=np.asarray(small.resize((4,4),Image.Resampling.BOX),dtype=np.float32).reshape(-1)
+    # Stable random Fourier projections. Same input maps to the same unit phasors.
+    rng=np.random.default_rng(73109)
+    phase=rng.uniform(-np.pi,np.pi,dimension).astype(np.float32)
+    for idx in range(0,len(color),8):
+        signs=rng.integers(0,2,(8,dimension),dtype=np.int8)*2-1
+        phase+=np.sum(signs*color[idx:idx+8,None],axis=0)/640.
+    vector=np.exp(1j*phase).astype(np.complex64)
+    if geometry is not None and geometry.shape==vector.shape:
+        vector=np.exp(1j*np.angle(vector+.65*geometry)).astype(np.complex64)
+    return vector
+
+
 class ContinuousVision:
     def __init__(self,engine=None):
         self.engine=engine
@@ -174,12 +192,19 @@ class ContinuousVision:
                         try:
                             temporal=getattr(getattr(self.engine,'wave_monitor',None),'temporal',None)
                             if temporal is not None:
-                                temporal.publish('visual_peripheral',
+                                accepted=temporal.publish('visual_peripheral',
                                     'BASELINE' if baseline else 'CHANGED' if box is not None else 'STABLE',
                                     tick,sampled_at,metrics={'activation':level,'changed_fraction':fraction,
                                         'target_fps':1/interval} if automatic else None)
+                                monitor_bus=self.engine.wave_monitor
+                                if accepted and callable(getattr(monitor_bus,'observe_visual',None)):
+                                    geometry=None
+                                    if automatic and scene and scene['observed_at']>=last_change_at:
+                                        geometry=accumulator.vector
+                                    vector=peripheral_vector(small,self.engine.dim,geometry)
+                                    self._state['visual_wave_accepted']=monitor_bus.observe_visual(vector,sampled_at)
                         except Exception:
-                            pass
+                            self._state['visual_wave_accepted']=False
                 self._stop.wait(max(0, min(deadline, tick+interval)-monotonic()))
         except Exception:
             status = 'CAPTURE_UNAVAILABLE'

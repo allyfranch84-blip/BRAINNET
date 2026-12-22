@@ -74,6 +74,18 @@ class WaveMonitor:
             self._lock.release()
         return vector
 
+    def observe_visual(self, vector, captured_at):
+        """Admit visual evidence to the global composite, never to task-scoped recall."""
+        if not self._lock.acquire(blocking=False):
+            return False
+        try:
+            if not self.active.ingest('visual_peripheral',vector,sequence=self._seq+1,captured_at=captured_at):
+                return False
+            self._seq+=1
+            return True
+        finally:
+            self._lock.release()
+
     def multipolar_probe(self, *, task_id, modes=None):
         """Explicit diagnostic only; use task-isolated producer composites."""
         from wave_multipolar import probe
@@ -93,10 +105,11 @@ class WaveMonitor:
             now = self._clock()
             channels = [{**v, "age_ms": max(0, (now-v["captured_at"])*1000)}
                         for v in self._channels.values()]
-        return {"ok": True, "schema": "waves.v1", "status": "OBSERVED" if channels else "EMPTY",
+        active=self.active.snapshot(samples=self._samples)
+        return {"ok": True, "schema": "waves.v1", "status": "OBSERVED" if channels or active['channels'] else "EMPTY",
                 "source": "kernel.vsa", "clock": "monotonic", "axis": "dimension_index",
                 "channels": channels, "timeline": self.timeline.snapshot(),
-                "temporal": self.temporal.snapshot(), "active": self.active.snapshot(samples=self._samples),
+                "temporal": self.temporal.snapshot(), "active": active,
                 "shadow_recall": self.shadow_recall.snapshot(), "scoped": self.scoped.snapshot(), "attention": self.attention.snapshot(), "scoped_projection": self.scoped.latest_projection(), "reconstruction": self.reconstruction.snapshot(), "adaptive_codec": self.compression.snapshot(), "auxiliary_budget": self.auxiliary.snapshot(), "present_recall": self.present_recall.snapshot()}
 
 def harmonic_encode(components):

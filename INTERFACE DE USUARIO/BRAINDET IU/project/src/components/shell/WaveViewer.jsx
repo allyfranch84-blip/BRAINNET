@@ -62,6 +62,9 @@ export default function WaveViewer({kernel,lite=false}){
  const [quality,setQuality]=useState(DEFAULTS.quality),[autoOrbit,setAutoOrbit]=useState(DEFAULTS.autoOrbit),[speed,setSpeed]=useState(DEFAULTS.speed),[smoothing,setSmoothing]=useState(DEFAULTS.smoothing),[gain,setGain]=useState(DEFAULTS.gain);
  const canvas=useRef(null), source=useRef([]), config=useRef({}), [size,setSize]=useState([900,480]);
  const useActive=mode==='observed'&&domain==='active';
+ const [genesis,setGenesis]=useState(null);
+ const visual=snapshot?.temporal?.channels?.visual_peripheral;
+ const visualField=snapshot?.active?.channels?.find(c=>c.operation==='visual_peripheral');
  const activeChannels=useMemo(()=>buildActiveChannels(snapshot),[snapshot]);
  const useActivity=mode==='observed'&&domain==='activity';
  const useSignals=mode==='observed'&&domain==='signals';
@@ -80,7 +83,11 @@ export default function WaveViewer({kernel,lite=false}){
   let closed=false,timer;
   async function read(){
    try{const s=await kernel.call('get_wave_snapshot');if(closed)return;
-    if(s?.ok&&s.schema==='waves.v1'&&Array.isArray(s.channels)){setSnapshot(s);setError('');}
+    if(s?.ok&&s.schema==='waves.v1'&&Array.isArray(s.channels)){setSnapshot(s);setError('');
+     if(!s.temporal?.history?.visual_peripheral?.length){
+       const state=await kernel.call('get_genesis_status').catch(()=>null);
+       if(!closed)setGenesis(state?.status||'UNAVAILABLE');
+     }else setGenesis(null);}
     else {setSnapshot(null);setError(s?.error||'Telemetria de ondas indisponível no Kernel atual.');}
    }catch{if(!closed){setSnapshot(null);setError('Falha ao consultar o Kernel.');}}
    finally{if(!closed)timer=setTimeout(read,lite?1000:350);}
@@ -190,6 +197,11 @@ export default function WaveViewer({kernel,lite=false}){
   {fhrrRelief&&<div className="bn-wave-legend"><span>Baixo</span><span style={{width:150,height:10,alignSelf:'center',background:'linear-gradient(90deg,#144094,#24bd8c,#efc542,#eb4d2e)',borderRadius:4}}/><span>{useActive?'Alto · contribuição amortecida':'Alto · componente FHRR projetada'}</span><span>Ordem Z dos canais abaixo</span></div>}
   {useActivity&&projection==='3d'&&scope==='terrain'&&<div className="bn-wave-legend"><span>0</span><span style={{width:150,height:10,alignSelf:'center',background:'linear-gradient(90deg,#144094,#24bd8c,#efc542,#eb4d2e)',borderRadius:4}}/><span>{Math.max(1,...actual.flatMap(c=>c.real))} eventos / 500 ms · escala comum</span><span>Ordem Z dos canais abaixo</span></div>}
   <div className="bn-wave-legend">{legendChannels.map((c,i)=><button key={c.id} title={'Isolar '+labels[c.id]} onClick={()=>{setScope('single');setSelected(c.id);setInspect(c.id);}}><i style={{background:realRelief||fhrrRelief||mode==='demo'&&projection==='3d'&&(scope==='all'||scope==='overlay')?'#aebbd2':colors[c.id]}}/>{realRelief||fhrrRelief?(i+1)+' · ':''}{labels[c.id]}</button>)}{scope!=='all'&&scope!=='terrain'&&<button onClick={()=>{setScope(mode==='observed'&&!useSignals&&projection==='3d'?'terrain':'all');setInspect(null);}}>Ver todas</button>}</div>
+  {mode==='observed'&&snapshot&&<div className="bn-wave-legend">
+   <span>Visão contínua · {genesis||visual?.status||'sem dados'}{Number.isFinite(visual?.age_ms)?' · última leitura há '+(visual.age_ms/1000).toFixed(1)+' s':''}</span>
+   <span>{visualField?'Peso visual amortecido · '+(100*visualField.activation).toFixed(1)+'%':'Sem vetor visual ativo'}</span>
+   {visualField&&<button onClick={()=>{setDomain('active');setGroup('vision');setSelected('visual_peripheral');setScope('single');setInspect('visual_peripheral');}}>Isolar visão</button>}
+  </div>}
   {mode==='observed'&&<div className="bn-wave-legend"><span>Disponibilidade: {activity.length} fontes de atividade · {fhrrCount} operações FHRR com amostras · {measured.filter(s=>s.points.length).length} sinais medidos</span>{domain!=='active'&&<button onClick={()=>{setDomain('active');setScope(projection==='3d'?'terrain':'all');setGroup('total');setSelected('active_total');setPickedPeak(null);}}>Ver campo ativo</button>}{domain!=='fhrr'&&<button onClick={()=>{setDomain('fhrr');setScope(projection==='3d'?'terrain':'all');setGroup('association');setSelected('binding');setPickedPeak(null);}}>Ver fasores reais</button>}{domain!=='activity'&&<button onClick={()=>{setDomain('activity');setScope(projection==='3d'?'terrain':'all');setGroup('vision');setSelected('visual_roi');setPickedPeak(null);}}>Ver registros reais</button>}</div>}
   <div className="bn-wave-meta"><strong>{mode==='demo'?'DEMONSTRAÇÃO — não representa atividade do Kernel':error||(useActive?'Campo ativo experimental calculado no Kernel; não é uma onda física.':useSignals?'Medições reais pontuais; lacunas não são zeros.':useActivity?'Registros reais retidos por intervalo de 500 ms; não são ondas físicas.':'Amostras FHRR reais por operação; não são frequências temporais.')}</strong><span>{axisDescription}</span></div>
   {useActivity&&<details className="bn-wave-analysis" open={undefined}><summary>Identificação de picos · {visible.length} canais</summary><div className="bn-wave-channels">{visible.map(c=><article key={c.id}><i style={{background:colors[c.id]}}/><b>{c.label}</b><span>{c.source==='temporal_receipts'?'Recibos do produtor':'Eventos da ponte'} · contagem de eventos, não intensidade sensorial</span>{c.peaks.map(p=><small key={p.index}><button className="bn-wave-peak-link" onClick={()=>setPickedPeak({id:c.id,label:c.label,color:colors[c.id],peak:p})}>{p.value} evento(s)</button> · {p.age_start_ms/1000}–{p.age_end_ms/1000} s atrás · {Object.entries(p.states).map(([k,v])=>k+' ×'+v).join(', ')}</small>)}</article>)}</div></details>}

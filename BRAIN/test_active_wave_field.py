@@ -101,3 +101,44 @@ def test_snapshot_without_math_exp2_keeps_vision_and_field(monkeypatch):
     assert snapshot['active']['channels'][0]['activation']==pytest.approx(.5)
     assert snapshot['temporal']['channels']['visual_peripheral']['metrics']['activation']==.7
     json.dumps(snapshot,allow_nan=False)
+
+
+def test_vision_alone_feeds_activity_composite_decay_and_expiration():
+    from visual_continuity import peripheral_vector
+    from PIL import Image
+    from waves import WaveMonitor
+    now=[10.]
+    monitor=WaveMonitor(clock=lambda:now[0])
+    frame=Image.new('RGB',(160,90),'black')
+    first=peripheral_vector(frame,256)
+    frame.paste('white',(0,0,80,90))
+    second=peripheral_vector(frame,256)
+    assert not np.allclose(first,second)
+    assert monitor.observe_visual(first,10.)
+    row=monitor.snapshot()
+    assert row['status']=='OBSERVED' and not row['channels']
+    assert row['active']['channels'][0]['operation']=='visual_peripheral'
+    now[0]+=2
+    assert monitor.snapshot()['active']['field']['rms']==pytest.approx(row['active']['field']['rms']/2)
+    assert monitor.observe_visual(second,12.)
+    assert monitor.snapshot()['active']['field']['real']!=row['active']['field']['real']
+    now[0]+=13
+    assert monitor.snapshot()['active']['status']=='EMPTY'
+
+
+def test_auto_frame_published_even_without_shapes():
+    from visual_continuity import ContinuousVision
+    from hyperdimensional import FHRRHyperdimensionalEngine
+    from PIL import Image
+    import time
+    engine=FHRRHyperdimensionalEngine(dimension=256)
+    worker=ContinuousVision(engine)
+    worker.start(rect=(0,0,80,60),capture=lambda _:Image.new('RGB',(80,60)),valid=lambda:True,
+                 seconds=None,fps=6,authorized=True,automatic=True,monitor=1)
+    try:
+        limit=time.monotonic()+3
+        while worker.snapshot()['status']=='STARTING' and time.monotonic()<limit:time.sleep(.02)
+        state=engine.wave_monitor.snapshot()
+        assert state['temporal']['history']['visual_peripheral']
+        assert any(c['operation']=='visual_peripheral' for c in state['active']['channels'])
+    finally:worker.close()

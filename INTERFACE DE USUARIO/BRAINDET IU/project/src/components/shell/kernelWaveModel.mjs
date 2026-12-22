@@ -14,6 +14,7 @@ export const catalog={
     "UIA",
     "#76cbd2"
   ],
+  "visual_peripheral": ["vision","Visão contínua","#42e6b5"],
   "visual_roi": [
     "vision",
     "Visão · região",

@@ -47,7 +47,7 @@ class ActiveWaveField:
         return float(np.clip(np.vdot(a, b).real, -1.0, 1.0))
 
     def ingest(self, operation, vector, *, sequence, captured_at):
-        if operation not in OPERATIONS or type(sequence) is not int or sequence <= 0:
+        if (operation not in OPERATIONS and operation != 'visual_peripheral') or type(sequence) is not int or sequence <= 0:
             return False
         now = self.clock()
         if not math.isfinite(captured_at) or not 0 <= now - captured_at <= self.ttl:
@@ -144,7 +144,7 @@ class ActiveWaveField:
                 pairs.append({'a': a, 'b': b, 'cosine': self._correlation(av, bv)})
         field = None
         if composite is not None:
-            # RMS-normalized source vectors, then divide by maximum channel count.
+            # Retain the five-operation reference scale even with a visual contribution.
             # Do not divide by current total activation: that would hide decay.
             composite = composite * (math.sqrt(dimension)/len(OPERATIONS))
             sample = composite[indices]
