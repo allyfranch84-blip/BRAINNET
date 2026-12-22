@@ -135,7 +135,8 @@ def current_scene(kernel,*,number=None,clock=monotonic):
         'last_change_bbox':state.get('last_change_bbox'),'age_ms':round((now-stamp)*1000),
         'scene':scene,'analysis_status':state.get('analysis_status','NOT_RUN'),'action_authorized':False,'semantic_verified':False}
 
-def planner_hint(kernel):
+def planner_hint(kernel, *, concept_scope=None, concept_recall=None,
+                 scope_allowed=None, check_active=None, context_authorized=False):
     try:r=current_scene(kernel)
     except (ValueError,TypeError,AttributeError,RuntimeError):r={'status':'UNAVAILABLE','action_authorized':False}
     scene=r.get('scene') or {}
@@ -148,7 +149,35 @@ def planner_hint(kernel):
             temporal_hint=temporal.perceptual_hint()
     except (ValueError,TypeError,AttributeError,RuntimeError):
         pass
+    # Only an explicitly authorized host task may request conceptual recall.
+    # Ordinary peripheral/planner reads remain free of memory I/O.
+    concepts=[]
+    if (context_authorized is True and callable(concept_recall)
+            and callable(scope_allowed) and callable(check_active)
+            and r.get('status')=='OBSERVED_SAMPLE'):
+        from perceptual_concept_bridge import recall_revalidated_object
+        monitor=r.get('monitor')
+        rows=[a for a in scene.get('candidates',[]) if a.get('source')=='YOLOX']
+        for row in rows[:2]:
+            receipt=recall_revalidated_object(track=row.get('track'),
+                scope=concept_scope, recall=concept_recall,
+                read_scene=lambda: current_scene(kernel,number=monitor),
+                check_active=check_active,scope_allowed=scope_allowed,
+                context_authorized=True,limit=4)
+            if receipt.get('context_rechecked'):
+                concepts.append(receipt)
+        # Discard the entire batch if its original scene is no longer current.
+        try:
+            latest=current_scene(kernel,number=monitor)
+            if (latest.get('status')!='OBSERVED_SAMPLE'
+                    or latest.get('scene')!=scene
+                    or check_active() is not True
+                    or scope_allowed(concept_scope) is not True):
+                concepts=[]
+        except Exception:
+            concepts=[]
     return {'status':r['status'],'monitor':r.get('monitor'),'age_ms':r.get('age_ms'),
+        'conceptual_receipts':concepts,
         'changed_samples':r.get('changed_samples'),'last_change_bbox':r.get('last_change_bbox'),
         'scene_status':scene.get('status',r.get('analysis_status','REQUIRES_OBSERVATION')),
         'scene_current':bool(scene),
