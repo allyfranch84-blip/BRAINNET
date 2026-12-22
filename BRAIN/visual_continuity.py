@@ -153,7 +153,10 @@ class ContinuousVision:
                         reduced.thumbnail((side,side),Image.Resampling.BOX)
                         summary=scan_frame(reduced,monitor or 1)['summary']
                         detector={'status':'IDLE','candidates':[]}
-                        if not economy and (level>=.45 or fps<=2):
+                        # A static scene still needs an initial semantic observation.
+                        # Subsequent detector calls remain bounded by the wave cadence.
+                        if not economy and (scene is None or level>=.45 or fps<=2 or
+                                            scene.get('detector_status') in ('IDLE', 'BUSY', 'CANCELLED')):
                             detector=detect_configured(reduced,active=lambda:not self._stop.is_set() and valid() is True and not busy())
                         if not self._stop.is_set() and valid() is True:
                             scene=accumulator.update(summary,detector,sampled_at)
