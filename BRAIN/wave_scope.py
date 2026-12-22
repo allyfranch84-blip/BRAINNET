@@ -109,9 +109,15 @@ class ScopedWaveField:
             if not field.ingest('bundling', vector, sequence=1, captured_at=self.clock()):
                 yield None
             else:
-                yield field
+                # Expose a revocable reader, not the underlying field.
+                class Reader:
+                    def context_vector(self):
+                        if field is None or task_scope.get() != task_id:
+                            return None
+                        return field.context_vector()
+                yield Reader()
         finally:
-            del field
+            field = None
 
     def producer_vectors(self, *, task_id):
         if not valid_task(task_id) or task_scope.get() not in (None, task_id):
