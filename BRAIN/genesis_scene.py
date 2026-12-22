@@ -80,6 +80,8 @@ class SceneAccumulator:
             'candidates':rows,'tracked':len(matches),'new_candidates':len(rows)-len(matches),
             'unassociated_previous':removed,'comparison_available':recent,
             'detector_status':detector.get('status','DISABLED'),'detector_calls':detector.get('model_calls',0),
+            'detector_model':detector.get('model'), 'detector_reason':detector.get('reason'),
+            'detector_processing_ms':detector.get('processing_ms'),
             'edge_density':summary.get('edge_density'),'radial_power':summary.get('radial_power'),
             'fhrr_bytes':vector_bytes,'fhrr_similarity':similarity,
             'identity_verified':False,'semantic_verified':False,'action_authorized':False,'memory_written':False}
@@ -150,5 +152,9 @@ def render_scene(r,*,changes=False):
             lines.append('Candidatos atuais: '+(', '.join(labels.get(a['kind'],a['kind'])+' #'+str(a['track']) for a in scene['candidates']) or 'nenhum')+'.')
         lines.append('Associações temporais candidatas: '+str(scene['tracked'])+'; novos candidatos: '+str(scene['new_candidates'])+'; anteriores sem associação: '+str(scene['unassociated_previous'])+'.')
         lines.append('Detector: '+scene['detector_status']+'; representação FHRR: '+str(scene['fhrr_bytes'])+' bytes.')
+        if scene.get('detector_model'):lines.append('Modelo visual: '+str(scene['detector_model'])+'.')
+        if scene.get('detector_status')=='DISABLED':lines.append('Detector sem modelo ONNX configurado (BRAINNET_VISUAL_YOLOX_ONNX e SHA256).')
+        if scene.get('detector_reason'):lines.append('Diagnóstico do detector: '+str(scene['detector_reason'])+'.')
+        if scene.get('detector_processing_ms') is not None:lines.append('Inferência do detector: '+str(scene['detector_processing_ms'])+' ms.')
     lines.append('Diferença de pixels e associação espacial não confirmam identidade, função ou significado. Sem atuação.')
     return '\n'.join(lines)
