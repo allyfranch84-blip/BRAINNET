@@ -74,6 +74,68 @@ def encode_observed_candidates(rows,engine,*,check=_noop):
     check()
     return np.exp(1j*np.angle(base+.35*relation)).astype(np.complex64)
 
+
+def enrich_observed_concepts(base, receipts, engine, *, scope, check=_noop):
+    """Task-local phase projection of attributed proposals; never register memory.
+
+    Caller must revalidate the scene and scope before and after use.
+    Return the original vector unchanged when no eligible relation exists.
+    """
+    import hashlib
+    import json
+    from moac_conceptual_memory import normalized
+    base = np.asarray(base, dtype=np.complex64)
+    if (base.shape != (engine.dim,) or not np.isfinite(base).all()
+            or not np.allclose(np.abs(base), 1, atol=1e-4)):
+        raise ValueError('INVALID_VISUAL_FHRR_VECTOR')
+    if not isinstance(scope, str) or not scope:
+        raise ValueError('INVALID_CONCEPT_SCOPE')
+    features = {}
+    for receipt in receipts[:2]:
+        check()
+        if (receipt.get('schema') != 'brainnet.perception.object_concept.v1'
+                or receipt.get('context_rechecked') is not True
+                or receipt.get('status') not in ('CANDIDATES', 'TRUNCATED')):
+            continue
+        memory = receipt.get('memory') or {}
+        provenance = receipt.get('provenance') or {}
+        if memory.get('scope') != scope or provenance.get('source') != 'YOLOX':
+            continue
+        label, score = provenance.get('kind'), provenance.get('score')
+        box = provenance.get('box')
+        if (not isinstance(label, str) or type(score) not in (int, float)
+                or not .5 <= score <= 1 or not isinstance(box, (list, tuple))
+                or len(box) != 4 or not all(type(v) in (int, float) and 0 <= v <= 1 for v in box)
+                or not (box[0] < box[2] and box[1] < box[3])):
+            continue
+        for candidate in memory.get('candidates', [])[:4]:
+            check()
+            roles = candidate.get('roles') or {}
+            subject, predicate, obj = (roles.get(k) for k in ('subject', 'predicate', 'object'))
+            if (candidate.get('scope') != scope or candidate.get('kind') != 'relation'
+                    or not isinstance(candidate.get('evidence'), str) or not candidate['evidence']
+                    or not all(isinstance(v, str) and 0 < len(v) <= 256 for v in (subject, predicate, obj))
+                    or normalized(subject) != normalized(label)
+                    or roles.get('polarity', 'positive') != 'positive' or roles.get('qualifier')):
+                continue
+            # Local deterministic seed, not engine.generate_vector: private
+            # concept labels must not enter a shared vector cache.
+            key = json.dumps([scope, normalized(subject), predicate, normalized(obj),
+                              [round(v*64) for v in box]], ensure_ascii=False)
+            features[key] = max(features.get(key, 0), score)
+    if not features:
+        return base
+    acc = np.zeros(engine.dim, dtype=np.complex64)
+    for key, weight in sorted(features.items()):
+        check()
+        seed = int.from_bytes(hashlib.sha256(key.encode('utf-8')).digest()[:8], 'big')
+        rng = np.random.default_rng(seed)
+        acc += weight * np.exp(1j*rng.uniform(-np.pi, np.pi, engine.dim)).astype(np.complex64)
+    acc[np.abs(acc) < 1e-12] = 1
+    check()
+    concept = np.exp(1j*np.angle(acc)).astype(np.complex64)
+    return np.exp(1j*np.angle(base + .2*max(features.values())*concept)).astype(np.complex64)
+
 def compare_geometry(first, second, engine, *, check=_noop):
     """Similarity is a hint. Exact normalized comparison is an independent gate."""
     started = perf_counter()
