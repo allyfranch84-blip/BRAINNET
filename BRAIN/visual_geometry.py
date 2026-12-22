@@ -61,7 +61,23 @@ def encode_observed_candidates(rows,engine,*,check=_noop):
     Position-sensitive; no semantic claims or cleanup-memory registration."""
     if not 1<=len(rows)<=28:raise ValueError('INVALID_OBSERVED_CANDIDATES')
     ordered=sorted((r['source']+':'+r['kind'],tuple(r['box'])) for r in rows)
-    return _encode(ordered,engine,check)
+    base = _encode(ordered,engine,check)
+    # Bind only unique, overlapping geometry/object proposals. Preserve the
+    # original scene vector and use the same engine, with bounded influence.
+    from genesis_scene import _iou
+    edges = [(g,o) for g in rows for o in rows
+             if g['source']=='CPU_GEOMETRY' and o['source']=='YOLOX'
+             and _iou(g['box'],o['box'])>=.5]
+    pairs = [(g,o) for g,o in edges
+             if sum(x is g for x,y in edges)==1
+             and sum(y is o for x,y in edges)==1]
+    if not pairs:
+        return base
+    relation_rows = sorted(('relation:'+g['kind']+':'+o['kind'],tuple(o['box']))
+                           for g,o in pairs)
+    relation = _encode(relation_rows,engine,check)
+    check()
+    return np.exp(1j*np.angle(base+.35*relation)).astype(np.complex64)
 
 def compare_geometry(first, second, engine, *, check=_noop):
     """Similarity is a hint. Exact normalized comparison is an independent gate."""
