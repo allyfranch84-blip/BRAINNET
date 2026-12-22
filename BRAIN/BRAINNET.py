@@ -3205,6 +3205,23 @@ class BrainnetBridge:
                 if (active() and allowed(concept_scope)
                         and current_scene(self._kernel,number=number).get('scene')==hint.get('scene')):
                     result['genesis_context']['conceptual_receipts']=conceptual_receipts
+                    # Task-local only: never publish private concept vectors to
+                    # the continuous monitor, shared WAVES bus or GUI payload.
+                    from visual_geometry import encode_observed_candidates,enrich_observed_concepts
+                    engine=getattr(self._kernel,'vsa',None)
+                    if engine is not None:
+                        base=encode_observed_candidates(hint['scene']['candidates'],engine,check=task.check_active)
+                        enriched=enrich_observed_concepts(base,conceptual_receipts,engine,
+                            scope=concept_scope,check=task.check_active)
+                        if (active() and allowed(concept_scope)
+                                and current_scene(self._kernel,number=number).get('scene')==hint.get('scene')):
+                            import numpy as np
+                            result['genesis_context']['conceptual_fhrr']={
+                                'status':'ENRICHED' if not np.array_equal(base,enriched) else 'BASELINE',
+                                'dimension':int(enriched.size),'bytes':int(enriched.nbytes),
+                                'similarity_to_base':float(np.clip(np.real(np.vdot(base,enriched))/engine.dim,-1,1)),
+                                'scope':'TASK_LOCAL','action_authorized':False}
+                        del base,enriched
             except Exception:
                 pass
         if quick:
