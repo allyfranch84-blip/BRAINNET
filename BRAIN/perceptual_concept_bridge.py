@@ -178,3 +178,82 @@ def recall_revalidated_kind(observation, *, element_id, observation_id, scope,
         return rejected('SCOPE_REJECTED')
     # Never remove the underlying need for revalidation before future use.
     return {**result, 'context_rechecked': True}
+
+
+def recall_revalidated_object(*, track, scope, recall, read_scene, check_active,
+                              scope_allowed, context_authorized=False, limit=8,
+                              min_score=0.5, clock=time.monotonic):
+    """Read attributed concepts for one current YOLOX hypothesis, never identity.
+
+    read_scene must independently call the authorized current_scene reader.
+    No capture, initialization, writes or model inference are performed here.
+    """
+    def rejected(status):
+        return {'schema': 'brainnet.perception.object_concept.v1',
+                'status': status, 'provenance': None, 'memory': None,
+                'identity_verified': False, 'facts_verified': False,
+                'action_authorized': False, 'requires_revalidation': True,
+                'context_rechecked': False}
+
+    if context_authorized is not True:
+        return rejected('AUTHORIZATION_REQUIRED')
+    if (not isinstance(scope, str) or not 1 <= len(scope) <= 80
+            or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-' for c in scope)
+            or type(limit) is not int or not 1 <= limit <= 16
+            or type(track) is not int or track <= 0
+            or type(min_score) not in (int, float) or not 0.5 <= min_score <= 1):
+        return rejected('INVALID_LOOKUP_CONTEXT')
+
+    def permitted():
+        return check_active() is True and scope_allowed(scope) is True
+
+    def binding():
+        observation = read_scene()
+        if observation.get('status') != 'OBSERVED_SAMPLE':
+            return None
+        scene = observation.get('scene') or {}
+        stamp = scene.get('observed_at')
+        monitor = observation.get('monitor')
+        if (type(monitor) is not int or monitor <= 0
+                or type(stamp) not in (int, float)
+                or not 0 <= clock() - stamp <= 6
+                or scene.get('detector_status') != 'CANDIDATES'):
+            return None
+        matches = [row for row in scene.get('candidates', ())
+                   if row.get('track') == track]
+        if len(matches) != 1:
+            return None
+        row = matches[0]
+        label, score = row.get('kind'), row.get('score')
+        if (row.get('source') != 'YOLOX' or not isinstance(label, str)
+                or not 1 <= len(label) <= 40
+                or not all(c in 'abcdefghijklmnopqrstuvwxyz0123456789 -' for c in label)
+                or type(score) not in (int, float) or not min_score <= score <= 1):
+            return None
+        box = row.get('box')
+        if (not isinstance(box, (list, tuple)) or len(box) != 4
+                or not all(type(v) in (int, float) and 0 <= v <= 1 for v in box)
+                or not (box[0] < box[2] and box[1] < box[3])):
+            return None
+        return (monitor, stamp, track, label, score, tuple(box))
+
+    try:
+        if not permitted():
+            return rejected('CONTEXT_REJECTED')
+        before = binding()
+        if before is None or not permitted():
+            return rejected('CONTEXT_CHANGED')
+        memory = recall(scope, before[3], role='subject', limit=limit)
+        if not permitted() or binding() != before or not permitted():
+            return rejected('CONTEXT_CHANGED')
+        if (not isinstance(memory, dict) or memory.get('scope') != scope
+                or memory.get('status') not in ('CANDIDATES', 'TRUNCATED', 'NO_MATCH')):
+            return rejected('MEMORY_UNAVAILABLE')
+    except Exception:
+        return rejected('CONTEXT_OR_MEMORY_UNAVAILABLE')
+    return {**rejected(memory['status']), 'context_rechecked': True,
+            'provenance': {'monitor': before[0], 'observed_at': before[1],
+                           'track': track, 'kind': before[3], 'score': before[4],
+                           'box': list(before[5]), 'source': 'YOLOX',
+                           'basis': 'DETECTOR_KIND_HYPOTHESIS'},
+            'memory': memory}
