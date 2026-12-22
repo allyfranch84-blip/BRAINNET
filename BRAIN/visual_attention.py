@@ -723,7 +723,7 @@ class LivePreview:
                 except Exception:
                     info=dict(seq=number,status='UNAVAILABLE',items=[])
                 if self._active(key):sample['result']=info
-            region={k:display[k] for k in ('left','top','width','height')}
+            capture_rect={k:display[k] for k in ('left','top','width','height')}
             width=round(display['width']*height/display['height'])
             next_tick=time.monotonic()
             detector=None
@@ -733,7 +733,7 @@ class LivePreview:
                     if display not in preview_displays():
                         publish(dict(status='TARGET_CHANGED',seq=seq+1))
                         return
-                    raw=np.asarray(camera.grab(region))
+                    raw=np.asarray(camera.grab(capture_rect))
                     if not self._active(key):break
                     if raw.shape[:2]!=(display['height'],display['width']) or display not in preview_displays():
                         publish(dict(status='TARGET_CHANGED',seq=seq+1))
