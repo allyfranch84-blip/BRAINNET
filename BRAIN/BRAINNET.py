@@ -8444,6 +8444,18 @@ class BrainnetBridge:
                 data=manager.preview.describe(context['key'],context.get('seq'),context.get('revision'))
             if not data:
                 return {**result,'status':'STALE_FRAME','reply':'A seleção ou o quadro mudou. Aguarde a atualização da prévia e envie novamente.'}
+        import re
+        if text.strip().casefold()=='mapear chat' or (data and data.get('regiao') and
+                re.search(r'\b(chat|gui|barra|menu|campo|digitar|escrita|clicar|clique|envio|enviar|envia|enter|mensagens?|remetente|receptor|hospedeiro|destinatário|botão|botao)\b',text.casefold())):
+            if not data or not data.get('regiao'):
+                return {**result,'status':'TARGET_REQUIRED','reply':'Marque uma região da janela de chat na prévia e peça “Mapear chat”. A consulta não clica nem envia mensagens.'}
+            from visual_attention import inspect_chat_region,chat_map_reply
+            try:
+                items=inspect_chat_region(self._kernel,data)
+            except Exception as exc:
+                return {**result,'status':'UNAVAILABLE','reply':'Inspeção de chat indisponível ('+type(exc).__name__+'). Nenhuma ação executada.'}
+            return {**result,'status':'CHAT_MAP' if items else 'UNAVAILABLE','reply':chat_map_reply(items)}
+        if data:data={k:v for k,v in data.items() if k!='display'}
         history=[(m.get('role'),str(m.get('text',''))[:240]) for m in getattr(self,'_chat_history',[])[-4:]]
         prompt=('Converse em português. Você está na aba de visão local, apenas para conversa. '
                 'Não execute ações nem afirme que as executou. Para perguntas visuais, use somente as medidas atuais. '

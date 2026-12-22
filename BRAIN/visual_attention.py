@@ -698,7 +698,7 @@ class LivePreview:
                     if row['status']=='FRAME':
                         if row['revision']!=self.revision:return
                         region=row.get('region')
-                        evidence=dict(monitor=display['number'],quadro=row['seq'],foco=row['focus'],
+                        evidence=dict(display=display,monitor=display['number'],quadro=row['seq'],foco=row['focus'],
                                       regiao=region,formas_na_tela=[s['kind'] for s in row['shapes']])
                         self.evidence[row['seq']]=(time.monotonic(),self.revision,evidence)
                         if len(self.evidence)>50:self.evidence.popitem(last=False)
@@ -769,3 +769,87 @@ class LivePreview:
                 if self.session==key and self.latest and self.latest['status']!='FRAME':
                     self.condition.wait_for(lambda:key!=self.session,2)
                 self.stop(key)
+
+
+def chat_control_map(rows, display, selection):
+    """Bounded UIA hypotheses. Never return UI strings or grant input authority."""
+    import re
+    import unicodedata
+    def norm(value):
+        return ' '.join(unicodedata.normalize('NFD',str(value or '')).encode('ascii','ignore').decode().lower().split())
+    found=[]
+    w,h=display['width'],display['height']
+    for row in rows:
+        rect=row.get('rect')
+        if not rect or row.get('is_offscreen') is not False or row.get('is_password') is True:continue
+        a,b,c,d=rect
+        x=((a+c)/2-display['left'])/w
+        y=((b+d)/2-display['top'])/h
+        if c<=a or d<=b or not (0<=x<1 and 0<=y<1):continue
+        typ=row.get('control_type')
+        name=norm(row.get('name'))[:120]
+        ident=norm(row.get('automation_id'))
+        role=None
+        if (typ in ('EditControl','DocumentControl','CustomControl','PaneControl')
+                and row.get('keyboard_focusable') is True and row.get('is_enabled') is True
+                and row.get('is_password') is False and row.get('value_readonly') is not True
+                and (ident in ('prompt-textarea','chat-input','message-input','composer')
+                     or re.search(r'\b(mensagem|message|pergunte|ask anything|perguntar|digite aqui)\b',name))):
+            role='campo de escrita'
+        elif typ=='ButtonControl' and (ident in ('send-button','send-message-button') or
+                re.fullmatch(r'(enviar|send)( (a |uma )?(mensagem|message|prompt))?( \((ctrl\+)?enter\))?',name)):
+            role='enviar' if row.get('is_enabled') is True else 'envio indisponível'
+        elif typ in ('PaneControl','GroupControl','ListControl','MenuControl','CustomControl') and (
+                re.search(r'sidebar|barra lateral|chat history|historico de conversas',name+' '+ident)
+                and c-a<.48*w and d-b>.2*h):
+            role='menu lateral'
+        elif typ in ('GroupControl','ListItemControl','CustomControl','TextControl','HeaderControl'):
+            if ident in ('user-message','message-user') or name.rstrip(':') in ('voce disse','you said','sua mensagem'):
+                role='mensagem sua'
+            elif ident in ('assistant-message','message-assistant') or name.rstrip(':') in ('chatgpt disse','chatgpt said','assistant said','resposta do assistente'):
+                role='resposta do assistente'
+        if not role:continue
+        l,t,r,bottom=selection
+        item={'role':role,'x':round(x,4),'y':round(y,4),'selected':l<=x<=r and t<=y<=bottom}
+        if role=='enviar' and name.endswith('(enter)'):item['shortcut']='Enter'
+        if role=='enviar' and name.endswith('(ctrl+enter)'):item['shortcut']='Ctrl+Enter'
+        if item not in found:found.append(item)
+    return found
+
+
+def inspect_chat_region(kernel,data):
+    import os
+    import win32gui,win32process
+    area=data['regiao']['box']
+    display=data['display']
+    x=display['left']+int((area[0]+area[2])*display['width']/2)
+    y=display['top']+int((area[1]+area[3])*display['height']/2)
+    def binding():
+        if display not in preview_displays():return None
+        hwnd=win32gui.GetAncestor(win32gui.WindowFromPoint((x,y)),2)
+        if not hwnd:return None
+        pid=win32process.GetWindowThreadProcessId(hwnd)[1]
+        if pid==os.getpid():return None
+        return hwnd,pid,win32gui.GetWindowRect(hwnd)
+    before=binding()
+    if not before:return []
+    rows=kernel.eye.scan_uia_properties(before[0],max_controls=800,max_depth=30,include_sensitive=True)
+    if before!=binding():return []
+    return chat_control_map(rows,display,area)
+
+
+def chat_map_reply(items):
+    lines=['Leitura de acessibilidade da janela selecionada. Nenhuma ação executada.']
+    if not items:
+        return 'Não consegui confirmar controles de chat. Marque o campo de escrita em uma janela externa visível. Não cliquei nem enviei nada.'
+    for role in ('campo de escrita','enviar','envio indisponível','menu lateral','mensagem sua','resposta do assistente'):
+        candidates=[i for i in items if i['role']==role]
+        if not candidates:continue
+        locations=['%d%%, %d%%%s'%(round(i['x']*100),round(i['y']*100),' (seleção)' if i['selected'] else '') for i in sorted(candidates,key=lambda i:not i['selected'])[:5]]
+        lines.append(role.capitalize()+' · '+' / '.join(locations))
+    if not any(i['role']=='campo de escrita' for i in items):lines.append('Campo de escrita não confirmado.')
+    if not any(i['role']=='enviar' for i in items):lines.append('Botão de envio ativo não confirmado.')
+    if not any(i['role'] in ('mensagem sua','resposta do assistente') for i in items):lines.append('Autoria das mensagens não identificada.')
+    keys={i['shortcut'] for i in items if i.get('shortcut')}
+    lines.append('Atalho indicado no botão: '+next(iter(keys)) if len(keys)==1 else 'Enter não confirmado. Pode inserir uma quebra de linha.')
+    return '\n'.join(lines)

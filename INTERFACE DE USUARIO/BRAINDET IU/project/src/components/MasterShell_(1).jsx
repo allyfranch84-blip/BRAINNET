@@ -3040,16 +3040,16 @@ function VisionPreview({messages=[],pending=false,onSend}={}){
     return ()=>el.removeEventListener("wheel",wheel);
   },[run]);
   useEffect(()=>{if(thread.current)thread.current.scrollTop=thread.current.scrollHeight;},[messages,expanded,pending]);
-  async function ask(e){
+  async function ask(e,question=null){
     e.preventDefault();
-    const text=draft.trim(),snapshot=shown.current;
+    const text=(typeof question==="string"?question:draft).trim(),snapshot=shown.current;
     if(!text||pending)return;
     if(run&&(!snapshot||snapshot.revision!==hint.current.revision||drag.current)){
       setNotice("Aguarde a seleção aparecer no próximo quadro.");return;
     }
-    setNotice("");setDraft("");
+    setNotice("");if(!question)setDraft("");
     const result=await onSend(text,null,null,{surface:"vision",...(run?snapshot:{})});
-    if(!result||result.status==="STALE_FRAME")setDraft(old=>old||text);
+    if(!question&&(!result||result.status==="STALE_FRAME"))setDraft(old=>old||text);
   }
   const [refresh,setRefresh]=useState(0);
   const display=displays.find(d=>d.number===number);
@@ -3194,7 +3194,7 @@ function VisionPreview({messages=[],pending=false,onSend}={}){
         <div className="layers">{[["focus","Foco"],["shapes","Formas"],["edges","Bordas"]].map(([id,label])=><label key={id}><input type="checkbox" checked={layers[id]} onChange={()=>{options.current={...layers,[id]:!layers[id]};setLayers(options.current);}}/>{label}</label>)}</div>
         {run&&<div className="layers" style={{marginTop:8}}>
           <small>Arraste para marcar ou mover. Use a roda para ajustar o tamanho.</small>
-          {box&&<><button type="button" onClick={()=>selectBox(box)}>Sugerir de novo</button><button type="button" onClick={()=>selectBox(null)}>Limpar região</button></>}
+          {box&&<><button type="button" disabled={pending} title="Consultar controles acessíveis da janela sob o centro da seleção" onClick={e=>ask(e,"Mapear chat")}>Mapear chat</button><button type="button" onClick={()=>selectBox(box)}>Sugerir de novo</button><button type="button" onClick={()=>selectBox(null)}>Limpar região</button></>}
         </div>}
         <div className="eye-chat">
           <div className="controls" style={{justifyContent:"space-between"}}>

@@ -288,3 +288,23 @@ def test_preview_keeps_physical_bounds_across_frames_and_region_changes(monkeypa
             assert bool(row['region'])==bool(box)
     finally:
         preview.stop(key)
+
+
+def test_chat_map_roles_shortcuts_and_ambiguous_content():
+    from visual_attention import chat_control_map,chat_map_reply
+    display=dict(left=-1000,top=0,width=1000,height=800)
+    def control(kind,name,rect,**kw):
+        return dict(control_type=kind+'Control',name=name,rect=rect,is_offscreen=False,is_enabled=True,**kw)
+    rows=[control('Edit','Mensagem',(-700,650,-300,750),is_password=False,keyboard_focusable=True),
+          control('Button','Enviar mensagem',(-290,660,-240,710)),
+          control('Pane','Barra lateral',(-1000,0,-800,750)),
+          control('Group','Você disse:',(-600,100,-300,200)),
+          control('Group','ChatGPT disse:',(-750,300,-300,380)),
+          control('Edit','Mensagem',(-700,400,-300,500),is_password=True,keyboard_focusable=True),
+          control('Text','Enviar mensagem',(-400,300,-100,330))]
+    items=chat_control_map(rows,display,[.25,.8,.72,.96])
+    assert [i['role'] for i in items]==['campo de escrita','enviar','menu lateral','mensagem sua','resposta do assistente']
+    assert items[0]['selected'] and items[0]['x']==.5
+    assert 'Enter não confirmado' in chat_map_reply(items)
+    rows[1]['name']='Enviar (Ctrl+Enter)'
+    assert 'Ctrl+Enter' in chat_map_reply(chat_control_map(rows,display,[0,0,1,1]))
