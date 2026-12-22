@@ -8555,7 +8555,10 @@ class BrainnetBridge:
         import re
         if not (data and data.get('regiao')) and re.search(r'\b(regi[ãa]o|[áa]rea)\s+(marcada|selecionada|demarcada)\b',text,re.I):
             return {**result,'status':'TARGET_REQUIRED','reply':'Marque a região na prévia com um clique ou arraste. Os contornos numerados são automáticos.'}
-        from visual_attention import asks_motion
+        from visual_attention import asks_motion,numbered_shape
+        numbered=numbered_shape(text)
+        if numbered and not data:
+            return {**result,'status':'TARGET_REQUIRED','reply':'Inicie a prévia para consultar um contorno numerado.'}
         motion_query=asks_motion(text)
         if data and data.get('regiao') and re.search(r'\b(lembra|memória visual|memoria visual|associações|associacoes)\b',text,re.I):
             from visual_attention import selected_recall
@@ -8564,7 +8567,7 @@ class BrainnetBridge:
             except Exception as exc:
                 status,reply='UNAVAILABLE','Consulta visual indisponível ('+type(exc).__name__+').'
             return {**result,'status':status,'reply':reply}
-        if text.strip().casefold()=='mapear chat' or (data and data.get('regiao') and not motion_query and
+        if text.strip().casefold()=='mapear chat' or (data and data.get('regiao') and not motion_query and not numbered and
                 not re.search(r'\b(imagem|foto|figura|objeto|fruta|animal|tela|monitor|display)\b',text,re.I) and
                 re.search(r'\b(chat|gui|barra|menu|campo|digitar|escrita|clicar|clique|envio|enviar|envia|enter|mensagens?|remetente|receptor|hospedeiro|destinatário|botão|botao)\b',text.casefold())):
             if not data or not data.get('regiao'):
@@ -8575,11 +8578,11 @@ class BrainnetBridge:
             except Exception as exc:
                 return {**result,'status':'UNAVAILABLE','reply':'Inspeção de chat indisponível ('+type(exc).__name__+'). Nenhuma ação executada.'}
             return {**result,'status':'CHAT_MAP' if items else 'UNAVAILABLE','reply':chat_map_reply(items)}
-        if data and (motion_query or data.get("regiao") or re.search(r'\b(monitor|tela|display|imagem|foto|figura|objeto|cena|interface|gui|enxerga|vendo|aparece|identifique|reconhece|descreva|o que [ée] isso|o que [ée] isto|o que tem aqui)\b',text,re.I)):
+        if data and (numbered or motion_query or data.get("regiao") or re.search(r'\b(monitor|tela|display|imagem|foto|figura|objeto|cena|interface|gui|enxerga|vendo|aparece|identifique|reconhece|descreva|o que [ée] isso|o que [ée] isto|o que tem aqui)\b',text,re.I)):
             from visual_attention import describe_preview
             status,reply=describe_preview(self._kernel,manager.preview,context,data,text)
             return {**result,'status':status,'reply':reply}
-        if data:data={k:v for k,v in data.items() if k!='display'}
+        if data:data={k:v for k,v in data.items() if k not in ('display','shape_boxes')}
         history=[(m.get('role'),str(m.get('text',''))[:240]) for m in getattr(self,'_chat_history',[])[-4:]]
         prompt=('Converse em português. Você está na aba de visão local, apenas para conversa. '
                 'Não execute ações nem afirme que as executou. Para perguntas visuais, use somente as medidas atuais. '

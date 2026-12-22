@@ -282,3 +282,62 @@ class Selection(unittest.TestCase):
         with patch.object(va.time,'monotonic',return_value=time.monotonic()+41):
             self.assertIsNone(p.pixels('local',7,0))
             self.assertIsNone(p._question)
+
+    def numbered(self):
+        self.data.update(regiao=None,formas_na_tela=['square','round'],
+                         shape_boxes=((0,0,1,1),(.35,.35,.65,.65)))
+
+    def test_numbered_crop(self):
+        self.numbered()
+        for question in ('o que é o objeto 2?', 'forma nº 2', 'contorno #2'):
+            result=self.chat(question,self.ctx)
+            self.assertIn('Objeto 2',result['reply'])
+            size,colors,prompt=self.calls[-1]
+            self.assertEqual(size,(28,14))
+            self.assertEqual(colors,((255,255),(0,0),(0,0)))
+            self.assertNotIn('objeto 2',prompt)
+
+    def test_numbered_invalid(self):
+        self.numbered()
+        for n in (0,3,9999):
+            self.assertEqual(self.chat(f'objeto {n}',self.ctx)['status'],'TARGET_REQUIRED')
+        self.data['regiao']={'box':(.25,.25,.75,.75)}
+        self.assertEqual(self.chat('objeto 1',self.ctx)['status'],'TARGET_REQUIRED')
+        self.assertFalse(self.calls)
+
+    def test_numbered_timeout(self):
+        self.numbered()
+        self.answer={'status':'VISUAL_UNAVAILABLE','reason':'TimeoutError'}
+        result=self.chat('o que é o objeto 2?',self.ctx)
+        self.assertIn('centro avermelhado',result['reply'])
+        self.assertIn('tempo de espera',result['reply'])
+        self.assertNotIn('maçã',result['reply'])
+        self.assertEqual(len(self.calls),1)
+
+    def test_numbered_reserved(self):
+        self.numbered()
+        self.preview.question('reserve','local',7,0)
+        self.preview._images.clear()
+        self.preview.evidence.clear()
+        self.chat('objeto 2',self.ctx)
+        self.assertEqual(self.calls[-1][0],(28,14))
+
+
+class FocusBudget(unittest.TestCase):
+    def test_focused_inference_limit(self):
+        from adaptive_resource_controller import SharedTaskBudget,ExecutionLimits
+        from visual_frame_description import describe_frame
+        from threading import Event
+        from unittest.mock import Mock
+        vision=Mock()
+        vision._consultar_visual_json.side_effect=TimeoutError()
+        budget=SharedTaskBudget('t','BALANCED',time.monotonic()+30,Event(),ExecutionLimits(3,2,2,1024))
+        result=describe_frame(vision,Image.new('RGB',(960,480)),budget,
+            endpoint='http://127.0.0.1:11435/api/chat',model='fixture',valid=lambda:True,
+            inventory=lambda **kw:{'status':'MODEL_PRESENT'},focused=True,question='Qual objeto?')
+        call=vision._consultar_visual_json.call_args
+        self.assertEqual(call.args[0].size,(320,160))
+        self.assertEqual(call.args[3],96)
+        self.assertLessEqual(call.kwargs['timeout'],28)
+        self.assertEqual(result['reason'],'TimeoutError')
+        self.assertEqual(vision._consultar_visual_json.call_count,1)

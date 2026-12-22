@@ -870,7 +870,7 @@ class LivePreview:
                 return None
             return row[2]
 
-    def pixels(self,key,seq,revision):
+    def pixels(self,key,seq,revision,*,target=None):
         import base64,io
         from PIL import Image
         with self.condition:
@@ -880,8 +880,8 @@ class LivePreview:
         if not encoded:return None
         with Image.open(io.BytesIO(base64.b64decode(encoded))) as im:
             frame=im.convert('RGB')
-        if data.get('regiao'):
-            l,t,r,b=data['regiao']['box']
+        if target is not None or data.get('regiao'):
+            l,t,r,b=target if target is not None else data['regiao']['box']
             return frame.crop((int(l*frame.width),int(t*frame.height),
                                math.ceil(r*frame.width),math.ceil(b*frame.height)))
         return frame
@@ -943,7 +943,8 @@ class LivePreview:
                         if row['revision']!=self.revision:return
                         region=row.get('region')
                         evidence=dict(display=display,monitor=display['number'],quadro=row['seq'],foco=row['focus'],
-                                      regiao=region,formas_na_tela=[s['kind'] for s in row['shapes']])
+                                      regiao=region,shape_boxes=tuple(tuple(s['box']) for s in row['shapes']),
+                                      formas_na_tela=[s['kind'] for s in row['shapes']])
                         if region:
                             evidence.update(tracks=tracks,captured_at=captured_at)
                         if region and reading:
@@ -1161,6 +1162,23 @@ def functional_scene(items, selected=False):
     return ' '.join(parts)
 
 
+def numbered_shape(text):
+    import re
+    return re.search(r'\b(?:objeto|forma|contorno)\s*(?:n[uú]mero\s*|n[º°.]?\s*|#\s*)?([0-9]+)\b',text,re.I)
+
+
+def _shape_crop(data, index):
+    from genesis_scene import _box
+    boxes=data.get('shape_boxes',())
+    if not 1<=index<=len(boxes) or not _box(boxes[index-1]):return None
+    x,y,u,v=boxes[index-1]
+    l,t,r,b=(data.get('regiao') or {}).get('box',(0,0,1,1))
+    if not (l<=x<u<=r and t<=y<v<=b):return None
+    # Preserve peripheral cues such as a stem, within the user's selection.
+    dx,dy=.08*(u-x),.08*(v-y)
+    return max(l,x-dx),max(t,y-dy),min(r,u+dx),min(b,v+dy)
+
+
 def describe_preview(kernel,preview,context,data,text):
     import re
     from adaptive_resource_controller import current_task_budget
@@ -1187,9 +1205,17 @@ def describe_preview(kernel,preview,context,data,text):
         combined=bool(re.search(r'\b(que objeto|qual objeto|o que (?:está|se|[ée])|identifique|descreva|quem|qual a cor)\b',text,re.I))
         if not combined:
             return motion
-    frame=preview.pixels(key,seq,revision)
-    selected=bool(data.get('regiao'))
-    controls=re.search(r'\b(interface|gui|menu|chat|botão|campo|barra)\b',text,re.I)
+    ref=numbered_shape(text)
+    if ref:
+        index=int(ref[1]) if len(ref[1])<=3 else 0
+        target=_shape_crop(data,index)
+        if target is None:
+            return 'TARGET_REQUIRED','Esse número não está disponível no quadro ou está fora da seleção. Confira os contornos numerados.'
+        frame=preview.pixels(key,seq,revision,target=target)
+    else:
+        frame=preview.pixels(key,seq,revision)
+    selected=bool(ref or data.get('regiao'))
+    controls=not ref and re.search(r'\b(interface|gui|menu|chat|botão|campo|barra)\b',text,re.I)
     try:
         items=[] if selected and not controls else inspect_chat_region(kernel,data)
     except Exception:
@@ -1206,6 +1232,9 @@ def describe_preview(kernel,preview,context,data,text):
                                  text[:proposal.start()],re.I))
     question=('Descreva o objeto principal do recorte, suas partes e cor. '
               'Se não conseguir identificá-lo, indique a dúvida.') if blind else text
+    if ref:
+        question=('Identifique o objeto central e indique uma pista visual.' if blind else
+                  text[:ref.start()]+'objeto central do recorte'+text[ref.end():])
     if combined:
         question=('Identifique o conteúdo visível e descreva sua aparência. '
                   'Não deduza movimento nem direção de um quadro isolado.')
@@ -1219,10 +1248,20 @@ def describe_preview(kernel,preview,context,data,text):
     from vision_eye import observation_model, OLLAMA_CHAT_URL
     model=observation_model('describe')
     result=describe_frame(kernel.vision,frame,budget,endpoint=OLLAMA_CHAT_URL,model=model,
-                          valid=valid,question=question)
+                          valid=valid,question=question,focused=bool(ref))
     if not valid():return stale_reason()
     if result['status']=='VISUAL_HYPOTHESIS':
         prefix='Leitura independente da sua sugestão. ' if blind else ''
+        if ref:prefix=f'Objeto {index} · '+prefix
         return result['status'],prefix+f"Hipótese visual · quadro {seq} ({model}) — "+result['description']+suffix
     reason=result.get('reason',result['status'])
+    if ref:
+        kind=data['formas_na_tela'][index-1]
+        shape={'square':'quadrado','rectangle':'retangular','round':'arredondado','triangle':'triangular'}.get(kind,'detectado')
+        w,h=frame.size
+        center=frame.crop((w//3,h//3,w-w//3,h-h//3)).resize((1,1))
+        red,green,blue=center.getpixel((0,0))
+        color='avermelhado' if red>80 and red>1.4*max(green,blue) else f'#{red:02x}{green:02x}{blue:02x}'
+        detail='tempo de espera esgotado' if reason=='TimeoutError' else reason
+        return 'VISUAL_UNAVAILABLE',f'Objeto {index} · quadro {seq}: contorno {shape}, centro {color}. Não confirmei a identidade no recorte ({model}, {detail}).'+suffix
     return 'VISUAL_UNAVAILABLE',f"Não identifiquei a cena com segurança. Os contornos são insuficientes e o modelo visual local {model} não concluiu a leitura ({reason})."+suffix

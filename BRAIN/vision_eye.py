@@ -326,7 +326,7 @@ class RealVisionEngine:
         payload = {"model": model, "stream": False, "keep_alive": 0 if keep_alive == "0" else keep_alive, "format": schema,
                    "messages": [{"role": "user", "content": prompt,
                                  "images": [self._imagem_para_b64(image)]}],
-                   "options": {"temperature": 0, "num_ctx": 2048, "num_predict": tokens, "num_thread": 14}}
+                   "options": {"temperature": 0, "num_ctx": 2048, "num_predict": tokens, "num_thread": min(14,max(1,(os.cpu_count() or 2)-1))}}
         if model.casefold().startswith(('qwen3', 'brainnet-qwen35')):
             payload['think']=False
         # Large image embeddings plus structured answers may exceed 2048.
