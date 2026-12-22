@@ -85,3 +85,19 @@ def test_nonblocking_ingest(context):
     with f._lock:
         assert not put(f, now, 'binding', np.ones(4), 1)
     assert f.snapshot()['status'] == 'EMPTY'
+
+
+def test_snapshot_without_math_exp2_keeps_vision_and_field(monkeypatch):
+    import math
+    from waves import WaveMonitor
+    monkeypatch.delattr(math,'exp2',raising=False)
+    now=[10.]
+    monitor=WaveMonitor(clock=lambda:now[0])
+    monitor.observe('binding',np.ones(32,dtype=complex))
+    now[0]+=2
+    monitor.temporal.publish('visual_peripheral','CHANGED',11.9,12.,
+                             metrics={'activation':.7,'target_fps':4.})
+    snapshot=monitor.snapshot()
+    assert snapshot['active']['channels'][0]['activation']==pytest.approx(.5)
+    assert snapshot['temporal']['channels']['visual_peripheral']['metrics']['activation']==.7
+    json.dumps(snapshot,allow_nan=False)

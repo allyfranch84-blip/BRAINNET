@@ -5,11 +5,11 @@ import ActiveWaveDetails from './ActiveWaveDetails.jsx';
 import {activeLabels,activeGroups,activeColors,buildActiveChannels} from './activeWaveModel.mjs';
 import {catalog,buildActivity,buildSignals,signalSpecs} from './kernelWaveModel.mjs';
 import {DEFAULTS,valuesFor,axisFor,ticksFor,stepSegments} from './waveAnalytical.mjs';
-const temporalNames={spatial:'Espaço / cursor',windows:'Janelas',uia:'UIA',visual_roi:'Visão ROI',microphone:'Microfone',audio_output:'Saída de áudio',motor:'Motor',moac:'Memória MOAC',situation:'Memória situacional',hmem_recall:'HMEM · recuperação',hmem_record:'HMEM · registro',pdag_recall:'P-DAG · recuperação',pdag_update:'P-DAG · atualização'};
+const temporalNames={spatial:'Espaço / cursor',windows:'Janelas',uia:'UIA',visual_peripheral:'Gênese · visão contínua',visual_roi:'Visão ROI',microphone:'Microfone',audio_output:'Saída de áudio',motor:'Motor',moac:'Memória MOAC',situation:'Memória situacional',hmem_recall:'HMEM · recuperação',hmem_record:'HMEM · registro',pdag_recall:'P-DAG · recuperação',pdag_update:'P-DAG · atualização'};
 function MeasuredSignals({snapshot}){
  const signals=buildSignals(snapshot);
  return <section className="bn-wave-timeline"><h3>Sinais medidos · últimos 30 s</h3><small>Pontos reais por amostra; lacunas não são preenchidas com zeros. Escalas independentes.</small>
- {signals.map(s=><article key={s.key} style={{marginTop:10}}><b style={{fontSize:12}}>{s.label}</b>{s.points.length?<svg viewBox="0 0 600 76" role="img" aria-label={s.label}><line x1="30" y1="56" x2="580" y2="56" stroke="#53617b"/><line x1="30" y1="8" x2="30" y2="56" stroke="#53617b"/><text x="2" y="12" fill="#aab5d4" fontSize="10">{s.unit==='%'?'100%':s.max}</text><text x="8" y="56" fill="#aab5d4" fontSize="10">0</text>{s.points.map((p,i)=><circle key={p.sequence??i} cx={580-p.age_ms/30000*550} cy={56-p.value/s.max*48} r="3.5" fill={s.source==='visual_roi'?'#44d7aa':'#e98cdb'}><title>{p.status} · {s.unit==='%'?(p.value*100).toFixed(1)+'%':p.value.toFixed(3)+' '+s.unit} · {Math.round(p.age_ms)} ms atrás</title></circle>)}<text x="30" y="72" fill="#aab5d4" fontSize="10">−30 s</text><text x="550" y="72" fill="#aab5d4" fontSize="10">agora</text></svg>:<p style={{fontSize:11}}>Sem amostra de métrica autorizada nesta janela.</p>}</article>)}
+ {signals.map(s=><article key={s.key} style={{marginTop:10}}><b style={{fontSize:12}}>{s.label}</b>{s.points.length?<svg viewBox="0 0 600 76" role="img" aria-label={s.label}><line x1="30" y1="56" x2="580" y2="56" stroke="#53617b"/><line x1="30" y1="8" x2="30" y2="56" stroke="#53617b"/><text x="2" y="12" fill="#aab5d4" fontSize="10">{s.unit==='%'?'100%':s.max}</text><text x="8" y="56" fill="#aab5d4" fontSize="10">0</text>{s.points.map((p,i)=><circle key={p.sequence??i} cx={580-p.age_ms/30000*550} cy={56-p.value/s.max*48} r="3.5" fill={s.source.startsWith('visual_')?'#44d7aa':'#e98cdb'}><title>{p.status} · {s.unit==='%'?(p.value*100).toFixed(1)+'%':p.value.toFixed(3)+' '+s.unit} · {Math.round(p.age_ms)} ms atrás</title></circle>)}<text x="30" y="72" fill="#aab5d4" fontSize="10">−30 s</text><text x="550" y="72" fill="#aab5d4" fontSize="10">agora</text></svg>:<p style={{fontSize:11}}>Sem amostra de métrica autorizada nesta janela.</p>}</article>)}
  </section>;
 }
 function TemporalPresent({snapshot}){
@@ -65,7 +65,7 @@ export default function WaveViewer({kernel,lite=false}){
  const activeChannels=useMemo(()=>buildActiveChannels(snapshot),[snapshot]);
  const useActivity=mode==='observed'&&domain==='activity';
  const useSignals=mode==='observed'&&domain==='signals';
- const measured=useMemo(()=>buildSignals(snapshot).map(s=>({...s,id:s.key,group:s.source==='visual_roi'?'vision':'audio',real:[],imag:[],age_ms:s.points.length?Math.min(...s.points.map(p=>p.age_ms)):null,sequence:s.points.at(-1)?.sequence??0})),[snapshot]);
+ const measured=useMemo(()=>buildSignals(snapshot).map(s=>({...s,id:s.key,group:s.source.startsWith('visual_')?'vision':'audio',real:[],imag:[],age_ms:s.points.length?Math.min(...s.points.map(p=>p.age_ms)):null,sequence:s.points.at(-1)?.sequence??0})),[snapshot]);
  const signalLabels=Object.fromEntries(signalSpecs.map(s=>[s.key,s.label]));
  const labels=useActive?activeLabels:useSignals?signalLabels:useActivity?Object.fromEntries(Object.entries(catalog).map(([k,v])=>[k,v[1]])):fhrrLabels;
  const groups=useActive?activeGroups:useSignals?{vision:'Visão',audio:'Audição'}:useActivity?{vision:'Visão',audio:'Audição',memory:'Memória',motor:'Motor',reasoning:'Raciocínio',interface:'Interface'}:fhrrGroups;
@@ -200,3 +200,4 @@ export default function WaveViewer({kernel,lite=false}){
   {mode==='observed'&&<details className="bn-wave-analysis"><summary>Detalhes dos canais · {visible.length}</summary><div className="bn-wave-channels">{visible.map(c=><article key={c.id}><i style={{background:colors[c.id]}}/><b>{labels[c.id]}</b><span>{useSignals?c.points.length+' amostras medidas · '+c.unit:useActivity?'60 intervalos de 500 ms · histórico limitado':c.dimensions+' dimensões · '+c.real.length+' amostras'}</span><small>{Math.round(c.age_ms)} ms na última leitura · seq {c.sequence}{c.age_ms>3000?' · histórico':''}</small></article>)}</div></details>}
  </section>;
 }
+

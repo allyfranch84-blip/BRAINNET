@@ -40,7 +40,7 @@ class ActiveWaveField:
         return a
 
     def _weight(self, age):
-        return math.exp2(-age / self.half_life)
+        return 2.0 ** (-age / self.half_life)
 
     @staticmethod
     def _correlation(a, b):

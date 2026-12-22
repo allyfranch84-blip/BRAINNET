@@ -109,6 +109,9 @@ export function buildActivity(snapshot,catalog){
 }
 
 export const signalSpecs=[
+ {source:'visual_peripheral',key:'activation',label:'Gênese · ativação',max:1,unit:'%'},
+ {source:'visual_peripheral',key:'target_fps',label:'Gênese · frequência alvo',max:6,unit:'fps'},
+ {source:'visual_peripheral',key:'peripheral_change',metric:'changed_fraction',label:'Gênese · células alteradas',max:1,unit:'%'},
  {source:'visual_roi',key:'changed_fraction',label:'Visão · células alteradas',max:1,unit:'%'},
  {source:'visual_roi',key:'mean_delta',label:'Visão · diferença média de cinza',max:255,unit:'/255'},
  {source:'audio_output',key:'rms',label:'Áudio · RMS',max:1,unit:'FS'},
@@ -116,8 +119,9 @@ export const signalSpecs=[
 ];
 export function buildSignals(snapshot){
  return signalSpecs.map(spec=>({...spec,points:(snapshot?.temporal?.history?.[spec.source]||[]).flatMap(e=>{
-  const value=e.metrics?.[spec.key];
+  const value=e.metrics?.[spec.metric??spec.key];
   return Number.isFinite(value)&&value>=0&&value<=spec.max&&Number.isFinite(e.age_ms)&&e.age_ms>=0&&e.age_ms<30000
     ?[{age_ms:e.age_ms,value,status:e.status,sequence:e.sequence}]:[];
  })}));
 }
+
