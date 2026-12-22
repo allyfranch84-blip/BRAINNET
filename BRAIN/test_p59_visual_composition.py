@@ -121,14 +121,14 @@ def test_schema_selection_is_independent_of_last_shape_kind(kind,required_field)
     assert required_field in visual['required']
     assert 'anyOf' not in visual
 
-def test_automatic_schema_selection_keeps_all_three_representations():
+def test_automatic_schema_selection_keeps_all_four_representations():
     from visual_scene import visual_output_schema
     branches=visual_output_schema()['properties']['visual']['anyOf']
-    assert [branch['properties']['type']['enum'][0] for branch in branches]==['scene','diagram','assembly']
+    assert [branch['properties']['type']['enum'][0] for branch in branches]==['scene','diagram','assembly','relation_map']
     shapes=branches[0]['properties']['shapes']['items']['anyOf']
-    assert shapes[-1]['properties']['kind']['enum']==['text']
-    assert shapes[-1]['properties']['size']['minimum']==14
-    assert shapes[-1]['properties']['size']['maximum']==42
+    text_shape=next(item for item in shapes if item['properties']['kind']['enum']==['text'])
+    assert text_shape['properties']['size']['minimum']==14
+    assert text_shape['properties']['size']['maximum']==42
     parts=branches[2]['properties']['objects']['items']['properties']['parts']['items']['anyOf']
     assert all(part['properties']['kind']['enum']!=['text'] for part in parts)
 

@@ -27,6 +27,12 @@ def normalized(text):
 
 def is_chart_request(text):
     if not isinstance(text,str) or len(text)>24000:return False
+    q=normalized(text)
+    if re.search(r'\b(?:sem grafico|so texto|apenas texto|nao (?:faca|crie|gere|mostre|quero))\b',q):return False
+    # Implicit comparisons only when a complete numeric series is present.
+    if re.match(r'^(?:compare|comparar|mostre a evolucao|analise a tendencia|visualize)\b',q):
+        try:return supplied_chart(text) is not None
+        except ValueError:return False
     return bool(re.match(r'^(?:por favor[, ]+)?(?:crie|criar|faca|fazer|gere|gerar|mostre|exiba|desenhe|monte|quero(?: ver)?)\s+(?:(?:um|uma|o|a)\s+)?(?:grafico|grafica|grafiqu[eoa])\b',normalized(text)))
 
 def query_plan(text, *, year=None):
@@ -65,12 +71,52 @@ def query_plan(text, *, year=None):
     return {'country':country,'country_name':name,'indicator':indicator,'title':title,'unit':unit,'first':first,'last':last}
 
 def supplied_chart(text):
-    # Only consume explicitly supplied name=value pairs, never guess from prose.
-    if ':' not in text:return None
-    _,data=text.split(':',1)
-    if not re.fullmatch(r'\s*[^=;:\n]{1,72}\s*=\s*[+-]?\d+(?:[.,]\d+)?(?:\s*;\s*[^=;:\n]{1,72}\s*=\s*[+-]?\d+(?:[.,]\d+)?)+\s*',data):
-        return None
-    return parse_visual('/visual linha '+data)
+    """Consume the entire series, preserving order, units and decimal commas."""
+    if len(text)>12000:return None
+    header,sep,body=text.partition(':')
+    if not sep:
+        start=re.match(r'^(?:compare|comparar|visualize|(?:crie|gere|faça|mostre) (?:um )?gr[aá]fico(?: de (?:barras|linhas))?(?: com)?)\s+(.+)$',text.strip(),re.I|re.S)
+        if not start or '=' not in start[1]:return None
+        header,body=text[:start.start(1)],start[1]
+    q=normalized(header)
+    pairs=re.split(r'\s*(?:;|\n|,(?=\s+\D)|\s+e\s+)\s*',body.strip().rstrip('.'),flags=re.I)
+    if len(pairs)<2:return None
+    rows=[];units=set()
+    for pair in pairs:
+        m=re.fullmatch(r'\s*([^=;:\n]{1,72}?)\s*(?:=|:|\s)\s*([+-]?\d+(?:[.,]\d+)?)\s*(%|kg|km|ms|s|h|mb|gb|reais|unidades)?\s*',pair,re.I)
+        if not m or not m[1].strip():return None
+        rows.append({'label':m[1].strip(),'value':float(m[2].replace(',','.'))})
+        units.add((m[3] or '').lower())
+    if len(units)!=1 or len({normalized(r['label']) for r in rows})!=len(rows):
+        raise ValueError('Unidades incompatíveis ou nomes repetidos.')
+    time_label=r'(?:(?:19|20)\d\d|jan(?:eiro)?|fev(?:ereiro)?|mar(?:co)?|abr(?:il)?|mai[o]?|jun(?:ho)?|jul(?:ho)?|ago(?:sto)?|set(?:embro)?|out(?:ubro)?|nov(?:embro)?|dez(?:embro)?|(?:dia|mes|ano|semana|t)\s*\d+)'
+    temporal=all(re.fullmatch(time_label,normalized(r['label'])) for r in rows)
+    line=bool(re.search(r'\b(?:linhas?|evolucao|tendencia|serie temporal)\b',q)) or temporal
+    bars=bool(re.search(r'\b(?:barras?|colunas?)\b',q))
+    if not bars and (len(rows)>12 or any(r['value']<0 for r in rows)):line=True
+    kind='line_chart' if line and not bars else 'bar_chart'
+    return validate_visual({'version':1,'type':kind,'title':'Evolução' if temporal and kind=='line_chart' else 'Dados informados',
+                            'unit':units.pop() or 'valor','data':rows})
+
+
+def flow_request(text):
+    q=normalized(text)
+    if re.search(r'\b(?:sem (?:diagrama|fluxograma)|apenas texto|so texto)\b',q):return False
+    return bool(re.match(r'^(?:por favor[, ]+)?(?:(?:crie|criar|gere|gerar|monte|faca|fazer|mostre|desenhe|quero(?: ver)?|organize)\s+(?:(?:um|o)\s+)?)?(?:fluxograma|diagrama de fluxo|fluxo de etapas)\b',q)
+                or re.match(r'^(?:explique|mostre|organize|represente|descreva)\b.*\b(?:em|com|como|usando) (?:um )?fluxograma\b',q)
+                or (re.match(r'^(?:organize|mostre|explique|represente)\b',q) and ':' in q and ('->' in q or '→' in q)))
+
+
+def supplied_flow(text):
+    if not flow_request(text):return None
+    header,sep,body=text.partition(':')
+    if not sep:return None
+    parts=re.split(r'\s*(?:-+>|→|;|\n)\s*',body.strip())
+    if len(parts)<2:return None
+    if any(not part.strip() or len(part)>72 for part in parts):raise ValueError('Etapa inválida')
+    spec=parse_visual('/visual diagrama '+' -> '.join(parts))
+    spec['title']='Fluxograma'
+    return spec
 
 def fetch_series(plan, *, timeout=8, opener=None):
     if plan['country'] not in {x[0] for x in COUNTRIES.values()} or plan['indicator'] not in {x[0] for x in INDICATORS.values()}:

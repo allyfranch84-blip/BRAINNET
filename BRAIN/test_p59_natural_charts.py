@@ -38,7 +38,7 @@ def test_route_does_not_generate_ascii():
     b=make_bridge()
     b._budgeted_conversation=Mock(side_effect=AssertionError('no llm'))
     r=b._send_command_impl('crie um gráfico: A=10; B=20')
-    assert r['visual']['type']=='line_chart' and not r['dispatched']
+    assert r['visual']['type']=='bar_chart' and not r['dispatched']
     b._budgeted_conversation.assert_not_called()
 
 
@@ -56,3 +56,58 @@ def test_current_year_not_requested_from_annual_provider(monkeypatch):
     assert 'date=2020%3A2025' in url
     assert spec['data'][-1]=={'label':'2026','value':None}
     assert spec['data'][-2]['value']==5.0
+
+
+def test_automatic_choice():
+    from cognitive_artifact_intent import artifact_intent
+    from visual_data_sources import supplied_flow
+    comparison='compare as vendas: Loja A 10,5 kg; Loja B 20 kg'
+    assert artifact_intent(comparison).kind=='factual_chart'
+    spec=supplied_chart(comparison)
+    assert spec['type']=='bar_chart' and spec['data'][0]['value']==10.5 and spec['unit']=='kg'
+    assert supplied_chart('mostre a evolução: Jan=1; Fev=4')['type']=='line_chart'
+    assert supplied_chart('gráfico de barras: 2020=1; 2021=2')['type']=='bar_chart'
+    assert not artifact_intent('compare sem gráfico: A=1; B=2')
+    assert not artifact_intent('explique o que é um fluxograma')
+    assert not artifact_intent('compare: A=1; B=dois')
+    assert artifact_intent('crie um fluxograma da fotossíntese').kind=='conceptual_visual'
+    flow=supplied_flow('organize as etapas: Semente → Broto → Flor')
+    assert len(flow['edges'])==2 and flow['nodes'][2]['label']=='Flor'
+    with pytest.raises(ValueError):supplied_chart('compare: A=2 kg; B=4 ms')
+
+
+def test_manual_visual_archive(tmp_path,monkeypatch):
+    import workspace_chat_archive as archive
+    monkeypatch.setenv('LOCALAPPDATA',str(tmp_path))
+    from visual_data_sources import supplied_flow
+    flow=supplied_flow('fluxograma: Início -> Fim')
+    flow['nodes'][0].update(x=-10,y=2,shape='decision')
+    chart=supplied_chart('compare: A=1; B=2')
+    rows=[dict(id=str(i),role='user',text=v['title'],visual=v) for i,v in enumerate([flow,chart])]
+    assert archive.save('manual',rows)['ok']
+    assert archive.load('manual')==rows
+
+def test_flow_routes_use_real_edges_and_constrained_generation():
+    from test_v97r22_production import make_bridge
+    from types import SimpleNamespace
+    b=make_bridge()
+    b._budgeted_conversation=Mock(side_effect=AssertionError('no llm'))
+    r=b._send_command_impl('crie um fluxograma: A -> B -> C')
+    assert len(r['visual']['edges'])==2 and not r['dispatched']
+    b._budgeted_conversation.assert_not_called()
+    payload={'explanation':'A semente germina.', 'visual':{'type':'diagram','title':'Ciclo',
+        'nodes':[{'id':'a','label':'Semente'},{'id':'b','label':'Broto'}],'edges':[{'from':'a','to':'b'}]}}
+    b._budgeted_conversation=Mock(return_value=SimpleNamespace(text=json.dumps(payload),finish_reason='stop'))
+    r=b._send_command_impl('crie um fluxograma de germinação')
+    assert r['visual']['type']=='diagram' and b._budgeted_conversation.call_args.kwargs['visual_kind']=='diagram'
+    payload['visual']['edges']=[]
+    b._budgeted_conversation.return_value.text=json.dumps(payload)
+    assert not b._send_command_impl('crie um fluxograma de germinação').get('visual')
+
+
+def test_visual_hint_respects_prose_and_process():
+    from conversation_router import conversation_prompt
+    assert "acrescente um único bloco" in conversation_prompt("Como funciona o ciclo da água?",[])
+    assert "acrescente um único bloco" not in conversation_prompt("Como funciona o ciclo da água? Apenas texto",[])
+    assert "acrescente um único bloco" not in conversation_prompt("Explique a palavra casa",[])
+    assert supplied_chart("Compare A=10 e B=20")["type"]=="bar_chart"

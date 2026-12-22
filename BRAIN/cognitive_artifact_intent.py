@@ -58,13 +58,15 @@ def observed_visual_source(text):
 def artifact_intent(text):
     if not isinstance(text,str) or not text.strip() or len(text)>12000:return None
     from visual_scene import is_explanatory_visual
-    from visual_data_sources import is_chart_request
+    from visual_data_sources import is_chart_request,flow_request
     if observed_visual_source(text):return CAPABILITIES['observed_visual']
     q=normalize_creation_verb(text)
     # Explicit external authoring still belongs to a situated app plan.
     if re.search(r'\b(?:no|na|usando o|usando a|pelo|pela)\s+(?:paint|krita|gimp|inkscape|blender|photoshop|powerpoint|canva|mouse|desktop|tela)\b',q):
         return None
-    if is_chart_request(q):return CAPABILITIES['factual_chart']
+    if re.search(r'\b(?:sem (?:grafico|fluxograma|diagrama)|apenas texto|so texto)\b',q):return None
+    if flow_request(text):return CAPABILITIES['conceptual_visual']
+    if is_chart_request(text) or is_chart_request(q):return CAPABILITIES['factual_chart']
     if is_explanatory_visual(q):return CAPABILITIES['conceptual_visual']
     if re.match(r'^(?:por favor[, ]+)?(?:crie|criar|gere|gerar|faca|fazer|desenhe|monte)\s+(?:(?:um|uma|o|a)\s+)?(?:imagem|foto|fotografia)\b',q):
         return CAPABILITIES['image']

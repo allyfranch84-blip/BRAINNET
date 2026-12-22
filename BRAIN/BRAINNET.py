@@ -947,6 +947,9 @@ class BrainnetBridge:
                         ' '.join(text.casefold().split()))):
                     result=self._read_visible_content(number=int(display_query[1]),
                         describe_pixels=text.strip().casefold().startswith('descreva'))
+                elif surface and surface["surface"]=="notes" and artifact and artifact.kind in ("conceptual_visual","factual_chart"):
+                    result=self._natural_chart(text) if artifact.kind=="factual_chart" else self._generate_explanatory_visual(text)
+                    result["semantic_learning_blocked"]=True
                 elif surface and surface["surface"]=="notes" and not text.strip().startswith("/"):
                     result=surface_turn(self,text,surface)
                     if result is not None:result["semantic_learning_blocked"]=True
@@ -4951,8 +4954,20 @@ class BrainnetBridge:
         budget=current_task_budget.get()
         explicit=text.strip().casefold().startswith('/visual montar ')
         goal=text.strip().split(None,2)[2] if explicit else text
-        required_kind='assembly' if explicit else None
+        from visual_data_sources import flow_request,supplied_flow
+        flow=not explicit and flow_request(text)
+        if flow:
+            try:spec=supplied_flow(text)
+            except ValueError:
+                return {'status':'TARGET_REQUIRED','reply':'Use de 2 a 12 etapas de até 72 caracteres, separadas por setas.','logs':[],'dispatched':False}
+            if spec:
+                return {'status':'VISUAL_READY','reply':visual_text(spec),'visual':spec,'logs':[],'dispatched':False}
+        required_kind='assembly' if explicit else 'diagram' if flow else None
         prompt=assembly_prompt(goal) if explicit else scene_prompt(goal)
+        if flow:
+            prompt=('Responda em JSON com explanation curta e visual de type diagram, title, nodes (id, label) e edges (from, to). '
+                    'Modele o processo em 2 a 12 etapas conectadas. Use IDs únicos e setas entre IDs existentes. '
+                    'Use rótulos curtos em português, explicite as alternativas de decisões. Pedido: '+json.dumps(goal,ensure_ascii=False))
         errors=[]
         fallback=None
         def can_retry():
@@ -4984,6 +4999,14 @@ class BrainnetBridge:
                     'status':'VISUAL_INCOMPLETE','visual_diagnostic':{'attempts':attempt+1,'errors':errors+['TRUNCATED']},'logs':[],'dispatched':False}
             try:
                 explanation,spec,graph=parse_generated_visual(result.text,return_graph=True,required_kind=required_kind)
+                if flow:
+                    connected={spec['nodes'][0]['id']}
+                    for _ in spec['nodes']:
+                        for edge in spec['edges']:
+                            if edge['from'] in connected or edge['to'] in connected:
+                                connected.update((edge['from'],edge['to']))
+                    if not spec['edges'] or len(connected)!=len(spec['nodes']):
+                        raise ValueError('Fluxograma desconectado.')
                 layout=None
                 if graph is not None:
                     from visual_layout import audit_scene
@@ -5056,6 +5079,7 @@ class BrainnetBridge:
                     return partial_fallback(code,attempt+1)
                 if attempt==0 and can_retry():
                     prompt=repair_visual_prompt(goal,result.text,code,path)
+                    if flow:prompt+=' Use apenas diagram e conecte todas as etapas com setas.'
                     if required_kind=='assembly':
                         prompt+='\nMantenha visual.type=assembly conforme solicitado.'
                     continue

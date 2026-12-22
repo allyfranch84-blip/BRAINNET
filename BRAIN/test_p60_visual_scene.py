@@ -179,12 +179,12 @@ def test_named_shape_errors_report_precise_location():
     assert visual_failure_code(caught.value)=='GEOMETRY_OUT_OF_BOUNDS'
     assert caught.value.path=='visual.shapes[0]'
 
-def test_schema_contains_only_conceptual_scene_and_diagram():
+def test_schema_contains_only_conceptual_visuals():
     from visual_scene import visual_output_schema
     schema=visual_output_schema()
     assert schema['required']==['explanation','visual']
     variants=schema['properties']['visual']['anyOf']
-    assert [v['properties']['type']['enum'][0] for v in variants]==['scene','diagram','assembly']
+    assert [v['properties']['type']['enum'][0] for v in variants]==['scene','diagram','assembly','relation_map']
     assert all('version' not in v['properties'] for v in variants)
     shapes=variants[0]['properties']['shapes']['items']['anyOf']
     assert any(x['properties']['kind']['enum']==['circle'] and 'size' in x['required'] for x in shapes)

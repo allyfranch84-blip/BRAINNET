@@ -52,7 +52,7 @@ import ProgressiveReply from "./shell/ProgressiveReply";
 import {acceptStream,visibleStreamText,finalSeed,PREVIEW_MARKER,interruptedStreamMessage} from "./shell/moacStream.mjs";
 import {taskEventTarget,reportedTokenCount,longResultFields,correlatedResultTrace,neuralCostReceipt} from "./shell/cognitiveActivity.mjs";
 import BrowserDockLayout from "./shell/BrowserDockLayout";
-import StructuredVisual from "./shell/StructuredVisual";
+import StructuredVisual,{chatVisual} from "./shell/StructuredVisual";
 import BrowserPane from "./shell/BrowserPane";
 import {addRecentSite} from "./shell/browserNavigation.mjs";
 import {useChatArchive,MicControl} from "./shell/ChatWorkspace";
@@ -1147,7 +1147,12 @@ function ResponseChoices({choice,pending,onSend}){
   return <div role="group" aria-label="Escolhas da BRAINNET" className="mt-3 flex flex-wrap gap-2">{options.map(o=><button key={o.id} type="button" disabled={pending||used} className="rounded-lg px-4 py-2 text-sm" style={{border:"1px solid var(--edge)",background:o.id==="sim"?"var(--chip)":"transparent",color:"var(--cyan)"}} onClick={()=>{setUsed(true);onSend("/decisao "+choice.id+" "+o.id);}}>{o.label}</button>)}</div>;
 }
 
-function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort, effortError, reasoningByTask, streamByTask, nativeByTask, currentTaskId, taskTelemetry, conversationStatus, compact=false, peek=false }) {
+const MessageVisual=React.memo(function MessageVisual({message,kernel,onOpen,inNotes}){
+  const data=React.useMemo(()=>chatVisual(message),[message.visual,message.text,message.role]);
+  return data?<StructuredVisual data={data} kernel={kernel} onOpen={onOpen} inNotes={inNotes}/>:null;
+});
+
+function ChatPanel({ inNotes=false, messages, pending, onSend, kernel, effortMode, changeEffort, effortError, reasoningByTask, streamByTask, nativeByTask, currentTaskId, taskTelemetry, conversationStatus, compact=false, peek=false }) {
   const [isDragging, setIsDragging] = useState(false);
   const [dropNotice, setDropNotice] = useState("");
   const { lite, stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab, openNoteTab, queueOpen, setQueueOpen, queueRunning, queueState, runMessageQueue } = useContext(ShellFxCtx);
@@ -1262,7 +1267,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
               {renderReply(m)}
               {m.role==="ai"&&m===messages[messages.length-1]&&m.responseChoice&&<ResponseChoices choice={m.responseChoice} pending={pending} onSend={onSend}/>}
               {m.role==="ai"&&m.noteRef&&<NoteCard reference={m.noteRef} kernel={kernel} onOpen={openNoteTab}/>}
-              {m.role==="ai"&&m.visual&&<StructuredVisual data={m.visual} kernel={kernel} onOpen={openNoteTab}/> }
+              {(m.role==="ai"||m.visual)&&<MessageVisual message={m} kernel={kernel} onOpen={openNoteTab} inNotes={inNotes}/>}
               {m.role==="ai"&&m.documentEvidence&&<details className="bn-document-evidence" open={m.documentEvidence.presentation!=="interpretation"?true:undefined}>
                 <summary>{m.documentEvidence.presentation==="interpretation"?"Evidências da leitura · expandir":"Observação DOM · instantâneo temporário"}</summary>
                 {m.documentEvidence.documents?.map(d=><div key={d.id}><strong>{d.title}</strong><small>{d.url} · {d.id}</small></div>)}
@@ -2612,6 +2617,10 @@ export default function MasterShell() {
   const [linkedFile,setLinkedFile]=useState(null);
   useEffect(()=>{if(view!=='editor')setLinkedFile(null);},[view]);
   const openLinkedFile=path=>{setLinkedFile(path);navigate('editor');};
+  const saveVisualToChat=async visual=>{
+    if(!archive.id||archive.busy||pending||executionRef.current.processing)throw Error("Aguarde a conversa ficar disponível.");
+    await archive.append(archive.id,{role:"user",text:"Visual salvo das notas · "+visual.title,visual});
+  };
   const openChatTab=async id=>{if(id===archive.id||await archive.open(id))navigate("chat");};
   const dropWorkspaceTab=item=>{
     if(item?.kind==='chat'&&archive.rows.some(r=>r.id===item.id))openChatTab(item.id);
@@ -2745,10 +2754,10 @@ export default function MasterShell() {
               <div className="bn-actions"><button type="button" aria-expanded={noteChatMode!=="hidden"} onClick={()=>setNoteChatMode(x=>x==="hidden"?"split":"hidden")}>{noteChatMode==="hidden"?"Conversar com a IA":"Ocultar conversa"}</button>{noteChatMode!=="hidden"&&<button type="button" disabled={pending} onClick={()=>sendCommand("/nota limpar contexto")}>Limpar contexto de notas</button>}</div>
               <BrowserDockLayout mode={noteChatMode} width={noteChatWidth} onMode={setNoteChatMode} onWidth={setNoteChatWidth} localPage notes
                 main={<div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                  {notesVisited && <div className="min-h-0 flex-1" style={{display:v === "notes" ? undefined : "none"}}><WorkspaceNotes kernel={kernel} chats={archive.rows} onChat={openChatTab} onFile={openLinkedFile} onOpenTab={openNoteTab} onDeleted={noteDeleted} onContextChange={id=>onNoteContext("notes",id)}/></div>}
-                  {noteTabs.map(t=><div key={t.id} className="min-h-0 flex-1" style={{display:v==='note-'+t.id?undefined:'none'}}><WorkspaceNotes kernel={kernel} chats={archive.rows} onChat={openChatTab} onFile={openLinkedFile} initialNoteId={t.id} onContextChange={id=>onNoteContext("note-"+t.id,id)} onOpenTab={openNoteTab} onDeleted={noteDeleted} onDirtyChange={dirty=>{if(dirty)dirtyNotes.current.add(t.id);else dirtyNotes.current.delete(t.id);}}/></div>)}
+                  {notesVisited && <div className="min-h-0 flex-1" style={{display:v === "notes" ? undefined : "none"}}><WorkspaceNotes active={v==='notes'} saveToChat={saveVisualToChat} kernel={kernel} chats={archive.rows} onChat={openChatTab} onFile={openLinkedFile} onOpenTab={openNoteTab} onDeleted={noteDeleted} onContextChange={id=>onNoteContext("notes",id)}/></div>}
+                  {noteTabs.map(t=><div key={t.id} className="min-h-0 flex-1" style={{display:v==='note-'+t.id?undefined:'none'}}><WorkspaceNotes active={v==='note-'+t.id} saveToChat={saveVisualToChat} kernel={kernel} chats={archive.rows} onChat={openChatTab} onFile={openLinkedFile} initialNoteId={t.id} onContextChange={id=>onNoteContext("note-"+t.id,id)} onOpenTab={openNoteTab} onDeleted={noteDeleted} onDirtyChange={dirty=>{if(dirty)dirtyNotes.current.add(t.id);else dirtyNotes.current.delete(t.id);}}/></div>)}
                 </div>}
-                chat={(v==="notes"||v.startsWith("note-"))&&noteChatMode!=="hidden"?<ChatPanel compact peek={noteChatMode==='compact'} messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} nativeByTask={nativeByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus}/>:null}
+                chat={(v==="notes"||v.startsWith("note-"))&&noteChatMode!=="hidden"?<ChatPanel inNotes compact peek={noteChatMode==='compact'} messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} nativeByTask={nativeByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus}/>:null}
               />
             </div>
 

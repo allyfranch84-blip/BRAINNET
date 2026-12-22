@@ -129,12 +129,13 @@ function PixelMap({data}){
  </>;
 }
 
-export default function StructuredVisual({data,kernel,onOpen}){
+export default function StructuredVisual({data,kernel,onOpen,inNotes}){
  if(!validVisual(data))return <small>Representação visual indisponível; consulte o texto da resposta.</small>;
  return <figure className="bn-structured-visual">
   <figcaption>{data.title}</figcaption>
-  {data.type==='perceptual_map'?<PixelMap data={data}/>:data.type==='scene'?<VisualScene data={data}/>:data.type==='simulation'?<Simulation data={data}/>:(data.type==='bar_chart'||data.type==='line_chart')?<InteractiveChart key={JSON.stringify(data)} data={data}/>:data.type==='diagram'?<Diagram data={data}/>:<Desktop data={data}/>}
-  {kernel&&data.type==='diagram'&&<SaveDiagram data={data} kernel={kernel} onOpen={onOpen}/>}
+  {kernel&&['diagram','scene','bar_chart','line_chart'].includes(data.type)&&<SaveVisual data={data} kernel={kernel} onOpen={onOpen} inNotes={inNotes}/>}
+
+  {data.type==='perceptual_map'?<PixelMap data={data}/>:data.type==='scene'?<VisualScene data={data}/>:data.type==='simulation'?<Simulation data={data}/>:(data.type==='bar_chart'||data.type==='line_chart')?<InteractiveChart key={JSON.stringify(data)} data={data}/>:data.type==='diagram'?(data.nodes.every(n=>Number.isFinite(n.x)&&Number.isFinite(n.y))?<FlowEditor data={data}/>:<Diagram data={data}/>):<Desktop data={data}/>}
  </figure>;
 }
 
@@ -145,8 +146,8 @@ export function readFlows(raw) {
   const body = raw.replace(marker, (source,json) => {
     try {
       const data = JSON.parse(json);
-      if(data.type==='diagram' && validVisual(data) && data.nodes.every(n=>
-        Number.isFinite(n.x) && Number.isFinite(n.y) && Math.max(Math.abs(n.x),Math.abs(n.y))<=100000)){
+      if(validVisual(data) && (editableChart(data.type)||data.type==='scene'||(data.type==='diagram' && data.nodes.every(n=>
+        Number.isFinite(n.x) && Number.isFinite(n.y) && Math.max(Math.abs(n.x),Math.abs(n.y))<=100000)))){
         flows.push(data);
         return '';
       }
@@ -157,7 +158,8 @@ export function readFlows(raw) {
 }
 export function writeFlows(body,flows){
   return body + flows.map(flow=>'<!--bn-flow-v1 '+JSON.stringify(flow)
-    .replaceAll('<','\\u003c').replaceAll('>','\\u003e').replaceAll('[[' ,'\\u005b\\u005b')+' -->').join('');
+    .replaceAll('<','\\u003c').replaceAll('>','\\u003e')
+    .replace(/"(?:\\.|[^"\\])*"/g,token=>token.replaceAll('[','\\u005b'))+' -->').join('');
 }
 
 export function FlowEditor({data,onChange,onRemove}) {
@@ -265,22 +267,111 @@ export function FlowEditor({data,onChange,onRemove}) {
   </div>;
 }
 
-function SaveDiagram({kernel,data,onOpen}){
+const editableChart=type=>type==='bar_chart'||type==='line_chart';
+export function positioned(data){
+  if(data.type!=='diagram'||data.nodes.every(n=>Number.isFinite(n.x)&&Number.isFinite(n.y)))return data;
+  const layout=diagramLayout(data);
+  return {...data,nodes:data.nodes.map(n=>({...n,...layout.positions.get(n.id)}))};
+}
+
+// Recover only explicit, short arrow chains from older plain-text replies.
+export function chatVisual(message){
+  if(message.visual&&validVisual(message.visual))return message.visual;
+  if(message.role!=='ai'||!message.text||message.text.length>12000)return null;
+  const lines=message.text.split('\n').filter(line=>/→|->/.test(line));
+  if(!lines.length||lines.length>16)return null;
+  const nodes=[],edges=[];
+  function id(label){
+    let node=nodes.find(n=>n.label===label);
+    if(!node){node={id:String(nodes.length),label};nodes.push(node);}
+    return node.id;
+  }
+  for(const line of lines){
+    const parts=line.trim().replace(/^[-*] +/,'').split(/\s*(?:→|-+>)\s*/);
+    if(parts.some(p=>!p||p.length>72||/[{}<>\x60=]/.test(p)))return null;
+    for(let i=1;i<parts.length;i++)edges.push({from:id(parts[i-1]),to:id(parts[i])});
+  }
+  const data={version:1,type:'diagram',title:'Fluxograma da conversa',nodes,edges};
+  return validVisual(data)?data:null;
+}
+
+function ChartEditor({data,onChange,onRemove}){
+  const line=data.type==='line_chart',rows=data.data;
+  const limit=line?40:12,minimum=line?2:1;
+  const high=Math.max(100,...rows.map(r=>Math.abs(r.value||0)));
+  // Stabilize the drag scale until the pointer is released.
+  const [extent,setExtent]=useState(null);
+  const patch=fields=>{
+    const next={...data,...fields};
+    if(data.source){delete next.source;next.title=('Adaptação · '+next.title).slice(0,100);}
+    onChange(next);
+  };
+  const row=(i,fields)=>patch({data:rows.map((r,j)=>j===i?{...r,...fields}:r)});
+  const valid=validVisual(data);
+  return <div className="bn-flow bn-chart-edit">
+    <div className="bn-flow-tools">
+      <input aria-label="Título do gráfico" maxLength={100} value={data.title} onChange={e=>patch({title:e.target.value})}/>
+      <select aria-label="Tipo do gráfico" value={data.type} onChange={e=>patch({type:e.target.value})}>
+        <option disabled={rows.length>12||rows.some(r=>r.value===null||r.value<0||r.value>1e12)} value="bar_chart">Barras</option>
+        <option disabled={rows.length<2} value="line_chart">Linhas</option>
+      </select>
+      <input aria-label="Unidade" maxLength={24} value={data.unit} onChange={e=>patch({unit:e.target.value})}/>
+      <button title="Remover gráfico" onClick={onRemove}>×</button>
+    </div>
+    {valid?<InteractiveChart key={data.type+rows.length} data={data}/>:<small role="alert">Preencha título, unidade, nomes distintos e valores válidos. Barras exigem valores não negativos.</small>}
+    <div className="bn-chart-rows">{rows.map((r,i)=><div key={i}>
+      <input aria-label={'Categoria '+(i+1)} maxLength={72} value={r.label} onChange={e=>row(i,{label:e.target.value})}/>
+      <input aria-label={'Ajustar valor '+(i+1)} type="range" min={line?-(extent||high):0} max={extent||high} step="any"
+        value={r.value??0} onPointerDown={()=>setExtent(high)} onPointerUp={()=>setExtent(null)} onPointerCancel={()=>setExtent(null)}
+        onChange={e=>row(i,{value:+Number(e.target.value).toFixed(2)})}/>
+      <input aria-label={'Valor '+(i+1)} type="number" step="any" min={line?-1e16:0} max={line?1e16:1e12}
+        value={r.value??''} placeholder="Sem dado" onChange={e=>row(i,{value:e.target.value===''?null:e.target.valueAsNumber})}/>
+      <button aria-label={'Remover ponto '+(i+1)} disabled={rows.length<=minimum} onClick={()=>patch({data:rows.filter((_,j)=>i!==j)})}>×</button>
+    </div>)}</div>
+    <button disabled={rows.length>=limit} onClick={()=>patch({data:[...rows,{label:'Item '+(rows.length+1),value:0}]})}>+ Ponto</button>
+  </div>;
+}
+
+export function NoteVisual({data,onChange,onRemove,onChat}){
+  const [msg,setMsg]=useState(''),[busy,setBusy]=useState(false);
+  async function send(){
+    setBusy(true);
+    try{await onChat(data);setMsg('Salvo na conversa.');}
+    catch(e){setMsg(e.message||'Não foi possível confirmar o salvamento.');}
+    finally{setBusy(false);}
+  }
+  return <div className="bn-note-visual">
+    {data.type==='diagram'?<FlowEditor data={data} onChange={onChange} onRemove={onRemove}/>:
+      editableChart(data.type)&&onChange?<ChartEditor data={data} onChange={onChange} onRemove={onRemove}/>:
+      <><StructuredVisual data={data}/>{onChange&&<button onClick={onRemove}>Remover ilustração</button>}</>}
+    {onChat&&<div className="bn-flow-tools"><button disabled={busy||!onChange||!validVisual(data)} onClick={send}>Salvar no chat</button><small role="status">{msg}</small></div>}
+  </div>;
+}
+
+function SaveVisual({kernel,data,onOpen,inNotes}){
   const [title,setTitle]=useState(data.title),[show,toggle]=useState(false),[msg,status]=useState(''),[busy,setBusy]=useState(false);
+  function insert(){
+    const event=new CustomEvent('aios:insert_visual',{cancelable:true,detail:positioned(data)});
+    status(window.dispatchEvent(event)?'Abra uma nota para inserir o visual.':'Inserido no rascunho. Salve a nota para manter a alteração.');
+  }
   async function save(){
     setBusy(true);
     try{
-      const positions=diagramLayout(data).positions;
-      const flow={version:1,type:'diagram',title:title.trim(),nodes:data.nodes.map(({id,label})=>({id,label,...positions.get(id)})),edges:data.edges.map(({from,to})=>({from,to}))};
-      const result=await kernel.call('workspace_note_save',null,flow.title,writeFlows('',[flow]),0);
+      const flow=positioned(data);
+      const body=writeFlows('',[flow]);
+      const result=await kernel.call('workspace_note_save',null,title.trim(),body,0);
       if(!result?.ok){status(result?.error||'Falha ao salvar');return;}
+      const check=await kernel.call('workspace_note_get',result.note.id);
+      if(!check?.ok||check.note.body!==body){status('Gravação não confirmada. Confira a lista de notas.');return;}
       window.dispatchEvent(new CustomEvent('aios:notes_changed'));
       toggle(false);status('Nota salva');onOpen?.(result.note.id,result.note.title);
-    }catch{status('Falha ao salvar');}finally{setBusy(false);}
+    }catch{status('Falha ao confirmar a gravação. Confira a lista de notas.');}finally{setBusy(false);}
   }
-  return <div className="bn-flow-tools">
-    {show&&<input aria-label="Título da nova nota" value={title} maxLength={100} onChange={e=>setTitle(e.target.value)}/>}
-    <button disabled={busy||(show&&!title.trim())} onClick={()=>show?save():toggle(true)}>{show?'Criar nota':'Salvar em notas'}</button>
-    {show&&<button disabled={busy} onClick={()=>toggle(false)}>Cancelar</button>}<small role="status">{msg}</small>
+  return <div className="bn-flow-tools bn-visual-save">
+    {show&&<input aria-label="Título da nova nota" value={title} maxLength={160} onChange={e=>setTitle(e.target.value)}/>}
+    <button type="button" disabled={busy||(show&&!title.trim())} onClick={()=>show?save():toggle(true)}>{show?'Criar nota':'Salvar em notas'}</button>
+    {inNotes&&!show&&<button type="button" onClick={insert}>Inserir na nota aberta</button>}
+    {show&&<button type="button" disabled={busy} onClick={()=>toggle(false)}>Cancelar</button>}
+    {msg&&<small role="status">{msg}</small>}
   </div>;
 }

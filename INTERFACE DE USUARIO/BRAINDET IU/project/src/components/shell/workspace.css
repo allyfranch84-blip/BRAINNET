@@ -57,3 +57,14 @@
 .bn-live-row textarea::selection{background:#589bdf55;color:transparent}
 .bn-live-bold{text-shadow:0.45px 0 currentColor}
 .bn-live-token{color:var(--cyan,#8dcaff)}
+
+.bn-visual-save{margin:6px 0 12px}
+.bn-visual-save button,.bn-note-visual button{cursor:pointer}
+.bn-visual-save button:first-of-type{background:var(--bubble-user);border:1px solid var(--cyan,#64b3ff);font-weight:600}
+.bn-note-visual{min-width:0;margin:8px 0}
+.bn-note-visual>.bn-flow-tools{margin-top:6px}
+.bn-chart-edit .bn-visual-svg{width:100%;height:auto}
+.bn-chart-edit>.bn-flow-tools>input:last-of-type{flex:0 1 90px;min-width:60px}
+.bn-chart-rows{max-height:240px;overflow:auto;margin:10px 0}
+.bn-chart-rows>div{display:grid;grid-template-columns:minmax(55px,1fr) minmax(40px,1fr) minmax(64px,.7fr) auto;gap:6px;margin:5px 0}
+.bn-chart-rows input{min-width:0;width:100%;background:var(--cell);color:inherit;border:1px solid var(--edge);border-radius:6px;padding:4px;accent-color:var(--cyan,#65bcff)}

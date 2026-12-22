@@ -123,7 +123,8 @@ def save(chat_id, messages, *, working_pending=()):
                 and 0<len(ref["title"])<=160 and type(ref.get("revision")) is int and ref["revision"]>0
                 and isinstance(ref.get("preview"),str) and len(ref["preview"])<=480):
             row["noteRef"]={k:ref[k] for k in ("id","title","revision","preview")}
-        if m["role"]=="ai" and "visual" in m:
+        if "visual" in m and (m["role"]=="ai" or (isinstance(m["visual"],dict) and
+                m["visual"].get("type") in ("diagram","bar_chart","line_chart","scene"))):
             from visual_representation import validate_visual
             try:
                 row["visual"]=validate_visual(m["visual"])

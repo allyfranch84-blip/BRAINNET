@@ -3,7 +3,7 @@ import RichText from './RichText';
 import KnowledgeGraph from './KnowledgeGraph';
 
 import {FolderPlus,FilePlus2,Folder,FolderOpen,FileText,Network,PanelLeft,Trash2} from 'lucide-react';
-import {FlowEditor,readFlows,writeFlows} from './StructuredVisual';
+import {NoteVisual,readFlows,writeFlows} from './StructuredVisual';
 import {validVisual} from './visualSchema.mjs';
 
 const field='bn-field';
@@ -131,7 +131,7 @@ function LiveMarkdown({body,change,disabled,kernel,onNote,onResource,insertRef})
   </article>;
 }
 
-export default function WorkspaceNotes({kernel,chats=[],onChat,onFile,initialNoteId=null,onOpenTab,onDeleted,onDirtyChange,onContextChange}) {
+export default function WorkspaceNotes({kernel,active=false,saveToChat,chats=[],onChat,onFile,initialNoteId=null,onOpenTab,onDeleted,onDirtyChange,onContextChange}) {
   const [rows,setRows]=useState([]),[query,setQuery]=useState(''),[note,setNote]=useState(null);
   const [title,setTitle]=useState(''),[body,setBody]=useState(''),[status,setStatus]=useState(''),[busy,setBusy]=useState(false);
   const [map,setMap]=useState(false),[confirm,setConfirm]=useState(null);
@@ -299,8 +299,19 @@ export default function WorkspaceNotes({kernel,chats=[],onChat,onFile,initialNot
       if(!note.id&&draftFolder.current&&tree.paths.includes(draftFolder.current))assign(r.note.id,draftFolder.current);
       window.dispatchEvent(new CustomEvent('aios:notes_changed'));await refresh();}else setStatus(r?.error||'Não foi possível salvar');}finally{serial.current=false;setBusy(false);}}
   useEffect(()=>{if(!dirty)return;const warn=e=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty]);
+  useEffect(()=>{
+    if(!active||!note||busy||map)return;
+    function insert(e){
+      if(!validVisual(e.detail)||!['diagram','bar_chart','line_chart','scene'].includes(e.detail.type))return;
+      e.preventDefault();
+      setFlows(old=>[...old,e.detail]);
+      setStatus('Visual inserido no rascunho');
+    }
+    window.addEventListener('aios:insert_visual',insert);
+    return ()=>window.removeEventListener('aios:insert_visual',insert);
+  },[active,note,busy,map]);
   function renderFlows(){
-    return flows.map((flow,i)=><FlowEditor key={(note.id||'draft')+'-'+flows.length+'-'+i} data={flow}
+    return flows.map((flow,i)=><NoteVisual onChat={saveToChat} key={(note.id||'draft')+'-'+flows.length+'-'+i} data={flow}
       onChange={busy?null:value=>setFlows(list=>list.map((v,j)=>i===j?value:v))}
       onRemove={()=>setFlows(list=>list.filter((_,j)=>j!==i))}/>);
   }
@@ -335,6 +346,7 @@ export default function WorkspaceNotes({kernel,chats=[],onChat,onFile,initialNot
     <section><p role="status">{status}{dirty?' · alterações não salvas':''}</p>
       {map?<KnowledgeGraph kernel={kernel} kind="notes" onOpen={id=>{setMap(false);if(initialNoteId&&initialNoteId!==id)onOpenTab?.(id);else open(id);}}/>:note?<><input className={field} value={title} maxLength={160} disabled={busy} onChange={e=>setTitle(e.target.value)} placeholder="Título da nota" aria-label="Título da nota"/>
       <div className="bn-actions">{note.id&&<button onClick={()=>onOpenTab?.(note.id,note.title)}>Abrir em aba</button>}<button aria-expanded={linkOpen} onClick={()=>toggleLinks(!linkOpen)}>Link</button><button disabled={busy} onClick={()=>setFlows([...flows,{version:1,type:'diagram',title:'Fluxograma',nodes:[{id:'start',label:'Início',shape:'end',x:0,y:0}],edges:[]}])}>+ Diagrama</button>
+      <button disabled={busy} onClick={()=>setFlows([...flows,{version:1,type:'bar_chart',title:'Gráfico',unit:'valor',data:[{label:'A',value:0},{label:'B',value:0}]}])}>+ Gráfico</button>
       <button onClick={save} disabled={!canSave}>Salvar</button><button disabled={busy||!dirty} onClick={()=>{if(note.id)load(note);else{setNote(null);setTitle('');setBody('');}setStatus('Edição descartada');}}>Descartar edição</button></div>
       {linkOpen&&<div className="bn-actions">
         <select className={field} aria-label="Tipo de link" value={kind} onChange={e=>{
@@ -358,7 +370,7 @@ export default function WorkspaceNotes({kernel,chats=[],onChat,onFile,initialNot
       </div>}
       <LiveMarkdown key={(note.id||'new')+'-'+note.revision} body={body} change={setBody} disabled={busy}
         kernel={kernel} onNote={follow} onResource={resource} insertRef={insertRef}/>
-      {!flows.every(validVisual)&&<small>Preencha o nome do diagrama e os textos dos blocos.</small>}
+      {!flows.every(validVisual)&&<small>Revise os campos do gráfico ou diagrama antes de salvar.</small>}
       {encoded.length>200000&&<small>Nota acima de 200.000 caracteres.</small>}
       {renderFlows()}
       <div className="bn-actions"><button disabled={!note.id||dirty||busy} onClick={()=>{window.dispatchEvent(new CustomEvent("aios:note_context",{detail:{title:note.title}}));}}>Conversar sobre nota salva</button></div>

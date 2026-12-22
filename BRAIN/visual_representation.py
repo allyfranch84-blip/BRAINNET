@@ -69,6 +69,10 @@ def validate_visual(data):
             if not isinstance(source,str) or not isinstance(target,str) or source not in ids or target not in ids or source==target:
                 raise ValueError('Ligação inválida.')
             edges.append({'from':source,'to':target})
+        for node,raw in zip(nodes,data['nodes']):
+            if all(type(raw.get(k)) in (float,int) and abs(raw[k])<=100000 for k in ('x','y')):
+                node.update(x=raw['x'],y=raw['y'])
+                if raw.get('shape') in ('step','decision','end'):node['shape']=raw['shape']
         out.update(nodes=nodes,edges=edges)
     elif kind=='monitor_layout':
         monitors=[{'label':label(n.get('label'),72),'rect':rect(n.get('rect'))} for n in items(data.get('monitors'),1,8)]

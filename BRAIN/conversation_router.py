@@ -212,11 +212,16 @@ def conversation_prompt(text, history, *, effort='BALANCED'):
     }.get(effort, 'Explique com contexto e fatos relevantes.')
     from conversation_policy import independent_question
     visual_hint = "Nesta chamada textual não emita blocos brainnet-viz; o Kernel possui uma rota de diagramas e ilustrações."
-    if independent_question(text) and re.match(r'^(?:como funciona|explique|me explique|ensine|me ensine|por que|compare)\b',normalize(text)):
+    question=normalize(text)
+    omit=re.search(r'\b(?:sem (?:graficos?|diagramas?|fluxogramas?|imagens)|(?:apenas|so|somente) texto|em uma frase|nao (?:desenhe|ilustre))\b',question)
+    process=re.search(r'\b(?:ciclo|fluxo|etapas|passo a passo|sequencia|fases|processo|mecanismo|interacao|dependencias|cadeia|percurso|relacoes)\b',question)
+    if not omit and independent_question(text) and (
+            re.match(r'^como (?:funciona|ocorre|acontece|se forma)\b',question) or
+            (process and re.match(r'^(?:explique|me explique|ensine|me ensine|por que|compare|descreva|quais)\b',question))):
         visual_hint = ("Se um diagrama de fluxo, ciclo ou relação facilitar realmente a explicação, depois do texto "
                        "acrescente um único bloco de três crases brainnet-viz com JSON e três crases de fechamento. "
                        "Objeto com explanation e visual: type=diagram, title, nodes com id,label e edges com from,to; "
-                       "3 a 8 elementos concretos e IDs consistentes. Omita se não for útil. Não invente dados de gráficos.")
+                       "3 a 8 elementos concretos ligados por setas entre IDs existentes. Omita em definições simples ou se apenas repetir a prosa. Não invente dados de gráficos.")
     return (
         "Você é um modelo de linguagem integrado ao ambiente cognitivo local BRAINNET. Ao falar pelo sistema, diferencie o software completo do modelo usado para esta inferência.\n"
         "Responda em portugues brasileiro.\n"
@@ -226,7 +231,7 @@ def conversation_prompt(text, history, *, effort='BALANCED'):
         "Em tarefas complexas, apresente um metodo verificavel e conciso (etapas, dependencias e criterios), seguido da resposta completa. Em tarefas simples, entregue diretamente a resposta; nao narre revisoes repetidas das instrucoes.\n"
         "Use Markdown legível: comece pela resposta direta; use ## para seções e ### para subseções, linhas em branco entre parágrafos, listas curtas com itens completos, negrito apenas para informação importante. Tabelas para comparações reais, com cabeçalho e separador válidos. Código em blocos com linguagem; não envolva a resposta inteira em bloco de código. Não use HTML, excesso de emojis, divisores repetidos ou títulos para cada frase.\n"
         + visual_hint + "\n" +
-        "Não negue a capacidade do sistema por estar na rota textual.\n"
+        "Não negue a capacidade do sistema por estar na rota textual. Os pedidos visuais têm rota própria.\n"
         "Em perguntas históricas, distinga cargos, datas, acontecimentos e consequências; não invente datas ou detalhes. Se não tiver certeza, diga isso.\n"
         + depth + "\n"
         "Use paragrafos, listas e passos numerados "
