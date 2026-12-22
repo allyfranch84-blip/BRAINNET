@@ -152,12 +152,11 @@ class ContinuousVision:
                         side=320 if economy else round(384+256*level)
                         reduced.thumbnail((side,side),Image.Resampling.BOX)
                         summary=scan_frame(reduced,monitor or 1)['summary']
-                        detector={'status':'IDLE','candidates':[]}
-                        # A static scene still needs an initial semantic observation.
-                        # Subsequent detector calls remain bounded by the wave cadence.
-                        if not economy and (scene is None or level>=.45 or fps<=2 or
-                                            scene.get('detector_status') in ('IDLE', 'BUSY', 'CANCELLED')):
-                            detector=detect_configured(reduced,active=lambda:not self._stop.is_set() and valid() is True and not busy())
+                        # Every bounded wave analysis renews semantic evidence.
+                        # Skipping alternate analyses would erase valid object tracks.
+                        detector={'status':'ECONOMY','candidates':[]}
+                        if not economy:
+                            detector=detect_configured(frame,active=lambda:not self._stop.is_set() and valid() is True and not busy())
                         if not self._stop.is_set() and valid() is True:
                             scene=accumulator.update(summary,detector,sampled_at)
                             analysis_status=scene['status']
