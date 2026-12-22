@@ -147,5 +147,40 @@ class ObjectConceptBridgeTest(unittest.TestCase):
         self.recall.assert_not_called()
 
 
+class TransientConceptWaveTest(unittest.TestCase):
+    def test_scope_and_decay(self):
+        import numpy as np
+        from wave_scope import ScopedWaveField, indexed_task
+        now = [10.]
+        scoped = ScopedWaveField(clock=lambda: now[0])
+        vector = np.ones(64, dtype=np.complex64)
+        with scoped.transient_concept(vector, task_id='a') as field:
+            self.assertIsNone(field)
+        with indexed_task('a'):
+            with scoped.transient_concept(vector, task_id='b') as field:
+                self.assertIsNone(field)
+            with scoped.transient_concept(vector, task_id='a') as field:
+                self.assertIsNotNone(field)
+                initial = np.linalg.norm(field.context_vector())
+                now[0] += 2.
+                later = np.linalg.norm(field.context_vector())
+                self.assertGreater(initial, later)
+                self.assertGreater(later, 0.)
+                self.assertEqual(scoped.snapshot()['retained_fields'], 0)
+            self.assertEqual(scoped.snapshot()['retained_fields'], 0)
+
+    def test_wave_scores_distinguish_aligned_probes(self):
+        import numpy as np
+        from wave_scope import ScopedWaveField, indexed_task
+        vector = np.ones(64, dtype=np.complex64)
+        scoped = ScopedWaveField(clock=lambda: 10.)
+        with indexed_task('a'):
+            with scoped.transient_concept(vector, task_id='a') as field:
+                context = field.context_vector()
+                scores = [float(np.real(np.vdot(probe, context))) for probe in (-vector, vector)]
+                self.assertGreater(scores[1], scores[0])
+        self.assertEqual(scoped.snapshot()['retained_fields'], 0)
+
+
 if __name__ == '__main__':
     unittest.main()
