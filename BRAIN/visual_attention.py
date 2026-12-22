@@ -790,12 +790,13 @@ class LivePreview:
         self.show_edges = True
         self.evidence = OrderedDict()
         self._images = OrderedDict()
+        self._question = None
 
     def stop(self, key=None):
         with self.condition:
             if key is None or key == self.session:
                 self.session = self.latest = self.hint = None
-                self.evidence.clear(); self._images.clear()
+                self.evidence.clear(); self._images.clear(); self._question=None
                 self.condition.notify_all()
         return {'status':'STOPPED'}
 
@@ -811,7 +812,7 @@ class LivePreview:
             self.number=display["number"]
             self.revision,self.hint=0,None
             self.show_edges=True
-            self.evidence.clear(); self._images.clear()
+            self.evidence.clear(); self._images.clear(); self._question=None
             self.latest = None
             self.until = time.monotonic()+2
             threading.Thread(target=self._run,args=(key,display,height),
@@ -821,12 +822,49 @@ class LivePreview:
     def _active(self,key):
         return self.session==key and self.until>time.monotonic() and self.manager.allow_capture
 
+    def question(self, action, key, seq, revision):
+        """One bounded reference to the exact displayed frame, never sent to JS."""
+        stale={'status':'STALE_FRAME'}
+        with self.condition:
+            if not key or key!=self.session or type(seq) is not int or type(revision) is not int:
+                return stale
+            now=time.monotonic()
+            ref=(seq,revision)
+            if action=='release':
+                if self._question and self._question[0]==ref:
+                    self._question=None
+                    self.until=min(self.until,now+2)
+                return {'status':'RELEASED'}
+            if not self._active(key) or self.revision!=revision:
+                return stale
+            if action=='reserve':
+                row=self.evidence.get(seq)
+                encoded=self._images.get(seq)
+                if not row or row[1]!=revision or now-row[0]>2 or not encoded:
+                    return stale
+                self._question=(ref,now+40,row[2],encoded)
+            elif (action!='pulse' or not self._question or self._question[0]!=ref
+                  or self._question[1]<=now):
+                return stale
+            self.until=now+5
+            return {'status':'RESERVED'}
+
+    def _reserved(self,seq,revision):
+        # Called under the preview lock. A reservation never revives a stopped session.
+        q=self._question
+        if q and q[1]<=time.monotonic():
+            self._question=None
+            return None
+        return q if q and q[0]==(seq,revision) else None
+
     def describe(self, key, seq, revision):
         # Only bounded measurements for the exact frame shown when Send was pressed.
         with self.condition:
             if (not key or not self._active(key) or type(seq) is not int
                     or type(revision) is not int or revision!=self.revision):
                 return None
+            q=self._reserved(seq,revision)
+            if q:return q[2]
             row=self.evidence.get(seq)
             if not row or row[1]!=revision or time.monotonic()-row[0]>2:
                 return None
@@ -837,7 +875,8 @@ class LivePreview:
         from PIL import Image
         with self.condition:
             data=self.describe(key,seq,revision)
-            encoded=self._images.get(seq) if data else None
+            q=self._reserved(seq,revision) if data else None
+            encoded=q[3] if q else (self._images.get(seq) if data else None)
         if not encoded:return None
         with Image.open(io.BytesIO(base64.b64decode(encoded))) as im:
             frame=im.convert('RGB')
@@ -875,8 +914,10 @@ class LivePreview:
                     if worker is not None and self.hint and self.number==1:
                         worker.attention_until=self.hinted_at+4
                     self.revision=rev
-                    self.evidence.clear(); self._images.clear()
-            self.until=time.monotonic()+2
+                    self.evidence.clear(); self._images.clear(); self._question=None
+            now=time.monotonic()
+            if self._question and self._question[1]<=now:self._question=None
+            self.until=now+(5 if self._question else 2)
             self.condition.wait_for(lambda:key!=self.session or (self.latest and self.latest['seq']>after),.5)
             if key!=self.session:
                 return {'status':'STOPPED'}
@@ -1125,11 +1166,14 @@ def describe_preview(kernel,preview,context,data,text):
     from adaptive_resource_controller import current_task_budget
     key,seq,revision=context['key'],context['seq'],context['revision']
     valid=lambda:preview.current(key,revision)
-    stale=('STALE_FRAME','A sessão ou seleção mudou. Faça a pergunta novamente.')
+    def stale_reason():
+        if not preview.current(key,revision):
+            return 'STALE_FRAME','A prévia foi interrompida ou a região mudou durante a análise. Confira a seleção.'
+        return 'STALE_FRAME','O quadro enviado não está mais disponível. Aguarde a atualização da prévia.'
     number=re.search(r'\b(?:monitor|tela|display)\s*(\d+)',text,re.I)
     if number and int(number[1])!=data['monitor']:
         return 'SCOPE_MISMATCH',f"A prévia mostra o monitor {data['monitor']}. Selecione o monitor solicitado."
-    if not valid():return stale
+    if not valid():return stale_reason()
     if data.get('regiao') and re.search(r'\b(mesm[oa] (?:objeto|forma|figura|coisa)|trajetória|trajetoria|rastrear)\b',text,re.I):
         tracks=data.get('tracks',[])
         status='TRACK_HYPOTHESIS' if len(tracks)==1 and tracks[0]['samples']>=2 else 'INCONCLUSIVE'
@@ -1144,15 +1188,14 @@ def describe_preview(kernel,preview,context,data,text):
         if not combined:
             return motion
     frame=preview.pixels(key,seq,revision)
-    try:
-        items=inspect_chat_region(kernel,data)
-    except Exception:
-        items=[]
-    if not valid():return stale
-    summary=functional_scene(items,bool(data.get('regiao')))
-    # A browser's accessible controls do not describe the selected photograph.
     selected=bool(data.get('regiao'))
     controls=re.search(r'\b(interface|gui|menu|chat|botão|campo|barra)\b',text,re.I)
+    try:
+        items=[] if selected and not controls else inspect_chat_region(kernel,data)
+    except Exception:
+        items=[]
+    if not valid():return stale_reason()
+    summary=functional_scene(items,bool(data.get('regiao')))
     object_query=(selected and not controls) or re.search(r'\b(foto|figura|objeto|imagem|animal|fruta)\b',text,re.I)
     # Read the crop independently before considering a proposed label.
     proposal=selected and re.search(
@@ -1168,7 +1211,7 @@ def describe_preview(kernel,preview,context,data,text):
                   'Não deduza movimento nem direção de um quadro isolado.')
     if summary and not object_query and not combined:
         return 'GUI_HYPOTHESIS',f"Monitor {data['monitor']} · controles acessíveis atuais. "+summary
-    if frame is None:return stale
+    if frame is None:return stale_reason()
     suffix=' '+motion[1] if motion and (combined or motion[0] in ('MOTION_DIRECTION','MOTION_CHANGE')) else ''
     budget=current_task_budget.get()
     if budget is None:return 'UNAVAILABLE','Orçamento visual indisponível.'+suffix
@@ -1177,7 +1220,7 @@ def describe_preview(kernel,preview,context,data,text):
     model=observation_model('describe')
     result=describe_frame(kernel.vision,frame,budget,endpoint=OLLAMA_CHAT_URL,model=model,
                           valid=valid,question=question)
-    if not valid():return stale
+    if not valid():return stale_reason()
     if result['status']=='VISUAL_HYPOTHESIS':
         prefix='Leitura independente da sua sugestão. ' if blind else ''
         return result['status'],prefix+f"Hipótese visual · quadro {seq} ({model}) — "+result['description']+suffix

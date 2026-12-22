@@ -8553,6 +8553,8 @@ class BrainnetBridge:
             if not data:
                 return {**result,'status':'STALE_FRAME','reply':'A seleção ou o quadro mudou. Aguarde a atualização da prévia e envie novamente.'}
         import re
+        if not (data and data.get('regiao')) and re.search(r'\b(regi[ãa]o|[áa]rea)\s+(marcada|selecionada|demarcada)\b',text,re.I):
+            return {**result,'status':'TARGET_REQUIRED','reply':'Marque a região na prévia com um clique ou arraste. Os contornos numerados são automáticos.'}
         from visual_attention import asks_motion
         motion_query=asks_motion(text)
         if data and data.get('regiao') and re.search(r'\b(lembra|memória visual|memoria visual|associações|associacoes)\b',text,re.I):
@@ -8594,6 +8596,11 @@ class BrainnetBridge:
     def vision_preview(self, action, key=None, display=None, height=None, after=0, authorized=False):
         """Trusted MasterShell only. No exposure through the remote tool dispatcher."""
         try:
+            if action in ('reserve','pulse','release'):
+                manager=getattr(self._kernel,'visual_attention',None)
+                if not manager or not isinstance(display,dict) or not isinstance(key,str):
+                    return {'status':'STALE_FRAME'}
+                return manager.preview.question(action,key,after,display.get('revision'))
             if action in ('read','stop'):
                 manager=getattr(self._kernel,'visual_attention',None)
                 if not manager or not isinstance(key,str) or not key:

@@ -229,3 +229,56 @@ class Selection(unittest.TestCase):
             return recall(*args,**kwargs)
         memory.recall_concept=change
         self.assertEqual(self.chat('memória visual',self.ctx)['status'],'STALE_FRAME')
+
+    def test_slow_question_exact_crop(self):
+        p=self.preview
+        now=time.monotonic()
+        with patch.object(va.time,'monotonic',return_value=now) as clock:
+            self.assertEqual(p.question('reserve','local',7,0)['status'],'RESERVED')
+            p.evidence.clear()
+            p._images.clear()
+            for i in range(1,13):
+                clock.return_value=now+i
+                self.assertEqual(p.question('pulse','local',7,0)['status'],'RESERVED')
+            r=self.chat('o que é que está na região marcada',self.ctx)
+            self.assertEqual(r['status'],'VISUAL_HYPOTHESIS')
+            self.assertEqual(self.calls[-1][0],(40,20))
+            p.question('release','local',7,0)
+            self.assertIsNone(p.pixels('local',7,0))
+
+    def test_no_implicit_fullscreen(self):
+        self.data['regiao']=None
+        for context in (self.ctx,{}):
+            self.assertEqual(self.chat('o que é que está na região marcada',context)['status'],'TARGET_REQUIRED')
+        self.assertFalse(self.calls)
+
+    def test_stop_revokes_pending_question(self):
+        p=self.preview
+        p.question('reserve','local',7,0)
+        p.stop('local')
+        self.assertIsNone(p._question)
+        self.assertEqual(p.question('pulse','local',7,0)['status'],'STALE_FRAME')
+        self.assertFalse(p.current('local',0))
+
+    def test_new_selection_revokes_pin(self):
+        p=self.preview
+        p.question('reserve','local',7,0)
+        p.latest={'seq':9,'status':'FRAME','revision':1}
+        p.read('local',7,dict(revision=1,box=None))
+        self.assertIsNone(p._question)
+        self.assertEqual(self.chat('o que é isso?',self.ctx)['status'],'STALE_FRAME')
+
+    def test_no_revival_after_timeout(self):
+        p=self.preview
+        p.question('reserve','local',7,0)
+        with patch.object(va.time,'monotonic',return_value=p.until+1):
+            self.assertEqual(p.question('pulse','local',7,0)['status'],'STALE_FRAME')
+            self.assertIsNone(p.pixels('local',7,0))
+
+    def test_expired_pin_with_live_session(self):
+        p=self.preview
+        p.question('reserve','local',7,0)
+        p.until=time.monotonic()+90
+        with patch.object(va.time,'monotonic',return_value=time.monotonic()+41):
+            self.assertIsNone(p.pixels('local',7,0))
+            self.assertIsNone(p._question)

@@ -3040,6 +3040,7 @@ function VisionPreview({messages=[],pending=false,onSend}={}){
     return ()=>el.removeEventListener("wheel",wheel);
   },[run]);
   useEffect(()=>{if(thread.current)thread.current.scrollTop=thread.current.scrollHeight;},[messages,expanded,pending]);
+  const asking=useRef(false);
   async function ask(e,question=null){
     e.preventDefault();
     const text=(typeof question==="string"?question:draft).trim(),snapshot=shown.current;
@@ -3047,9 +3048,39 @@ function VisionPreview({messages=[],pending=false,onSend}={}){
     if(run&&(!snapshot||snapshot.revision!==hint.current.revision||drag.current)){
       setNotice("Aguarde a seleção aparecer no próximo quadro.");return;
     }
-    setNotice("");if(!question)setDraft("");
-    const result=await onSend(text,null,null,{surface:"vision",...(run?snapshot:{})});
-    if(!question&&(!result||result.status==="STALE_FRAME"))setDraft(old=>old||text);
+    if(asking.current)return;
+    if(!hint.current.box&&/(?:^|\s)(regi[ãa]o|[áa]rea)\s+(marcada|selecionada|demarcada)\b/i.test(text)){
+      setNotice("Clique ou arraste na prévia para marcar a região. As formas numeradas são automáticas.");return;
+    }
+    asking.current=true;
+    let timer=null,reserved=false;
+    const same=()=>shown.current?.key===snapshot?.key&&hint.current.revision===snapshot?.revision&&!drag.current&&!document.hidden;
+    const signal=action=>window.pywebview.api.vision_preview(action,snapshot.key,{revision:snapshot.revision},null,snapshot.seq);
+    try{
+      if(run){
+        const receipt=await signal("reserve");
+        reserved=receipt?.status==="RESERVED";
+        if(!reserved||!same()){
+          setNotice("O quadro mudou. Confira a seleção e envie novamente.");return;
+        }
+        let busy=false;
+        timer=setInterval(async()=>{
+          if(!same()||busy)return;
+          busy=true;
+          try{await signal("pulse");}catch{}finally{busy=false;}
+        },1000);
+      }
+      setNotice("");if(!question)setDraft("");
+      const result=await onSend(text,null,null,{surface:"vision",...(run?snapshot:{})});
+      if(!question&&(!result||["STALE_FRAME","TARGET_REQUIRED"].includes(result.status)))setDraft(old=>old||text);
+    }catch{
+      if(!question)setDraft(old=>old||text);
+      setNotice("Não foi possível concluir a consulta. Confira a prévia e tente novamente.");
+    }finally{
+      if(timer!==null)clearInterval(timer);
+      if(reserved){try{await signal("release");}catch{}}
+      asking.current=false;
+    }
   }
   const [refresh,setRefresh]=useState(0);
   const [wave,setWave]=useState(null),autoOpened=useRef(false);
