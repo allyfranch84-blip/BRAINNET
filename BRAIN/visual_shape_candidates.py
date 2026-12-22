@@ -1,10 +1,10 @@
 """Bounded CPU polygon evidence, not object identity or action."""
-def shape_candidates(gray):
+def shape_candidates(gray, *, outlines=False, edges=None):
     import cv2
     import numpy as np
     h,w=gray.shape
     if min(h,w)<16:return []
-    edge=cv2.Canny(gray,45,120)
+    edge=cv2.Canny(gray,45,120) if edges is None else edges
     contours,_=cv2.findContours(edge,cv2.RETR_LIST,cv2.CHAIN_APPROX_SIMPLE)
     candidates=[]
     for contour in sorted(contours,key=cv2.contourArea,reverse=True)[:256]:
@@ -30,5 +30,8 @@ def shape_candidates(gray):
         box=[x,y,x+bw,y+bh]
         if any(all(abs(a-b)<=5 for a,b in zip(box,r['_px'])) for r in candidates):continue
         candidates.append({'kind':kind,'box':[round(x/w,4),round(y/h,4),round((x+bw)/w,4),round((y+bh)/h,4)],'_px':box})
+        if outlines:
+            # Preserve measured vertices, including non-rectangular outlines.
+            candidates[-1]['outline']=[[round(float(u/w),4),round(float(v/h),4)] for u,v in pts]
         if len(candidates)>=16:break
     return [{k:v for k,v in r.items() if k!='_px'} for r in candidates]

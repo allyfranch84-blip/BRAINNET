@@ -16,6 +16,8 @@ class VisualAttentionManager:
                  max_remembered_regions=64, region_memory_ttl=120.0,
                  ocr_cache_capacity=64, ocr_cache_ttl=30.0):
         if refresh_interval<=0 or min_capture_interval<=0 or min_observation_interval<=0: raise ValueError('intervals must be positive')
+        self.preview = LivePreview(self)
+        self._last_foveal_sample = None
         self.kernel=kernel;self.refresh_interval=float(refresh_interval);self.min_capture_interval=float(min_capture_interval)
         self.enable_ocr=enable_ocr;self.include_sensitive=include_sensitive;self.clock=clock
         self.allow_capture=allow_capture
@@ -45,6 +47,7 @@ class VisualAttentionManager:
         if self._running:return
         self._running=True;self._stop_event.clear();self._thread=threading.Thread(target=self._loop,daemon=True);self._thread.start()
     def stop(self):
+        self.preview.stop()
         self._running=False;self._stop_event.set()
         worker=getattr(self,'_continuous_vision',None)
         if worker is not None:worker.stop()
@@ -387,6 +390,7 @@ class VisualAttentionManager:
                         return result('TARGET_CHANGED')
                     if self.clock()-started >= deadline_seconds:
                         return result('BUDGET_EXHAUSTED')
+                    self._last_foveal_sample = (self.clock(), tuple(roi))
                     if symbol_mode:
                         from itertools import islice
                         remaining=max_symbol_candidates-shape_regions
@@ -509,3 +513,183 @@ class VisualAttentionManager:
             s=self._last_summary
             return f"[VISAO PERIFERICA] Processo: {s['focused_process']} | UIA: {'disponivel' if s['uia_available'] else 'indisponivel'}"
     def refresh(self): return self._scan_peripheral()
+
+
+def preview_displays():
+    """Physical device coordinates, including displays to the left of the primary."""
+    import re
+    import win32api
+    displays = []
+    for handle, _, _ in win32api.EnumDisplayMonitors():
+        device = win32api.GetMonitorInfo(handle)['Device']
+        match = re.search(r'DISPLAY([0-9]+)$', device, re.I)
+        if not match:
+            continue
+        mode = win32api.EnumDisplaySettingsEx(device, -1, 0)
+        w, h = int(mode.PelsWidth), int(mode.PelsHeight)
+        if h >= 480 and 0 < w <= 4*h and w*h <= 8294400:
+            displays.append(dict(number=int(match[1]), width=w, height=h,
+                                 left=int(mode.Position_x), top=int(mode.Position_y)))
+    return sorted(displays, key=lambda row:row['number'])
+
+
+def _preview_analysis(frame, previous, display, search):
+    """Fast peripheral scan; the selected region drives a full-resolution detail sample."""
+    import cv2
+    import numpy as np
+    from visual_shape_candidates import shape_candidates
+    height, width = frame.shape[:2]
+    scale = min(1., 560/width, 480/height)
+    small = cv2.resize(frame, (max(1,round(width*scale)),max(1,round(height*scale))))
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    edges = cv2.Canny(gray,45,120)
+    shapes = shape_candidates(gray, outlines=True, edges=edges)
+    grid = (32,18)
+    summary = cv2.resize(gray,grid,interpolation=cv2.INTER_AREA)
+    salience = cv2.resize(edges,grid,interpolation=cv2.INTER_AREA)
+    reason = 'contrast'
+    if previous is not None:
+        movement = cv2.absdiff(summary,previous)
+        if movement.max() >= 15:
+            salience, reason = movement, 'change'
+    focus = None
+    if search:
+        x,y,r,b = search
+        u,v = ((x+r)/2-display['left'])/width, ((y+b)/2-display['top'])/height
+        if 0<=u<1 and 0<=v<1:
+            focus = (u,v,'search')
+    if focus is None and salience.max() >= 3:
+        _,_,_,(i,j) = cv2.minMaxLoc(cv2.GaussianBlur(salience,(3,3),0))
+        focus = ((i+.5)/32,(j+.5)/18,reason)
+    detail = None
+    if focus:
+        u,v,reason = focus
+        x,y = int(u*width),int(v*height)
+        radius = max(12,round(height*.065))
+        crop = frame[max(0,y-radius):y+radius,max(0,x-radius):x+radius]
+        rgb = cv2.mean(crop)[:3][::-1]
+        detail = dict(x=u,y=v,reason=reason,color='#'+''.join('%02x'%round(c) for c in rgb),
+                      contrast=round(float(cv2.cvtColor(crop,cv2.COLOR_BGR2GRAY).std()),1))
+    return summary,detail,shapes,edges
+
+
+class LivePreview:
+    """One volatile frame per active tab. No persistence, actions, or implicit startup."""
+    def __init__(self, manager):
+        self.manager = manager
+        self.condition = threading.Condition()
+        self.session = None
+        self.latest = None
+        self.until = 0.
+
+    def stop(self, key=None):
+        with self.condition:
+            if key is None or key == self.session:
+                self.session = self.latest = None
+                self.condition.notify_all()
+        return {'status':'STOPPED'}
+
+    def start(self, display, height, *, authorized=False):
+        if authorized is not True or not self.manager.allow_capture:
+            return {'status':'DENIED'}
+        if type(height) is not int or height not in (480,720,900,1080) or height>display['height']:
+            return {'status':'INVALID_SIZE'}
+        with self.condition:
+            if self.session and self.until>time.monotonic():
+                return {'status':'BUSY'}
+            key = self.session = secrets.token_hex(16)
+            self.latest = None
+            self.until = time.monotonic()+2
+            threading.Thread(target=self._run,args=(key,display,height),
+                             name='brainnet-live-preview',daemon=True).start()
+            return {'status':'STARTING','key':key}
+
+    def _active(self,key):
+        return self.session==key and self.until>time.monotonic() and self.manager.allow_capture
+
+    def read(self,key,after):
+        with self.condition:
+            if not key or key!=self.session or type(after) is not int:
+                return {'status':'STOPPED'}
+            if self.until<=time.monotonic():
+                self.stop(key)
+                return {'status':'STOPPED'}
+            self.until=time.monotonic()+2
+            self.condition.wait_for(lambda:key!=self.session or (self.latest and self.latest['seq']>after),.5)
+            if key!=self.session:
+                return {'status':'STOPPED'}
+            if self.latest and self.latest['seq']>after:
+                row=self.latest
+                if row['status']!='FRAME':
+                    self.stop(key)
+                return row
+            return {'status':'WAITING'}
+
+    def _run(self,key,display,height):
+        import base64
+        previous = None
+        seq = 0
+        sample = {}
+        def publish(row):
+            with self.condition:
+                if self._active(key):
+                    self.latest=row
+                    self.condition.notify_all()
+        try:
+            import cv2
+            import mss
+            import numpy as np
+            from PIL import Image
+            from visual_object_detector import detect_configured
+            def encode(ext,img,opts=()):
+                ok,buf=cv2.imencode(ext,img,list(opts))
+                if not ok:raise ValueError('ENCODE_FAILED')
+                return base64.b64encode(buf).decode('ascii')
+            def classify(image,number):
+                try:
+                    result=detect_configured(Image.fromarray(image),active=lambda:self._active(key))
+                    info=dict(seq=number,status=result['status'],items=result['candidates'])
+                    if info['items']:
+                        info['image']=encode('.jpg',cv2.cvtColor(image,cv2.COLOR_RGB2BGR))
+                except Exception:
+                    info=dict(seq=number,status='UNAVAILABLE',items=[])
+                if self._active(key):sample['result']=info
+            region={k:display[k] for k in ('left','top','width','height')}
+            width=round(display['width']*height/display['height'])
+            next_tick=time.monotonic()
+            detector=None
+            next_detection=0.
+            with mss.mss() as camera:
+                while self._active(key):
+                    if display not in preview_displays():
+                        publish(dict(status='TARGET_CHANGED',seq=seq+1))
+                        return
+                    raw=np.asarray(camera.grab(region))
+                    if not self._active(key):break
+                    if raw.shape[:2]!=(display['height'],display['width']) or display not in preview_displays():
+                        publish(dict(status='TARGET_CHANGED',seq=seq+1))
+                        return
+                    seq+=1
+                    gaze=self.manager._last_foveal_sample
+                    search=gaze[1] if gaze and 0<=self.manager.clock()-gaze[0]<.45 else None
+                    previous,focus,shapes,edges=_preview_analysis(raw,previous,display,search)
+                    if time.monotonic()>=next_detection and (detector is None or not detector.is_alive()):
+                        next_detection=time.monotonic()+2
+                        ratio=min(1,480/display['width'],480/display['height'])
+                        image=cv2.cvtColor(cv2.resize(raw,None,fx=ratio,fy=ratio),cv2.COLOR_BGRA2RGB)
+                        detector=threading.Thread(target=classify,args=(image,seq),daemon=True)
+                        detector.start()
+                    scaled=cv2.resize(raw,(width,height)) if height!=display['height'] else raw
+                    jpeg=encode('.jpg',cv2.cvtColor(scaled,cv2.COLOR_BGRA2BGR),[cv2.IMWRITE_JPEG_QUALITY,76])
+                    publish(dict(status='FRAME',seq=seq,image=jpeg,edges=encode('.png',edges),
+                                 shapes=shapes,focus=focus,objects=sample.get('result'),action_authorized=False))
+                    next_tick=max(next_tick+.04,time.monotonic())
+                    with self.condition:
+                        self.condition.wait_for(lambda:not self._active(key),max(0,next_tick-time.monotonic()))
+        except Exception as exc:
+            publish(dict(status='CAPTURE_FAILED',seq=seq+1,reason=type(exc).__name__))
+        finally:
+            with self.condition:
+                if self.session==key and self.latest and self.latest['status']!='FRAME':
+                    self.condition.wait_for(lambda:key!=self.session,2)
+                self.stop(key)

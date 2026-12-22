@@ -1976,7 +1976,7 @@ function KernelConsole({ logs, open, onToggle }) {
 let _uid = 0;
 const uid = () => ++_uid;
 const readLS = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
-const VIEW_NAMES = { settings: "Configurações", editor:"Editor de código", notes: "Notas", automations: "Automações", home: "Início", chat: "Conversa", brain: "Cérebro", semantic: "Rede Semântica", waves: "Ondas", telemetry: "Telemetria", schema: "Painel" };
+const VIEW_NAMES = { settings: "Configurações", editor:"Editor de código", notes: "Notas", automations: "Automações", home: "Início", chat: "Conversa", brain: "Cérebro", semantic: "Rede Semântica", waves: "Ondas", vision: "Visão ao vivo", telemetry: "Telemetria", schema: "Painel" };
 
 const groupSkills = (skills) => {
   const loose = []; const map = new Map();
@@ -2604,7 +2604,7 @@ export default function MasterShell() {
     browserTabsRef.current=browserTabsRef.current.filter(t=>t.id!==id);setBrowserTabs(old=>old.filter(t=>t.id!==id));
     setView(old=>old===id?(browserTabsRef.current.at(-1)?.id||browserReturnView.current||"home"):old);
   };
-  const known = !!activeBrowser || noteTabs.some(t=>view==='note-'+t.id) || view === "notes" || ["settings","editor"].includes(view) || view === "automations" || view === "home" || view === "chat" || view === "semantic" || view === "waves" || view === "telemetry" || view === "schema" || skills.some((s) => s.id === view);
+  const known = !!activeBrowser || noteTabs.some(t=>view==='note-'+t.id) || view === "notes" || ["settings","editor"].includes(view) || view === "automations" || view === "home" || view === "chat" || view === "semantic" || view === "vision" || view === "waves" || view === "telemetry" || view === "schema" || skills.some((s) => s.id === view);
   const v = known ? view : "home";
   const activeSkill = skills.find((s) => s.id === v) || null;
   const activity = Math.min(1, 0.22 + (voiceOn ? 0.35 : 0) + (pending ? 0.4 : 0));
@@ -2770,6 +2770,10 @@ export default function MasterShell() {
     )}
                     </Bubble>
                   </motion.div>
+                ) : v === "vision" ? (
+                  <motion.div key="vision" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}>
+                    <GuiRecoveryBoundary scope="vision" onBack={()=>navigate("home")}><VisionPreview /></GuiRecoveryBoundary>
+                  </motion.div>
                 ) : v === "waves" ? (
                   <motion.div key="waves" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><GuiRecoveryBoundary scope="waves" onBack={()=>navigate("home")}><Suspense fallback={<p role="status">Carregando ondas…</p>}><WaveViewer kernel={kernel} lite={lite}/></Suspense></GuiRecoveryBoundary></motion.div>
                 ) : v === "telemetry" ? (
@@ -2853,4 +2857,190 @@ export default function MasterShell() {
       )}
     </ShellFxCtx.Provider>
   );
+}
+
+const visionNames={square:"Quadrado",rectangle:"Retângulo",triangle:"Triângulo",round:"Forma circular"};
+const visionReasons={search:"Busca foveal recente",change:"Mudança local",contrast:"Contraste"};
+const visionErrors={TARGET_CHANGED:"O monitor mudou. Atualize a lista.",BUSY:"Uma prévia já está ativa. Aguarde dois segundos.",STOPPED:"A captura foi interrompida.",DENIED:"Captura não autorizada.",INVALID_SIZE:"Resolução indisponível.",CAPTURE_FAILED:"Falha ao capturar o monitor.",UNAVAILABLE:"Abra esta aba na Master Shell com o Kernel atualizado."};
+
+async function previewImage(data,type="jpeg"){
+  const image=new Image();
+  image.src="data:image/"+type+";base64,"+data;
+  await image.decode();
+  return image;
+}
+
+function paintVision(canvas,frame,image,edge,options){
+  const w=image.naturalWidth,h=image.naturalHeight;
+  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+  const ctx=canvas.getContext("2d",{alpha:false});
+  const scale=Math.max(1,h/620);
+  ctx.drawImage(image,0,0);
+  if(edge){
+    ctx.save();
+    ctx.globalCompositeOperation="screen";ctx.globalAlpha=.83;
+    ctx.drawImage(edge,0,0,w,h);ctx.restore();
+  }
+  ctx.save();
+  ctx.lineWidth=1.6*scale;ctx.lineJoin="round";
+  ctx.font="bold "+Math.round(12*scale)+"px sans-serif";
+  if(options.shapes)frame.shapes.forEach((shape,index)=>{
+    ctx.strokeStyle="#5bfff1";ctx.shadowColor="#001c20";ctx.shadowBlur=3;
+    ctx.beginPath();
+    shape.outline.forEach(([x,y],i)=>i?ctx.lineTo(x*w,y*h):ctx.moveTo(x*w,y*h));
+    ctx.closePath();ctx.stroke();
+    const x=Math.min(w-24*scale,shape.box[0]*w),y=Math.max(0,shape.box[1]*h-18*scale);
+    ctx.fillStyle="#052e33";ctx.fillRect(x,y,23*scale,18*scale);
+    ctx.fillStyle="#82fff0";ctx.fillText(String(index+1),x+4*scale,y+13*scale);
+  });
+  if(options.focus && frame.focus){
+    const x=frame.focus.x*w,y=frame.focus.y*h;
+    ctx.shadowColor="#201400";ctx.shadowBlur=4;
+    ctx.strokeStyle="#ffca61";ctx.fillStyle="#ffca61";
+    ctx.beginPath();ctx.arc(x,y,h*.065,0,Math.PI*2);ctx.stroke();
+    ctx.beginPath();ctx.arc(x,y,3.5*scale,0,Math.PI*2);ctx.fill();
+  }
+  ctx.restore();
+}
+
+function VisionPreview(){
+  const canvas=useRef(null),options=useRef({focus:true,shapes:true,edges:false});
+  const [layers,setLayers]=useState(options.current);
+  const [displays,setDisplays]=useState([]),[number,setNumber]=useState(0),[height,setHeight]=useState(480);
+  const [run,setRun]=useState(false),[error,setError]=useState(""),[stats,setStats]=useState(null);
+  const [refresh,setRefresh]=useState(0);
+  const display=displays.find(d=>d.number===number);
+  useEffect(()=>{
+    let cancelled=false;
+    (async()=>{
+      try{
+        const result=await window.pywebview?.api?.vision_preview?.("list");
+        if(cancelled)return;
+        if(!result?.monitors?.length)throw new Error(result?.status==="AVAILABLE"?"Nenhum monitor compatível.":visionErrors.UNAVAILABLE);
+        setDisplays(result.monitors);setNumber(result.monitors[0].number);setHeight(480);setError("");
+      }catch(e){if(!cancelled){setDisplays([]);setError(e.message||visionErrors.UNAVAILABLE);}}
+    })();
+    return ()=>{cancelled=true;};
+  },[refresh]);
+  useEffect(()=>{
+    if(!run)return;
+    const api=window.pywebview.api;
+    let alive=true,key=null,seq=0,count=0,fps=null,since=performance.now(),last=-Infinity;
+    const stop=()=>{
+      alive=false;
+      if(key){const id=key;key=null;api.vision_preview("stop",id).catch(()=>{});}
+    };
+    const hide=()=>{if(document.hidden){stop();setRun(false);setStats(null);}};
+    document.addEventListener("visibilitychange",hide);
+    (async()=>{
+      try{
+        const start=await api.vision_preview("start",null,display,height,0,true);
+        if(!start?.key)throw new Error(visionErrors[start?.status]||visionErrors.UNAVAILABLE);
+        key=start.key;
+        if(!alive){stop();return;}
+        since=performance.now();
+        // Overlap only one bridge read with decoding. Never buffer a sequence of pictures.
+        const pull=()=>api.vision_preview("read",key,null,null,seq).catch(()=>({status:"UNAVAILABLE"}));
+        let pending=pull();
+        while(alive){
+          const frame=await pending;
+          if(!alive)break;
+          if(frame.status==="WAITING"){pending=pull();continue;}
+          if(frame.status!=="FRAME")throw new Error(visionErrors[frame.status]||visionErrors.CAPTURE_FAILED);
+          seq=frame.seq;
+          pending=pull();
+          const opts=options.current;
+          const [image,edge]=await Promise.all([previewImage(frame.image),opts.edges?previewImage(frame.edges,"png"):null]);
+          if(!alive||!canvas.current)break;
+          paintVision(canvas.current,frame,image,edge,opts);
+          count++;
+          const now=performance.now();
+          if(now-since>=1000){fps=(count*1000/(now-since)).toFixed(1);count=0;since=now;}
+          if(now-last>=160){
+            setStats({fps,seq,w:image.naturalWidth,h:image.naturalHeight,focus:frame.focus,shapes:frame.shapes,objects:frame.objects});
+            last=now;
+          }
+        }
+      }catch(e){
+        if(alive){setError(e.message||visionErrors.CAPTURE_FAILED);setRun(false);setStats(null);}
+      }finally{stop();}
+    })();
+    return ()=>{document.removeEventListener("visibilitychange",hide);stop();};
+  },[run,display,height]);
+  const focus=stats?.focus,objects=stats?.objects;
+  return <section className="bn-eye" aria-label="Visão ao vivo">
+    <style>{`
+      .bn-eye{height:100%;overflow:auto;background:#0b121b;color:#e2edf6;border:1px solid #283948;border-radius:20px;padding:clamp(12px,2vw,26px);font-size:14px;line-height:1.5}
+      .bn-eye header,.bn-eye .controls,.bn-eye .layers,.bn-eye .metric{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+      .bn-eye header,.bn-eye .metric{justify-content:space-between}
+      .bn-eye h2{font-size:22px;font-weight:600;letter-spacing:-.5px;margin:0}
+      .bn-eye small,.bn-eye .caption{font-size:12px;color:#99b0c4}
+      .bn-eye select,.bn-eye button{background:#152332;color:inherit;border:1px solid #30485c;border-radius:9px;padding:8px 12px;font:inherit}
+      .bn-eye button:not(:disabled){cursor:pointer}
+      .bn-eye :disabled{opacity:.55}
+      .bn-eye .start{background:#74eadb;color:#062e31;font-weight:650}
+      .bn-eye .stop{border-color:#ed9994;color:#ffb5af}
+      .bn-eye .layout{display:flex;gap:20px;flex-wrap:wrap;margin:20px 0}
+      .bn-eye .screen{flex:3 1 460px;min-width:0}
+      .bn-eye .stage{position:relative;display:grid;place-items:center;border:1px solid #2a3a49;border-radius:14px;background:radial-gradient(ellipse at center,#132836,#070d14);overflow:hidden;min-height:210px}
+      .bn-eye .stage canvas{display:block;max-height:58vh;width:100%;object-fit:contain}
+      .bn-eye .data{flex:1 1 235px;min-width:0}
+      .bn-eye .metric{font:12px monospace;color:#91ebdc;padding:12px 0}
+      .bn-eye h3{font-size:14px;font-weight:600;margin:0 0 8px}
+      .bn-eye .block{padding:14px 0;border-top:1px solid #263747}
+      .bn-eye .block:first-child{padding-top:0;border:0}
+      .bn-eye .layers label{cursor:pointer;display:flex;align-items:center;gap:6px}
+      .bn-eye input{accent-color:#74eadb}
+      .bn-eye .row{display:flex;align-items:center;gap:8px;padding:3px 0;font-size:13px}
+      .bn-eye .row b{width:24px;text-align:center;background:#123539;color:#82fff0;border-radius:4px;font:12px/20px monospace}
+      .bn-eye .row small{margin-left:auto}
+    `}</style>
+    <header><div><h2>Visão ao vivo</h2><small>Captura local · Meta de 25 fps</small></div>
+      <div className="controls">
+        <select aria-label="Monitor" disabled={run} value={number} onChange={e=>{setNumber(+e.target.value);setHeight(480);}}>
+          {displays.map(d=><option key={d.number} value={d.number}>Monitor {d.number} · {d.width} × {d.height}</option>)}
+        </select>
+        <select aria-label="Resolução" disabled={run} value={height} onChange={e=>setHeight(+e.target.value)}>
+          {[480,720,900,1080].filter(h=>h<=(display?.height||480)).map(h=><option key={h} value={h}>{h}p</option>)}
+        </select>
+        {!run&&<button type="button" onClick={()=>setRefresh(n=>n+1)}>Atualizar</button>}
+        <button type="button" className={run?"stop":"start"} disabled={!display} onClick={()=>{setError("");setStats(null);setRun(!run);}}>{run?"Parar":"Iniciar visão"}</button>
+      </div>
+    </header>
+    {error&&<p role="alert" style={{color:"#ffb5af",marginTop:12}}>{error}</p>}
+    <div className="layout">
+      <div className="screen">
+        <div className="stage" style={{aspectRatio:run&&stats?"auto":"16/9"}}>
+          {run&&<canvas ref={canvas} aria-label="Tela capturada com sobreposições de atenção" style={{display:stats?"block":"none"}}/>}
+          {!stats&&<div style={{textAlign:"center",padding:24}}>
+            <svg width="64" height="44" viewBox="0 0 64 44" fill="none" stroke="#74eadb" strokeWidth="1.7" style={{margin:"0 auto 16px"}}><path d="M3 22Q32 -16 61 22Q32 60 3 22Z"/><circle cx="32" cy="22" r="10"/><circle cx="32" cy="22" r="3" fill="#74eadb"/></svg>
+            <strong>{run?"Aguardando o primeiro quadro…":"Prévia desligada"}</strong>
+            <p className="caption">{run?"":"Escolha o monitor e inicie a visão para ver o foco da BrainNet."}</p>
+          </div>}
+        </div>
+        <div className="metric"><span>{stats?"AO VIVO · "+stats.w+" × "+stats.h:"SEM TRANSMISSÃO"}</span><span>{stats?.fps??"—"} fps · Quadro {stats?.seq??"—"}</span></div>
+        <div className="layers">{[["focus","Foco"],["shapes","Formas"],["edges","Bordas"]].map(([id,label])=><label key={id}><input type="checkbox" checked={layers[id]} onChange={()=>{options.current={...layers,[id]:!layers[id]};setLayers(options.current);}}/>{label}</label>)}</div>
+        <p className="caption" style={{marginTop:14}}>O foco aparece só na prévia. Para evitar o efeito de espelho, deixe a BrainNet em outro monitor. Sair da aba interrompe a prévia.</p>
+      </div>
+      <div className="data">
+        <div className="block"><h3 style={{color:"#ffca61"}}>Foco de atenção</h3>
+          {focus?<><div>{visionReasons[focus.reason]} · {Math.round(focus.x*100)}%, {Math.round(focus.y*100)}%</div>
+            <div className="row"><span style={{background:focus.color,width:16,height:16,borderRadius:4,border:"1px solid #738da3"}}/>Cor média {focus.color} <small>Contraste {focus.contrast}</small></div></>:<small>Sem foco detectado</small>}
+        </div>
+        <div className="block"><h3 style={{color:"#82fff0"}}>Formas · {stats?.shapes.length??0}</h3>
+          <div style={{maxHeight:194,overflowY:"auto"}}>{stats?.shapes.map(({kind,box},i)=><div key={i} className="row"><b>{i+1}</b>{visionNames[kind]||kind}<small>{Math.round((box[2]-box[0])*stats.w)} × {Math.round((box[3]-box[1])*stats.h)} px</small></div>)}</div>
+          <small>Hipóteses geométricas do quadro exibido.</small>
+        </div>
+        <div className="block"><h3>Objetos · YOLOX</h3>
+          {!objects?.items?.length?<small>{({DISABLED:"Detector local não configurado.",EMPTY_SAMPLE:"Nenhum objeto na amostra.",BUSY:"Detector ocupado.",UNAVAILABLE:"Detector indisponível."})[objects?.status]||"Sem amostra"}</small>:<>
+            <div style={{position:"relative"}}><img style={{width:"100%",display:"block"}} alt={"Amostra do quadro "+objects.seq} src={"data:image/jpeg;base64,"+objects.image}/>
+              {objects.items.map(({box:[x,y,r,b]},i)=><span key={i} style={{position:"absolute",left:x*100+"%",top:y*100+"%",width:(r-x)*100+"%",height:(b-y)*100+"%",border:"1px solid #afacff",color:"white",fontSize:10}}><b style={{background:"#433e83"}}>{i+1}</b></span>)}
+            </div>
+            <small>Hipóteses do quadro {objects.seq}</small>
+            {objects.items.map((item,i)=><div key={i} className="row"><b>{i+1}</b>{item.label}<small>{Math.round(item.score*100)}%</small></div>)}
+          </>}
+        </div>
+      </div>
+    </div>
+  </section>;
 }

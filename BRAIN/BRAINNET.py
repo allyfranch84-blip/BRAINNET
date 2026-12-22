@@ -8431,6 +8431,29 @@ class BrainnetBridge:
             return {"ok":bool(webbrowser.open(url,new=2))}
         except Exception as exc:return {"ok":False,"error":str(exc)[:300]}
 
+    def vision_preview(self, action, key=None, display=None, height=None, after=0, authorized=False):
+        """Trusted MasterShell only. No exposure through the remote tool dispatcher."""
+        try:
+            if action in ('read','stop'):
+                manager=getattr(self._kernel,'visual_attention',None)
+                if not manager or not isinstance(key,str) or not key:
+                    return {'status':'STOPPED'}
+                return manager.preview.stop(key) if action=='stop' else manager.preview.read(key,after)
+            origin=getattr(self,'_preview_origin',None)
+            if not origin or self._window.get_current_url().split('?',1)[0].split('#',1)[0].rstrip('/')!=origin:
+                return {'status':'DENIED'}
+            from visual_attention import preview_displays
+            monitors=preview_displays()
+            if action=='list':
+                return {'status':'AVAILABLE','monitors':monitors}
+            if action=='start' and authorized is True and isinstance(display,dict):
+                matches=[d for d in monitors if d['number']==display.get('number')]
+                if len(matches)!=1 or matches[0]!=display:return {'status':'TARGET_CHANGED'}
+                return self._kernel.get_foveal_attention().preview.start(matches[0],height,authorized=True)
+            return {'status':'DENIED'}
+        except Exception as exc:
+            return {'status':'UNAVAILABLE','reason':type(exc).__name__}
+
     def get_genesis_status(self):
         manager=getattr(self._kernel,'visual_attention',None)
         worker=getattr(manager,'_continuous_vision',None)
@@ -8866,6 +8889,7 @@ if __name__ == "__main__":
         background_color="#0d0d14",
     )
     bridge._window = window
+    bridge._preview_origin = shell_url
     # Enable editing menus only in the trusted local GUI, not remote tabs.
     from shell_text_menu import attach_shell_text_menu
     attach_shell_text_menu(window,shell_url,logger)
@@ -8873,6 +8897,9 @@ if __name__ == "__main__":
     shutdown_guard = threading.Lock()
     shutdown_started = threading.Event()
     def shutdown_minimal():
+        manager=getattr(kernel,'visual_attention',None)
+        if getattr(manager,'preview',None) is not None:
+            manager.preview.stop()
         if not kernel.minimal_mode:
             return
         with shutdown_guard:
