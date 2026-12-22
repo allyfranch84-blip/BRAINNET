@@ -3221,6 +3221,33 @@ class BrainnetBridge:
                                 'dimension':int(enriched.size),'bytes':int(enriched.nbytes),
                                 'similarity_to_base':float(np.clip(np.real(np.vdot(base,enriched))/engine.dim,-1,1)),
                                 'scope':'TASK_LOCAL','action_authorized':False}
+                        # Evaluate only already retrieved, attributed relations.
+                        # No private vector enters the shared monitor.
+                        if not np.array_equal(base,enriched) and active() and allowed(concept_scope):
+                            from wave_scope import indexed_task
+                            scoped=engine.wave_monitor.scoped
+                            with indexed_task(task.task_id):
+                                with scoped.transient_concept(enriched,task_id=task.task_id) as field:
+                                    context=field.context_vector() if field is not None else None
+                                    if context is not None:
+                                        ranked=[]
+                                        for receipt in conceptual_receipts:
+                                            for candidate in receipt['memory'].get('candidates',[])[:4]:
+                                                task.check_active()
+                                                single={**receipt,'memory':{**receipt['memory'],'candidates':[candidate]}}
+                                                probe=enrich_observed_concepts(base,[single],engine,
+                                                    scope=concept_scope,check=task.check_active)
+                                                if np.array_equal(probe,base):continue
+                                                delta=probe-base
+                                                score=float(np.real(np.vdot(delta,context))/np.sqrt(engine.dim))
+                                                ranked.append((score,candidate.get('unit_id')))
+                                        if (active() and allowed(concept_scope)
+                                                and current_scene(self._kernel,number=number).get('scene')==hint.get('scene')):
+                                            result['genesis_context']['conceptual_wave']={
+                                                'status':'EVALUATED','relations':[
+                                                    {'unit_id':uid,'score':score} for score,uid in sorted(ranked,key=lambda x:-x[0])],
+                                                'scope':'TASK_LOCAL','facts_verified':False,'action_authorized':False}
+                                        del context
                         del base,enriched
             except Exception:
                 pass
