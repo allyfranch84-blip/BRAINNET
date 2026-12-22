@@ -169,6 +169,31 @@ class TransientConceptWaveTest(unittest.TestCase):
                 self.assertEqual(scoped.snapshot()['retained_fields'], 0)
             self.assertEqual(scoped.snapshot()['retained_fields'], 0)
 
+    def test_reader_revoked_after_exit_and_wrong_scope(self):
+        import numpy as np
+        from wave_scope import ScopedWaveField, indexed_task
+        scoped = ScopedWaveField(clock=lambda: 10.)
+        vector = np.ones(64, dtype=np.complex64)
+        with indexed_task('a'):
+            with scoped.transient_concept(vector, task_id='a') as reader:
+                self.assertIsNotNone(reader.context_vector())
+                with indexed_task('b'):
+                    self.assertIsNone(reader.context_vector())
+                self.assertIsNotNone(reader.context_vector())
+            self.assertIsNone(reader.context_vector())
+
+    def test_reader_revoked_on_exception(self):
+        import numpy as np
+        from wave_scope import ScopedWaveField, indexed_task
+        scoped = ScopedWaveField(clock=lambda: 10.)
+        with indexed_task('a'):
+            with self.assertRaisesRegex(RuntimeError, 'cancelled'):
+                with scoped.transient_concept(np.ones(64, dtype=np.complex64), task_id='a') as reader:
+                    self.assertIsNotNone(reader.context_vector())
+                    raise RuntimeError('cancelled')
+            self.assertIsNone(reader.context_vector())
+        self.assertEqual(scoped.snapshot()['retained_fields'], 0)
+
     def test_wave_scores_distinguish_aligned_probes(self):
         import numpy as np
         from wave_scope import ScopedWaveField, indexed_task
