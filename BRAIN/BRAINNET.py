@@ -3166,12 +3166,47 @@ class BrainnetBridge:
         if hint['status']=='OBSERVED_SAMPLE':
             genesis_report(self,genesis_budget.get(),'GENESIS_CONTEXT','OBSERVED','Amostra periférica disponível; reobservando pixels para responder ao objetivo atual.')
         detailed=not quick
+        conceptual_receipts=[]
+        if detailed and hint.get('scene') and binding:
+            # Existing workspace authorization and task budget; never initialize H-MEM.
+            try:
+                import workspace_chat_archive as archive
+                from genesis_scene import planner_hint
+                task=genesis_budget.get()
+                concept_scope=getattr(self,'_active_workspace_chat',None)
+                memory=getattr(self._kernel,'_kiwix_hmem',None)
+                recall=getattr(memory,'recall_concept',None)
+                def allowed(s):
+                    return (isinstance(s,str) and bool(s) and s!='semantic-public'
+                            and getattr(self,'_active_workspace_chat',None)==s
+                            and genesis_budget.get() is task
+                            and archive.concept_scope_available(s)
+                            and read_foreground_display()==binding)
+                def active():
+                    if task is None:return False
+                    task.check_active()
+                    return True
+                if callable(recall) and active() and allowed(concept_scope):
+                    proposed=planner_hint(self._kernel,concept_scope=concept_scope,
+                        concept_recall=recall,scope_allowed=allowed,
+                        check_active=active,context_authorized=True)
+                    if proposed.get('monitor')==number and active() and allowed(concept_scope):
+                        conceptual_receipts=proposed.get('conceptual_receipts',[])
+            except Exception:
+                conceptual_receipts=[]
         result=self._read_visible_content(number=number,foreground_binding=binding,describe_pixels=detailed) if binding else self._read_visible_content(number=number,describe_pixels=detailed)
         if not isinstance(result,dict):
             return {'status':'PERCEPTION_INCOMPLETE','reply':'A leitura do monitor observado não foi confirmada.',
                     'observation_surface':'WINDOWS_MONITOR','logs':[],'dispatched':False}
         result={**result,'observation_surface':'WINDOWS_MONITOR','observed_monitor':number,
                 'dispatched':False,'goal_verified':False,'genesis_context':{'status':hint['status'],'fresh_capture_required':True}}
+        if conceptual_receipts:
+            try:
+                if (active() and allowed(concept_scope)
+                        and current_scene(self._kernel,number=number).get('scene')==hint.get('scene')):
+                    result['genesis_context']['conceptual_receipts']=conceptual_receipts
+            except Exception:
+                pass
         if quick:
             return result
         # Explicit /visao commands remain extractive. Generic screen questions
