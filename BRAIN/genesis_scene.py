@@ -32,6 +32,16 @@ def associate(previous,current,*,max_distance=.12):
                 edges[i,j]=d
     return {j:i for i,j in edges if sum(p==i for p,q in edges)==1 and sum(q==j for p,q in edges)==1}
 
+def spatial_pairs(rows):
+    """Single source of unique geometry/object overlap evidence."""
+    edges=[(a,b) for a in rows for b in rows
+           if a['source']=='CPU_GEOMETRY' and b['source']=='YOLOX'
+           and _iou(a['box'],b['box'])>=.5]
+    return [(a,b) for a,b in edges
+            if sum(x is a for x,y in edges)==1
+            and sum(y is b for x,y in edges)==1]
+
+
 class SceneAccumulator:
     def __init__(self,engine=None):
         self.engine=engine
@@ -68,15 +78,11 @@ class SceneAccumulator:
                 row['samples']=1
         # Spatial corroboration is a hypothesis, not a verified identity.
         # Reject ambiguous overlaps rather than merging unrelated candidates.
-        edges=[(a,b) for a in rows for b in rows
-               if a['source']=='CPU_GEOMETRY' and b['source']=='YOLOX'
-               and _iou(a['box'],b['box'])>=.5]
         relations=[{'geometry_track':a['track'],'object_track':b['track'],
                     'shape':a['kind'],'label':b['kind'],
                     'overlap':round(_iou(a['box'],b['box']),4),
                     'score':b.get('score')}
-                   for a,b in edges if sum(x is a for x,y in edges)==1
-                   and sum(y is b for x,y in edges)==1]
+                   for a,b in spatial_pairs(rows)]
         removed=len(previous)-len(matches)
         similarity=None;vector_bytes=0
         vector=None
