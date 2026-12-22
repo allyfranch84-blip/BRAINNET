@@ -146,3 +146,21 @@ def test_perceptual_hint_is_bounded_nonblocking_and_does_not_reuse_stale_receipt
     r=b.perceptual_hint()
     assert r['status']=='UNAVAILABLE'
     assert r['channels']['audio_output']=={'status':'STALE'}
+
+
+
+def test_peripheral_metrics_are_bounded_and_terminal_is_not_a_measurement():
+    b=TemporalEvidence(clock=lambda:10.)
+    assert b.publish('visual_peripheral','BASELINE',9.1,9.2,
+                     metrics={'changed_fraction':0})
+    assert b.snapshot()['channels']['visual_peripheral']['metrics']=={}
+    assert b.publish('visual_peripheral','CHANGED',9.2,9.3,
+                     metrics={'changed_fraction':.25,'mean_max_rgb_delta':10,'raw':'private'})
+    assert b.snapshot()['channels']['visual_peripheral']['metrics']=={
+        'changed_fraction':.25,'mean_max_rgb_delta':10.}
+    assert b.publish('visual_peripheral','CHANGED',9.3,9.4,
+                     metrics={'changed_fraction':2,'mean_max_rgb_delta':float('nan')})
+    assert b.snapshot()['channels']['visual_peripheral']['metrics']=={}
+    assert b.publish('visual_peripheral','CANCELLED',9.4,9.4,terminal=True,
+                     metrics={'changed_fraction':0})
+    assert b.snapshot()['channels']['visual_peripheral']['metrics']=={}

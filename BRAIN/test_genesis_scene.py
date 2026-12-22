@@ -39,6 +39,10 @@ def test_worker_scene_is_real_consumer_and_scoped():
         while time.monotonic()<end and not worker.snapshot().get('scene'):time.sleep(.02)
         s=worker.snapshot()
         assert s['scene'] and any(r['kind']=='square' for r in s['scene']['candidates'])
+        wave=worker.engine.wave_monitor.snapshot()
+        assert any(c['id']=='bundling' and c['producer']=='vision' and c['dimensions']==256
+                   for c in wave['channels'])
+        assert wave['scoped']['retained_fields']==0
         snap={'channels':{'spatial':{'status':'OBSERVED','value':{'monitors':[{'device':'DISPLAY1','rect':rect}]}}}}
         k=SimpleNamespace(visual_attention=SimpleNamespace(_continuous_vision=worker,allow_capture=True),
             perceptual_present=SimpleNamespace(snapshot=lambda:snap))
@@ -47,6 +51,7 @@ def test_worker_scene_is_real_consumer_and_scoped():
         assert 'quadrado' in render_scene(r)
         assert current_scene(k,number=2)['status']=='SCOPE_MISMATCH'
         assert current_scene(k,clock=lambda:s['observed_at']+10)['status']=='STALE'
+        assert 'pixel_change_metrics' not in current_scene(k,clock=lambda:s['observed_at']+10)
         k.visual_attention.allow_capture=False
         assert current_scene(k)['status']=='UNAVAILABLE'
     finally:assert worker.close()

@@ -42,13 +42,14 @@ def _number(x):
 
 METRIC_BOUNDS = {
     "visual_roi": {"changed_fraction": (0, 1), "mean_delta": (0, 255)},
+    "visual_peripheral": {"changed_fraction": (0, 1), "mean_max_rgb_delta": (0, 255)},
     "audio_output": {"rms": (0, 1), "peak": (0, 1), "clipped_fraction": (0, 1)},
 }
 
 def safe_metrics(source, status, metrics):
     if not isinstance(metrics, dict):
         return {}
-    if not ((source == "visual_roi" and status in ("CHANGED", "STABLE"))
+    if not ((source in ("visual_roi", "visual_peripheral") and status in ("CHANGED", "STABLE"))
             or (source == "audio_output" and status == "OBSERVED")):
         return {}
     return {k: float(metrics[k]) for k, (lo, hi) in METRIC_BOUNDS.get(source, {}).items()

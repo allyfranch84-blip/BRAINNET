@@ -110,6 +110,7 @@ def current_scene(kernel,*,number=None,clock=monotonic):
     return {'status':'OBSERVED_SAMPLE','monitor':monitor,'frames':state['frames'],
         'changed_samples':state['changed_samples'],'last_change_at':state.get('last_change_at'),
         'last_change_bbox':state.get('last_change_bbox'),'age_ms':round((now-stamp)*1000),
+        'pixel_change_metrics':state.get('pixel_change_metrics',{}),
         'scene':scene,'analysis_status':state.get('analysis_status','NOT_RUN'),'action_authorized':False,'semantic_verified':False}
 
 def planner_hint(kernel):
@@ -127,6 +128,7 @@ def planner_hint(kernel):
         pass
     return {'status':r['status'],'monitor':r.get('monitor'),'age_ms':r.get('age_ms'),
         'changed_samples':r.get('changed_samples'),'last_change_bbox':r.get('last_change_bbox'),
+        'pixel_change_metrics':r.get('pixel_change_metrics',{}),
         'scene_status':scene.get('status',r.get('analysis_status','REQUIRES_OBSERVATION')),
         'scene_current':bool(scene),
         'candidate_count':len(scene.get('candidates',[])),
@@ -141,6 +143,10 @@ def render_scene(r,*,changes=False):
            str(r['frames'])+' amostras; '+str(r['changed_samples'])+' apresentaram diferenças na grade reduzida.']
     box=r.get('last_change_bbox')
     if box:lines.append('Última região de diferença (grade 160 × 90): '+str(box)+'.')
+    metrics=r.get('pixel_change_metrics') or {}
+    if 'changed_fraction' in metrics and 'mean_max_rgb_delta' in metrics:
+        lines.append('Última comparação da grade RGB: '+format(metrics['changed_fraction']*100,'.2f')+
+                     '% das células mudaram; diferença máxima por canal, média '+format(metrics['mean_max_rgb_delta'],'.2f')+'/255.')
     scene=r.get('scene')
     if not scene:
         lines.append('Cena atual não confirmada ('+r.get('analysis_status','NOT_RUN')+'); é necessária nova análise focal.')

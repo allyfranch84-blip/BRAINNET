@@ -90,7 +90,7 @@ def test_existing_continuous_worker_publishes_metadata_to_shared_waves():
         assert s['channels']['visual_peripheral']['accepted']>=2
         assert s['channels']['visual_peripheral']['status']=='STABLE'
         assert s['channels']['visual_roi']['accepted']==0
-        assert s['channels']['visual_peripheral']['metrics']=={}
+        assert s['channels']['visual_peripheral']['metrics']=={'changed_fraction':0.0,'mean_max_rgb_delta':0.0}
         assert s['concurrency']['groups']['perception']['intervals']>=2
     finally:
         observer.close()
@@ -110,3 +110,41 @@ def test_rejected_capture_does_not_publish_good_peripheral_evidence():
     assert s['channels']['visual_peripheral']['status']=='CONTEXT_CHANGED'
     assert all(e['status']=='CONTEXT_CHANGED' for e in s['history']['visual_peripheral'])
     assert observer.snapshot()['frames']==0
+
+
+
+def test_peripheral_delta_counts_cells_not_bounding_rectangle():
+    from visual_continuity import peripheral_delta
+    base=Image.new('RGB',(4,4))
+    frame=base.copy()
+    frame.putpixel((0,0),(0,10,20))
+    frame.putpixel((3,3),(40,10,0))
+    assert peripheral_delta(None,frame)==(None,{})
+    box,m=peripheral_delta(base,frame)
+    assert box==(0,0,4,4)
+    assert m=={'changed_fraction':2/16,'mean_max_rgb_delta':60/16}
+    assert peripheral_delta(frame,frame)==(None,{'changed_fraction':0.,'mean_max_rgb_delta':0.})
+
+
+def test_existing_worker_reports_nonzero_reduced_pixel_metrics():
+    from types import SimpleNamespace
+    from temporal_evidence import TemporalEvidence
+    temporal=TemporalEvidence()
+    observer=ContinuousVision(SimpleNamespace(wave_monitor=SimpleNamespace(temporal=temporal)))
+    values=iter(range(1000))
+    def capture(rect):
+        return Image.new('RGB',(64,64),(50*(next(values)%2),0,0))
+    observer.start(rect=(0,0,64,64),capture=capture,valid=lambda:True,
+                   seconds=2,fps=30,authorized=True)
+    try:
+        end=time.monotonic()+1.5
+        while time.monotonic()<end:
+            row=temporal.snapshot()['channels']['visual_peripheral']
+            if row['status']=='CHANGED':break
+            time.sleep(.01)
+        assert row['status']=='CHANGED'
+        assert row['metrics']=={'changed_fraction':1.,'mean_max_rgb_delta':50.}
+        assert observer.snapshot()['pixel_change_metrics']==row['metrics']
+    finally:
+        observer.close()
+    assert temporal.snapshot()['channels']['visual_peripheral']['metrics']=={}

@@ -5,6 +5,25 @@ from time import monotonic
 from PIL import Image, ImageChops
 
 
+def peripheral_delta(previous, current):
+    """Exact differences on the already reduced RGB grid, not object motion.
+
+    A cell changed when any channel differs. Intensity is the mean over
+    cells of the maximum absolute RGB channel difference (0..255).
+    A baseline has no comparison and must not look like zero change.
+    """
+    if previous is None:
+        return None, {}
+    red, green, blue = ImageChops.difference(previous, current).split()
+    delta = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    hist = delta.histogram()
+    cells = delta.width * delta.height
+    return delta.getbbox(), {
+        'changed_fraction': (cells-hist[0])/cells,
+        'mean_max_rgb_delta': sum(i*n for i,n in enumerate(hist))/cells,
+    }
+
+
 class ContinuousVision:
     def __init__(self,engine=None):
         self.engine=engine
@@ -88,11 +107,9 @@ class ContinuousVision:
                     status = 'TARGET_CHANGED'
                     break
                 small = frame.convert('RGB').resize((160, 90), Image.Resampling.BOX)
-                box = None
                 baseline=previous is None
-                if previous is not None:
-                    # Exact difference in reduced RGB space, not proof of full-frame stability.
-                    box = ImageChops.difference(previous, small).getbbox()
+                box, change_metrics = peripheral_delta(previous, small)
+                if not baseline:
                     changed += int(box is not None)
                     stable = stable + 1 if box is None else 0
                 previous = small
@@ -100,6 +117,8 @@ class ContinuousVision:
                 if box is not None:
                     last_change_at=sampled_at
                     last_change_bbox=box
+                # Only a composite from this accepted frame can be observed.
+                scene_vector = None
                 # Deep peripheral analysis is bounded and yields to foreground.
                 if automatic and not busy() and (last_analysis is None or sampled_at-last_analysis>=4 or (last_change_at>last_analysis and sampled_at-last_analysis>=1.5)):
                     last_analysis=sampled_at
@@ -113,6 +132,7 @@ class ContinuousVision:
                         if not self._stop.is_set() and valid() is True:
                             scene=accumulator.update(summary,detector,sampled_at)
                             analysis_status=scene['status']
+                            scene_vector=accumulator.vector
                     except Exception as exc:
                         scene=None
                         analysis_status='UNAVAILABLE_'+type(exc).__name__
@@ -135,9 +155,23 @@ class ContinuousVision:
                                    'automatic': automatic, 'target_fps': 1/interval,
                                    'last_sample_ms': cost*1000,
                                    'changed_grid_bbox': box, 'grid_size': (160, 90),
+                                   'pixel_change_metrics': change_metrics,
                                    'observed_at': sampled_at,'monitor':monitor,'rect':rect,
                                    'last_change_at':last_change_at,'last_change_bbox':last_change_bbox,
                                    'scene':scene,'analysis_status':analysis_status}
+                    # Expose the actual completed scene composite, rather than
+                    # only its intermediate feature seeds. This background
+                    # worker has no task scope: do not grant scoped recall
+                    # or identity/semantic authority. Existing monitor limits apply.
+                    if scene_vector is not None:
+                        try:
+                            from wave_scope import wave_origin
+                            monitor_owner=getattr(self.engine,'wave_monitor',None)
+                            if monitor_owner is not None:
+                                with wave_origin('vision'):
+                                    monitor_owner.observe('bundling',scene_vector)
+                        except Exception:
+                            pass
                     # Reuse the actual already-acquired frame interval, not
                     # analysis/inference time. Bounded metadata only. Keep
                     # focal ROI evidence separate from peripheral sampling.
@@ -148,7 +182,7 @@ class ContinuousVision:
                             if temporal is not None:
                                 temporal.publish('visual_peripheral',
                                     'BASELINE' if baseline else 'CHANGED' if box is not None else 'STABLE',
-                                    tick,sampled_at)
+                                    tick,sampled_at,metrics=change_metrics)
                         except Exception:
                             pass
                 self._stop.wait(max(0, min(deadline, tick+interval)-monotonic()))
