@@ -72,3 +72,23 @@ def test_duplicate_is_readback_not_overwrite(env):
     assert r['status']=='OBSERVED' and r['goal_verified']
     assert db.by_title('Rascunho')['revision']==1
     assert chat.handle(b,'mande ela aqui ~')['note_ref']['title']=='Rascunho'
+
+
+@pytest.mark.parametrize("note_id",[None,"a"*32])
+def test_new_poem_from_notes_sidebar(env,note_id):
+    db,b=env
+    b._budgeted_conversation=Mock(return_value=SimpleNamespace(text="Raízes no chão,\nfolhas ao sol.",finish_reason="stop"))
+    with authorization_scope(threading.Event()):
+        result=chat.surface_turn(b,"crie uma nova nota com um poema sobre plantas",{"surface":"notes","note_id":note_id})
+    assert result["status"]=="NOTE_SAVED" and result["goal_verified"]
+    assert db.get(result["note_ref"]["id"])["body"]=="Raízes no chão,\nfolhas ao sol."
+    assert "poema sobre plantas" in b._budgeted_conversation.call_args.args[0]
+    b._push_event.assert_called_once()
+
+
+def test_incomplete_generation_does_not_write(env):
+    db,b=env
+    b._budgeted_conversation=Mock(return_value=SimpleNamespace(text="Raízes",finish_reason="timeout_partial"))
+    with authorization_scope(threading.Event()):
+        result=chat.handle(b,"faça uma nova nota sobre plantas")
+    assert result["status"]=="INCOMPLETE" and db.list()==[]

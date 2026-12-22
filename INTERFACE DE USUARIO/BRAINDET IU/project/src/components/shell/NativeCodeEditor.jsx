@@ -7,7 +7,7 @@ import {selectTerminal,closeTerminal} from "./editorSessionLayout.mjs";
 import "./nativeEditor.css";
 const btn={border:"1px solid var(--edge)",borderRadius:7,padding:"6px 10px",background:"var(--chip)",color:"var(--text)"};
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
-export default function NativeCodeEditor({kernel,onClose,messages=[],runEditorTurn,pendingChat=false,fallbackChat=null}){
+export default function NativeCodeEditor({kernel,initialPath,onClose,messages=[],runEditorTurn,pendingChat=false,fallbackChat=null}){
  const [entries,setEntries]=useState([]),[root,setRoot]=useState(""),[revision,setRevision]=useState(0),[filter,setFilter]=useState("");
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const [agentDraft,setAgentDraft]=useState(null),[agentFile,setAgentFile]=useState(0),[createdFiles,setCreatedFiles]=useState([]),[proposalOpen,setProposalOpen]=useState(false);
@@ -30,6 +30,13 @@ export default function NativeCodeEditor({kernel,onClose,messages=[],runEditorTu
  useEffect(()=>{refresh();let live=true;kernel.call("code_editor","agent_draft",{}).then(r=>{if(live&&r?.ok){setAgentDraft(r.draft||null);setAgentFile(0);}}).catch(()=>{});return()=>{live=false;};},[kernel.call,kernel.bridge]);
  function focusExplorer(){setExplorerOpen(true);requestAnimationFrame(()=>filterRef.current?.focus());}
  function open(path,line){const existing=panes.find(id=>paneRefs.current[id]?.path()===path);const target=existing??active;setActive(target);paneRefs.current[target]?.open(path,line);}
+ const openedLink=useRef(null);
+ useEffect(()=>{
+   if(initialPath&&revision>0&&openedLink.current!==initialPath){
+     openedLink.current=initialPath;
+     open(initialPath);
+   }
+ },[initialPath,revision]);
  function addPane(){if(panes.length>=3)return;const id=nextPane.current++;setPanes(old=>[...old,id]);setActive(id);}
  function removePane(id){if(panes.length<=1||paneRefs.current[id]?.busy())return;if(paneRefs.current[id]?.hasDraft()&&!window.confirm("Fechar painel e descartar seus rascunhos em RAM?"))return;const remaining=panes.filter(x=>x!==id);setPanes(remaining);if(active===id)setActive(remaining[0]);}
  function leave(){if(panes.some(id=>paneRefs.current[id]?.busy()))return;if(panes.some(id=>paneRefs.current[id]?.hasDraft())&&!window.confirm("Sair do editor e descartar rascunhos em RAM?"))return;onClose();}

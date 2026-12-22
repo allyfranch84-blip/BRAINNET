@@ -35,9 +35,12 @@ def test_note_chat_roundtrip(tmp_path, monkeypatch):
     from types import SimpleNamespace
     db=Notes(tmp_path/'notes.db');monkeypatch.setattr(c,'Notes',lambda:db)
     bridge=SimpleNamespace(_push_event=lambda *args:None,_budgeted_conversation=lambda prompt,return_result:SimpleNamespace(finish_reason='stop',text='Resumo de teste'))
-    assert c.handle(bridge,'/nota criar Motor | movimento')['status']=='NOTE_SAVED'
-    assert c.handle(bridge,'/nota gerar Cognição | assunto')['status']=='NOTE_SAVED'
-    assert c.handle(bridge,'/nota ligar Motor | Cognição')['status']=='NOTE_SAVED'
+    import threading
+    from execution_authority import authorization_scope
+    with authorization_scope(threading.Event()):
+        assert c.handle(bridge,'/nota criar Motor | movimento')['status']=='NOTE_SAVED'
+        assert c.handle(bridge,'/nota gerar Cognição | assunto')['status']=='NOTE_SAVED'
+        assert c.handle(bridge,'/nota ligar Motor | Cognição')['status']=='NOTE_SAVED'
     assert c.handle(bridge,'resuma a nota Motor')['status']=='CONVERSATION'
     assert c.handle(bridge,'use a nota Motor')['status']=='CONVERSATION'
     assert c.note_context(bridge)[0]['title']=='Motor'

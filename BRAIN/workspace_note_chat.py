@@ -140,6 +140,7 @@ def _create_prefix(v):
     if i>=len(v) or v[i] not in _CREATE:return None
     i+=1
     if v[i:i+1]==['uma']:i+=1
+    if v[i:i+1]==['nova']:i+=1
     return i+1 if v[i:i+1]==['nota'] else None
 
 def _show_here(v):
@@ -317,6 +318,35 @@ def _propose_note_goal(bridge,text):
     if body is not None and len(body)>1000:return None
     return _frame(title,body or '',data['show'],'MODEL_PROPOSAL')
 
+def _compose_note(bridge, request):
+    """Only explicit creation requests reach this adapter. The model supplies prose only."""
+    match = re.fullmatch(
+        r'(?:(?:chamada|com (?:o )?título)\s+(.+?)\s+)?'
+        r'(?:com\s+(?:um[a]?\s+)?((?:poema|poesia|texto|crônica|conto|ensaio|resumo|lista|artigo|roteiro|plano de estudos?)'
+        r'(?:\s+(?:sobre|de|para|a respeito de)\s+[^|;\n]+)?)|sobre\s+([^|;\n]+))',
+        request, re.I)
+    if not match:
+        return None
+    topic = (match[2] or match[3]).strip().rstrip('.!').strip()
+    title = _title(match[1] or (topic[:1].upper()+topic[1:])[:160])
+    if not title or not topic or len(request)>4000 or re.search(r'\be (?:abra|envie|apague|execute|clique|publique|mande)\b',topic,re.I):
+        return reply('CLARIFICATION_REQUIRED','Qual título e assunto deseja usar para a nota?')
+    from execution_authority import require_action_allowed
+    from inference_backend import InferenceError
+    try:
+        require_action_allowed('NOTE_WRITE')
+        result = ask(bridge, 'Escreva diretamente o conteúdo solicitado em português, em Markdown. '
+                     'Respeite o gênero pedido e as quebras de verso. Sem preâmbulo, sem repetir o título e sem '
+                     'comentar ações ou ferramentas. Produza um texto curto e completo. Pedido: '+
+                     json.dumps(match[2] or 'Texto sobre '+topic,ensure_ascii=False))
+    except (PermissionError, InferenceError, TimeoutError):
+        return reply('UNAVAILABLE','Não consegui gerar o conteúdo. Nenhuma nota foi salva.')
+    body = result.text.strip()
+    if not body or result.finish_reason in ('length','max_tokens','timeout_partial','cancelled','error') or len(body)>200000:
+        return reply('INCOMPLETE','Geração incompleta. Nenhuma nota foi salva.')
+    return _execute_goal(bridge,_frame(title,body,origin='USER_REQUESTED_GENERATION'))
+
+
 def handle(bridge,text):
     text=text.strip();tokens=_tokens(text);v=[x[0] for x in tokens]
     focus=_recall(bridge)
@@ -353,8 +383,12 @@ def handle(bridge,text):
         title=_title(title)
         if title and sep:return _execute_goal(bridge,_frame(title,body.strip()))
         return reply('CLARIFICATION_REQUIRED','Informe título | conteúdo; o conteúdo pode ficar vazio.')
-    if _create_prefix(v) is not None:
+    prefix=_create_prefix(v)
+    if prefix is not None:
         frame=compile_literal_goal(text)
+        if frame is None and prefix < len(tokens):
+            generated=_compose_note(bridge,text[tokens[prefix][1]:])
+            if generated is not None:return generated
         if frame is None:
             proposed=_propose_note_goal(bridge,text)
             context,scope=_focus(bridge)

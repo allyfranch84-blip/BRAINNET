@@ -19,12 +19,28 @@ function wikiLinks() {
     walk(tree);
   };
 }
-export default function RichText({text,kernel,onNote,onOpenWeb}) {
+function trackLines(){
+  return tree=>{
+    function walk(node){
+      if(node.type==='element'&&node.position?.start?.line){
+        node.properties['data-source-line']=node.position.start.line;
+      }
+      node.children?.forEach(walk);
+    }
+    walk(tree);
+  };
+}
+export default function RichText({text,kernel,onNote,onOpenWeb,onResource,sourceLines=false}) {
   const [error,setError]=React.useState("");
-  return <div className="bn-rich"><ReactMarkdown skipHtml remarkPlugins={[remarkGfm,remarkBreaks,wikiLinks]}
+  return <div className="bn-rich"><ReactMarkdown skipHtml rehypePlugins={sourceLines?[trackLines]:[]} remarkPlugins={[remarkGfm,remarkBreaks,wikiLinks]}
     components={{a:({href,children})=>{
       let url;
       try {url=new URL(href);} catch {return <span>{children}</span>;}
+      if(["brainnet-chat.invalid","brainnet-file.invalid"].includes(url.hostname)){
+        let target;
+        try{target=decodeURIComponent(url.pathname.slice(1));}catch{return <span>{children}</span>;}
+        return onResource?<button className="bn-link" type="button" onClick={()=>onResource(url.hostname==="brainnet-chat.invalid"?"chat":"file",target)}>{children}</button>:<span>{children}</span>;
+      }
       if(url.hostname==="brainnet-note.invalid"){
         let title;
         try{title=decodeURIComponent(url.pathname.slice(1));}catch{return <span>{children}</span>;}
