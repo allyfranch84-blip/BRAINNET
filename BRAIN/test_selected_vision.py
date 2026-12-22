@@ -1,0 +1,231 @@
+"""Offline routing tests. No monitor, Ollama or external service."""
+import ast, base64, io, sys, time, unittest
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest.mock import patch
+from PIL import Image
+import numpy as np
+import visual_attention as va
+
+def route():
+    tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8-sig'))
+    method=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=='_vision_chat')
+    scope={}
+    exec(compile(ast.Module(body=[method],type_ignores=[]),'BRAINNET.py','exec'),scope)
+    return scope['_vision_chat']
+
+class Selection(unittest.TestCase):
+    chat=route()
+    def setUp(self):
+        p=self.preview=va.LivePreview(NS(allow_capture=True))
+        p.session='local'
+        p.until=time.monotonic()+90
+        self._kernel=NS(visual_attention=NS(preview=p),vision=object())
+        im=Image.new('RGB',(80,40),'white')
+        im.paste('red',(20,10,60,30))
+        b=io.BytesIO()
+        im.save(b,'PNG')
+        p._images[7]=base64.b64encode(b.getvalue())
+        self.data={'monitor':1,'regiao':{'box':(.25,.25,.75,.75)}}
+        p.evidence[7]=(time.monotonic(),0,self.data)
+        self.ctx=dict(key='local',seq=7,revision=0)
+        self.calls=[]
+        self.answer={'status':'VISUAL_HYPOTHESIS','description':'vermelho'}
+        def describe(vision,image,budget,**kw):
+            self.calls.append((image.size,image.getextrema(),kw['question']))
+            return self.answer
+        for mock in (patch.dict(sys.modules,{
+            'adaptive_resource_controller':NS(current_task_budget=NS(get=lambda:object())),
+            'visual_frame_description':NS(describe_frame=describe),
+            'vision_eye':NS(observation_model=lambda task:'fake',OLLAMA_CHAT_URL='local')}),
+            patch.object(va,'inspect_chat_region',return_value=[]),
+            patch.object(va,'functional_scene',return_value='browser')):
+            mock.start()
+            self.addCleanup(mock.stop)
+    def test_blind(self):
+        for label in ('maça','bola'):
+            r=self.chat('o que está na região marcada é uma '+label,self.ctx)
+            self.assertEqual(r['status'],'VISUAL_HYPOTHESIS')
+            self.assertNotIn(label,self.calls[-1][2])
+            self.assertFalse(r['dispatched'])
+        self.assertEqual(self.calls[0],self.calls[1])
+        self.assertEqual(self.calls[0][:2],((40,20),((255,255),(0,0),(0,0))))
+    def test_followup(self):
+        self.chat('e agora?',self.ctx)
+        self.assertEqual(self.calls[0][2],'e agora?')
+    def test_stale(self):
+        self.preview.revision+=1
+        self.assertEqual(self.chat('isso?',self.ctx)['status'],'STALE_FRAME')
+        self.assertFalse(self.calls)
+    def test_missing(self):
+        self.answer={'status':'VISUAL_UNAVAILABLE','reason':'MODEL_MISSING'}
+        self.assertIn('MODEL_MISSING',self.chat('é uma maçã?',self.ctx)['reply'])
+    def test_map(self):
+        with patch.object(va,'chat_map_reply',return_value='mapa'):
+            self.assertEqual(self.chat('Mapear chat',self.ctx)['reply'],'mapa')
+        self.assertFalse(self.calls)
+    def test_scope(self):
+        self.assertEqual(self.chat('monitor 2',self.ctx)['status'],'SCOPE_MISMATCH')
+        self.assertFalse(self.calls)
+    def test_no_selection(self):
+        self.data.pop('regiao')
+        self.assertEqual(self.chat('descreva a interface',self.ctx)['status'],'GUI_HYPOTHESIS')
+        self.assertFalse(self.calls)
+    def test_color_question(self):
+        self.chat('qual é a cor?',self.ctx)
+        self.assertEqual(self.calls[0][2],'qual é a cor?')
+    def test_interface(self):
+        self.assertEqual(self.chat('descreva a interface',self.ctx)['status'],'GUI_HYPOTHESIS')
+        self.assertFalse(self.calls)
+
+    def series(self,dx,dy):
+        samples=[]
+        for i in range(3):
+            frame=np.full((64,96),210,dtype=np.uint8)
+            x,y=41+i*dx,25+i*dy
+            frame[y:y+12,x:x+13]=25
+            self.data['movimento']=va._advance_motion(samples,frame,1+.15*i)
+        return self.data['movimento']
+    def test_directions(self):
+        for dx,dy,label in ((5,0,'direita'),(-4,0,'esquerda'),(0,-4,'cima'),(0,3,'baixo'),(3,3,'direita e baixo')):
+            with self.subTest(label=label):
+                self.series(dx,dy)
+                r=self.chat('para onde o objeto se moveu?',self.ctx)
+                self.assertEqual(r['status'],'MOTION_DIRECTION')
+                self.assertIn(label,r['reply'])
+                self.assertFalse(self.calls)
+    def test_still(self):
+        self.assertEqual(self.series(0,0)[0],'MOTION_STABLE')
+    def test_flash(self):
+        self.assertEqual(va._motion_reading([(i*.1,np.full((32,32),i*60.)) for i in range(3)])[0],'MOTION_CHANGE')
+    def test_gap(self):
+        samples=[]
+        for t in (0,.11,.24,1.1):
+            result=va._advance_motion(samples,np.zeros((25,25)),t)
+        self.assertEqual(result[0],'MOTION_PENDING')
+    def test_visual_and_motion(self):
+        self.series(-4,0)
+        r=self.chat('que objeto é esse?',self.ctx)
+        self.assertIn('vermelho',r['reply'])
+        self.assertIn('esquerda',r['reply'])
+    def test_motion_no_model(self):
+        self.series(4,0)
+        self.answer={'status':'VISUAL_UNAVAILABLE'}
+        self.assertIn('direita',self.chat('que objeto é esse?',self.ctx)['reply'])
+    def test_pending(self):
+        self.assertEqual(self.chat('está se mexendo?',self.ctx)['status'],'MOTION_PENDING')
+    def test_motion_no_box(self):
+        self.data.pop('regiao')
+        self.assertEqual(self.chat('qual a direção?',self.ctx)['status'],'TARGET_REQUIRED')
+    def test_combined(self):
+        self.series(4,0)
+        reply=self.chat('que objeto está se movendo e em qual direção?',self.ctx)['reply']
+        self.assertIn('vermelho',reply)
+        self.assertIn('direita',reply)
+        self.assertIn('quadro isolado',self.calls[0][2])
+    def test_reversal(self):
+        frames=[]
+        for i,pos in enumerate((10,15,10)):
+            a=np.zeros((50,50))
+            a[20:30,pos:pos+10]=180
+            frames.append((i*.12,a))
+        self.assertEqual(va._motion_reading(frames)[0],'MOTION_CHANGE')
+    def test_revision_during_inference(self):
+        self.series(4,0)
+        def change(*args,**kw):
+            self.preview.revision+=1
+            return self.answer
+        with patch.object(sys.modules['visual_frame_description'],'describe_frame',change):
+            reply=self.chat('que objeto está se movendo?',self.ctx)
+        self.assertEqual(reply['status'],'STALE_FRAME')
+        self.assertNotIn('direita',reply['reply'])
+
+    def follow(self):
+        from genesis_scene import SceneAccumulator
+        tracker=SceneAccumulator()
+        now=time.monotonic()
+        for i in range(3):
+            shape={'kind':'round','box':[.1+i*.05,.2,.5+i*.05,.6]}
+            self.data.update(tracks=va._selected_tracks(tracker,[shape],now-.2+i*.1),captured_at=now)
+        return tracker,shape
+
+    def test_continuity(self):
+        self.follow()
+        result=self.chat('é o mesmo objeto?',self.ctx)
+        self.assertEqual(result['status'],'TRACK_HYPOTHESIS')
+        self.assertIn('3 quadros',result['reply'])
+        self.assertIn('direita',result['reply'])
+        self.assertFalse(self.calls)
+
+    def test_expired_track(self):
+        tracker,shape=self.follow()
+        rows=va._selected_tracks(tracker,[shape],tracker.at+.6)
+        self.assertEqual(rows[0]['samples'],1)
+        self.assertNotEqual(rows[0]['track'],self.data['tracks'][0]['track'])
+
+    def test_ambiguous_crossing(self):
+        tracker,shape=self.follow()
+        rows=va._selected_tracks(tracker,[shape,dict(shape,box=[.22,.2,.62,.6])],tracker.at+.05)
+        self.assertEqual([row['samples'] for row in rows],[1,1])
+
+    def memory_fixture(self):
+        import tempfile
+        import genesis_scene
+        from hyperdimensional import FHRRHyperdimensionalEngine
+        from moac_conceptual_memory import ConceptualIndex
+        directory=tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path=Path(directory.name)/'index.db'
+        self._active_workspace_chat='chat1'
+        text='apple is fruit'
+        ConceptualIndex(path).ingest('chat1',kind='document',reference='sample',label='test',
+            text=text,proposals=[dict(kind='relation',roles=dict(subject='apple',predicate='is',object='fruit'),
+            gloss='',start=0,end=len(text))])
+        self._kernel._kiwix_hmem=NS(recall_concept=ConceptualIndex(path,read_only=True).recall_evidenced)
+        self.follow()
+        row=dict(source='YOLOX',kind='apple',score=.92,track=2,samples=3,box=[.35,.35,.55,.55])
+        scene=dict(observed_at=self.data['captured_at'],detector_status='CANDIDATES',candidates=[row])
+        mock=patch.object(genesis_scene,'current_scene',return_value=dict(status='OBSERVED_SAMPLE',monitor=1,scene=scene))
+        mock.start()
+        self.addCleanup(mock.stop)
+        task=NS(task_id='test',check_active=lambda:None)
+        sys.modules['adaptive_resource_controller'].current_task_budget=NS(get=lambda:task)
+        sys.modules['workspace_chat_archive']=NS(concept_scope_available=lambda s:True)
+        self._kernel.vsa=FHRRHyperdimensionalEngine(dimension=256)
+        return scene
+
+    def test_memory(self):
+        self.memory_fixture()
+        r=self.chat('o que você lembra desse objeto?',self.ctx)
+        self.assertEqual(r['status'],'CONCEPT_HYPOTHESIS',r)
+        self.assertIn('apple → is → fruit',r['reply'])
+        self.assertTrue(r['semantic_learning_blocked'])
+        self.assertFalse(self._kernel.vsa.wave_monitor.scoped.producer_vectors(task_id='test'))
+        self.assertFalse(self.calls)
+
+    def test_scope_switch(self):
+        self.memory_fixture()
+        memory=self._kernel._kiwix_hmem
+        recall=memory.recall_concept
+        def change(*args,**kwargs):
+            self._active_workspace_chat='chat2'
+            return recall(*args,**kwargs)
+        memory.recall_concept=change
+        r=self.chat('memória visual',self.ctx)
+        self.assertEqual(r['status'],'STALE_FRAME')
+        self.assertNotIn('fruit',r['reply'])
+
+    def test_wrong_box(self):
+        scene=self.memory_fixture()
+        scene['candidates'][0]['box']=[.7,.7,.9,.9]
+        self.assertEqual(self.chat('memória visual',self.ctx)['status'],'INCONCLUSIVE')
+
+    def test_scene_switch(self):
+        scene=self.memory_fixture()
+        memory=self._kernel._kiwix_hmem
+        recall=memory.recall_concept
+        def change(*args,**kwargs):
+            scene['candidates'][0]['kind']='ball'
+            return recall(*args,**kwargs)
+        memory.recall_concept=change
+        self.assertEqual(self.chat('memória visual',self.ctx)['status'],'STALE_FRAME')

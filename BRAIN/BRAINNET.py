@@ -8553,11 +8553,17 @@ class BrainnetBridge:
             if not data:
                 return {**result,'status':'STALE_FRAME','reply':'A seleção ou o quadro mudou. Aguarde a atualização da prévia e envie novamente.'}
         import re
-        if data and re.search(r'\b(monitor|tela|display|imagem|foto|figura|objeto|cena|interface|gui|enxerga|vendo|aparece|identifique|reconhece|descreva|o que [ée] isso|o que [ée] isto|o que tem aqui)\b',text,re.I):
-            from visual_attention import describe_preview
-            status,reply=describe_preview(self._kernel,manager.preview,context,data,text)
+        from visual_attention import asks_motion
+        motion_query=asks_motion(text)
+        if data and data.get('regiao') and re.search(r'\b(lembra|memória visual|memoria visual|associações|associacoes)\b',text,re.I):
+            from visual_attention import selected_recall
+            try:
+                status,reply=selected_recall(self,manager.preview,context,data)
+            except Exception as exc:
+                status,reply='UNAVAILABLE','Consulta visual indisponível ('+type(exc).__name__+').'
             return {**result,'status':status,'reply':reply}
-        if text.strip().casefold()=='mapear chat' or (data and data.get('regiao') and
+        if text.strip().casefold()=='mapear chat' or (data and data.get('regiao') and not motion_query and
+                not re.search(r'\b(imagem|foto|figura|objeto|fruta|animal|tela|monitor|display)\b',text,re.I) and
                 re.search(r'\b(chat|gui|barra|menu|campo|digitar|escrita|clicar|clique|envio|enviar|envia|enter|mensagens?|remetente|receptor|hospedeiro|destinatário|botão|botao)\b',text.casefold())):
             if not data or not data.get('regiao'):
                 return {**result,'status':'TARGET_REQUIRED','reply':'Marque uma região da janela de chat na prévia e peça “Mapear chat”. A consulta não clica nem envia mensagens.'}
@@ -8567,6 +8573,10 @@ class BrainnetBridge:
             except Exception as exc:
                 return {**result,'status':'UNAVAILABLE','reply':'Inspeção de chat indisponível ('+type(exc).__name__+'). Nenhuma ação executada.'}
             return {**result,'status':'CHAT_MAP' if items else 'UNAVAILABLE','reply':chat_map_reply(items)}
+        if data and (motion_query or data.get("regiao") or re.search(r'\b(monitor|tela|display|imagem|foto|figura|objeto|cena|interface|gui|enxerga|vendo|aparece|identifique|reconhece|descreva|o que [ée] isso|o que [ée] isto|o que tem aqui)\b',text,re.I)):
+            from visual_attention import describe_preview
+            status,reply=describe_preview(self._kernel,manager.preview,context,data,text)
+            return {**result,'status':status,'reply':reply}
         if data:data={k:v for k,v in data.items() if k!='display'}
         history=[(m.get('role'),str(m.get('text',''))[:240]) for m in getattr(self,'_chat_history',[])[-4:]]
         prompt=('Converse em português. Você está na aba de visão local, apenas para conversa. '

@@ -533,7 +533,7 @@ def preview_displays():
     return sorted(displays, key=lambda row:row['number'])
 
 
-def _preview_analysis(frame, previous, display, search, hint=None, weight=0., region=None):
+def _preview_analysis(frame, previous, display, search, hint=None, weight=0., region=None, motion=None):
     """Fast peripheral scan; the selected region drives a full-resolution detail sample."""
     import cv2
     import numpy as np
@@ -567,9 +567,15 @@ def _preview_analysis(frame, previous, display, search, hint=None, weight=0., re
         scale=min(1.,320/max(patch.shape[:2]))
         local=cv2.resize(patch,(max(1,round(patch.shape[1]*scale)),max(1,round(patch.shape[0]*scale))))
         mono=cv2.cvtColor(local,cv2.COLOR_BGR2GRAY)
+        if motion is not None:
+            # Bounded luminance samples stay inside the capture worker.
+            factor=min(1.,96/max(mono.shape))
+            dims=tuple(max(1,round(n*factor)) for n in mono.shape[::-1])
+            motion.append(cv2.resize(mono,dims,interpolation=cv2.INTER_AREA))
         local_edges=cv2.Canny(mono,45,120)
         if region is not None:
             local_shapes=shape_candidates(mono,edges=local_edges)
+            if motion is not None:motion.append(local_shapes)
             crossing=[]
             for shape in shapes:
                 l,t,r,b=shape['box']
@@ -597,6 +603,177 @@ def _preview_analysis(frame, previous, display, search, hint=None, weight=0., re
         detail = dict(x=u,y=v,reason=reason,color='#'+''.join('%02x'%round(c) for c in rgb),
                       contrast=round(float(cv2.cvtColor(crop,cv2.COLOR_BGR2GRAY).std()),1))
     return summary,detail,shapes,edges
+
+
+def _selected_tracks(accumulator, shapes, now):
+    """Local coordinates; a gap breaks continuity even on identical shapes."""
+    from genesis_scene import _center
+    previous=accumulator.previous
+    if accumulator.at is not None and not 0<now-accumulator.at<=.45:
+        accumulator.previous=[]
+        previous=[]
+    rows=accumulator.update({'shape_candidates':shapes},{},now)['candidates']
+    before={r['track']:r for r in previous}
+    for row in rows:
+        old=before.get(row['track'])
+        if old:
+            a,b=_center(old['box']),_center(row['box'])
+            row['step']=(b[0]-a[0],b[1]-a[1])
+    return rows
+
+
+def _track_description(rows):
+    if not rows:
+        return 'Sem contorno isolado para acompanhar.'
+    if len(rows)>1:
+        return 'Há vários contornos. Selecione apenas um para comparar a trajetória.'
+    row=rows[0]
+    if row['samples']<2:
+        return 'Novo contorno, sem continuidade confirmada.'
+    dx,dy=row['step']
+    direction=[]
+    if abs(dx)>=.008:direction.append('direita' if dx>0 else 'esquerda')
+    if abs(dy)>=.008:direction.append('baixo' if dy>0 else 'cima')
+    step=' para '+' e '.join(direction) if direction else ' sem deslocamento claro'
+    return (f"Contorno #{row['track']} associado em {row['samples']} quadros, último passo{step}. "
+            "A identidade do objeto é incerta.")
+
+
+def selected_recall(bridge, preview, context, data):
+    """Explicit read only. Never associate a model guess or a user label with memory."""
+    import numpy as np
+    from adaptive_resource_controller import current_task_budget
+    from genesis_scene import current_scene, _iou
+    from perceptual_concept_bridge import recall_revalidated_object
+    from visual_geometry import encode_observed_candidates, enrich_observed_concepts
+    from wave_scope import indexed_task
+    import workspace_chat_archive as archive
+    tracks=data.get('tracks',[])
+    if len(tracks)!=1 or tracks[0]['samples']<3:
+        return 'INCONCLUSIVE',_track_description(tracks)+' Preciso de um único contorno em pelo menos três quadros.'
+    kernel=bridge._kernel
+    scope=getattr(bridge,'_active_workspace_chat',None)
+    task=current_task_budget.get()
+    recall=getattr(getattr(kernel,'_kiwix_hmem',None),'recall_concept',None)
+    engine=getattr(kernel,'vsa',None)
+    scoped=getattr(getattr(engine,'wave_monitor',None),'scoped',None)
+    unavailable=('UNAVAILABLE','H-MEM, WAVES ou conversa privada indisponível.')
+    stale=('STALE_FRAME','A seleção, cena ou conversa mudou. Repita a consulta.')
+    if not callable(recall) or task is None or scoped is None:return unavailable
+    def allowed(s):
+        return (isinstance(s,str) and bool(s) and s!='semantic-public' and scope==s
+                and bridge._active_workspace_chat==s and archive.concept_scope_available(s))
+    def active():
+        task.check_active()
+        return (current_task_budget.get() is task and
+                preview.describe(context['key'],context['seq'],context['revision']) is data)
+    if not allowed(scope) or not active():return unavailable
+    monitor=data['monitor']
+    def read():
+        return current_scene(kernel,number=monitor)
+    observation=read()
+    scene=observation.get('scene') or {}
+    if (observation.get('status')!='OBSERVED_SAMPLE' or observation.get('monitor')!=monitor
+            or abs(scene.get('observed_at',0)-data.get('captured_at',-10))>.75):
+        return 'INCONCLUSIVE','Sem amostra recente do GÊNESE no mesmo monitor.'
+    l,t,r,b=data['regiao']['box']
+    x,y,u,v=tracks[0]['box']
+    box=[l+x*(r-l),t+y*(b-t),l+u*(r-l),t+v*(b-t)]
+    matches=[row for row in scene['candidates'] if row['source']=='YOLOX' and _iou(box,row['box'])>=.5]
+    if len(matches)!=1 or matches[0].get('samples',0)<2:
+        return 'INCONCLUSIVE','Preciso de uma detecção YOLOX única e repetida sobre o contorno.'
+    row=matches[0]
+    receipt=recall_revalidated_object(track=row['track'],scope=scope,recall=recall,
+        read_scene=read,check_active=active,scope_allowed=allowed,context_authorized=True,limit=4)
+    if not receipt.get('context_rechecked') or not active() or not allowed(scope) or read().get('scene')!=scene:
+        return stale
+    if receipt['provenance']['observed_at']!=scene['observed_at']:return stale
+    empty=('INCONCLUSIVE','Nenhuma relação sustentada pela memória desta conversa para a hipótese visual.')
+    if not receipt['memory'].get('candidates'):return empty
+    base=encode_observed_candidates([row],engine,check=task.check_active)
+    vector=enrich_observed_concepts(base,[receipt],engine,scope=scope,check=task.check_active)
+    if np.array_equal(base,vector):return empty
+    ranked=[]
+    with indexed_task(task.task_id):
+        with scoped.transient_concept(vector,task_id=task.task_id) as field:
+            wave=field.context_vector() if field is not None else None
+            if wave is None:return unavailable
+            for c in receipt['memory']['candidates'][:4]:
+                single={**receipt,'memory':{**receipt['memory'],'candidates':[c]}}
+                probe=enrich_observed_concepts(base,[single],engine,scope=scope,check=task.check_active)
+                if not np.array_equal(probe,base):
+                    ranked.append((float(np.real(np.vdot(probe-base,wave))),c['roles']))
+    if not active() or not allowed(scope) or read().get('scene')!=scene:return stale
+    if not ranked:return empty
+    roles=max(ranked,key=lambda pair:pair[0])[1]
+    return 'CONCEPT_HYPOTHESIS',(_track_description(tracks)+
+        f" Hipótese do detector: {row['kind']}. Associação da conversa, sem verificação: "
+        f"{roles['subject']} → {roles['predicate']} → {roles['object']}.")
+
+
+def _motion_step(first, last):
+    """Dominant translation with a non-wrapping photometric check."""
+    import numpy as np
+    h,w=first.shape
+    delta=np.abs(first-last)
+    changed=delta>18
+    if changed.sum()<max(6,.003*h*w):
+        return (0,0)
+    a=first-first.mean()
+    b=last-last.mean()
+    if min(a.std(),b.std())<3:
+        return None
+    cross=np.fft.rfft2(b)*np.conj(np.fft.rfft2(a))
+    corr=np.fft.irfft2(cross/np.maximum(np.abs(cross),1e-6),s=(h,w),axes=(0,1))
+    y,x=map(int,np.unravel_index(corr.argmax(),corr.shape))
+    if y>h//2:y-=h
+    if x>w//2:x-=w
+    if (not (x or y) or abs(x)>w*.35 or abs(y)>h*.35
+            or corr.max()<.12):
+        return None
+    src=np.s_[max(0,-y):h-max(0,y),max(0,-x):w-max(0,x)]
+    dst=np.s_[max(0,y):h-max(0,-y),max(0,x):w-max(0,-x)]
+    error=np.abs(first[src]-last[dst])
+    for area in (src,dst):
+        mask=changed[area]
+        if mask.sum()<changed.sum()*.55 or error[mask].mean()>delta[area][mask].mean()*.45:
+            return None
+    return x,y
+
+
+def _motion_reading(samples):
+    """Three recent samples. Direction belongs to the image, not an identified object."""
+    if len(samples)!=3:
+        return 'MOTION_PENDING','Histórico insuficiente. Mantenha a seleção por mais alguns quadros.'
+    (t,a),(_,b),(end,c)=samples
+    duration=f'{round((end-t)*1000)} ms'
+    u,v=_motion_step(a,b),_motion_step(b,c)
+    if u==v==(0,0):
+        return 'MOTION_STABLE',f'Sem deslocamento perceptível nos {duration} analisados.'
+    if u is not None and v is not None and (u[0]*v[0]+u[1]*v[1])>.8*math.hypot(*u)*math.hypot(*v):
+        x,y=u[0]+v[0],u[1]+v[1]
+        direction=[]
+        if abs(x)>=abs(y)*.45:direction.append('direita' if x>0 else 'esquerda')
+        if abs(y)>=abs(x)*.45:direction.append('baixo' if y>0 else 'cima')
+        return 'MOTION_DIRECTION',f"Deslocamento visual predominante para {' e '.join(direction)} em {duration}."
+    return 'MOTION_CHANGE',f'Houve mudança em {duration}, sem direção consistente.'
+
+
+def _advance_motion(samples, mono, now):
+    import numpy as np
+    if samples and (now-samples[-1][0]>.45 or samples[-1][1].shape!=mono.shape):
+        samples.clear()
+    if samples and now-samples[-1][0]<.095:
+        return None
+    samples.append((now,np.asarray(mono,dtype=np.float32).copy()))
+    del samples[:-3]
+    return _motion_reading(samples)
+
+
+def asks_motion(text):
+    import re
+    return bool(re.search(r'\b(movimento[s]?|movendo|movimenta\w*|mexeu|mexe|mexendo|moveu|move|movido|movida|andando|'
+                          r'desloc\w*|direção|direcao|parado|parada|para onde foi|mudou de (?:lugar|posição))\b',text,re.I))
 
 
 class LivePreview:
@@ -715,6 +892,9 @@ class LivePreview:
         previous = None
         seq = 0
         sample = {}
+        history=[]
+        motion_revision=reading=tracker=None
+        tracks=[]
         def publish(row):
             with self.condition:
                 if self._active(key):
@@ -723,6 +903,10 @@ class LivePreview:
                         region=row.get('region')
                         evidence=dict(display=display,monitor=display['number'],quadro=row['seq'],foco=row['focus'],
                                       regiao=region,formas_na_tela=[s['kind'] for s in row['shapes']])
+                        if region:
+                            evidence.update(tracks=tracks,captured_at=captured_at)
+                        if region and reading:
+                            evidence['movimento']=reading
                         # Only recent already-encoded frames, bounded in RAM, never put in prompts/logs.
                         self._images[row['seq']]=row['image']
                         while len(self._images)>32 or sum(map(len,self._images.values()))>8*1024*1024:
@@ -761,6 +945,7 @@ class LivePreview:
                         publish(dict(status='TARGET_CHANGED',seq=seq+1))
                         return
                     raw=np.asarray(camera.grab(capture_rect))
+                    captured_at=time.monotonic()
                     if not self._active(key):break
                     if raw.shape[:2]!=(display['height'],display['width']) or display not in preview_displays():
                         publish(dict(status='TARGET_CHANGED',seq=seq+1))
@@ -774,7 +959,18 @@ class LivePreview:
                     remaining=max(0.,12-age) if hint else 0.
                     weight=min(1.,remaining/5) if age%2<1.6 else 0.
                     region=dict(prioridade_s=round(remaining,1)) if hint else None
-                    previous,focus,shapes,edges=_preview_analysis(raw,previous,display,search,hint,weight,region)
+                    if motion_revision!=revision:
+                        history.clear()
+                        motion_revision,reading,tracker=revision,None,None
+                    tiles=[]
+                    previous,focus,shapes,edges=_preview_analysis(raw,previous,display,search,hint,weight,region,tiles)
+                    if tiles:
+                        try:
+                            reading=_advance_motion(history,tiles[0],time.monotonic()) or reading
+                        except Exception as exc:
+                            logger.debug('Motion unavailable: %s',type(exc).__name__)
+                            history.clear()
+                            reading=None
                     economy=getattr(getattr(self.manager,'_continuous_vision',None),'mode',None)=='economy'
                     if economy:sample.clear()
                     if not economy and time.monotonic()>=next_detection and (detector is None or not detector.is_alive()):
@@ -783,6 +979,16 @@ class LivePreview:
                         image=cv2.cvtColor(cv2.resize(raw,None,fx=ratio,fy=ratio),cv2.COLOR_BGRA2RGB)
                         detector=threading.Thread(target=classify,args=(image,seq),daemon=True)
                         detector.start()
+                    tracks=[]
+                    if len(tiles)==2:
+                        try:
+                            if tracker is None:
+                                from genesis_scene import SceneAccumulator
+                                tracker=SceneAccumulator()
+                            tracks=_selected_tracks(tracker,tiles[1],captured_at)
+                        except Exception as exc:
+                            tracker=None
+                            logger.debug('Track unavailable: %s',type(exc).__name__)
                     scaled=cv2.resize(raw,(width,height)) if height!=display['height'] else raw
                     jpeg=encode('.jpg',cv2.cvtColor(scaled,cv2.COLOR_BGRA2BGR),[cv2.IMWRITE_JPEG_QUALITY,76])
                     publish(dict(status='FRAME',seq=seq,image=jpeg,edges=encode('.png',edges) if self.show_edges else None,
@@ -924,6 +1130,19 @@ def describe_preview(kernel,preview,context,data,text):
     if number and int(number[1])!=data['monitor']:
         return 'SCOPE_MISMATCH',f"A prévia mostra o monitor {data['monitor']}. Selecione o monitor solicitado."
     if not valid():return stale
+    if data.get('regiao') and re.search(r'\b(mesm[oa] (?:objeto|forma|figura|coisa)|trajetória|trajetoria|rastrear)\b',text,re.I):
+        tracks=data.get('tracks',[])
+        status='TRACK_HYPOTHESIS' if len(tracks)==1 and tracks[0]['samples']>=2 else 'INCONCLUSIVE'
+        return status,_track_description(tracks)
+    motion=data.get('movimento')
+    combined=False
+    if asks_motion(text):
+        if not data.get('regiao'):
+            return 'TARGET_REQUIRED','Marque a região onde deseja observar o movimento.'
+        motion=motion or _motion_reading([])
+        combined=bool(re.search(r'\b(que objeto|qual objeto|o que (?:está|se|[ée])|identifique|descreva|quem|qual a cor)\b',text,re.I))
+        if not combined:
+            return motion
     frame=preview.pixels(key,seq,revision)
     try:
         items=inspect_chat_region(kernel,data)
@@ -931,19 +1150,36 @@ def describe_preview(kernel,preview,context,data,text):
         items=[]
     if not valid():return stale
     summary=functional_scene(items,bool(data.get('regiao')))
-    object_query=re.search(r'\b(foto|figura|objeto|imagem|animal|fruta)\b',text,re.I)
-    if summary and not object_query:
+    # A browser's accessible controls do not describe the selected photograph.
+    selected=bool(data.get('regiao'))
+    controls=re.search(r'\b(interface|gui|menu|chat|botão|campo|barra)\b',text,re.I)
+    object_query=(selected and not controls) or re.search(r'\b(foto|figura|objeto|imagem|animal|fruta)\b',text,re.I)
+    # Read the crop independently before considering a proposed label.
+    proposal=selected and re.search(
+        r'\b(?:é|e(?=\s+uma?\b)|parece|chama-se|se chama|representa)\s+(?:(?:um|uma|o|a)\s+)?([^?!.\n]{1,80})[?!.]*\s*$',
+        text.strip(),re.I)
+    blind=bool(proposal and proposal[1].strip().casefold() not in ('isso','isto','aquilo','essa','esse')
+               and not re.search(r'\b(qual|quais|como|onde|quanto|quantos|por que|de que cor)\b',
+                                 text[:proposal.start()],re.I))
+    question=('Descreva o objeto principal do recorte, suas partes e cor. '
+              'Se não conseguir identificá-lo, indique a dúvida.') if blind else text
+    if combined:
+        question=('Identifique o conteúdo visível e descreva sua aparência. '
+                  'Não deduza movimento nem direção de um quadro isolado.')
+    if summary and not object_query and not combined:
         return 'GUI_HYPOTHESIS',f"Monitor {data['monitor']} · controles acessíveis atuais. "+summary
     if frame is None:return stale
+    suffix=' '+motion[1] if motion and (combined or motion[0] in ('MOTION_DIRECTION','MOTION_CHANGE')) else ''
     budget=current_task_budget.get()
-    if budget is None:return 'UNAVAILABLE','Orçamento visual indisponível.'
+    if budget is None:return 'UNAVAILABLE','Orçamento visual indisponível.'+suffix
     from visual_frame_description import describe_frame
     from vision_eye import observation_model, OLLAMA_CHAT_URL
     model=observation_model('describe')
     result=describe_frame(kernel.vision,frame,budget,endpoint=OLLAMA_CHAT_URL,model=model,
-                          valid=valid,question=text)
+                          valid=valid,question=question)
     if not valid():return stale
     if result['status']=='VISUAL_HYPOTHESIS':
-        return result['status'],f"Hipótese visual · quadro {seq} ({model}) — "+result['description']
+        prefix='Leitura independente da sua sugestão. ' if blind else ''
+        return result['status'],prefix+f"Hipótese visual · quadro {seq} ({model}) — "+result['description']+suffix
     reason=result.get('reason',result['status'])
-    return 'VISUAL_UNAVAILABLE',f"Não identifiquei a cena com segurança. Os contornos são insuficientes e o modelo visual local {model} não concluiu a leitura ({reason})."
+    return 'VISUAL_UNAVAILABLE',f"Não identifiquei a cena com segurança. Os contornos são insuficientes e o modelo visual local {model} não concluiu a leitura ({reason})."+suffix
