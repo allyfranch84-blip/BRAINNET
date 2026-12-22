@@ -1,4 +1,5 @@
 """Local, independent controller for one experimental BRAINNET process."""
+import math
 import ctypes
 from ctypes import wintypes
 import json
@@ -39,9 +40,42 @@ def approved_update_sha():
     return value if re.fullmatch('[a-f0-9]{40}', value) else None
 
 
+def _check_channel(ready, rejected):
+    """Read-only preflight. Never fetch commands or delay local launch past the deadline."""
+    from remote_supervisor import API, NoRedirect, Request, build_opener, HTTPError
+    settings = worker_settings()
+    if not settings:
+        return
+    repo = 'allyfranch84-blip/BRAINNET-CONTROL'
+    req = Request(API + '/repos/' + repo, headers={'Authorization':'Bearer ' + settings[0]})
+    try:
+        with build_opener(NoRedirect()).open(req, timeout=8) as response:
+            data = json.load(response)
+        if isinstance(data, dict) and data.get('visibility') == 'private' and data.get('full_name') == repo:
+            ready.set()
+    except HTTPError as exc:
+        if exc.code == 401:
+            rejected.set()
+            print('[GitHub] HTTP 401. Canal privado suspenso nesta sessao.', flush=True)
+    except (OSError, ValueError):
+        pass
+
+
+def _countdown(deadline, done):
+    while not done.is_set():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        seconds = math.ceil(remaining)
+        print(f'\r[GitHub] Inicio local em 00:{seconds:02d} se indisponivel.', end='', flush=True)
+        done.wait(min(1.0, remaining))
+
+
 class ExperimentalLifecycle:
     def __init__(self):
         self.process = None
+        self.initial_sync = False
+        self.channel_rejected = threading.Event()
         self.version = None
         self.controller_version = subprocess.check_output(
             ['git','-C',str(ROOT),'rev-parse','HEAD'],text=True,timeout=5).strip()
@@ -76,28 +110,33 @@ class ExperimentalLifecycle:
         # A single network budget for the complete startup sync, including
         # an approved second fetch. Local service startup has its own budget.
         deadline=time.monotonic()+30.0
-        kwargs=dict(startup_deadline=deadline,offline_fallback=True)
-        if automatic_updates_enabled():
-            update = inspect_update(restore_startup_document=True,**kwargs)
-            if (update.get('status')=='UPDATE_AVAILABLE' and update.get('branch')==BRANCH
-                    and update.get('dirty') is False and update.get('ahead')==0
-                    and update_authorized(update.get('remote'),approved_update_sha())):
-                update = inspect_update(reviewed_sha=update['remote'],**kwargs)
-            if update.get('status')!='OFFLINE_LOCAL_READY' and (
-                    update.get('status') not in ('UPDATED','CURRENT_OR_AHEAD')
-                    or update.get('ahead')!=0 or update.get('branch')!=BRANCH):
-                return {'status':'GIT_START_PRECONDITION_FAILED','git':update}
-        else:
-            update = inspect_update(reviewed_sha=approved_update_sha(),restore_startup_document=True,**kwargs)
-        if update.get('status')=='OFFLINE_LOCAL_READY':
-            logging.getLogger('experimental-lifecycle').info('[STARTUP] local checkout, remote unavailable; no update applied')
-        if update.get('status') not in ('OFFLINE_LOCAL_READY','UPDATED','CURRENT_OR_AHEAD','UPDATE_AVAILABLE') or update.get('branch')!=BRANCH:
-            return {'status':'GIT_START_PRECONDITION_FAILED','git':update}
-        if (update.get('status')=='UPDATED' and os.getenv('BRAINNET_CONTROL_RELOAD_PROTOCOL')=='1'
-                and self.controller_version!=update.get('local')):
-            return {'status':'UPDATED_RELOAD_PENDING','git':update}
-        if update.get('dirty') or update.get('status') in ('DIVERGED','UNEXPECTED_ORIGIN','CHECK_UNAVAILABLE'):
-            return {'status':'GIT_START_PRECONDITION_FAILED','git':update}
+        first = self.initial_sync
+        self.initial_sync = False
+        ready, done = threading.Event(), threading.Event()
+        if first:
+            timer = threading.Thread(target=_countdown, args=(deadline, done), daemon=True)
+            timer.start()
+            threading.Thread(target=_check_channel, args=(ready, self.channel_rejected), daemon=True).start()
+        try:
+            result = self._sync_startup(deadline)
+            if result['status'] != 'START_ALLOWED':
+                return result
+            update = result['git']
+            if first:
+                offline = update['status'] == 'OFFLINE_LOCAL_READY'
+                signal = done if offline else ready
+                signal.wait(max(0, deadline - time.monotonic()))
+        finally:
+            if first:
+                done.set()
+                timer.join()
+                print(flush=True)
+        if first and (offline or not ready.is_set()):
+            print('[GitHub] 00:00 | Iniciando BRAINNET local. Ctrl+C encerra o supervisor.', flush=True)
+            # The checkout may have changed while the countdown was visible.
+            check = inspect_update(startup_deadline=0, offline_fallback=True)
+            if check.get('status') != 'OFFLINE_LOCAL_READY' or check.get('local') != update['local']:
+                return {'status':'GIT_START_PRECONDITION_FAILED','git':check}
         if self.services is not None:
             service_state = self.services.ensure()
             if not service_state['ok']:
@@ -129,6 +168,31 @@ class ExperimentalLifecycle:
             self.process = subprocess.Popen([sys.executable,str(SCRIPT)],cwd=self.scratch,
                                             env=env,stdout=log,stderr=log)
         return {**self.status(),'ready_verified':False,'git':update}
+
+    def _sync_startup(self, deadline):
+        kwargs=dict(startup_deadline=deadline,offline_fallback=True)
+        if automatic_updates_enabled():
+            update = inspect_update(restore_startup_document=True,**kwargs)
+            if (update.get('status')=='UPDATE_AVAILABLE' and update.get('branch')==BRANCH
+                    and update.get('dirty') is False and update.get('ahead')==0
+                    and update_authorized(update.get('remote'),approved_update_sha())):
+                update = inspect_update(reviewed_sha=update['remote'],**kwargs)
+            if update.get('status')!='OFFLINE_LOCAL_READY' and (
+                    update.get('status') not in ('UPDATED','CURRENT_OR_AHEAD')
+                    or update.get('ahead')!=0 or update.get('branch')!=BRANCH):
+                return {'status':'GIT_START_PRECONDITION_FAILED','git':update}
+        else:
+            update = inspect_update(reviewed_sha=approved_update_sha(),restore_startup_document=True,**kwargs)
+        if update.get('status')=='OFFLINE_LOCAL_READY':
+            logging.getLogger('experimental-lifecycle').info('[STARTUP] local checkout, remote unavailable; no update applied')
+        if update.get('status') not in ('OFFLINE_LOCAL_READY','UPDATED','CURRENT_OR_AHEAD','UPDATE_AVAILABLE') or update.get('branch')!=BRANCH:
+            return {'status':'GIT_START_PRECONDITION_FAILED','git':update}
+        if (update.get('status')=='UPDATED' and os.getenv('BRAINNET_CONTROL_RELOAD_PROTOCOL')=='1'
+                and self.controller_version!=update.get('local')):
+            return {'status':'UPDATED_RELOAD_PENDING','git':update}
+        if update.get('dirty') or update.get('status') in ('DIVERGED','UNEXPECTED_ORIGIN','CHECK_UNAVAILABLE'):
+            return {'status':'GIT_START_PRECONDITION_FAILED','git':update}
+        return {'status':'START_ALLOWED','git':update}
 
     def stop(self):
         if self.status()['status']=='STOPPED':
@@ -286,7 +350,7 @@ def main():
     if os.name!='nt':
         raise SystemExit('O controlador experimental exige Windows')
     serve = sys.argv[1:] == ['--serve']
-    if serve and worker_settings() is None:
+    if serve and worker_settings() is None and os.getenv('BRAINNET_CONTROL_ENABLED') != '0':
         raise SystemExit('Configure o canal privado antes de iniciar o supervisor')
     lease = acquire_controller_lease()
     if lease is None:
@@ -298,6 +362,7 @@ def main():
     try:
         lifecycle = ExperimentalLifecycle()
         if serve:
+            lifecycle.initial_sync = True
             initial = lifecycle.execute({'action':'start'})
             print(json.dumps(initial), flush=True)
             if initial.get('status')=='UPDATED_RELOAD_PENDING':
@@ -314,12 +379,14 @@ def main():
                 gateway=start_gateway(lifecycle)
             except OSError:
                 logging.getLogger('experimental-lifecycle').warning('Gateway local indisponivel; usando mailbox.')
-            worker = start_worker(logging.getLogger('experimental-lifecycle'), lifecycle)
-            if worker is None:
-                raise SystemExit('Canal privado indisponivel')
+            if not lifecycle.channel_rejected.is_set():
+                worker = start_worker(logging.getLogger('experimental-lifecycle'), lifecycle)
             next_update=time.monotonic()+60
-            while worker[1].is_alive() and not lifecycle.reload_requested.is_set():
-                worker[1].join(timeout=1)
+            # The controller owns the GUI. A mailbox failure must not close its services.
+            while not lifecycle.reload_requested.wait(1):
+                if worker and not worker[1].is_alive():
+                    print('[GitHub] Canal privado parado. Supervisor local ativo.', flush=True)
+                    worker = None
                 if time.monotonic()>=next_update:
                     next_update=time.monotonic()+60
                     with lifecycle.lock:

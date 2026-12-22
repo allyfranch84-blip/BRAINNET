@@ -107,17 +107,29 @@ if ($Desativar) {
     return
 }
 
-if (-not (Test-Path -LiteralPath $ConfigPath)) {
-    throw 'Configure primeiro o perfil experimental local com -Configurar.'
+$Cfg = $null
+if (Test-Path -LiteralPath $ConfigPath) {
+    try {
+        $Cfg = Import-Clixml -LiteralPath $ConfigPath
+        if ($Cfg.Version -ne 1 -or
+            $Cfg.Token -isnot [System.Security.SecureString] -or $Cfg.Token.Length -lt 1 -or
+            $Cfg.Session -cnotmatch '^[a-zA-Z0-9_-]{16,64}$' -or
+            $Cfg.Author -notmatch '^[1-9][0-9]{0,19}$' -or
+            $Cfg.Issue -notmatch '^[1-9][0-9]{0,9}$' -or
+            $Cfg.AllowRestart -isnot [bool] -or $Cfg.AllowCursor -isnot [bool]) {
+            $Cfg = $null
+        }
+    } catch {
+        $Cfg = $null
+    }
 }
-$Cfg = Import-Clixml -LiteralPath $ConfigPath
-if ($Cfg.Version -ne 1 -or
-    $Cfg.Token -isnot [System.Security.SecureString] -or
-    $Cfg.Session -cnotmatch '^[a-zA-Z0-9_-]{16,64}$' -or
-    $Cfg.Author -notmatch '^[1-9][0-9]{0,19}$' -or
-    $Cfg.Issue -notmatch '^[1-9][0-9]{0,9}$' -or
-    $Cfg.AllowRestart -isnot [bool] -or $Cfg.AllowCursor -isnot [bool]) {
-    throw 'Configuracao local invalida. Reconfigure o perfil.'
+if ($null -eq $Cfg) {
+    if (-not $GerenciarServicos) { throw 'Configure o canal privado ou use iniciar_independente.bat.' }
+    Write-Host 'Canal privado indisponivel. Modo local sem controle remoto.'
+    $env:BRAINNET_CONTROL_ENABLED = '0'
+    $env:BRAINNET_CONTROL_ALLOW_RESTART = '0'
+    $env:BRAINNET_CONTROL_ALLOW_CURSOR_TEST = '0'
+    Remove-Item Env:BRAINNET_CONTROL_TOKEN -ErrorAction SilentlyContinue
 }
 if (-not $Python) { $Python = Join-Path $Root 'VENV\Scripts\python.exe' }
 if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) {
@@ -128,22 +140,27 @@ if ($GerenciarServicos) {
     $env:OLLAMA_HOST = '127.0.0.1:11435'
     $env:BRAINNET_INFERENCE_BACKEND = 'ollama'
 }
-$env:BRAINNET_CONTROL_ENABLED = '1'
-$env:BRAINNET_CONTROL_SESSION = $Cfg.Session
-$env:BRAINNET_CONTROL_AUTHOR_ID = $Cfg.Author
-$env:BRAINNET_CONTROL_ISSUE = $Cfg.Issue
-$env:BRAINNET_CONTROL_INTERVAL = '10'
-$env:BRAINNET_CONTROL_ALLOW_RESTART = if ($Cfg.AllowRestart) { '1' } else { '0' }
-$env:BRAINNET_CONTROL_ALLOW_CURSOR_TEST = if ($Cfg.AllowCursor) { '1' } else { '0' }
+if ($null -ne $Cfg) {
+    $env:BRAINNET_CONTROL_ENABLED = '1'
+    $env:BRAINNET_CONTROL_SESSION = $Cfg.Session
+    $env:BRAINNET_CONTROL_AUTHOR_ID = $Cfg.Author
+    $env:BRAINNET_CONTROL_ISSUE = $Cfg.Issue
+    $env:BRAINNET_CONTROL_INTERVAL = '10'
+    $env:BRAINNET_CONTROL_ALLOW_RESTART = if ($Cfg.AllowRestart) { '1' } else { '0' }
+    $env:BRAINNET_CONTROL_ALLOW_CURSOR_TEST = if ($Cfg.AllowCursor) { '1' } else { '0' }
+}
 # Experimental profile must not inherit the regular launcher's physical-input switches.
 $env:BRAINNET_P4_PHYSICAL_PROPOSALS = '0'
 $env:BRAINNET_P4_DIRECT_MOVE = '0'
 $env:BRAINNET_SUPERVISOR_TOKEN = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
-$Ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Cfg.Token)
+$Ptr = [IntPtr]::Zero
 try {
-    $env:BRAINNET_CONTROL_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($Ptr)
-    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($Ptr)
-    $Ptr = [IntPtr]::Zero
+    if ($null -ne $Cfg) {
+        $Ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Cfg.Token)
+        $env:BRAINNET_CONTROL_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($Ptr)
+        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($Ptr)
+        $Ptr = [IntPtr]::Zero
+    }
     # Exit 75: receipt-confirmed reload after applying the exact approved SHA.
     $env:BRAINNET_CONTROL_RELOAD_PROTOCOL = '1'
     do {
@@ -153,6 +170,6 @@ try {
     } while ($Result -eq 75)
 } finally {
     if ($Ptr -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($Ptr) }
-    Remove-Item Env:BRAINNET_CONTROL_TOKEN, Env:BRAINNET_SUPERVISOR_TOKEN -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath @('Env:BRAINNET_CONTROL_TOKEN', 'Env:BRAINNET_SUPERVISOR_TOKEN') -ErrorAction SilentlyContinue
 }
 exit $Result
