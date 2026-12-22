@@ -258,3 +258,33 @@ def test_vision_chat_uses_only_bound_measurements_and_no_stale_fallback():
     preview.describe.return_value=None
     assert ns['_vision_chat'](bridge,'Agora?',ctx)['status']=='STALE_FRAME'
     bridge._budgeted_conversation.assert_called_once()
+
+
+def test_preview_keeps_physical_bounds_across_frames_and_region_changes(monkeypatch):
+    import sys
+    import numpy as np
+    import visual_attention as va
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    screen=dict(number=2,left=-800,top=10,width=800,height=480)
+    monkeypatch.setattr(va,'preview_displays',lambda:[screen])
+    monkeypatch.delenv('BRAINNET_VISUAL_YOLOX_ONNX',raising=False)
+    cam=MagicMock()
+    def grab(rect):
+        assert rect==dict(left=-800,top=10,width=800,height=480)
+        return np.zeros((480,800,4),dtype=np.uint8)
+    cam.__enter__.return_value.grab.side_effect=grab
+    monkeypatch.setitem(sys.modules,'mss',SimpleNamespace(mss=lambda:cam))
+    preview=va.VisualAttentionManager(None).preview
+    key=preview.start(screen,480,authorized=True)['key']
+    seq=0
+    try:
+        for rev,box in enumerate((None,[.1,.1,.7,.7],None)):
+            for _ in range(4):
+                row=preview.read(key,seq,dict(revision=rev,box=box))
+                assert row['status']=='FRAME',row.get('reason')
+                seq=row['seq']
+            assert row['revision']==rev
+            assert bool(row['region'])==bool(box)
+    finally:
+        preview.stop(key)
