@@ -48,7 +48,11 @@ class SceneAccumulator:
                 rows.append({'source':'CPU_GEOMETRY','kind':row['kind'],'box':list(row['box'])})
         for row in detector.get('candidates',[])[:12]:
             if detector.get('status')=='CANDIDATES' and isinstance(row.get('label'),str) and len(row['label'])<=40 and _box(row.get('box')):
-                rows.append({'source':'YOLOX','kind':row['label'],'box':list(row['box'])})
+                candidate={'source':'YOLOX','kind':row['label'],'box':list(row['box'])}
+                score=row.get('score')
+                if type(score) in (int,float) and math.isfinite(score) and 0<=score<=1:
+                    candidate['score']=float(score)
+                rows.append(candidate)
         recent=self.at is not None and 0<at-self.at<=6
         previous=self.previous if recent else []
         matches=associate(previous,rows)
@@ -62,6 +66,17 @@ class SceneAccumulator:
                 row['track']=self.next_id
                 self.next_id+=1
                 row['samples']=1
+        # Spatial corroboration is a hypothesis, not a verified identity.
+        # Reject ambiguous overlaps rather than merging unrelated candidates.
+        edges=[(a,b) for a in rows for b in rows
+               if a['source']=='CPU_GEOMETRY' and b['source']=='YOLOX'
+               and _iou(a['box'],b['box'])>=.5]
+        relations=[{'geometry_track':a['track'],'object_track':b['track'],
+                    'shape':a['kind'],'label':b['kind'],
+                    'overlap':round(_iou(a['box'],b['box']),4),
+                    'score':b.get('score')}
+                   for a,b in edges if sum(x is a for x,y in edges)==1
+                   and sum(y is b for x,y in edges)==1]
         removed=len(previous)-len(matches)
         similarity=None;vector_bytes=0
         vector=None
@@ -77,7 +92,7 @@ class SceneAccumulator:
         self.at=at
         self.previous=rows
         self.receipt={'status':'CANDIDATES' if rows else 'EMPTY_SAMPLE','observed_at':at,
-            'candidates':rows,'tracked':len(matches),'new_candidates':len(rows)-len(matches),
+            'candidates':rows,'spatial_relations':relations,'tracked':len(matches),'new_candidates':len(rows)-len(matches),
             'unassociated_previous':removed,'comparison_available':recent,
             'detector_status':detector.get('status','DISABLED'),'detector_calls':detector.get('model_calls',0),
             'detector_model':detector.get('model'), 'detector_reason':detector.get('reason'),
@@ -132,6 +147,7 @@ def planner_hint(kernel):
         'scene_status':scene.get('status',r.get('analysis_status','REQUIRES_OBSERVATION')),
         'scene_current':bool(scene),
         'candidate_count':len(scene.get('candidates',[])),
+        'spatial_relations':scene.get('spatial_relations',[]),
         'tracked_candidates':scene.get('tracked',0),'detector_status':scene.get('detector_status','UNKNOWN'),
         'temporal_receipts':temporal_hint,
         'requires_fresh_grounding':True,'action_authorized':False}
@@ -150,6 +166,11 @@ def render_scene(r,*,changes=False):
         labels={'square':'quadrado','rectangle':'retângulo','triangle':'triângulo','round':'forma arredondada'}
         if not changes:
             lines.append('Candidatos atuais: '+(', '.join(labels.get(a['kind'],a['kind'])+' #'+str(a['track']) for a in scene['candidates']) or 'nenhum')+'.')
+        if not changes:
+            for relation in scene.get('spatial_relations',[]):
+                lines.append('Hipótese espacial: '+labels.get(relation['shape'],relation['shape'])+
+                             ' / '+relation['label']+'; IoU '+str(relation['overlap'])+
+                             '; escore do detector '+str(relation['score'])+'.')
         lines.append('Associações temporais candidatas: '+str(scene['tracked'])+'; novos candidatos: '+str(scene['new_candidates'])+'; anteriores sem associação: '+str(scene['unassociated_previous'])+'.')
         lines.append('Detector: '+scene['detector_status']+'; representação FHRR: '+str(scene['fhrr_bytes'])+' bytes.')
         if scene.get('detector_model'):lines.append('Modelo visual: '+str(scene['detector_model'])+'.')
