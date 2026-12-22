@@ -97,6 +97,22 @@ class ScopedWaveField:
         finally:
             self._lock.release()
 
+    @contextmanager
+    def transient_concept(self, vector, *, task_id):
+        """Reuse the existing damped field contract without publishing private
+        vectors to retained fields, global snapshots or other tasks."""
+        if not valid_task(task_id) or task_scope.get() != task_id:
+            yield None
+            return
+        field = ActiveWaveField(clock=self.clock, ttl=self.ttl)
+        try:
+            if not field.ingest('bundling', vector, sequence=1, captured_at=self.clock()):
+                yield None
+            else:
+                yield field
+        finally:
+            del field
+
     def producer_vectors(self, *, task_id):
         if not valid_task(task_id) or task_scope.get() not in (None, task_id):
             return {}
