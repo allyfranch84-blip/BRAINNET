@@ -323,6 +323,84 @@ class Selection(unittest.TestCase):
         self.assertEqual(self.calls[-1][0],(28,14))
 
 
+    def test_many(self):
+        self.numbered()
+        self.data.update(shape_boxes=[(i/6,.1,(i+1)/6,.9) for i in range(6)],formas_na_tela=['round']*6)
+        def batch(*args,**kw):
+            self.calls.append(kw['panels'])
+            return dict(status='VISUAL_HYPOTHESIS',items={i:f'tile {i}' for i in kw['panels']})
+        with patch.object(sys.modules['visual_frame_description'],'describe_frame',batch):
+            r=self.chat('analise todos os objetos',self.ctx)
+        self.assertEqual(self.calls,[(1,2,3,4),(5,6)])
+        self.assertIn('6/6',r['reply'])
+        self.assertIn('tile 6',r['reply'])
+
+    def test_nested_partial(self):
+        self.numbered()
+        self.answer={'status':'BUDGET_INSUFFICIENT'}
+        r=self.chat('compare os objetos 1 e 2',self.ctx)
+        self.assertIn('dentro de #1',r['reply'])
+        self.assertIn('0/2',r['reply'])
+
+    def test_group_disallowed(self):
+        self.numbered()
+        self.assertEqual(self.chat('objetos 1, 2 e 3',self.ctx)['status'],'TARGET_REQUIRED')
+        self.assertFalse(self.calls)
+
+    def test_session_example(self):
+        from hyperdimensional import FHRRHyperdimensionalEngine
+        self.numbered()
+        self._kernel.vsa=FHRRHyperdimensionalEngine(dimension=1024)
+        self._active_workspace_chat='a'
+        self.assertEqual(self.chat('aprenda objeto 2 como maçã',self.ctx)['status'],'SESSION_EXAMPLE')
+        self.assertFalse(self.calls)
+        self.assertIn('maçã',self.chat('objeto 2',self.ctx)['reply'])
+        self.assertNotIn('maçã',self.calls[-1][2])
+        self._active_workspace_chat='b'
+        self.assertNotIn('maçã',self.chat('objeto 2',self.ctx)['reply'])
+        self.preview.stop('local')
+        self.assertFalse(self.preview.examples)
+
+    def test_appearance_discrimination(self):
+        from hyperdimensional import FHRRHyperdimensionalEngine
+        engine=FHRRHyperdimensionalEngine(dimension=1024)
+        a,b,c=[va._appearance(engine,Image.new('RGB',(n,n),color),'round')
+               for n,color in [(30,'red'),(60,'red'),(30,'blue')]]
+        self.assertGreater(engine.similarity(a,b),.99)
+        self.assertLess(engine.similarity(a,c),.70)
+
+    def test_deep_budget(self):
+        self.numbered()
+        b=NS(reasoning_mode='DEEP',deadline_monotonic=time.monotonic()+30)
+        sys.modules['adaptive_resource_controller'].current_task_budget=NS(get=lambda:b)
+        self.chat('descreva o objeto 2 em detalhes',self.ctx)
+        self.assertEqual(len(self.calls),2)
+        b.deadline_monotonic=time.monotonic()+5
+        self.chat('objeto 2',self.ctx)
+        self.assertEqual(len(self.calls),3)
+
+    def test_stale_group(self):
+        self.numbered()
+        def change(*args,**kwargs):
+            self.preview.stop('local')
+            return dict(status='VISUAL_HYPOTHESIS',items={1:'a',2:'b'})
+        with patch.object(sys.modules['visual_frame_description'],'describe_frame',change):
+            self.assertEqual(self.chat('objetos 1 e 2',self.ctx)['status'],'STALE_FRAME')
+
+    def test_24_contours_and_motion(self):
+        self.data.update(regiao={'box':(0,0,1,1)},formas_na_tela=['square']*24,
+            shape_boxes=[(i%6/6,i//6/4,(i%6+1)/6,(i//6+1)/4) for i in range(24)],
+            movimento=('MOTION_DIRECTION','direita'))
+        def batch(*args,**kw):
+            self.calls.append(kw['panels'])
+            return dict(status='VISUAL_HYPOTHESIS',items={i:'amostra' for i in kw['panels']})
+        with patch.object(sys.modules['visual_frame_description'],'describe_frame',batch):
+            result=self.chat('descreva os objetos 1 a 24 e o movimento',self.ctx)
+        self.assertEqual(len(self.calls),6)
+        self.assertIn('24/24',result['reply'])
+        self.assertIn('região inteira: direita',result['reply'])
+
+
 class FocusBudget(unittest.TestCase):
     def test_focused_inference_limit(self):
         from adaptive_resource_controller import SharedTaskBudget,ExecutionLimits
@@ -341,3 +419,20 @@ class FocusBudget(unittest.TestCase):
         self.assertLessEqual(call.kwargs['timeout'],28)
         self.assertEqual(result['reason'],'TimeoutError')
         self.assertEqual(vision._consultar_visual_json.call_count,1)
+
+    def test_panel_schema_refuses_incomplete_mapping(self):
+        from adaptive_resource_controller import SharedTaskBudget,ExecutionLimits
+        from visual_frame_description import describe_frame
+        from threading import Event
+        from unittest.mock import Mock
+        vision=Mock()
+        for raw,status in (({'objeto_2':'a'},'INVALID_VISUAL_DESCRIPTION'),
+                           ({'objeto_2':'a','objeto_4':'b'},'VISUAL_HYPOTHESIS')):
+            vision._consultar_visual_json.return_value=raw
+            budget=SharedTaskBudget('t','DEEP',time.monotonic()+60,Event(),ExecutionLimits(8,8,8,2048))
+            result=describe_frame(vision,Image.new('RGB',(432,216)),budget,
+                endpoint='http://127.0.0.1:11435/api/chat',model='fixture',valid=lambda:True,
+                inventory=lambda **kw:{'status':'MODEL_PRESENT'},panels=(4,2),deep=True)
+            self.assertEqual(result['status'],status)
+            if status=='VISUAL_HYPOTHESIS':self.assertEqual(result['items'],{4:'b',2:'a'})
+            self.assertEqual(budget.snapshot()['inference_calls_used'],1)

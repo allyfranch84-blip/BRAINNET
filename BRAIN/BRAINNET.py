@@ -791,6 +791,11 @@ class BrainnetBridge:
             if sequence is not None:sequence.cancel('NEW_USER_COMMAND')
         configured = self.get_effort_mode()['mode']
         effective = _effective_effort(configured, text)
+        if (configured=='AUTO' and isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision'):
+            if re.search(r'\b(profund[oa]|profundamente|detalhad[oa]|detalhadamente|em detalhes)\b',text,re.I):
+                effective='DEEP'
+            elif effective=='FAST' and re.search(r'\b(objetos|formas|contornos)\b',text,re.I):
+                effective='BALANCED'
         limits = _EFFORT_LIMITS[effective]
         command_started = time.perf_counter()
         profile = {} if os.getenv('BRAINNET_MOAC_EXPERIMENT') == '1' else None
@@ -8556,7 +8561,7 @@ class BrainnetBridge:
         if not (data and data.get('regiao')) and re.search(r'\b(regi[ãa]o|[áa]rea)\s+(marcada|selecionada|demarcada)\b',text,re.I):
             return {**result,'status':'TARGET_REQUIRED','reply':'Marque a região na prévia com um clique ou arraste. Os contornos numerados são automáticos.'}
         from visual_attention import asks_motion,numbered_shape
-        numbered=numbered_shape(text)
+        numbered=numbered_shape(text) or re.search(r'\b(objetos|formas|contornos)\b',text,re.I)
         if numbered and not data:
             return {**result,'status':'TARGET_REQUIRED','reply':'Inicie a prévia para consultar um contorno numerado.'}
         motion_query=asks_motion(text)
@@ -8580,7 +8585,9 @@ class BrainnetBridge:
             return {**result,'status':'CHAT_MAP' if items else 'UNAVAILABLE','reply':chat_map_reply(items)}
         if data and (numbered or motion_query or data.get("regiao") or re.search(r'\b(monitor|tela|display|imagem|foto|figura|objeto|cena|interface|gui|enxerga|vendo|aparece|identifique|reconhece|descreva|o que [ée] isso|o que [ée] isto|o que tem aqui)\b',text,re.I)):
             from visual_attention import describe_preview
-            status,reply=describe_preview(self._kernel,manager.preview,context,data,text)
+            scope=getattr(self,'_active_workspace_chat',None)
+            status,reply=describe_preview(self._kernel,manager.preview,context,data,text,
+                scope=scope,scope_current=lambda:getattr(self,'_active_workspace_chat',None)==scope)
             return {**result,'status':status,'reply':reply}
         if data:data={k:v for k,v in data.items() if k not in ('display','shape_boxes')}
         history=[(m.get('role'),str(m.get('text',''))[:240]) for m in getattr(self,'_chat_history',[])[-4:]]

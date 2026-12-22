@@ -790,12 +790,14 @@ class LivePreview:
         self.show_edges = True
         self.evidence = OrderedDict()
         self._images = OrderedDict()
+        self.examples=[]
         self._question = None
 
     def stop(self, key=None):
         with self.condition:
             if key is None or key == self.session:
                 self.session = self.latest = self.hint = None
+                self.examples.clear()
                 self.evidence.clear(); self._images.clear(); self._question=None
                 self.condition.notify_all()
         return {'status':'STOPPED'}
@@ -811,6 +813,7 @@ class LivePreview:
             key = self.session = secrets.token_hex(16)
             self.number=display["number"]
             self.revision,self.hint=0,None
+            self.examples.clear()
             self.show_edges=True
             self.evidence.clear(); self._images.clear(); self._question=None
             self.latest = None
@@ -1179,11 +1182,136 @@ def _shape_crop(data, index):
     return max(l,x-dx),max(t,y-dy),min(r,u+dx),min(b,v+dy)
 
 
-def describe_preview(kernel,preview,context,data,text):
+def _appearance(engine, image, kind):
+    """Private FHRR bundle of spatial colour bins, local contrast and contour.
+    No label, pixel or private vector enters the global token cache or monitor.
+    """
+    import numpy as np
+    if engine is None or not 128<=getattr(engine,'dim',0)<=16384:return None
+    rgb=np.asarray(image.resize((4,4)),dtype=np.float32)
+    gray=rgb.mean(axis=2)
+    features=[('shape',kind)]
+    for pos,cell in enumerate(rgb.reshape(-1,3)):
+        features.append((pos,tuple((cell//48).astype(int).tolist())))
+        features.append((pos,'contrast',int(round(float(cell.mean()-gray.mean())/40))))
+    acc=np.zeros(engine.dim,dtype=np.complex64)
+    for feature in features:
+        seed=int.from_bytes(hashlib.blake2b(repr(feature).encode(),digest_size=8).digest(),'little')
+        rng=np.random.default_rng(seed)
+        acc+=np.exp(1j*rng.uniform(-math.pi,math.pi,engine.dim)).astype(np.complex64)
+    return np.exp(1j*np.angle(acc)).astype(np.complex64)
+
+
+def _example_hint(preview,engine,scope,vector,valid,label=None):
+    if vector is None or not isinstance(scope,str) or not scope or scope=='semantic-public':
+        return ''
+    with preview.condition:
+        if not valid():return ''
+        if label:
+            preview.examples.append((scope,label,vector))
+            del preview.examples[:-16]
+            return f'Exemplo visual associado a “{label}” nesta conversa até encerrar a prévia.'
+        examples=list(preview.examples)
+    scores={}
+    for owner,name,example in examples:
+        if owner==scope:
+            scores[name]=max(scores.get(name,-1),engine.similarity(vector,example))
+    best=sorted(scores,key=scores.get,reverse=True)
+    if not best or scores[best[0]]<.70:return ''
+    if len(best)>1 and scores[best[0]]-scores[best[1]]<.10:
+        return ' Exemplos ensinados ambíguos.'
+    return f' Semelhante ao exemplo ensinado “{best[0]}” (FHRR {scores[best[0]]:.2f}).'
+
+
+def _group_ids(text,data):
+    import re
+    noun=r'(?:objetos?|formas?|contornos?)'
+    found=re.findall(r'\b'+noun+r'\s*(?:n[uú]meros?\s*|n[º°.]?\s*|#\s*)?([0-9]+(?:\s*(?:,|e|a|até|-)\s*#?[0-9]+)*)\b',text,re.I)
+    ids=[]
+    for group in found:
+        parts=re.split(r'\s*(,|e|a|até|-)\s*#?',group.casefold())
+        for pos in range(0,len(parts),2):
+            n=int(parts[pos]) if len(parts[pos])<=3 else 0
+            if not 1<=n<=24:return [0]
+            if pos and parts[pos-1] in ('a','até','-'):
+                if n<ids[-1]:return [0]
+                ids.extend(range(ids[-1]+1,n+1))
+            else:ids.append(n)
+    if len(ids)>1 or (ids and not numbered_shape(text)):return list(dict.fromkeys(ids))
+    if not ids and re.search(r'\b(objetos|formas|contornos)\b',text,re.I):
+        return [i for i in range(1,min(24,len(data.get('shape_boxes',())))+1) if _shape_crop(data,i)]
+    return None
+
+
+def _group_read(kernel,preview,context,data,ids,text,budget,valid,scope,deep):
+    from PIL import Image
+    from visual_frame_description import describe_frame
+    from vision_eye import observation_model,OLLAMA_CHAT_URL
+    stale=('STALE_FRAME','A prévia ou a conversa mudou. Repita a consulta.')
+    targets=[_shape_crop(data,i) for i in ids]
+    if not ids or not all(targets):
+        return 'TARGET_REQUIRED','Confira os números visíveis dentro da seleção.'
+    if budget is None:return 'UNAVAILABLE','Orçamento visual indisponível.'
+    # Decode once. Only permitted crops go to inference, never a full screenshot.
+    frame=preview.pixels(context['key'],context['seq'],context['revision'],target=(0,0,1,1))
+    if frame is None or not valid():return stale
+    w,h=frame.size
+    engine=getattr(kernel,'vsa',None)
+    model=observation_model('describe')
+    boxes=data['shape_boxes']
+    rows={}
+    vectors={}
+    crops={}
+    for i,(l,t,r,b) in zip(ids,targets):
+        if not valid():return stale
+        if hasattr(budget,'check_active'):budget.check_active()
+        crop=frame.crop((int(l*w),int(t*h),math.ceil(r*w),math.ceil(b*h)))
+        crop.thumbnail((206,206))
+        crops[i]=crop
+        kind=data['formas_na_tela'][i-1]
+        desc={'round':'arredondado','rectangle':'retangular','square':'quadrado','triangle':'triangular'}.get(kind,'irregular')
+        x,y,u,v=boxes[i-1]
+        parents=[j for j in ids if j!=i and boxes[j-1][0]<=x and boxes[j-1][1]<=y
+                 and boxes[j-1][2]>=u and boxes[j-1][3]>=v and boxes[j-1]!=boxes[i-1]]
+        relation=f', dentro de #{parents[0]}' if parents else ''
+        vector=_appearance(engine,crop,kind)
+        if vector is not None:vectors[i]=vector
+        rows[i]=f'#{i} · contorno {desc}{relation}.'+_example_hint(preview,engine,scope,vector,valid)
+    if len(vectors)>1:
+        pairs=((engine.similarity(vectors[i],vectors[j]),i,j) for i in vectors for j in vectors if j<i)
+        score,i,j=max(pairs)
+        if score>=.70:rows[i]+=f' Aparência próxima de #{j} (FHRR {score:.2f}).'
+    completed=0
+    reason=''
+    for start in range(0,len(ids),4):
+        if not valid():return stale
+        group=ids[start:start+4]
+        board=Image.new('RGB',(216*min(2,len(group)),216*((len(group)+1)//2)),(48,48,48))
+        for k,i in enumerate(group):
+            crop=crops[i]
+            board.paste(crop,(216*(k%2)+(216-crop.width)//2,216*(k//2)+(216-crop.height)//2))
+        result=describe_frame(kernel.vision,board,budget,endpoint=OLLAMA_CHAT_URL,model=model,
+            valid=valid,panels=tuple(group),deep=deep,question='Diferencie o conteúdo principal do fundo.')
+        if not valid():return stale
+        if result['status']!='VISUAL_HYPOTHESIS' or not result.get('items'):
+            reason=result.get('reason',result['status'])
+            break
+        for i in group:
+            rows[i]+=' Hipótese: '+result['items'][i]
+            completed+=1
+    if not valid():return stale
+    head=f"Quadro {context['seq']} · {completed}/{len(ids)} recortes interpretados por {model}. Contornos podem se sobrepor."
+    if data.get('movimento') and asks_motion(text):
+        head+=' Movimento da região inteira: '+data['movimento'][1]
+    if reason:head+=f' Leitura interrompida ({reason}).'
+    return ('VISUAL_HYPOTHESIS' if completed else 'VISUAL_UNAVAILABLE'),head+'\n'+'\n'.join(rows.values())
+
+
+def describe_preview(kernel,preview,context,data,text,*,scope=None,scope_current=lambda:True):
     import re
     from adaptive_resource_controller import current_task_budget
     key,seq,revision=context['key'],context['seq'],context['revision']
-    valid=lambda:preview.current(key,revision)
+    valid=lambda:preview.current(key,revision) and scope_current()
     def stale_reason():
         if not preview.current(key,revision):
             return 'STALE_FRAME','A prévia foi interrompida ou a região mudou durante a análise. Confira a seleção.'
@@ -1202,9 +1330,14 @@ def describe_preview(kernel,preview,context,data,text):
         if not data.get('regiao'):
             return 'TARGET_REQUIRED','Marque a região onde deseja observar o movimento.'
         motion=motion or _motion_reading([])
-        combined=bool(re.search(r'\b(que objeto|qual objeto|o que (?:está|se|[ée])|identifique|descreva|quem|qual a cor)\b',text,re.I))
+        combined=bool(re.search(r'\b(que objetos?|quais objetos|qual objeto|o que (?:está|se|[ée])|identifique|analise|descreva|quem|qual a cor)\b',text,re.I))
         if not combined:
             return motion
+    budget=current_task_budget.get()
+    deep=getattr(budget,'reasoning_mode',None)=='DEEP'
+    group=_group_ids(text,data)
+    if group is not None:
+        return _group_read(kernel,preview,context,data,group,text,budget,valid,scope,deep)
     ref=numbered_shape(text)
     if ref:
         index=int(ref[1]) if len(ref[1])<=3 else 0
@@ -1214,6 +1347,16 @@ def describe_preview(kernel,preview,context,data,text):
         frame=preview.pixels(key,seq,revision,target=target)
     else:
         frame=preview.pixels(key,seq,revision)
+    hint=''
+    if frame is not None and ref:
+        if not valid():return stale_reason()
+        engine=getattr(kernel,'vsa',None)
+        vector=_appearance(engine,frame,data['formas_na_tela'][index-1])
+        teach=re.fullmatch(r'\s*(?:aprenda|memorize)\s+(?:o\s+)?objeto\s+[0-9]+\s+como\s+([\wÀ-ÿ][\wÀ-ÿ -]{0,47})[.!]?\s*',text,re.I)
+        hint=_example_hint(preview,engine,scope,vector,valid,teach[1].strip() if teach else None)
+        if teach:
+            if not valid():return stale_reason()
+            return ('SESSION_EXAMPLE',hint) if hint else ('UNAVAILABLE','Exemplo não registrado. Verifique a conversa e o motor FHRR.')
     selected=bool(ref or data.get('regiao'))
     controls=not ref and re.search(r'\b(interface|gui|menu|chat|botão|campo|barra)\b',text,re.I)
     try:
@@ -1241,17 +1384,28 @@ def describe_preview(kernel,preview,context,data,text):
     if summary and not object_query and not combined:
         return 'GUI_HYPOTHESIS',f"Monitor {data['monitor']} · controles acessíveis atuais. "+summary
     if frame is None:return stale_reason()
-    suffix=' '+motion[1] if motion and (combined or motion[0] in ('MOTION_DIRECTION','MOTION_CHANGE')) else ''
+    suffix=hint+(' '+motion[1] if motion and (combined or motion[0] in ('MOTION_DIRECTION','MOTION_CHANGE')) else '')
     budget=current_task_budget.get()
     if budget is None:return 'UNAVAILABLE','Orçamento visual indisponível.'+suffix
     from visual_frame_description import describe_frame
     from vision_eye import observation_model, OLLAMA_CHAT_URL
     model=observation_model('describe')
     result=describe_frame(kernel.vision,frame,budget,endpoint=OLLAMA_CHAT_URL,model=model,
-                          valid=valid,question=question,focused=bool(ref))
+                          valid=valid,question=question,focused=bool(ref),deep=deep)
     if not valid():return stale_reason()
     if result['status']=='VISUAL_HYPOTHESIS':
-        prefix='Leitura independente da sua sugestão. ' if blind else ''
+        if deep and selected and not combined and getattr(budget,'deadline_monotonic',0)-time.monotonic()>=12:
+            # Recheck the same authorized pixels with a different question, without priming
+            # the second inference with the first answer or the learned label.
+            review=describe_frame(kernel.vision,frame,budget,endpoint=OLLAMA_CHAT_URL,model=model,
+                valid=valid,focused=True,deep=True,
+                question='Examine as bordas e a união das partes. Qual identificação resiste à comparação com alternativas?')
+            if not valid():return stale_reason()
+            if review['status']=='VISUAL_HYPOTHESIS':
+                if review['description'].strip()!=result['description'].strip():
+                    suffix+='\nSegunda leitura do mesmo modelo: '+review['description']
+            else:suffix+=' Segunda leitura indisponível.'
+        prefix='Leitura independente da sua sugestão. ' if blind and not ref else ''
         if ref:prefix=f'Objeto {index} · '+prefix
         return result['status'],prefix+f"Hipótese visual · quadro {seq} ({model}) — "+result['description']+suffix
     reason=result.get('reason',result['status'])

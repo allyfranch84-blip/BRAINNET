@@ -33,5 +33,5 @@ def shape_candidates(gray, *, outlines=False, edges=None):
         if outlines:
             # Preserve measured vertices, including non-rectangular outlines.
             candidates[-1]['outline']=[[round(float(u/w),4),round(float(v/h),4)] for u,v in pts]
-        if len(candidates)>=16:break
+        if len(candidates)>=(24 if outlines else 16):break
     return [{k:v for k,v in r.items() if k!='_px'} for r in candidates]
