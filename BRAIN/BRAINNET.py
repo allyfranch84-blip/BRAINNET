@@ -3240,12 +3240,19 @@ class BrainnetBridge:
                                                 if np.array_equal(probe,base):continue
                                                 delta=probe-base
                                                 score=float(np.real(np.vdot(delta,context))/np.sqrt(engine.dim))
-                                                ranked.append((score,candidate.get('unit_id')))
+                                                static_score=float(np.real(np.vdot(delta,enriched))/np.sqrt(engine.dim))
+                                                ranked.append((score,candidate.get('unit_id'),static_score))
                                         if (active() and allowed(concept_scope)
                                                 and current_scene(self._kernel,number=number).get('scene')==hint.get('scene')):
                                             result['genesis_context']['conceptual_wave']={
                                                 'status':'EVALUATED','relations':[
-                                                    {'unit_id':uid,'score':score} for score,uid in sorted(ranked,key=lambda x:-x[0])],
+                                                    {'unit_id':uid,'score':score} for score,uid,_ in sorted(ranked,key=lambda x:-x[0])],
+                                                'comparison':{
+                                                    'retrieval_order':[uid for _,uid,_ in ranked],
+                                                    'fhrr_order':[uid for _,uid,_ in sorted(ranked,key=lambda x:-x[2])],
+                                                    'waves_order':[uid for _,uid,_ in sorted(ranked,key=lambda x:-x[0])],
+                                                    'waves_changes_fhrr_order':sorted(range(len(ranked)),key=lambda i:-ranked[i][0])!=sorted(range(len(ranked)),key=lambda i:-ranked[i][2]),
+                                                    'semantic_quality_verified':False},
                                                 'scope':'TASK_LOCAL','facts_verified':False,'action_authorized':False}
                                         del context
                         del base,enriched
