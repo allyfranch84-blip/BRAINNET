@@ -8445,6 +8445,10 @@ class BrainnetBridge:
             if not data:
                 return {**result,'status':'STALE_FRAME','reply':'A seleção ou o quadro mudou. Aguarde a atualização da prévia e envie novamente.'}
         import re
+        if data and re.search(r'\b(monitor|tela|display|imagem|foto|figura|objeto|cena|interface|gui|enxerga|vendo|aparece|identifique|reconhece|descreva|o que [ée] isso|o que [ée] isto|o que tem aqui)\b',text,re.I):
+            from visual_attention import describe_preview
+            status,reply=describe_preview(self._kernel,manager.preview,context,data,text)
+            return {**result,'status':status,'reply':reply}
         if text.strip().casefold()=='mapear chat' or (data and data.get('regiao') and
                 re.search(r'\b(chat|gui|barra|menu|campo|digitar|escrita|clicar|clique|envio|enviar|envia|enter|mensagens?|remetente|receptor|hospedeiro|destinatário|botão|botao)\b',text.casefold())):
             if not data or not data.get('regiao'):

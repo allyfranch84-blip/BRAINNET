@@ -612,12 +612,13 @@ class LivePreview:
         self.hinted_at = 0.
         self.show_edges = True
         self.evidence = OrderedDict()
+        self._images = OrderedDict()
 
     def stop(self, key=None):
         with self.condition:
             if key is None or key == self.session:
                 self.session = self.latest = self.hint = None
-                self.evidence.clear()
+                self.evidence.clear(); self._images.clear()
                 self.condition.notify_all()
         return {'status':'STOPPED'}
 
@@ -633,7 +634,7 @@ class LivePreview:
             self.number=display["number"]
             self.revision,self.hint=0,None
             self.show_edges=True
-            self.evidence.clear()
+            self.evidence.clear(); self._images.clear()
             self.latest = None
             self.until = time.monotonic()+2
             threading.Thread(target=self._run,args=(key,display,height),
@@ -653,6 +654,24 @@ class LivePreview:
             if not row or row[1]!=revision or time.monotonic()-row[0]>2:
                 return None
             return row[2]
+
+    def pixels(self,key,seq,revision):
+        import base64,io
+        from PIL import Image
+        with self.condition:
+            data=self.describe(key,seq,revision)
+            encoded=self._images.get(seq) if data else None
+        if not encoded:return None
+        with Image.open(io.BytesIO(base64.b64decode(encoded))) as im:
+            frame=im.convert('RGB')
+        if data.get('regiao'):
+            l,t,r,b=data['regiao']['box']
+            return frame.crop((int(l*frame.width),int(t*frame.height),
+                               math.ceil(r*frame.width),math.ceil(b*frame.height)))
+        return frame
+
+    def current(self,key,revision):
+        with self.condition:return self._active(key) and revision==self.revision
 
     def read(self,key,after,guidance=None):
         with self.condition:
@@ -679,7 +698,7 @@ class LivePreview:
                     if worker is not None and self.hint and self.number==1:
                         worker.attention_until=self.hinted_at+4
                     self.revision=rev
-                    self.evidence.clear()
+                    self.evidence.clear(); self._images.clear()
             self.until=time.monotonic()+2
             self.condition.wait_for(lambda:key!=self.session or (self.latest and self.latest['seq']>after),.5)
             if key!=self.session:
@@ -704,6 +723,10 @@ class LivePreview:
                         region=row.get('region')
                         evidence=dict(display=display,monitor=display['number'],quadro=row['seq'],foco=row['focus'],
                                       regiao=region,formas_na_tela=[s['kind'] for s in row['shapes']])
+                        # Only recent already-encoded frames, bounded in RAM, never put in prompts/logs.
+                        self._images[row['seq']]=row['image']
+                        while len(self._images)>32 or sum(map(len,self._images.values()))>8*1024*1024:
+                            self._images.popitem(last=False)
                         self.evidence[row['seq']]=(time.monotonic(),self.revision,evidence)
                         if len(self.evidence)>50:self.evidence.popitem(last=False)
                     self.latest=row
@@ -826,7 +849,7 @@ def chat_control_map(rows, display, selection):
 def inspect_chat_region(kernel,data):
     import os
     import win32gui,win32process
-    area=data['regiao']['box']
+    area=(data.get('regiao') or {}).get('box',[0,0,1,1])
     display=data['display']
     x=display['left']+int((area[0]+area[2])*display['width']/2)
     y=display['top']+int((area[1]+area[3])*display['height']/2)
@@ -841,7 +864,14 @@ def inspect_chat_region(kernel,data):
     if not before:return []
     rows=kernel.eye.scan_uia_properties(before[0],max_controls=800,max_depth=30,include_sensitive=True)
     if before!=binding():return []
-    return chat_control_map(rows,display,area)
+    items=chat_control_map(rows,display,area)
+    # Only allowlisted identity leaves the native window. Never export its title.
+    title=win32gui.GetWindowText(before[0]).strip().casefold()
+    if title=='chatgpt' or title.startswith('chatgpt - '):
+        for item in items:item['app']='ChatGPT'
+    if not data.get('regiao'):
+        for item in items:item['selected']=False
+    return items
 
 
 def chat_map_reply(items):
@@ -859,3 +889,61 @@ def chat_map_reply(items):
     keys={i['shortcut'] for i in items if i.get('shortcut')}
     lines.append('Atalho indicado no botão: '+next(iter(keys)) if len(keys)==1 else 'Enter não confirmado. Pode inserir uma quebra de linha.')
     return '\n'.join(lines)
+
+
+def functional_scene(items, selected=False):
+    """Require co-occurring functional clues before calling a window a chat."""
+    roles={i['role'] for i in items}
+    author=roles & {'mensagem sua','resposta do assistente'}
+    send=roles & {'enviar','envio indisponível'}
+    app=any(i.get('app')=='ChatGPT' for i in items)
+    if not (('campo de escrita' in roles and (send or author or app)) or len(author)==2):
+        return None
+    parts=['A janela parece uma conversa do ChatGPT.' if app else 'A janela parece uma conversa.']
+    for role,label in [('menu lateral','menu lateral de navegação'),('mensagem sua','marcador da sua mensagem'),
+                       ('resposta do assistente','marcador da resposta do assistente'),
+                       ('campo de escrita','campo para digitar'),('enviar','botão de envio'),
+                       ('envio indisponível','controle de envio sem disponibilidade confirmada')]:
+        matches=[i for i in items if i['role']==role and (not selected or i['selected'])]
+        if not matches:continue
+        item=matches[0]
+        vertical='no alto' if item['y']<.33 else 'na parte inferior' if item['y']>.66 else 'a meia altura'
+        horizontal='à esquerda' if item['x']<.33 else 'à direita' if item['x']>.66 else 'ao centro'
+        parts.append(label.capitalize()+' '+vertical+', '+horizontal+'.')
+    if len(parts)==1:return None
+    return ' '.join(parts)
+
+
+def describe_preview(kernel,preview,context,data,text):
+    import re
+    from adaptive_resource_controller import current_task_budget
+    key,seq,revision=context['key'],context['seq'],context['revision']
+    valid=lambda:preview.current(key,revision)
+    stale=('STALE_FRAME','A sessão ou seleção mudou. Faça a pergunta novamente.')
+    number=re.search(r'\b(?:monitor|tela|display)\s*(\d+)',text,re.I)
+    if number and int(number[1])!=data['monitor']:
+        return 'SCOPE_MISMATCH',f"A prévia mostra o monitor {data['monitor']}. Selecione o monitor solicitado."
+    if not valid():return stale
+    frame=preview.pixels(key,seq,revision)
+    try:
+        items=inspect_chat_region(kernel,data)
+    except Exception:
+        items=[]
+    if not valid():return stale
+    summary=functional_scene(items,bool(data.get('regiao')))
+    object_query=re.search(r'\b(foto|figura|objeto|imagem|animal|fruta)\b',text,re.I)
+    if summary and not object_query:
+        return 'GUI_HYPOTHESIS',f"Monitor {data['monitor']} · controles acessíveis atuais. "+summary
+    if frame is None:return stale
+    budget=current_task_budget.get()
+    if budget is None:return 'UNAVAILABLE','Orçamento visual indisponível.'
+    from visual_frame_description import describe_frame
+    from vision_eye import observation_model, OLLAMA_CHAT_URL
+    model=observation_model('describe')
+    result=describe_frame(kernel.vision,frame,budget,endpoint=OLLAMA_CHAT_URL,model=model,
+                          valid=valid,question=text)
+    if not valid():return stale
+    if result['status']=='VISUAL_HYPOTHESIS':
+        return result['status'],f"Hipótese visual · quadro {seq} ({model}) — "+result['description']
+    reason=result.get('reason',result['status'])
+    return 'VISUAL_UNAVAILABLE',f"Não identifiquei a cena com segurança. Os contornos são insuficientes e o modelo visual local {model} não concluiu a leitura ({reason})."

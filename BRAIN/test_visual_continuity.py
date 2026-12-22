@@ -335,3 +335,64 @@ def test_auto_wave_metrics_reach_shared_temporal_channel():
         metrics=temporal.snapshot()['channels']['visual_peripheral']['metrics']
         assert metrics['activation']==0 and metrics['changed_fraction']==0 and metrics['target_fps']<=1
     finally:worker.close()
+
+
+def test_conceptual_monitor_prompt_uses_controls_without_selection(monkeypatch):
+    import ast
+    from pathlib import Path
+    from types import SimpleNamespace as NS
+    from unittest.mock import Mock
+    import visual_attention as va
+    tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8-sig'))
+    fn=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=='_vision_chat')
+    ns={}
+    exec(compile(ast.Module(body=[fn],type_ignores=[]),'vision_chat','exec'),ns)
+    preview=Mock()
+    preview.describe.return_value=dict(monitor=1,regiao=None,formas_na_tela=['rectangle'])
+    preview.current.return_value=True
+    kernel=NS(visual_attention=NS(preview=preview))
+    bridge=NS(_kernel=kernel,_budgeted_conversation=Mock(side_effect=AssertionError))
+    controls=[dict(role=role,x=x,y=y,selected=False) for role,x,y in [
+        ('menu lateral',.1,.5),('campo de escrita',.5,.91),('enviar',.75,.92)]]
+    monkeypatch.setattr(va,'inspect_chat_region',lambda k,d:controls)
+    ctx=dict(key='test',seq=2238,revision=0)
+    response=ns['_vision_chat'](bridge,'o que está no monitor 1?',ctx)
+    assert response['status']=='GUI_HYPOTHESIS' and not response['dispatched']
+    assert all(s in response['reply'] for s in ('conversa','Menu lateral','Campo para digitar','Botão de envio'))
+    assert '1850' not in response['reply']
+    assert ns['_vision_chat'](bridge,'monitor 2?',ctx)['status']=='SCOPE_MISMATCH'
+    assert va.functional_scene(controls[:2]) is None
+    assert va.functional_scene(controls,True) is None
+
+
+def test_bound_pixels_and_local_semantic_fallback(monkeypatch):
+    import base64,io,sys
+    from types import SimpleNamespace as NS
+    from unittest.mock import Mock
+    from adaptive_resource_controller import current_task_budget
+    import visual_attention as va
+    import visual_frame_description as vfd
+    preview=va.VisualAttentionManager(None).preview
+    preview.session='test'
+    preview.until=time.monotonic()+5
+    data=dict(monitor=1,regiao=dict(box=[.25,0,.75,1]))
+    preview.evidence[5]=(time.monotonic(),0,data)
+    buf=io.BytesIO()
+    Image.new('RGB',(80,60),'red').save(buf,format='JPEG')
+    preview._images[5]=base64.b64encode(buf.getvalue()).decode()
+    assert preview.pixels('test',5,0).size==(40,60)
+    assert preview.pixels('other',5,0) is None
+    monkeypatch.setattr(va,'inspect_chat_region',lambda *_:[])
+    monkeypatch.setitem(sys.modules,'vision_eye',NS(observation_model=lambda _: 'local',OLLAMA_CHAT_URL='http://localhost:11435/api/chat'))
+    infer=Mock(return_value={'status':'VISUAL_HYPOTHESIS','description':'Possível maçã.'})
+    monkeypatch.setattr(vfd,'describe_frame',infer)
+    token=current_task_budget.set(object())
+    try:
+        args=(NS(vision=object()),preview,dict(key='test',seq=5,revision=0),data,'Que objeto é esse?')
+        assert 'maçã' in va.describe_preview(*args)[1]
+        assert infer.call_args.args[1].size==(40,60)
+        infer.return_value={'status':'VISUAL_UNAVAILABLE','reason':'MODEL_ABSENT'}
+        assert 'MODEL_ABSENT' in va.describe_preview(*args)[1]
+        preview.stop()
+        assert not preview._images and va.describe_preview(*args)[0]=='STALE_FRAME'
+    finally:current_task_budget.reset(token)
