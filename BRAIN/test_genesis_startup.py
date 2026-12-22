@@ -16,11 +16,11 @@ def kernel(allowed=True):
     return k,worker
 
 def test_startup_automatic_monitor_one_without_user_command(monkeypatch):
-    monkeypatch.setenv('BRAINNET_GENESIS_AUTOSTART','1')
+    monkeypatch.delenv('BRAINNET_GENESIS_AUTOSTART',raising=False)
     k,w=kernel()
     asyncio.run(start_automatic(k))
     args=w.start.call_args.kwargs
-    assert args['rect']==(0,0,64,64) and args['seconds'] is None and args['fps']==2
+    assert args['rect']==(0,0,64,64) and args['seconds'] is None and args['fps']==6
     assert args['authorized'] and args['automatic'] and args['valid']()
     k._runtime_tasks['active']=object()
     assert args['busy']()

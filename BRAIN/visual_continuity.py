@@ -5,9 +5,21 @@ from time import monotonic
 from PIL import Image, ImageChops
 
 
+def wave_step(level, fraction, dt, *, busy, economy, attention):
+    # Exponential attack and slower release, independent of sampling rate.
+    from math import exp
+    stimulus = max(float(attention), min(1.,max(0.,(fraction-.002)/.07)))
+    target = 0. if busy or economy else stimulus
+    tau = .95 if target>level else 3.5
+    level += (target-level)*(1-exp(-min(1.,max(0.,dt))/tau))
+    return 0. if level<.005 else level
+
+
 class ContinuousVision:
     def __init__(self,engine=None):
         self.engine=engine
+        self.mode='wave'
+        self.attention_until=0.
         self._lock = Lock()
         self._stop = Event()
         self._thread = None
@@ -43,7 +55,7 @@ class ContinuousVision:
     def start(self, *, rect, capture, valid, seconds, fps, authorized=False, automatic=False, busy=lambda:False, monitor=None):
         if authorized is not True:
             raise PermissionError('EXPLICIT_CAPTURE_AUTHORIZATION_REQUIRED')
-        if ((automatic is True and (seconds is not None or type(fps) is not int or not 1<=fps<=2))
+        if ((automatic is True and (seconds is not None or type(fps) is not int or not 1<=fps<=6))
                 or (automatic is not True and (type(seconds) is not int or not 1<=seconds<=60))
                 or type(fps) is not int or not 1 <= fps <= 120
                 or not isinstance(rect, (tuple, list)) or len(rect) != 4
@@ -69,6 +81,7 @@ class ContinuousVision:
         status = 'COMPLETED'
         scene=None;last_change_at=0;last_change_bbox=None;last_analysis=None;analysis_status='NOT_RUN'
         last_temporal=None
+        level=0.; last_tick=start
         if automatic:
             from genesis_scene import SceneAccumulator
             accumulator=SceneAccumulator(self.engine)
@@ -89,10 +102,14 @@ class ContinuousVision:
                     break
                 small = frame.convert('RGB').resize((160, 90), Image.Resampling.BOX)
                 box = None
+                fraction=0.
                 baseline=previous is None
                 if previous is not None:
                     # Exact difference in reduced RGB space, not proof of full-frame stability.
-                    box = ImageChops.difference(previous, small).getbbox()
+                    diff=ImageChops.difference(previous, small)
+                    box=diff.getbbox()
+                    if automatic:
+                        fraction=sum(diff.convert('L').histogram()[12:])/(160*90)
                     changed += int(box is not None)
                     stable = stable + 1 if box is None else 0
                 previous = small
@@ -100,16 +117,26 @@ class ContinuousVision:
                 if box is not None:
                     last_change_at=sampled_at
                     last_change_bbox=box
+                occupied=bool(busy()) if automatic else False
+                economy=self.mode=='economy'
+                if automatic:
+                    level=wave_step(level,fraction,tick-last_tick,busy=occupied,economy=economy,
+                                    attention=sampled_at<self.attention_until)
+                    last_tick=tick
                 # Deep peripheral analysis is bounded and yields to foreground.
-                if automatic and not busy() and (last_analysis is None or sampled_at-last_analysis>=4 or (last_change_at>last_analysis and sampled_at-last_analysis>=1.5)):
+                if automatic and not occupied and (last_analysis is None or
+                        sampled_at-last_analysis >= (8 if economy else 4-3.25*level)):
                     last_analysis=sampled_at
                     try:
                         from visual_feature_scan import scan_frame
                         from visual_object_detector import detect_configured
                         reduced=frame.copy()
-                        reduced.thumbnail((640,640),Image.Resampling.BOX)
+                        side=320 if economy else round(384+256*level)
+                        reduced.thumbnail((side,side),Image.Resampling.BOX)
                         summary=scan_frame(reduced,monitor or 1)['summary']
-                        detector=detect_configured(reduced,active=lambda:not self._stop.is_set() and valid() is True and not busy())
+                        detector={'status':'IDLE','candidates':[]}
+                        if not economy and (level>=.45 or fps<=2):
+                            detector=detect_configured(reduced,active=lambda:not self._stop.is_set() and valid() is True and not busy())
                         if not self._stop.is_set() and valid() is True:
                             scene=accumulator.update(summary,detector,sampled_at)
                             analysis_status=scene['status']
@@ -124,13 +151,14 @@ class ContinuousVision:
                 cost = monotonic()-tick
                 # Automatic background observation yields to foreground tasks;
                 # no backlog and no catch-up bursts. Manual FPS stays explicit.
-                target_fps = (.5 if busy() else 1 if stable>=6 else fps) if automatic else fps
-                interval = max(1/target_fps,cost*8) if automatic else 1/fps
+                target_fps = (.5 if occupied else 1 if economy else 1+(fps-1)*level) if automatic else fps
+                interval = max(1/target_fps,cost*(8-5*level if not economy else 10)) if automatic else 1/fps
                 with self._lock:
                     if self._stop.is_set():
                         break
                     self._state = {'status': 'SAMPLING', 'frames': frames,
-                                   'changed_samples': changed, 'requested_fps': fps,
+                                   'activation':level,'mode':self.mode if automatic else 'manual',
+                                   'changed_fraction':fraction,'changed_samples': changed, 'requested_fps': fps,
                                    'sample_fps': frames/max(elapsed, 1e-9),
                                    'automatic': automatic, 'target_fps': 1/interval,
                                    'last_sample_ms': cost*1000,
@@ -148,7 +176,8 @@ class ContinuousVision:
                             if temporal is not None:
                                 temporal.publish('visual_peripheral',
                                     'BASELINE' if baseline else 'CHANGED' if box is not None else 'STABLE',
-                                    tick,sampled_at)
+                                    tick,sampled_at,metrics={'activation':level,'changed_fraction':fraction,
+                                        'target_fps':1/interval} if automatic else None)
                         except Exception:
                             pass
                 self._stop.wait(max(0, min(deadline, tick+interval)-monotonic()))

@@ -27,14 +27,14 @@ def resume_automatic(kernel):
         with kernel._runtime_task_lock:return bool(kernel._runtime_tasks)
     if not valid():return {'status':'CONTEXT_CHANGED'}
     try:
-        result=worker.start(rect=rect,capture=capture,valid=valid,seconds=None,fps=2,
+        result=worker.start(rect=rect,capture=capture,valid=valid,seconds=None,fps=6,
             authorized=True,automatic=True,busy=busy,monitor=1)
     except ValueError:return {'status':'INVALID_CAPTURE_BUDGET'}
     kernel._genesis_startup_status=result['status']
     return result
 
 async def start_automatic(kernel, *, wait_seconds=30, poll_seconds=.25):
-    if os.getenv('BRAINNET_GENESIS_AUTOSTART','0')!='1':
+    if os.getenv('BRAINNET_GENESIS_AUTOSTART','1')!='1':
         kernel._genesis_startup_status='DISABLED'
         return
     cancel=kernel._genesis_cancel
@@ -59,9 +59,9 @@ async def start_automatic(kernel, *, wait_seconds=30, poll_seconds=.25):
                         return bool(kernel._runtime_tasks)
                 if not valid():break
                 result=manager.continuous_vision().start(rect=rect,capture=capture,valid=valid,
-                         seconds=None,fps=2,authorized=True,automatic=True,busy=busy,monitor=1)
+                         seconds=None,fps=6,authorized=True,automatic=True,busy=busy,monitor=1)
                 kernel._genesis_startup_status=result['status']
-                logger.info('[GENESIS] monitor=1 auto=true status=%s max_fps=2',result['status'])
+                logger.info('[GENESIS] monitor=1 auto=true status=%s max_fps=6',result['status'])
                 return
             await asyncio.sleep(poll_seconds)
         kernel._genesis_startup_status='STOPPED' if cancel.is_set() or not kernel.is_running else 'MONITOR_UNAVAILABLE'

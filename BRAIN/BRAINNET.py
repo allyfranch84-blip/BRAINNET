@@ -441,7 +441,7 @@ class BrainnetKernel:
         self._genesis_cancel.clear()
         try:
             await self.bridge.start()
-            if os.getenv('BRAINNET_PERCEPTUAL_PRESENT')=='1':
+            if os.getenv('BRAINNET_PERCEPTUAL_PRESENT','1')=='1':
                 from perceptual_present import PerceptualPresent
                 self.perceptual_present=PerceptualPresent(self.eye,on_sample=lambda *args: publish_temporal(self,*args))
                 self.perceptual_present.start()
@@ -8492,12 +8492,18 @@ class BrainnetBridge:
         except Exception as exc:
             return {'status':'UNAVAILABLE','reason':type(exc).__name__}
 
+    def set_genesis_mode(self,mode):
+        worker=getattr(getattr(self._kernel,'visual_attention',None),'_continuous_vision',None)
+        if worker is None or mode not in ('economy','wave'):return {'status':'UNAVAILABLE'}
+        worker.mode=mode
+        return self.get_genesis_status()
+
     def get_genesis_status(self):
         manager=getattr(self._kernel,'visual_attention',None)
         worker=getattr(manager,'_continuous_vision',None)
         if worker is None:return {'status':getattr(self._kernel,'_genesis_startup_status','IDLE')}
         row=worker.snapshot()
-        return {k:row[k] for k in ('status','monitor','frames','sample_fps','automatic') if k in row}
+        return {k:row[k] for k in ('status','monitor','frames','sample_fps','automatic','mode','activation','target_fps') if k in row}
 
     def _read_genesis_changes(self):
         from genesis_scene import current_scene,render_scene

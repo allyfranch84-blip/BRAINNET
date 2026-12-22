@@ -3052,7 +3052,24 @@ function VisionPreview({messages=[],pending=false,onSend}={}){
     if(!question&&(!result||result.status==="STALE_FRAME"))setDraft(old=>old||text);
   }
   const [refresh,setRefresh]=useState(0);
+  const [wave,setWave]=useState(null),autoOpened=useRef(false);
+  useEffect(()=>{
+    let active=true;
+    const poll=async()=>{
+      try{
+        const value=await window.pywebview?.api?.get_genesis_status?.();
+        if(active&&value)setWave(value);
+      }catch{}
+    };
+    poll();const id=setInterval(poll,1000);
+    return ()=>{active=false;clearInterval(id);};
+  },[]);
   const display=displays.find(d=>d.number===number);
+  useEffect(()=>{
+    if(!autoOpened.current&&display&&!document.hidden&&wave?.automatic&&wave.status==="SAMPLING"&&wave.monitor===number){
+      autoOpened.current=true;setRun(true);
+    }
+  },[wave,display,number]);
   useEffect(()=>{
     let cancelled=false;
     (async()=>{
@@ -3174,9 +3191,18 @@ function VisionPreview({messages=[],pending=false,onSend}={}){
           {[480,720,900,1080].filter(h=>h<=(display?.height||480)).map(h=><option key={h} value={h}>{h}p</option>)}
         </select>
         {!run&&<button type="button" onClick={()=>setRefresh(n=>n+1)}>Atualizar</button>}
-        <button type="button" className={run?"stop":"start"} disabled={!display} onClick={()=>{setError("");setStats(null);setRun(!run);}}>{run?"Parar":"Iniciar visão"}</button>
+        <button type="button" className={run?"stop":"start"} disabled={!display} onClick={()=>{autoOpened.current=true;setError("");setStats(null);setRun(!run);}}>{run?"Parar prévia":"Iniciar visão"}</button>
       </div>
     </header>
+    {wave&&<div className="controls" style={{marginTop:10}}>
+      <strong>WAVES · Fundo</strong>
+      <span>{wave.status==="SAMPLING"?"Monitor "+wave.monitor+" · "+Number(wave.target_fps||0).toFixed(1)+" fps alvo":wave.status}</span>
+      {wave.automatic&&<><select aria-label="Custo da visão" value={wave.mode||"wave"} onChange={async e=>{
+        try{await window.pywebview.api.set_genesis_mode(e.target.value);}catch{setError("Modo indisponível.");}
+      }}><option value="wave">Onda adaptativa</option><option value="economy">Econômico</option></select>
+      <progress value={wave.activation||0} max={1} style={{accentColor:"#74eadb"}}/>{Math.round((wave.activation||0)*100)}%</>}
+      <small>Para parar o fundo, use /visao continua parar na Conversa.</small>
+    </div>}
     {error&&<p role="alert" style={{color:"#ffb5af",marginTop:12}}>{error}</p>}
     <div className="layout">
       <div className="screen">

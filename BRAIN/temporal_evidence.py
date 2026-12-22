@@ -41,6 +41,7 @@ def _number(x):
     return type(x) in (int, float) and isfinite(x)
 
 METRIC_BOUNDS = {
+    "visual_peripheral": {"activation":(0,1),"changed_fraction":(0,1),"target_fps":(0,6)},
     "visual_roi": {"changed_fraction": (0, 1), "mean_delta": (0, 255)},
     "audio_output": {"rms": (0, 1), "peak": (0, 1), "clipped_fraction": (0, 1)},
 }
@@ -48,7 +49,8 @@ METRIC_BOUNDS = {
 def safe_metrics(source, status, metrics):
     if not isinstance(metrics, dict):
         return {}
-    if not ((source == "visual_roi" and status in ("CHANGED", "STABLE"))
+    if not ((source == "visual_peripheral" and status in GOOD_VISUAL)
+            or (source == "visual_roi" and status in ("CHANGED", "STABLE"))
             or (source == "audio_output" and status == "OBSERVED")):
         return {}
     return {k: float(metrics[k]) for k, (lo, hi) in METRIC_BOUNDS.get(source, {}).items()

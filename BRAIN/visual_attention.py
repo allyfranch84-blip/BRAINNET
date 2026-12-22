@@ -630,6 +630,7 @@ class LivePreview:
             if self.session and self.until>time.monotonic():
                 return {'status':'BUSY'}
             key = self.session = secrets.token_hex(16)
+            self.number=display["number"]
             self.revision,self.hint=0,None
             self.show_edges=True
             self.evidence.clear()
@@ -674,6 +675,9 @@ class LivePreview:
                 if rev>self.revision:
                     self.hint=tuple(box) if box else None
                     self.hinted_at=time.monotonic()
+                    worker=getattr(self.manager,'_continuous_vision',None)
+                    if worker is not None and self.hint and self.number==1:
+                        worker.attention_until=self.hinted_at+4
                     self.revision=rev
                     self.evidence.clear()
             self.until=time.monotonic()+2
@@ -748,7 +752,9 @@ class LivePreview:
                     weight=min(1.,remaining/5) if age%2<1.6 else 0.
                     region=dict(prioridade_s=round(remaining,1)) if hint else None
                     previous,focus,shapes,edges=_preview_analysis(raw,previous,display,search,hint,weight,region)
-                    if time.monotonic()>=next_detection and (detector is None or not detector.is_alive()):
+                    economy=getattr(getattr(self.manager,'_continuous_vision',None),'mode',None)=='economy'
+                    if economy:sample.clear()
+                    if not economy and time.monotonic()>=next_detection and (detector is None or not detector.is_alive()):
                         next_detection=time.monotonic()+2
                         ratio=min(1,480/display['width'],480/display['height'])
                         image=cv2.cvtColor(cv2.resize(raw,None,fx=ratio,fy=ratio),cv2.COLOR_BGRA2RGB)
@@ -759,7 +765,7 @@ class LivePreview:
                     publish(dict(status='FRAME',seq=seq,image=jpeg,edges=encode('.png',edges) if self.show_edges else None,
                                  revision=revision,region=region,
                                  shapes=shapes,focus=focus,objects=sample.get('result'),action_authorized=False))
-                    next_tick=max(next_tick+.04,time.monotonic())
+                    next_tick=max(next_tick+(.2 if economy else .04),time.monotonic())
                     with self.condition:
                         self.condition.wait_for(lambda:not self._active(key),max(0,next_tick-time.monotonic()))
         except Exception as exc:

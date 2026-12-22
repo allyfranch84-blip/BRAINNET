@@ -308,3 +308,30 @@ def test_chat_map_roles_shortcuts_and_ambiguous_content():
     assert 'Enter não confirmado' in chat_map_reply(items)
     rows[1]['name']='Enviar (Ctrl+Enter)'
     assert 'Ctrl+Enter' in chat_map_reply(chat_control_map(rows,display,[0,0,1,1]))
+
+
+def test_wave_rise_release_and_foreground_priority():
+    from visual_continuity import wave_step
+    def step(a,change=.3,busy=False,economy=False,attention=False):
+        return wave_step(a,change,.5,busy=busy,economy=economy,attention=attention)
+    a=step(0)
+    assert 0<a<step(a)<1
+    assert step(a,0)<a and step(a,busy=True)<a and step(a,economy=True)<a
+    assert step(0,.001)==0 and step(0,0,attention=True)>0
+    for _ in range(60):a=step(a,0)
+    assert a==0
+
+
+def test_auto_wave_metrics_reach_shared_temporal_channel():
+    from types import SimpleNamespace
+    from temporal_evidence import TemporalEvidence
+    temporal=TemporalEvidence()
+    worker=ContinuousVision(SimpleNamespace(wave_monitor=SimpleNamespace(temporal=temporal)))
+    worker.start(rect=(0,0,64,64),capture=lambda _:Image.new('RGB',(64,64)),valid=lambda:True,
+                 seconds=None,fps=6,authorized=True,automatic=True,monitor=1)
+    try:
+        until=time.monotonic()+2
+        while worker.snapshot()['status']=='STARTING' and time.monotonic()<until:time.sleep(.02)
+        metrics=temporal.snapshot()['channels']['visual_peripheral']['metrics']
+        assert metrics['activation']==0 and metrics['changed_fraction']==0 and metrics['target_fps']<=1
+    finally:worker.close()
