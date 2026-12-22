@@ -64,13 +64,8 @@ def encode_observed_candidates(rows,engine,*,check=_noop):
     base = _encode(ordered,engine,check)
     # Bind only unique, overlapping geometry/object proposals. Preserve the
     # original scene vector and use the same engine, with bounded influence.
-    from genesis_scene import _iou
-    edges = [(g,o) for g in rows for o in rows
-             if g['source']=='CPU_GEOMETRY' and o['source']=='YOLOX'
-             and _iou(g['box'],o['box'])>=.5]
-    pairs = [(g,o) for g,o in edges
-             if sum(x is g for x,y in edges)==1
-             and sum(y is o for x,y in edges)==1]
+    from genesis_scene import spatial_pairs
+    pairs = spatial_pairs(rows)
     if not pairs:
         return base
     relation_rows = sorted(('relation:'+g['kind']+':'+o['kind'],tuple(o['box']))
