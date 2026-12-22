@@ -3253,6 +3253,28 @@ class BrainnetBridge:
                 pass
         if quick:
             return result
+        # Render attributed memory separately from observed pixels; the wave
+        # ranking changes presentation, never the detector's identity claim.
+        try:
+            wave=result['genesis_context'].get('conceptual_wave',{})
+            if wave.get('status')=='EVALUATED' and active() and allowed(concept_scope):
+                order={row['unit_id']:i for i,row in enumerate(wave['relations'])}
+                claims=[]
+                for receipt in conceptual_receipts:
+                    label=receipt['provenance']['kind']
+                    for candidate in receipt['memory'].get('candidates',[]):
+                        uid=candidate.get('unit_id')
+                        roles=candidate.get('roles',{})
+                        if uid in order and all(isinstance(roles.get(k),str) for k in ('subject','predicate','object')):
+                            claims.append((order[uid],label,roles['predicate'],roles['object']))
+                if claims and active() and allowed(concept_scope) and current_scene(self._kernel,number=number).get('scene')==hint.get('scene'):
+                    lines=['**Associações conceituais da amostra (hipóteses, não fatos verificados):**']
+                    for _,label,predicate,obj in sorted(claims)[:4]:
+                        lines.append('- Possível '+label+'; memória: '+predicate+' → '+obj+'.')
+                    result['reply']+='\n\n'+'\n'.join(lines)
+                    wave['presentation_used']=True
+        except Exception:
+            pass
         # Explicit /visao commands remain extractive. Generic screen questions
         # may interpret the same captured evidence using the local model.
         from foveal_readout import screen_evidence
