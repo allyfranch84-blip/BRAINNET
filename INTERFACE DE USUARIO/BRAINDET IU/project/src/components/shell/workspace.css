@@ -16,3 +16,25 @@
 .bn-expression-timing{display:block;font-size:10px;opacity:.65;margin:4px 0;}
 @keyframes bn-expression-blink{to{opacity:.15;}}
 @media(prefers-reduced-motion:reduce){.bn-expression-caret{animation:none;}}
+
+.bn-notes.bn-tree{grid-template-columns:clamp(160px,24%,260px) minmax(0,1fr)}
+.bn-notes.bn-tree[data-hidden=true]{grid-template-columns:40px minmax(0,1fr)}
+.bn-notes.bn-tree aside{padding:8px 5px;gap:6px}
+.bn-notes.bn-tree section{padding:14px clamp(10px,2vw,32px)}
+.bn-tree section>*{flex-shrink:0}
+.bn-notes.bn-tree textarea{min-height:92px}
+.bn-tree-tools,.bn-file,.bn-flow-tools,.bn-notes button.bn-tree-item{display:flex;align-items:center;gap:4px}
+.bn-tree-tools{justify-content:space-between}
+.bn-notes.bn-tree aside button{padding:6px;font-size:13px}
+.bn-notes.bn-tree aside button:hover,.bn-flow-tools button:hover{background:var(--bubble-user)}
+.bn-notes button.bn-tree-item{width:100%;min-width:0;gap:7px}
+.bn-tree-item span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.bn-tree-item svg{flex:none}
+.bn-file:not(:hover):not(:focus-within)>button+button{opacity:0}
+.bn-branch{border-left:1px solid var(--edge);margin-left:12px;padding-left:3px}
+.bn-flow{border:1px solid var(--edge);border-radius:12px;padding:8px;user-select:none}
+.bn-flow>svg{display:block;background:radial-gradient(#829cbd33 .8px,transparent 1px) 0 0/18px 18px}
+.bn-flow-tools{flex-wrap:wrap;font-size:13px;gap:6px}
+.bn-flow-tools input,.bn-flow-tools select,.bn-flow-tools button{border:1px solid var(--edge);border-radius:6px;padding:5px 8px;background:var(--cell);color:inherit}
+.bn-flow-tools input{min-width:100px;flex:1}
+.bn-flow-tools small{width:100%;opacity:.8}

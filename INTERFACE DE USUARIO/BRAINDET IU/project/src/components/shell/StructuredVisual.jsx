@@ -1,4 +1,4 @@
-import React,{useId,useState} from 'react';
+import React,{useId,useState,useRef,useEffect} from 'react';
 import {validVisual,desktopBounds} from './visualSchema.mjs';
 import Simulation from './Simulation';
 import VisualScene from './VisualScene';
@@ -6,8 +6,7 @@ import InteractiveChart from './InteractiveChart';
 
 const short=(s,n)=>s.length>n?s.slice(0,n-1)+'…':s;
 
-function Diagram({data}){
- const id=useId().replace(/:/g,'');
+function diagramLayout(data){
  const nodes=data.nodes, edges=data.edges;
  const indegree=new Map(nodes.map(n=>[n.id,0]));
  const levels=new Map(nodes.map(n=>[n.id,0]));
@@ -45,6 +44,13 @@ function Diagram({data}){
      nodes.forEach((n,i)=>positions.set(n.id,{x:width/2,y:55+80*i}));
    }
  }
+ return {positions,width,height};
+}
+
+function Diagram({data}){
+ const id=useId().replace(/:/g,'');
+ const {nodes,edges}=data;
+ const {positions,width,height}=diagramLayout(data);
  const boxWidth=176;
  const boxHeight=54;
  function wrap(label){
@@ -123,10 +129,158 @@ function PixelMap({data}){
  </>;
 }
 
-export default function StructuredVisual({data}){
+export default function StructuredVisual({data,kernel,onOpen}){
  if(!validVisual(data))return <small>Representação visual indisponível; consulte o texto da resposta.</small>;
  return <figure className="bn-structured-visual">
   <figcaption>{data.title}</figcaption>
   {data.type==='perceptual_map'?<PixelMap data={data}/>:data.type==='scene'?<VisualScene data={data}/>:data.type==='simulation'?<Simulation data={data}/>:(data.type==='bar_chart'||data.type==='line_chart')?<InteractiveChart key={JSON.stringify(data)} data={data}/>:data.type==='diagram'?<Diagram data={data}/>:<Desktop data={data}/>}
+  {kernel&&data.type==='diagram'&&<SaveDiagram data={data} kernel={kernel} onOpen={onOpen}/>}
  </figure>;
+}
+
+// Keep the Markdown readable and preserve the diagram when links are appended.
+const marker = /<!--bn-flow-v1 (.+?) -->/g;
+export function readFlows(raw) {
+  const flows = [];
+  const body = raw.replace(marker, (source,json) => {
+    try {
+      const data = JSON.parse(json);
+      if(data.type==='diagram' && validVisual(data) && data.nodes.every(n=>
+        Number.isFinite(n.x) && Number.isFinite(n.y) && Math.max(Math.abs(n.x),Math.abs(n.y))<=100000)){
+        flows.push(data);
+        return '';
+      }
+    } catch { /* Keep unrecognized content intact. */ }
+    return source;
+  });
+  return {body,flows};
+}
+export function writeFlows(body,flows){
+  return body + flows.map(flow=>'<!--bn-flow-v1 '+JSON.stringify(flow)
+    .replaceAll('<','\\u003c').replaceAll('>','\\u003e').replaceAll('[[' ,'\\u005b\\u005b')+' -->').join('');
+}
+
+export function FlowEditor({data,onChange,onRemove}) {
+  const uid=useId().replace(/:/g,'');
+  const svg=useRef(null), gesture=useRef(null);
+  const [view,setView]=useState(null), [selected,select]=useState(null);
+  const [wire,setWire]=useState(null);
+  const {nodes,edges}=data;
+  const active=nodes.find(n=>n.id===selected);
+  const minX=Math.min(...nodes.map(n=>n.x))-124, minY=Math.min(...nodes.map(n=>n.y))-68;
+  const fit={x:minX,y:minY,w:Math.max(...nodes.map(n=>n.x))+124-minX,h:Math.max(...nodes.map(n=>n.y))+68-minY};
+  const box=view||fit;
+  const change=(id,fields)=>onChange({...data,nodes:nodes.map(n=>n.id===id?{...n,...fields}:n)});
+  const point=e=>new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.current.getScreenCTM().inverse());
+  useEffect(()=>{
+    const el=svg.current;
+    function zoom(e){
+      if(!onChange)return;
+      e.preventDefault();
+      const p=point(e), k=Math.min(10000/box.w,Math.max(140/box.w,Math.exp(Math.sign(e.deltaY)*.13)));
+      setView({x:p.x+(box.x-p.x)*k,y:p.y+(box.y-p.y)*k,w:box.w*k,h:box.h*k});
+    }
+    el.addEventListener('wheel',zoom,{passive:false});
+    return ()=>el.removeEventListener('wheel',zoom);
+  },[box,onChange]);
+  function start(e){
+    if(!onChange || e.button!==0)return;
+    const id=e.target.closest('[data-node]')?.dataset.node;
+    if(e.target.closest('[data-edge]')){
+      select(Number(e.target.closest('[data-edge]').dataset.edge));return;
+    }
+    select(id||null);
+    const node=nodes.find(n=>n.id===id);
+    gesture.current={node,box,p:point(e),link:e.target.hasAttribute('data-port')};
+    svg.current.setPointerCapture(e.pointerId);
+    setView(box);
+  }
+  function move(e){
+    const g=gesture.current;
+    if(!g)return;
+    const p=point(e);
+    if(g.link){setWire({a:g.node,b:p});return;}
+    if(g.node){
+      const bound=v=>Math.max(-100000,Math.min(100000,Math.round(v)));
+      change(g.node.id,{x:bound(g.node.x+p.x-g.p.x),y:bound(g.node.y+p.y-g.p.y)});
+    }else setView({...g.box,x:box.x+g.p.x-p.x,y:box.y+g.p.y-p.y});
+  }
+  function end(e){
+    const g=gesture.current;
+    gesture.current=null;setWire(null);
+    if(!g?.link||e.type!=='pointerup'||edges.length>=16)return;
+    const from=g.node.id,to=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-node]')?.dataset.node;
+    if(to && from!==to && nodes.some(n=>n.id===to) && !edges.some(l=>l.from===from&&l.to===to))
+      onChange({...data,edges:[...edges,{from,to}]});
+  }
+  function add(){
+    const last=active||nodes.at(-1);
+    const n={id:crypto.getRandomValues(new Uint32Array(2)).join('-'),label:'Etapa '+(nodes.length+1),x:last.x,y:last.y+112};
+    while(nodes.some(v=>v.x===n.x&&v.y===n.y))n.y+=112;
+    if(n.y>100000)n.y=0;
+    onChange({...data,nodes:[...nodes,n]});select(n.id);setView(null);
+  }
+  function erase(){
+    if(active)onChange({...data,nodes:nodes.filter(n=>n!==active),edges:edges.filter(e=>e.from!==selected&&e.to!==selected)});
+    else onChange({...data,edges:edges.filter((_,i)=>i!==selected)});
+    select(null);setView(null);
+  }
+  function clip(a,b){
+    const dx=b.x-a.x,dy=b.y-a.y;
+    const k=a.shape==='decision'?1/Math.max(.001,Math.abs(dx)/100+Math.abs(dy)/45):1/Math.max(.001,Math.abs(dx)/92,Math.abs(dy)/32);
+    return [a.x+dx*k,a.y+dy*k];
+  }
+  return <div className="bn-flow">
+    {onChange?<div className="bn-flow-tools">
+      <input aria-label="Nome do diagrama" value={data.title} maxLength={100} onChange={e=>onChange({...data,title:e.target.value})}/>
+      <button disabled={nodes.length>=12} onClick={add}>+ Bloco</button>
+      <button onClick={()=>setView(null)}>Ajustar</button>
+      <button title="Remover diagrama" onClick={onRemove}>×</button>
+    </div>:<strong>{data.title}</strong>}
+    <svg ref={svg} aria-label={data.title} viewBox={[box.x,box.y,box.w,box.h].join(' ')}
+      style={{width:'100%',height:onChange?320:Math.min(460,fit.h),touchAction:onChange?'none':'auto',cursor:onChange?'grab':'default'}}
+      onPointerDown={start} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
+      <defs><marker id={uid} markerWidth="7" markerHeight="7" refX="7" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="currentColor"/></marker></defs>
+      {edges.map((l,i)=>{
+        const a=nodes.find(n=>n.id===l.from),b=nodes.find(n=>n.id===l.to);
+        const d='M'+clip(a,b)+'L'+clip(b,a);
+        return <g key={i} data-edge={i}><path d={d} stroke="transparent" strokeWidth="16"/>
+          <path d={d} stroke={selected===i?'#55c6ff':'currentColor'} strokeWidth="1.6" markerEnd={'url(#'+uid+')'}/></g>;
+      })}
+      {nodes.map(n=><g key={n.id} data-node={n.id} transform={'translate('+n.x+' '+n.y+')'}>
+        <g fill="var(--cell,#243957)" stroke={selected===n.id?'#55c6ff':'#8197b5'} strokeWidth="1.6">
+          {n.shape==='decision'?<polygon points="0,-45 100,0 0,45 -100,0"/>:<rect x="-92" y="-32" width="184" height="64" rx={n.shape==='end'?32:8}/>}
+        </g>
+        <foreignObject x="-83" y="-30" width="166" height="60" pointerEvents="none"><div style={{display:'grid',placeItems:'center',textAlign:'center',height:'100%',overflowWrap:'anywhere',fontSize:n.shape==='decision'?10:12,lineHeight:1.1,paddingInline:n.shape==='decision'?24:2}}>{n.label}</div></foreignObject>
+        {onChange&&edges.length<16&&<circle data-port="" cy={n.shape==='decision'?45:32} r="8" fill="#6cc3ff" style={{cursor:'crosshair'}}/>}
+      </g>)}
+      {wire&&<line pointerEvents="none" x1={wire.a.x} y1={wire.a.y} x2={wire.b.x} y2={wire.b.y} stroke="#6cc3ff" strokeDasharray="4 3"/>}
+    </svg>
+    {onChange&&<div className="bn-flow-tools">
+      {active&&<><input aria-label="Texto do bloco" maxLength={72} value={active.label} onChange={e=>change(selected,{label:e.target.value})}/>
+        <select aria-label="Forma" value={active.shape||'step'} onChange={e=>change(selected,{shape:e.target.value})}><option value="step">Processo</option><option value="decision">Decisão</option><option value="end">Início / fim</option></select></>}
+      {selected!==null&&<button disabled={active&&nodes.length===1} onClick={erase}>Excluir {active?'bloco':'seta'}</button>}
+      <small>{edges.length===16?'Limite de 16 setas.':'Arraste o ponto azul até outro bloco para ligar.'} Arraste o fundo para mover e use a roda para ampliar.</small>
+    </div>}
+  </div>;
+}
+
+function SaveDiagram({kernel,data,onOpen}){
+  const [title,setTitle]=useState(data.title),[show,toggle]=useState(false),[msg,status]=useState(''),[busy,setBusy]=useState(false);
+  async function save(){
+    setBusy(true);
+    try{
+      const positions=diagramLayout(data).positions;
+      const flow={version:1,type:'diagram',title:title.trim(),nodes:data.nodes.map(({id,label})=>({id,label,...positions.get(id)})),edges:data.edges.map(({from,to})=>({from,to}))};
+      const result=await kernel.call('workspace_note_save',null,flow.title,writeFlows('',[flow]),0);
+      if(!result?.ok){status(result?.error||'Falha ao salvar');return;}
+      window.dispatchEvent(new CustomEvent('aios:notes_changed'));
+      toggle(false);status('Nota salva');onOpen?.(result.note.id,result.note.title);
+    }catch{status('Falha ao salvar');}finally{setBusy(false);}
+  }
+  return <div className="bn-flow-tools">
+    {show&&<input aria-label="Título da nova nota" value={title} maxLength={100} onChange={e=>setTitle(e.target.value)}/>}
+    <button disabled={busy||(show&&!title.trim())} onClick={()=>show?save():toggle(true)}>{show?'Criar nota':'Salvar em notas'}</button>
+    {show&&<button disabled={busy} onClick={()=>toggle(false)}>Cancelar</button>}<small role="status">{msg}</small>
+  </div>;
 }

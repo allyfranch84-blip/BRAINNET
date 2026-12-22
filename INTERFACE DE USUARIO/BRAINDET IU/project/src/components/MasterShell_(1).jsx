@@ -1262,7 +1262,7 @@ function ChatPanel({ messages, pending, onSend, kernel, effortMode, changeEffort
               {renderReply(m)}
               {m.role==="ai"&&m===messages[messages.length-1]&&m.responseChoice&&<ResponseChoices choice={m.responseChoice} pending={pending} onSend={onSend}/>}
               {m.role==="ai"&&m.noteRef&&<NoteCard reference={m.noteRef} kernel={kernel} onOpen={openNoteTab}/>}
-              {m.role==="ai"&&m.visual&&<StructuredVisual data={m.visual}/> }
+              {m.role==="ai"&&m.visual&&<StructuredVisual data={m.visual} kernel={kernel} onOpen={openNoteTab}/> }
               {m.role==="ai"&&m.documentEvidence&&<details className="bn-document-evidence" open={m.documentEvidence.presentation!=="interpretation"?true:undefined}>
                 <summary>{m.documentEvidence.presentation==="interpretation"?"Evidências da leitura · expandir":"Observação DOM · instantâneo temporário"}</summary>
                 {m.documentEvidence.documents?.map(d=><div key={d.id}><strong>{d.title}</strong><small>{d.url} · {d.id}</small></div>)}
