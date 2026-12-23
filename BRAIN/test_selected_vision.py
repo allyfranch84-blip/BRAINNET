@@ -650,13 +650,15 @@ for line in sys.stdin:
         cv=NS(COLOR_RGB2BGRA=1,COLOR_BGRA2BGR=2,IMWRITE_JPEG_QUALITY=3,
               cvtColor=lambda a,k:a,imencode=encode)
         worker=threading.Thread(target=self.p._run,args=('preview',self.display,480))
-        with patch.dict(sys.modules,{'cv2':cv,'visual_object_detector':NS(detect_configured=None)}),              patch.object(va,'_preview_analysis',return_value=(None,None,[],None)):
+        with patch.dict(sys.modules,{'cv2':cv,'visual_object_detector':NS(detect_configured=None)}),              patch.object(va,'_preview_analysis',return_value=(np.full((18,32),42,dtype=np.uint8),None,[],None)):
             worker.start()
             try:
                 with self.p.condition:
                     self.assertTrue(self.p.condition.wait_for(lambda:self.p.latest is not None,3))
                     self.assertEqual(self.p.latest['status'],'FRAME')
                     self.assertEqual(self.p.evidence[1][2]['backend'],'deskdive')
+                    self.assertEqual(self.p.motor_sample[3],bytes([42])*576)
+                    self.assertNotIn('motor_sample',self.p.latest)
                     self.assertFalse(self.p.latest['action_authorized'])
                     self.assertEqual(self.p.pixels('preview',1,0).size,(853,480))
             finally:
@@ -960,3 +962,155 @@ class CursorLearning(unittest.TestCase):
         self.assertFalse(result['goal_verified'])
         self.assertEqual(self.send(confirm)['status'],'EXPIRED')
         self.pattern.Invoke.assert_called_once()
+
+    def learner(self):
+        self.manager.preview=va.LivePreview(self.manager)
+        self.manager.preview.session='camera'
+        self.manager.preview.until=time.monotonic()+60
+        self.learning=self.bridge._visual_mouse=self.motor.VisualMouseLearning(self.bridge,self.manager)
+        self.now=time.monotonic()
+        self.api=NS(GetCursorPos=lambda:self.pos,GetAsyncKeyState=lambda k:32768 if k==self.down else 0)
+        self.pos=(-480,120)
+        self.down=0
+        self.base=bytes(576)
+
+    def sample(self,x,down=0,grid=None):
+        self.now+=.1
+        self.pos=(x,120)
+        self.down=down
+        self.manager.preview.motor_sample=('camera',self.display,self.now,self.base if grid is None else grid)
+        with patch.object(self.motor.time,'monotonic',return_value=self.now):
+            self.learning.step(self.auto,self.api,self.now)
+
+    def approach(self,start=-550):
+        self.sample(start)
+        self.sample(-510)
+        self.sample(-480,1)
+
+    def test_automatic_learning_and_replay(self):
+        self.learner()
+        self.approach()
+        self.assertIsNone(self.learning.snapshot()['index'])
+        changed=bytearray(self.base)
+        changed[4*32+14]=60
+        self.sample(-480,grid=changed)
+        self.assertEqual(self.learning.snapshot()['changes'],1)
+        self.approach(-540)
+        self.sample(-480)
+        self.assertEqual(self.learning.snapshot()['samples'],2)
+        self.assertEqual(self.learning.snapshot()['changes'],1)
+        self.pattern.Invoke.assert_not_called()
+        self.bridge._move_desktop_cursor.assert_not_called()
+        self.assertEqual(self.send('repetir')['status'],'EFFECT_VERIFIED')
+        _,(_,_,offsets)=self.bridge._move_desktop_cursor.call_args.args
+        self.assertEqual(offsets[0],(-65,0))
+        self.assertEqual(self.send('clicar aprendido')['status'],'TARGET_REQUIRED')
+        self.assertEqual(self.send('clicar aprendido 1')['status'],'AUTHORIZATION_REQUIRED')
+        self.pattern.Invoke.assert_not_called()
+
+    def test_automatic_forget_pause_and_switch(self):
+        self.learner()
+        self.approach()
+        self.send('esquecer')
+        self.sample(-480)
+        self.assertIsNone(self.learning.snapshot()['index'])
+        self.approach()
+        self.bridge._active_workspace_chat='b'
+        self.sample(-480)
+        self.assertIsNone(self.learning.snapshot()['index'])
+        self.approach()
+        self.learning.configure('paused')
+        self.sample(-480)
+        self.assertEqual(self.learning.snapshot()['status'],'PAUSED')
+        self.assertIsNone(self.learning.snapshot()['index'])
+
+    def test_automatic_requires_fresh_matching_vision(self):
+        self.learner()
+        self.approach()
+        self.assertIsNone(self.learning.source(self.now+1))
+        self.manager.preview.stop()
+        self.sample(-480)
+        self.assertIsNone(self.learning.snapshot()['index'])
+        self.manager.preview.session='camera'
+        self.approach()
+        self.manager.allow_capture=False
+        self.sample(-480)
+        self.assertIsNone(self.learning.snapshot()['index'])
+
+    def test_automatic_never_learns_from_password_or_outside_monitor(self):
+        self.learner()
+        self.node.IsPassword=True
+        self.approach()
+        self.sample(-480)
+        self.assertIsNone(self.learning.snapshot()['index'])
+        self.node.IsPassword=False
+        self.sample(-550)
+        self.sample(20)
+        self.sample(-480,1)
+        self.sample(-480)
+        self.assertIsNone(self.learning.snapshot()['index'])
+
+    def test_background_visual_grid(self):
+        from visual_continuity import ContinuousVision
+        self.learner()
+        self.manager.preview.stop()
+        worker=self.manager._continuous_vision=ContinuousVision()
+        self.addCleanup(worker.close)
+        self.assertIsNone(self.learning.source(self.now))
+        self.learning.mode='waves'
+        self.assertIsNone(self.learning.source(self.now))
+        worker.start(rect=(-853,0,0,480),capture=lambda rect:Image.new('RGB',(853,480),'white'),
+                     valid=lambda:True,seconds=3,fps=5,authorized=True,monitor=1)
+        deadline=time.monotonic()+1
+        while worker.motor_sample is None and time.monotonic()<deadline:time.sleep(.01)
+        context,at,grid=self.learning.source(time.monotonic())
+        self.assertEqual(context[-1],self.display)
+        self.assertEqual(grid,bytes([255])*576)
+        self.assertNotIn('motor_sample',worker.snapshot())
+        worker.stop()
+        self.assertIsNone(self.learning.source(time.monotonic()))
+
+    def test_automatic_without_authority_thread(self):
+        from unittest.mock import Mock
+        import threading
+        self.learner()
+        self.api.GetCursorPos=Mock(return_value=(-480,120))
+        self.manager.preview.motor_sample=('camera',self.display,time.monotonic(),self.base)
+        with patch.dict(sys.modules,{'win32api':self.api}):
+            self.learning.configure()
+            thread=self.learning.thread
+            for _ in range(50):
+                if self.api.GetCursorPos.called:break
+                time.sleep(.01)
+            self.learning.configure('paused')
+            thread.join(1)
+            self.assertTrue(self.api.GetCursorPos.called)
+            self.assertFalse(thread.is_alive())
+            self.pattern.Invoke.assert_not_called()
+            self.bridge._move_desktop_cursor.assert_not_called()
+
+    def test_learning_settings_trusted_shell(self):
+        tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8-sig'))
+        methods=[node for node in ast.walk(tree) if isinstance(node,ast.FunctionDef)
+                 and node.name in ('_mouse_learning','vision_preview','get_genesis_status')]
+        namespace={}
+        exec(compile(ast.Module(body=methods,type_ignores=[]),'bridge','exec'),namespace)
+        for name,method in namespace.items():
+            if name!='__builtins__':setattr(self.bridge,name,method.__get__(self.bridge))
+        self.bridge._kernel.visual_attention=self.manager
+        self.bridge._preview_origin='http://127.0.0.1:5197'
+        self.bridge._window=NS(get_current_url=lambda:'https://example.org')
+        api=self.bridge.vision_preview
+        self.assertEqual(api('mouse_mode',display='waves',authorized=True)['status'],'DENIED')
+        self.bridge._window.get_current_url=lambda:self.bridge._preview_origin
+        self.assertEqual(api('mouse_mode',display='waves')['status'],'DENIED')
+        self.assertEqual(api('mouse_mode',display='paused',authorized=True)['status'],'PAUSED')
+        self.assertEqual(self.bridge.get_genesis_status()['mouse']['mode'],'paused')
+
+    def test_automatic_preserves_manual_examples(self):
+        self.learner()
+        for _ in range(8):self.teach()
+        self.approach()
+        self.sample(-480)
+        self.assertEqual(self.learning.snapshot()['status'],'FULL')
+        self.assertEqual(self.send('repetir 1')['status'],'EFFECT_VERIFIED')

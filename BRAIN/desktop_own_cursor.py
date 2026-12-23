@@ -312,6 +312,9 @@ def mouse_command(bridge,text,budget,scope):
         pending=state.pop('pending',None)
         cmd=text.strip()
         if cmd.casefold()=='/mouse esquecer':
+            learner=getattr(bridge,'_visual_mouse',None)
+            if learner is not None:
+                with learner.guard:learner.epoch+=1
             states.pop(scope,None)
             return reply('CLEARED','Demonstração e confirmação desta conversa apagadas.')
         if not bridge._kernel.get_foveal_attention().allow_capture:
@@ -328,6 +331,8 @@ def mouse_command(bridge,text,budget,scope):
             demos=state.get('demos',{})
             index=int(recall[2]) if recall[2] else state.get('last')
             if index not in demos:return reply('TARGET_REQUIRED','Demonstração ausente nesta conversa.')
+            if learned_click and index in state.get('auto',{}) and not recall[2]:
+                return reply('TARGET_REQUIRED','Indique o número da demonstração automática para propor uma ativação.')
             d,(learned,key,offsets)=demos[index]
         elif request and (request[1].lower()=='ensinar')==(request[3] is None):
             displays=[x for x in preview_displays() if x['number']==int(request[2])]
@@ -383,10 +388,7 @@ def mouse_command(bridge,text,budget,scope):
                 demo=_record_gesture(auto,d,check)
                 if not demo or not current():
                     return reply('INCONCLUSIVE','Não confirmei deslocamento até um botão acessível em 8 segundos.')
-                demos=state.setdefault('demos',{})
-                if len(demos)>=8:demos.pop(next(iter(demos)))
-                index=state['last']=state.get('last',0)+1
-                demos[index]=(d,demo)
+                index=_remember_mouse(state,d,demo)
                 side={1:'esquerdo',2:'direito',4:'central'}[demo[1]]
                 return reply('OBSERVED_SAMPLE',f'Demonstração {index} em {demo[0][0][3]}. Memorizei {len(demo[2])} posições relativas e o botão {side} do mouse nesta conversa. /mouse repetir {index} refaz só o movimento.')
             name=' '.join(request[3].split())
@@ -402,3 +404,180 @@ def mouse_command(bridge,text,budget,scope):
         if attempted:return reply('GOAL_UNVERIFIED','Resultado da ativação incerto. Não repeti.',dispatched=True,goal_verified=False)
         return reply('UNAVAILABLE',f'Operação interrompida ({type(exc).__name__}).')
     finally:lock.release()
+
+
+def _remember_mouse(state,display,demo,changed=None):
+    """Merge similar examples only for the same live control and mouse button."""
+    demos=state.setdefault('demos',{})
+    stats=state.setdefault('auto',{})
+    button,key,path=demo
+    if changed is not None:
+        for i in reversed(demos):
+            d,(old,side,prior)=demos[i]
+            if i not in stats or d!=display or side!=key or old[:4]!=button[:4]:continue
+            if len(prior)!=len(path) or max(max(abs(x-u),abs(y-v)) for (x,y),(u,v) in zip(path,prior))>48:continue
+            n,hits=stats[i]
+            weight=min(n,7)
+            merged=tuple((round((x+weight*u)/(1+weight)),round((y+weight*v)/(1+weight)))
+                         for (x,y),(u,v) in zip(path,prior))
+            if len(set(merged))<2:continue
+            del demos[i]
+            demos[i]=(display,(button,key,merged))
+            stats[i]=(n+1,hits+int(changed))
+            state['last']=i
+            return i
+    if len(demos)>=8:
+        victim=next((i for i in demos if i in stats),None)
+        if victim is None and changed is not None:return None
+        if victim is None:victim=next(iter(demos))
+        del demos[victim]
+        stats.pop(victim,None)
+    index=state['counter']=state.get('counter',0)+1
+    state['last']=index
+    demos[index]=(display,demo)
+    if changed is not None:stats[index]=(1,int(changed))
+    return index
+
+
+def _local_change(before,after,display,point):
+    x=(point[0]-display['left'])*32//display['width']
+    y=(point[1]-display['top'])*18//display['height']
+    return any(abs(before[j*32+i]-after[j*32+i])>=12
+               for j in range(max(0,y-1),min(18,y+2)) for i in range(max(0,x-1),min(32,x+2)))
+
+
+class VisualMouseLearning:
+    """Read only. Frame-bound samples never grant input authority."""
+    def __init__(self,bridge,manager):
+        self.bridge=bridge
+        self.manager=manager
+        self.lock=bridge.__dict__.setdefault('_mouse_lock',threading.Lock())
+        self.guard=threading.Lock()
+        self.mode='preview'
+        self.epoch=0
+        self.thread=None
+        self.status='WAITING'
+        self.reset()
+
+    def reset(self):
+        self.context=None
+        self.points=[]
+        self.armed=False
+        self.pending=None
+        self.last_move=0.
+
+    def configure(self,mode=None):
+        with self.guard:
+            if mode is not None:
+                self.mode=mode
+                worker=getattr(self.manager,'_continuous_vision',None)
+                if worker is not None:
+                    worker.motor_enabled=mode=='waves'
+                    worker.motor_sample=None
+                self.epoch+=1
+                self.status='PAUSED' if mode=='paused' else 'WAITING'
+            if self.mode!='paused' and (self.thread is None or not self.thread.is_alive()):
+                self.thread=threading.Thread(target=self.run,name='brainnet-visual-mouse',daemon=True)
+                self.thread.start()
+
+    def snapshot(self):
+        scope=getattr(self.bridge,'_active_workspace_chat',None)
+        state=getattr(self.bridge,'_mouse_sessions',{}).get(scope,{})
+        index=state.get('last')
+        n,changes=state.get('auto',{}).get(index,(0,0))
+        return dict(mode=self.mode,status=self.status if self.mode!='paused' else 'PAUSED',
+                    index=index if n else None,samples=n,changes=changes)
+
+    def source(self,now):
+        if self.mode=='paused' or not self.manager.allow_capture:return None
+        scope=getattr(self.bridge,'_active_workspace_chat',None)
+        if not isinstance(scope,str) or not scope:return None
+        p=self.manager.preview
+        if p.session and p._active(p.session):
+            sample=p.motor_sample
+            if not sample or sample[0]!=p.session or now-sample[2]>.75:return None
+        elif self.mode=='waves':
+            worker=getattr(self.manager,'_continuous_vision',None)
+            if worker is None:return None
+            worker.motor_enabled=True
+            sample=worker.motor_sample
+            if not sample or worker._stop.is_set() or now-sample[2]>2.5:return None
+        else:return None
+        stream,d,at,grid=sample
+        return (self.epoch,scope,stream,d),at,grid
+
+    def step(self,auto,api,now):
+        from visual_attention import preview_displays
+        source=self.source(now)
+        if not source or self.lock.locked():
+            self.reset()
+            self.status='WAITING' if getattr(self.bridge,'_active_workspace_chat',None) else 'NO_CHAT'
+            return
+        context,at,grid=source
+        if self.context!=context:
+            self.reset()
+            self.context=context
+        _,scope,_,d=context
+        self.status='OBSERVING'
+        point=tuple(api.GetCursorPos())
+        if not contains(_display_rect(d),point):
+            self.reset()
+            self.status='OUTSIDE'
+            return
+        pressed=[k for k in (1,2,4) if api.GetAsyncKeyState(k)&0x8000]
+        if self.pending:
+            started,pos,demo,before=self.pending
+            if now-started>3 or (pressed and self.armed):
+                self.reset()
+                return
+            if not pressed:self.armed=True
+            if pressed or at<started+.08:return
+            self.pending=None
+            if d not in preview_displays():return
+            changed=_local_change(before,grid,d,pos)
+            if not self.lock.acquire(False):return
+            try:
+                with self.guard:
+                    live=self.source(time.monotonic())
+                    if not live or live[0]!=context:return
+                    states=self.bridge.__dict__.setdefault('_mouse_sessions',{})
+                    if scope not in states and len(states)>=8:states.pop(next(iter(states)))
+                    if _remember_mouse(states.setdefault(scope,{}),d,demo,changed) is None:
+                        self.status='FULL'
+            finally:self.lock.release()
+            return
+        if not pressed:self.armed=True
+        if not self.armed:return
+        if not self.points or self.points[-1]!=point:
+            if now-self.last_move>1.2:self.points=[]
+            self.points.append(point)
+            self.points=self.points[-120:]
+            self.last_move=now
+        if not pressed:return
+        self.armed=False
+        points,self.points=self.points,[]
+        if len(pressed)!=1 or len(points)<2 or now-self.last_move>1.2 or d not in preview_displays():return
+        button,_=_button_at(auto,d,point)
+        if not button:return
+        offsets=tuple((x-point[0],y-point[1]) for x,y in
+                      (points[round(i*(len(points)-1)/31)] for i in range(32)))
+        self.pending=(now,point,(button,pressed[0],offsets),grid)
+
+    def run(self):
+        try:
+            import uiautomation as auto
+            import win32api
+            with auto.UIAutomationInitializerInThread():
+                while True:
+                    with self.guard:
+                        if self.mode=='paused' or (self.mode=='preview' and not self.manager.preview.session):
+                            self.reset()
+                            self.status='WAITING'
+                            self.thread=None
+                            return
+                    try:self.step(auto,win32api,time.monotonic())
+                    except Exception:
+                        self.reset()
+                        self.status='UNAVAILABLE'
+                    time.sleep(.025 if self.context else .1)
+        except Exception:self.status='UNAVAILABLE'

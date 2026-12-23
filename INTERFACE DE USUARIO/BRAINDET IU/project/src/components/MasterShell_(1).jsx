@@ -3107,6 +3107,17 @@ function VisionPreview({messages=[],pending=false,onSend}={}){
     poll();const id=setInterval(poll,1000);
     return ()=>{active=false;clearInterval(id);};
   },[]);
+  const mouse=wave?.mouse;
+  const [changingMouse,setChangingMouse]=useState(false);
+  async function changeMouse(mode){
+    setChangingMouse(true);
+    try{
+      const next=await window.pywebview.api.vision_preview("mouse_mode",null,mode,null,0,true);
+      if(next?.mode!==mode)throw new Error();
+      setWave(current=>({...current,mouse:next}));
+    }catch{setError("Não consegui alterar o aprendizado do mouse.");}
+    finally{setChangingMouse(false);}
+  }
   const display=displays.find(d=>d.number===number);
   useEffect(()=>{
     if(!autoOpened.current&&display&&!document.hidden&&wave?.automatic&&wave.status==="SAMPLING"&&wave.monitor===number){
@@ -3246,6 +3257,17 @@ function VisionPreview({messages=[],pending=false,onSend}={}){
       <progress value={wave.activation||0} max={1} style={{accentColor:"#74eadb"}}/>{Math.round((wave.activation||0)*100)}%</>}
       <small>Para parar o fundo, use /visao continua parar na Conversa.</small>
     </div>}
+    <div className="controls" style={{marginTop:10}}>
+      <strong>Aprendizado do mouse</strong>
+      <select aria-label="Aprendizado do mouse" disabled={changingMouse} value={mouse?.mode||"preview"} onChange={e=>changeMouse(e.target.value)}>
+        <option value="preview">Só na prévia</option>
+        <option value="waves">Prévia e fundo WAVES</option>
+        <option value="paused">Pausado</option>
+      </select>
+      <span role="status">{{OBSERVING:"Observando movimentos e botões",PAUSED:"Pausado",NO_CHAT:"Abra uma conversa",OUTSIDE:"Cursor fora do monitor",UNAVAILABLE:"Leitura indisponível",FULL:"Memória manual cheia"}[mouse?.status]||"Aguardando imagem"}</span>
+      {mouse?.index&&<small>Trajeto {mouse.index} · {mouse.samples} amostras · {mouse.changes} mudanças visuais · /mouse repetir {mouse.index}</small>}
+      <small>Memória da conversa em RAM. Nenhum clique automático. {mouse?.mode==="waves"?"Com a prévia fechada, acompanha o monitor do WAVES.":""}</small>
+    </div>
     {error&&<p role="alert" style={{color:"#ffb5af",marginTop:12}}>{error}</p>}
     <div className="layout">
       <div className="screen">

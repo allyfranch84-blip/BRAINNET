@@ -8503,6 +8503,9 @@ class BrainnetBridge:
                     return {"ok":False,"error":"Troque de conversa antes de remover."}
                 outcome=operations[action](*args)
                 if action=='delete' and args and outcome.get('ok'):
+                    mouse_lock=getattr(self,'_mouse_lock',None)
+                    if mouse_lock is not None:
+                        with mouse_lock:getattr(self,'_mouse_sessions',{}).pop(args[0],None)
                     focus=getattr(self,'_moac_focus',None)
                     if focus is not None:focus.forget_scope(args[0])
                     trial=getattr(self,'_vehicle_session',None)
@@ -8542,7 +8545,12 @@ class BrainnetBridge:
                     self._cognitive_context = CognitiveContext(self._kernel.vsa)
                     self._last_executed_task = ""
                     self._last_task_event = None
-                    self._active_workspace_chat = chat_id
+                    learner=getattr(self,'_visual_mouse',None)
+                    if learner is not None:
+                        with learner.guard:
+                            learner.epoch+=1
+                            self._active_workspace_chat=chat_id
+                    else:self._active_workspace_chat=chat_id
                     self._browser_scope_hint=None
                 self._chat_history=archive.history(rows)
                 self._workspace_context_ids=[]
@@ -8652,6 +8660,10 @@ class BrainnetBridge:
         answer=self._budgeted_conversation(prompt)
         return {**result,'status':'CONVERSATION','reply':answer}
 
+    def _mouse_learning(self,manager):
+        from desktop_own_cursor import VisualMouseLearning
+        return self.__dict__.setdefault('_visual_mouse',VisualMouseLearning(self,manager))
+
     def vision_preview(self, action, key=None, display=None, height=None, after=0, authorized=False):
         """Trusted MasterShell only. No exposure through the remote tool dispatcher."""
         try:
@@ -8668,6 +8680,12 @@ class BrainnetBridge:
             origin=getattr(self,'_preview_origin',None)
             if not origin or self._window.get_current_url().split('?',1)[0].split('#',1)[0].rstrip('/')!=origin:
                 return {'status':'DENIED'}
+            if action=='mouse_mode':
+                if authorized is not True or display not in ('paused','preview','waves'):
+                    return {'status':'DENIED'}
+                learner=self._mouse_learning(self._kernel.get_foveal_attention())
+                learner.configure(display)
+                return learner.snapshot()
             from visual_attention import preview_displays
             monitors=preview_displays()
             if action=='list':
@@ -8675,7 +8693,12 @@ class BrainnetBridge:
             if action=='start' and authorized is True and isinstance(display,dict):
                 matches=[d for d in monitors if d['number']==display.get('number')]
                 if len(matches)!=1 or matches[0]!=display:return {'status':'TARGET_CHANGED'}
-                return self._kernel.get_foveal_attention().preview.start(matches[0],height,authorized=True)
+                manager=self._kernel.get_foveal_attention()
+                result=manager.preview.start(matches[0],height,authorized=True)
+                if result.get('key'):
+                    try:self._mouse_learning(manager).configure()
+                    except Exception:logger.warning('Aprendizado do cursor indisponível.')
+                return result
             return {'status':'DENIED'}
         except Exception as exc:
             return {'status':'UNAVAILABLE','reason':type(exc).__name__}
@@ -8689,9 +8712,11 @@ class BrainnetBridge:
     def get_genesis_status(self):
         manager=getattr(self._kernel,'visual_attention',None)
         worker=getattr(manager,'_continuous_vision',None)
-        if worker is None:return {'status':getattr(self._kernel,'_genesis_startup_status','IDLE')}
-        row=worker.snapshot()
-        return {k:row[k] for k in ('status','monitor','frames','sample_fps','automatic','mode','activation','target_fps') if k in row}
+        row=worker.snapshot() if worker else {'status':getattr(self._kernel,'_genesis_startup_status','IDLE')}
+        status={k:row[k] for k in ('status','monitor','frames','sample_fps','automatic','mode','activation','target_fps') if k in row}
+        learner=getattr(self,'_visual_mouse',None)
+        if learner:status['mouse']=learner.snapshot()
+        return status
 
     def _read_genesis_changes(self):
         from genesis_scene import current_scene,render_scene
@@ -9129,6 +9154,8 @@ if __name__ == "__main__":
     shutdown_guard = threading.Lock()
     shutdown_started = threading.Event()
     def shutdown_minimal():
+        learner=getattr(bridge,'_visual_mouse',None)
+        if learner:learner.configure('paused')
         manager=getattr(kernel,'visual_attention',None)
         if getattr(manager,'preview',None) is not None:
             manager.preview.stop()

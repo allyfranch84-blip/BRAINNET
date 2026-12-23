@@ -908,6 +908,7 @@ class LivePreview:
         self.condition = threading.Condition()
         self.session = None
         self.latest = None
+        self.motor_sample = None
         self.until = 0.
         self.hint = None
         self.revision = 0
@@ -921,7 +922,7 @@ class LivePreview:
     def stop(self, key=None):
         with self.condition:
             if key is None or key == self.session:
-                self.session = self.latest = self.hint = None
+                self.session = self.latest = self.hint = self.motor_sample = None
                 self.examples.clear()
                 self.evidence.clear(); self._images.clear(); self._question=None
                 self.condition.notify_all()
@@ -941,7 +942,7 @@ class LivePreview:
             self.examples.clear()
             self.show_edges=True
             self.evidence.clear(); self._images.clear(); self._question=None
-            self.latest = None
+            self.latest = self.motor_sample = None
             self.until = time.monotonic()+2
             threading.Thread(target=self._run,args=(key,display,height),
                              name='brainnet-live-preview',daemon=True).start()
@@ -1069,6 +1070,8 @@ class LivePreview:
                 if self._active(key):
                     if row['status']=='FRAME':
                         if row['revision']!=self.revision:return
+                        if previous is not None and getattr(previous,'shape',None)==(18,32):
+                            self.motor_sample=(key,display,captured_at,previous.tobytes())
                         region=row.get('region')
                         evidence=dict(display=display,backend=row.get('backend','mss'),monitor=display['number'],quadro=row['seq'],foco=row['focus'],
                                       regiao=region,shape_boxes=tuple(tuple(s['box']) for s in row['shapes']),

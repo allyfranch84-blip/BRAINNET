@@ -58,3 +58,17 @@ Use a Conversa principal. A Visão ao vivo é somente leitura. Estes comandos us
 - `/mouse esquecer` limpa as demonstrações e a proposta da conversa. A memória fica em RAM, limitada a oito conversas com até oito exemplos cada, até reiniciar ou descartar exemplos antigos. Cada exemplo inclui até 120 posições relativas, botão pressionado e identificação local do aplicativo, janela (incluindo título) e controle. O gravador não salva telas, não coleta teclado e não treina pesos. As mensagens e respostas continuam sujeitas ao histórico normal do chat.
 
 Os testes automatizados usam substitutos para Win32, UI Automation e temporizadores. No Windows, valide também um controle duplicado, uma janela sobreposta, uma mudança de alvo durante a confirmação e um botão sem suporte a ativação. Use uma ação reversível e confira o resultado na interface.
+
+## Aprendizado automático integrado à visão
+
+Na Visão ao vivo, **Aprendizado do mouse** começa em **Só na prévia**. Com uma conversa aberta e quadros recentes, mova o mouse até um botão acessível de uma janela externa e clique normalmente. Não é preciso usar o comando de ensino. Um clique real continua tendo efeito no aplicativo.
+
+- **Só na prévia** acompanha o monitor da prévia enquanto ela recebe imagens, inclusive quando ela é iniciada pelo WAVES.
+- **Prévia e fundo WAVES** mantém a prioridade da prévia. Ao fechá-la, a observação passa ao monitor do WAVES se a captura contínua estiver ativa. A opção não inicia uma captura.
+- **Pausado** interrompe o aprendizado automático nos dois caminhos. A configuração vale para a execução atual. Para apagar as amostras da conversa sem voltar a aprender, pause e use `/mouse esquecer`.
+
+O observador consulta a posição e os três botões do mouse em intervalos de aproximadamente 25 ms sobre o monitor escolhido. Não lê teclas. Exige deslocamento recente, um botão acessível elegível e um quadro posterior à pressão. Não memoriza telas. A comparação usa uma grade temporária de luminosidade de 32 × 18. Uma mudança perto do botão pode vir de animação ou de outra janela e não comprova sucesso do clique.
+
+O painel mostra o número do último trajeto automático, amostras associadas e mudanças locais observadas. Trajetos semelhantes para o mesmo controle, monitor, janela, conversa e botão do mouse atualizam uma média de 32 posições relativas. Até oito exemplos compartilham a memória da conversa. A coleta automática não elimina exemplos manuais. A sessão mantém em RAM a identificação do botão, o título da janela e as trajetórias. Nada disso treina pesos ou é enviado ao modelo pelo observador.
+
+Use `/mouse repetir 1` para mostrar a trajetória 1 com o cursor da BrainNet. A identificação do controle é revalidada. A coleta nunca aciona botões. Para uma demonstração automática, uma proposta de ativação exige o número explícito, como em `/mouse clicar aprendido 1`, seguido da confirmação de uso único. Se a interface foi reconstruída, a janela mudou ou o controle não é acessível, ensine novamente. Cliques muito rápidos, arrastos e mudanças rápidas de janela podem não gerar exemplos.
