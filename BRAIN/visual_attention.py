@@ -544,6 +544,8 @@ def _preview_analysis(frame, previous, display, search, hint=None, weight=0., re
     gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
     edges = cv2.Canny(gray,45,120)
     shapes = shape_candidates(gray, outlines=True, edges=edges)
+    from visual_shape_candidates import drawing_shapes,merge_drawings
+    shapes=merge_drawings(shapes,drawing_shapes(cv2.cvtColor(small,cv2.COLOR_BGR2RGB),outlines=True),24)
     grid = (32,18)
     summary = cv2.resize(gray,grid,interpolation=cv2.INTER_AREA)
     salience = cv2.resize(edges,grid,interpolation=cv2.INTER_AREA)
@@ -1163,6 +1165,216 @@ def functional_scene(items, selected=False):
         parts.append(label.capitalize()+' '+vertical+', '+horizontal+'.')
     if len(parts)==1:return None
     return ' '.join(parts)
+
+
+def observation_request(text, *, live=False):
+    """Route explicit read-only questions before browser/actuator planning."""
+    import re
+    q=' '.join(unicodedata.normalize('NFD',text.casefold()).encode('ascii','ignore').decode().split())
+    if q.startswith('/') or re.search(r'\b(clique|abra|feche|digite|escreva|cole|envie|desenhe|crie|navegue|acesse|mova|salve|pesquise|gere|edite)\b',q):
+        return None
+    numbers=set(re.findall(r'\b(?:monitor|display|tela)\s*(?:n[o.]?\s*)?([0-9]{1,3})\b',q))
+    multiple=re.search(r'\b(?:monitores?|monitors?|telas?|displays?)\s+\d+\s*(?:,|e|ou)\s*\d+',q)
+    if not live and not numbers and not multiple and not re.search(r'\b(tela|monitor|visao ao vivo|captura|janela atual|em foco|na previa)\b',q):
+        return None
+    if not live and not re.search(r'\b(o que|que|quais|qual|onde|leia|ler|leitura|transcreva|identifique|descreva|observe|mostre|veja|diga|liste|informe|quantas|ha|tem)\b|\?',q):
+        return None
+    if re.search(r'\b(objeto|forma|contorno)\s*(?:#|n[o.]?|numero)?\s*\d',q) or asks_motion(text):
+        return None
+    wants=set()
+    if re.search(r'\b(aplicativo|aplicacao|programa|app|janela aberta|janela ativa|janela em foco)\b',q):wants.add('app')
+    if re.search(r'\b(titulo|nome da janela|nome da aba|aba atual do monitor)\b',q):wants.add('title')
+    if re.search(r'\b(ocr|texto|textos|escrito|escrita|letras|palavras|transcreva|leia|leitura|ler|numeros)\b',q) and not re.search(r'\b(campo de (?:texto|escrita)|editor de texto)\b',q):
+        if 'title' not in wants or re.search(r'\b(texto|ocr|escrito)\b',q):wants.add('text')
+    if re.search(r'\b(formas|figuras geometricas|retangulos?|circulos?|quadrados?|triangulos?|cores|posicoes)\b',q):
+        if not re.search(r'\b(objetos|contornos|profundamente|trajetoria)\b',q):wants.add('shapes')
+    if not wants:return None
+    if live and not numbers and not re.search(r'\b(que|qual|quais|onde|leia|ler|leitura|transcreva|identifique|descreva|observe|mostre|veja|diga|liste|informe|quantas|ha|tem|formas|cores|posicoes|titulo|ocr)\b|\?',q):
+        return None
+    if multiple:return -1,wants
+    return (int(next(iter(numbers))) if len(numbers)==1 else -1 if numbers else None,wants)
+
+
+def _monitor_window(display,area):
+    """Live OS metadata for the top window at the centre of the requested area."""
+    import win32gui,win32process,psutil,os
+    l,t,r,b=area
+    point=(display['left']+int(display['width']*(l+r)/2),
+           display['top']+int(display['height']*(t+b)/2))
+    hwnd=win32gui.GetAncestor(win32gui.WindowFromPoint(point),2)
+    if not hwnd or win32gui.IsIconic(hwnd) or not win32gui.IsWindowVisible(hwnd):return None
+    pid=win32process.GetWindowThreadProcessId(hwnd)[1]
+    if pid==os.getpid():return None
+    proc=psutil.Process(pid)
+    return (hwnd,pid,proc.create_time(),proc.name(),win32gui.GetWindowText(hwnd)[:200])
+
+
+def _drawing_reply(frame):
+    import numpy as np
+    import colorsys
+    from visual_shape_candidates import drawing_shapes
+    from PIL import Image
+    thumb=frame.convert('RGB')
+    thumb.thumbnail((960,540),Image.Resampling.BOX)
+    rows=drawing_shapes(np.asarray(thumb))
+    names={'round':'círculo','rectangle':'retângulo','square':'quadrado'}
+    lines=[]
+    for row in sorted(rows,key=lambda s:s['box'][0]):
+        x,y,u,v=row['box']
+        cx,cy=(x+u)/2,(y+v)/2
+        rgb=row['rgb']
+        h,s,z=colorsys.rgb_to_hsv(*(n/255 for n in rgb))
+        if s<.22:color='preto' if z<.34 else 'cinza'
+        else:color=('vermelho','laranja','amarelo','verde','ciano','azul','roxo','rosa','vermelho')[
+            sum(h*360>edge for edge in (16,43,69,165,195,255,290,340))]
+        side='à esquerda' if cx<.42 else 'à direita' if cx>.58 else 'no centro'
+        lines.append(f"{names[row['kind']]} {color} {side} (centro {cx:.0%}, {cy:.0%})")
+    return '; '.join(lines)
+
+
+def _text_bands(img):
+    """At most two lines of similarly sized marks on light drawing backgrounds."""
+    import numpy as np
+    from visual_shape_candidates import _components
+    gray=np.asarray(img.convert('L'))
+    h,w=gray.shape
+    if np.mean(gray>220)<.45:return []
+    boxes=[q for q in _components(gray<140) if 7<=q[3]-q[1]<=h*.21
+           and 1<=q[2]-q[0]<=1.4*(q[3]-q[1])]
+    groups=[]
+    for l,t,r,b in sorted(boxes):
+        d=b-t
+        for line in groups:
+            x,y,u,v=line
+            if 0<=l-u<=1.6*d and abs(b-v)<.32*d and .6*d<=v-y<=1.5*d:
+                line[:]=[x,min(y,t),r,max(v,b)]
+                break
+        else:groups.append([l,t,r,b])
+    out=[]
+    for l,t,r,b in sorted(groups,key=lambda row:row[1]-row[3]):
+        d=b-t
+        if r-l<2*d:continue
+        pad=max(4,d//2)
+        out.append((max(0,l-pad),max(0,t-pad),min(w,r+pad),min(h,b+pad)))
+    return out[:2]
+
+
+def _read_words(vision,frame,valid):
+    from PIL import Image
+    img=frame.convert('RGB')
+    img.thumbnail((1280,960),Image.Resampling.LANCZOS)
+    lines=[]
+    def read(tile):
+        if not valid():return []
+        words=vision.extrair_texto_e_coordenadas(tile)
+        return sorted((w for w in words if .65<=w.get('confianca',0)<=1 and
+            0<=w['x']<w['x']+w['w']<=tile.width and 0<=w['y']<w['y']+w['h']<=tile.height),
+            key=lambda w:(w['y']//10,w['x']))
+    words=read(img)
+    # A small isolated canvas caption may be absent even when menus were read.
+    for box in _text_bands(img):
+        l,t,r,b=box
+        if any(l<=w['x']+w['w']/2<=r and t<=w['y']+w['h']/2<=b for w in words):continue
+        tile=img.crop(box)
+        if tile.height<48 and tile.width<=480:
+            tile=tile.resize((tile.width*2,tile.height*2),Image.Resampling.LANCZOS)
+        line=' '.join(w['texto'].strip() for w in read(tile))
+        if line:lines.append(line)
+    lines.extend(' '.join(w['texto'].split()) for w in words[:80] if len(w['texto'].strip())>1
+                 or (w['texto'].isalnum() and w['h']<img.height*.25))
+    return ' '.join(lines)[:1600]
+
+
+def observe_requested(kernel,request,*,preview=None,context=None,data=None):
+    from adaptive_resource_controller import current_task_budget
+    number,wants=request
+    def result(status,reply):
+        return dict(status=status,reply=reply,logs=[],dispatched=False,semantic_learning_blocked=True)
+    stale=result('TARGET_CHANGED','O monitor, a janela ou a seleção mudou. Descartei a leitura.')
+    live=preview is not None
+    if number is not None and not 1<=number<=99:
+        return result('TARGET_REQUIRED','Indique apenas um monitor válido.')
+    if live:
+        if number is not None and number!=data['monitor']:
+            return result('SCOPE_MISMATCH',f"A prévia mostra o monitor {data['monitor']}. Selecione o monitor {number}.")
+        number=data['monitor']
+    binding=None
+    if number is None:
+        from perceptual_present import read_foreground_display
+        binding=read_foreground_display()
+        if not binding:return result('TARGET_REQUIRED','Indique o número do monitor.')
+        number=binding['number']
+    budget=current_task_budget.get()
+    if budget is None:return result('UNAVAILABLE','Tarefa visual indisponível.')
+    check=getattr(budget,'check_active',lambda:None)
+    check()
+    area=((data or {}).get('regiao') or {}).get('box',(0,0,1,1))
+    metadata=bool(wants & {'app','title'})
+    try:
+        if live:display=data['display']
+        else:
+            displays=[d for d in preview_displays() if d['number']==number]
+            if len(displays)!=1:return result('TARGET_REQUIRED',f'Monitor {number} indisponível.')
+            display=displays[0]
+        def valid():
+            if live and not preview.current(context['key'],context['revision']):return False
+            if binding and read_foreground_display()!=binding:return False
+            return display['number']==number and display in preview_displays()
+        if not valid():return stale
+    except Exception:return result('UNAVAILABLE','Não confirmei a geometria do monitor.')
+    def window():
+        try:return _monitor_window(display,area)
+        except Exception:return None
+    before=window() if metadata else None
+    parts=[]
+    missing=[]
+    if wants & {'shapes','text'}:
+        try:
+            manager=kernel.get_foveal_attention()
+            if not manager.allow_capture:return result('DENIED','Captura visual desativada.')
+            if live:
+                frame=preview.pixels(context['key'],context['seq'],context['revision'])
+                if frame is None:return stale
+            else:
+                x,y=display['left'],display['top']
+                frame=kernel.vision.capture_screen_region((x,y,x+display['width'],y+display['height']))
+                if frame.size!=(display['width'],display['height']):return stale
+            if not valid():return stale
+        except Exception as exc:
+            return result('UNAVAILABLE','Captura indisponível ('+type(exc).__name__+').')
+        if 'shapes' in wants:
+            shapes=_drawing_reply(frame)
+            if shapes:parts.append('Formas candidatas: '+shapes+'.')
+            else:missing.append('Nenhuma forma simples confirmada.')
+        if 'text' in wants:
+            check()
+            def can_read():
+                check()
+                return valid()
+            try:words=_read_words(kernel.vision,frame,can_read)
+            except Exception as exc:
+                missing.append('OCR indisponível ('+type(exc).__name__+').')
+            else:
+                if words:parts.append('Texto lido: '+words)
+                else:missing.append('Nenhum texto legível com confiança suficiente.')
+    check()
+    try:
+        if not valid() or (metadata and window()!=before):return stale
+    except Exception:return stale
+    if metadata:
+        if before:
+            app=before[3]
+            title=' '.join(before[4].split())
+            name={'mspaint.exe':'Paint','chatgpt.exe':'ChatGPT'}.get(app.lower(),app)
+            parts.insert(0,f'Janela no centro: {name}.')
+            if 'title' in wants or ('app' in wants and title):
+                if title:parts.insert(1,'Título da janela: '+title)
+                else:missing.append('Título indisponível.')
+        else:missing.append('Não confirmei uma janela externa no centro da área.')
+    label=f'Monitor {number}'
+    if live and wants & {'text','shapes'}:label+=f" · quadro {context['seq']}"
+    return result('PARTIAL' if parts and missing else 'OBSERVED_SAMPLE' if parts else 'INCONCLUSIVE',
+                  label+' — '+'\n'.join(parts+missing))
 
 
 def numbered_shape(text):

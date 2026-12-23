@@ -436,3 +436,109 @@ class FocusBudget(unittest.TestCase):
             self.assertEqual(result['status'],status)
             if status=='VISUAL_HYPOTHESIS':self.assertEqual(result['items'],{4:'b',2:'a'})
             self.assertEqual(budget.snapshot()['inference_calls_used'],1)
+
+
+class PaintObservation(unittest.TestCase):
+    chat=route()
+
+    def setUp(self):
+        from unittest.mock import Mock
+        self.display=dict(number=1,left=-853,top=0,width=853,height=480)
+        self.p=va.LivePreview(NS(allow_capture=True))
+        self.p.session='preview'
+        self.p.until=time.monotonic()+30
+        self.ctx=dict(key='preview',seq=13,revision=0,surface='vision')
+        self.data=dict(display=self.display,monitor=1,regiao=None)
+        self.vision=Mock()
+        self._kernel=NS(visual_attention=NS(preview=self.p),vision=self.vision,
+                        get_foveal_attention=lambda:self.p.manager)
+        self.window=(12,99,123.,'mspaint.exe','Sem título - Paint')
+        for mock in (patch.object(va,'preview_displays',return_value=[dict(self.display,number=2,left=0),self.display]),
+                     patch.object(va,'_monitor_window',side_effect=lambda *args:self.window),
+                     patch.dict(sys.modules,{'adaptive_resource_controller':NS(current_task_budget=NS(get=lambda:object()))})):
+            mock.start()
+            self.addCleanup(mock.stop)
+        self.paint()
+
+    def paint(self,width=0):
+        from PIL import ImageDraw
+        frame=Image.new('RGB',(853,480),'white')
+        draw=ImageDraw.Draw(frame)
+        for method,box,color in ((draw.rectangle,(70,104,309,256),'black'),
+                                  (draw.ellipse,(531,105,692,266),'#0078d7')):
+            method(box,outline=color,width=width or 1,fill=None if width else color)
+        self.install(frame)
+
+    def install(self,frame):
+        stream=io.BytesIO()
+        frame.save(stream,'JPEG',quality=76)
+        self.p._images[13]=base64.b64encode(stream.getvalue())
+        self.p.evidence[13]=(time.monotonic(),0,self.data)
+        self.vision.capture_screen_region.return_value=frame
+
+    def test_question_routes(self):
+        for question in ('Qual aplicativo está aberto no monitor 1 agora?',
+                         'Leia o texto no monitor 1','Quais formas, cores e posições aparecem no monitor 1?',
+                         'Qual o título da janela do ChatGPT no monitor 1?'):
+            self.assertEqual(va.observation_request(question)[0],1)
+        for question in ('abra o Paint no monitor 1','clique no texto do monitor 1',
+                         'crie um texto','qual o título do livro?','/visao monitor 1'):
+            self.assertIsNone(va.observation_request(question))
+
+    def test_drawings(self):
+        for width in (0,2,4):
+            self.paint(width)
+            r=self.chat('Quais formas, cores e posições aparecem?',self.ctx)
+            self.assertIn('retângulo preto à esquerda',r['reply'])
+            self.assertIn('círculo azul à direita',r['reply'])
+            self.assertFalse(r['dispatched'])
+        self.vision.capture_screen_region.assert_not_called()
+
+    def test_regular_chat_single_capture(self):
+        self.vision.extrair_texto_e_coordenadas.return_value=[]
+        request=va.observation_request('Quais formas e texto aparecem no monitor 1?')
+        r=va.observe_requested(self._kernel,request)
+        self.vision.capture_screen_region.assert_called_once_with((-853,0,0,480))
+        self.assertIn('círculo azul',r['reply'])
+        self.assertEqual(r['status'],'PARTIAL')
+
+    def test_monitor_and_app(self):
+        r=self.chat('Qual aplicativo está aberto no monitor 1 agora?',self.ctx)
+        self.assertIn('Paint',r['reply'])
+        self.assertEqual(self.chat('Leia o texto no monitor 2',self.ctx)['status'],'SCOPE_MISMATCH')
+        self.assertEqual(self.chat('Leia o texto nos monitores monitor 1 e monitor 2',self.ctx)['status'],'TARGET_REQUIRED')
+        self.vision.capture_screen_region.assert_not_called()
+        self.vision.extrair_texto_e_coordenadas.assert_not_called()
+
+    def test_title(self):
+        self.window=(12,33,80.,'ChatGPT.exe','Visão da BrainNet – ChatGPT')
+        r=self.chat('Qual é o título da janela no monitor 1?',self.ctx)
+        self.assertIn('Visão da BrainNet – ChatGPT',r['reply'])
+        self.window=(*self.window[:-1],'')
+        self.assertIn('Título indisponível',self.chat('qual o título?',self.ctx)['reply'])
+
+    def test_window_switch(self):
+        with patch.object(va,'_monitor_window',side_effect=[self.window,None]):
+            r=self.chat('Qual o título no monitor 1?',self.ctx)
+        self.assertEqual(r['status'],'TARGET_CHANGED')
+        self.assertNotIn('Paint',r['reply'])
+
+    def test_ocr_discard_after_selection_change(self):
+        def change(image):
+            self.p.revision+=1
+            return [dict(x=5,y=10,w=60,h=16,texto='antigo',confianca=.99)]
+        self.vision.extrair_texto_e_coordenadas.side_effect=change
+        r=self.chat('Leia o texto',self.ctx)
+        self.assertEqual(r['status'],'TARGET_CHANGED')
+        self.assertNotIn('antigo',r['reply'])
+
+    def test_ocr_retry(self):
+        from PIL import ImageDraw
+        frame=Image.new('RGB',(853,480),'white')
+        d=ImageDraw.Draw(frame)
+        for x in range(240,342,20):d.rectangle((x,250,x+12,271),fill='black')
+        self.install(frame)
+        self.vision.extrair_texto_e_coordenadas.side_effect=[[],[dict(x=1,y=1,w=50,h=20,texto='LUA 73',confianca=.95)]]
+        r=self.chat('o que está escrito no monitor 1?',self.ctx)
+        self.assertIn('LUA 73',r['reply'])
+        self.assertLess(self.vision.extrair_texto_e_coordenadas.call_args.args[0].width,853)

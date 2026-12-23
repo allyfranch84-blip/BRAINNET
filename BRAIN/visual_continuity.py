@@ -151,7 +151,15 @@ class ContinuousVision:
                         reduced=frame.copy()
                         side=320 if economy else round(384+256*level)
                         reduced.thumbnail((side,side),Image.Resampling.BOX)
-                        summary=scan_frame(reduced,monitor or 1)['summary']
+                        from visual_shape_candidates import drawing_shapes,merge_drawings
+                        import numpy as np
+                        try:
+                            summary=scan_frame(reduced,monitor or 1)['summary']
+                        except ModuleNotFoundError as exc:
+                            if exc.name!='cv2':raise
+                            summary={'shape_candidates':[]}
+                        extra=drawing_shapes(np.asarray(reduced.convert('RGB')))
+                        summary['shape_candidates']=merge_drawings(summary['shape_candidates'],extra,16)
                         # Every bounded wave analysis renews semantic evidence.
                         # Skipping alternate analyses would erase valid object tracks.
                         detector={'status':'ECONOMY','candidates':[]}

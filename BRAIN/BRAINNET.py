@@ -931,8 +931,11 @@ class BrainnetBridge:
                 from browser_task_plan import candidate_request,grounded_fast_path,deliberate
                 from operational_self import capability_query,report
                 from genisis_self import identity_query,report_identity,report_history
+                from visual_attention import observation_request,observe_requested
                 if isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision':
                     result=self._vision_chat(text,workspace_context)
+                elif not surface and (read_request:=observation_request(text)):
+                    result=observe_requested(self._kernel,read_request)
                 elif text.strip().casefold()=='/identidade historico':
                     result=report_history(self)
                 elif identity_query(text):
@@ -8584,7 +8587,14 @@ class BrainnetBridge:
         import re
         if not (data and data.get('regiao')) and re.search(r'\b(regi[ãa]o|[áa]rea)\s+(marcada|selecionada|demarcada)\b',text,re.I):
             return {**result,'status':'TARGET_REQUIRED','reply':'Marque a região na prévia com um clique ou arraste. Os contornos numerados são automáticos.'}
-        from visual_attention import asks_motion,numbered_shape
+        from visual_attention import asks_motion,numbered_shape,observation_request,observe_requested
+        request=observation_request(text,live=True)
+        if request:
+            if data:
+                return observe_requested(self._kernel,request,preview=manager.preview,context=context,data=data)
+            if request[0] is not None:
+                return observe_requested(self._kernel,request)
+            return {**result,'status':'TARGET_REQUIRED','reply':'Inicie a prévia ou indique o monitor a observar.'}
         numbered=numbered_shape(text) or re.search(r'\b(objetos|formas|contornos)\b',text,re.I)
         if numbered and not data:
             return {**result,'status':'TARGET_REQUIRED','reply':'Inicie a prévia para consultar um contorno numerado.'}
