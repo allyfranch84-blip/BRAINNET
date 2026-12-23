@@ -84,3 +84,63 @@ body > [role="menu"],
   }
   .bn-side { transition: none; }
 }
+
+/* Native transparent companion: only its compact organic palette and chat
+   surface draw pixels. No Home or normal Shell animation is changed. */
+html:has(.bn-hotbar-root),
+body:has(.bn-hotbar-root),
+#root:has(.bn-hotbar-root) {
+  margin:0; height:100%; overflow:hidden; background:transparent !important;
+}
+.bn-hotbar-root {
+  height:100vh; width:100vw; display:flex; justify-content:flex-end;
+  align-items:center; gap:8px; padding:8px 0 8px 8px;
+  box-sizing:border-box; color:#eef5ff; font:13px/1.45 system-ui,sans-serif;
+}
+.bn-hotbar-rail {
+  position:relative; flex:0 0 64px; display:flex; align-items:center;
+  flex-direction:column; gap:7px; padding:9px 9px 9px 11px;
+  border-radius:29px 0 0 29px; background:rgba(7,10,16,.94);
+  box-shadow:-5px 0 20px #0004; border:1px solid #ffffff16; border-right:0;
+}
+.bn-hotbar-rail:before,.bn-hotbar-rail:after {
+  content:""; position:absolute; right:0; width:19px; height:19px; pointer-events:none;
+}
+.bn-hotbar-rail:before {top:-18px;background:radial-gradient(circle at 0 0,transparent 18px,rgba(7,10,16,.94) 18.5px)}
+.bn-hotbar-rail:after {bottom:-18px;background:radial-gradient(circle at 0 100%,transparent 18px,rgba(7,10,16,.94) 18.5px)}
+.bn-hotbar-mark,.bn-hotbar-button {
+  display:grid; place-items:center; width:36px; height:36px; border-radius:50%;
+  flex:none; border:1px solid #ffffff23; background:#ffffff08; color:#d6deeb;
+}
+.bn-hotbar-mark {color:#79eedf;border-color:#79eedf66;box-shadow:0 0 13px #79eedf24}
+.bn-hotbar-button {cursor:pointer;transition:transform 160ms ease,background 160ms ease,color 160ms ease}
+.bn-hotbar-button:hover,.bn-hotbar-button[aria-pressed="true"] {color:#79eedf;background:#79eedf1c;border-color:#79eedf70;transform:scale(1.08)}
+.bn-hotbar-button:active {transform:scale(.92)}
+.bn-hotbar-button:disabled {opacity:.4;cursor:default;transform:none}
+.bn-hotbar-chat {
+  flex:1; align-self:stretch; min-width:0; min-height:0; display:flex; flex-direction:column;
+  border:1px solid #b5d9f04a; border-radius:23px; background:rgba(13,20,32,.78);
+  box-shadow:0 14px 35px #0006; backdrop-filter:blur(14px);
+  animation:bn-menu-elastic-in 290ms cubic-bezier(.2,.8,.2,1) backwards; transform-origin:right center;
+}
+.bn-hotbar-header {display:flex;align-items:center;gap:10px;padding:13px 13px 10px;border-bottom:1px solid #ffffff18;color:#79eedf}
+.bn-hotbar-header strong {font-size:12px;letter-spacing:.12em;color:#f0f8ff}
+.bn-hotbar-header small {display:block;color:#a8bfce;font-size:10px;letter-spacing:.04em}
+.bn-hotbar-header>button {margin-left:auto;cursor:pointer;color:#c9d8e8}
+.bn-hotbar-log {flex:1;min-height:0;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:12px}
+.bn-hotbar-empty {margin:auto;color:#b3c3d4;text-align:center}
+.bn-hotbar-message {max-width:97%;padding:9px 11px;border-radius:12px;line-height:1.45;overflow-wrap:anywhere}
+.bn-hotbar-message small {display:block;font-size:10px;color:#8be4d9;margin-bottom:3px}
+.bn-hotbar-message>div {white-space:pre-wrap;user-select:text}
+.bn-hotbar-user {align-self:flex-end;background:#5bcbbb25;border:1px solid #7ff0e02d}
+.bn-hotbar-ai {align-self:flex-start;color:#eef5ff;background:#ffffff09}
+.bn-hotbar-pending {color:#91a9bd;font-size:11px}
+@keyframes bn-hotbar-pulse { 0%,100%{opacity:.5}50%{opacity:1} }
+.bn-hotbar-pending i {display:inline-block;width:7px;height:7px;border-radius:50%;background:#79eedf;animation:bn-hotbar-pulse 1.2s infinite}
+.bn-hotbar-error {padding:0 12px 6px;color:#ffd2d2}
+.bn-hotbar-composer {display:flex;align-items:flex-end;gap:7px;padding:10px;border-top:1px solid #ffffff18}
+.bn-hotbar-composer textarea {flex:1;min-width:0;resize:none;outline:none;background:#0a0f19a0;border:1px solid #ffffff26;border-radius:10px;padding:10px;color:#f4f8ff;user-select:text}
+.bn-hotbar-composer textarea:focus {border-color:#79eedf8a}
+.bn-hotbar-composer button {height:36px;width:36px;flex:none;display:grid;place-items:center;border-radius:12px;background:#79eedf24;color:#79eedf;border:1px solid #79eedf55}
+.bn-hotbar-composer button:disabled {opacity:.35}
+@media (prefers-reduced-motion:reduce) {.bn-hotbar-chat,.bn-hotbar-pending i{animation:none}.bn-hotbar-button{transition:none}}

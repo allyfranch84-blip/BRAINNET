@@ -2232,7 +2232,7 @@ export default function MasterShell() {
   const [widgetMode, setWidgetMode] = useState(false);
   const [intuition, setIntuition] = useState(null);
   useEffect(() => {
-    if (widgetMode) {
+    if (widgetMode && kernel.bridge!=="pywebview") {
       document.body.style.backgroundColor = "#0d0d14"; // Fundo escuro sólido
       document.documentElement.style.backgroundColor = "#0d0d14";
       document.body.classList.add("bg-[#0d0d14]");
@@ -2241,7 +2241,7 @@ export default function MasterShell() {
       document.documentElement.style.backgroundColor = "";
       document.body.classList.remove("bg-[#0d0d14]");
     }
-  }, [widgetMode]);
+  }, [widgetMode,kernel.bridge]);
   const [dynamicSchema, setDynamicSchema] = useState(null);
 
   const pushLog = useCallback((l) => setLogs((prev) => [...prev.slice(-199), { id: uid(), ...l }]), []);
@@ -2307,7 +2307,7 @@ export default function MasterShell() {
     };
   }, [kernel.call, pushLog, pushMessage]);
 
-  const sendCommand = useCallback(async (text, experimentTimings, queueToken=null, visionContext=null) => {
+  const sendCommand = useCallback(async (text, experimentTimings, queueToken=null, visionContext=null, floatingChat=false) => {
     if(typeof text!=="string")return;
     let missingVideo=false;
     if(!visionContext && !queueToken && !experimentTimings){
@@ -2328,7 +2328,7 @@ export default function MasterShell() {
     if (!archive.ready.current || executionRef.current.processing || executionRef.current.stopping) return;
     setBrowserChoice(null);
     const request = ++executionRef.current.id;
-    const originView=workspaceViewRef.current;
+    const originView=floatingChat?"chat":workspaceViewRef.current;
     const originNote=selectedNotesRef.current[originView]??null;
     executionRef.current.processing = true;
     activeTask.current=null;setTaskTelemetry(null);
@@ -2403,6 +2403,28 @@ export default function MasterShell() {
       }
     }
   }, [kernel.call, pushLog, pushMessage, archive.ready,archive.id,archive.append,openBrowserTab,titleBrowserTab]);
+
+  // The native hotbar sends an opaque ID. Claim once through the Kernel
+  // bridge, then use the existing archive + command pipeline (no second chat).
+  useEffect(()=>{
+    const receive=async e=>{
+      const id=e.detail;
+      if(typeof id!=="string"||!/^[a-f0-9]{32}$/.test(id))return;
+      const claimed=await kernel.call("hotbar_claim",id);
+      if(claimed?.ok!==true)return;
+      let reply="Conversa indisponível. Aguarde a tarefa atual.",status="BUSY";
+      try{
+        const r=await sendCommand(claimed.text,undefined,null,null,true);
+        if(r){
+          status=String(r.status||"CONVERSATION");
+          reply=typeof r.reply==="string"&&r.reply?r.reply:"Consulte a interface principal para acompanhar esta tarefa.";
+        }
+      }catch{reply="Não foi possível concluir a conversa.";status="ERROR";}
+      await kernel.call("hotbar_complete",id,reply,status);
+    };
+    window.addEventListener("aios:hotbar_request",receive);
+    return()=>window.removeEventListener("aios:hotbar_request",receive);
+  },[kernel.call,sendCommand]);
 
   const runEditorTurn=useCallback(async args=>{
     if(!archive.id||!archive.ready.current||executionRef.current.processing||executionRef.current.stopping||executionRef.current.queue)
@@ -2707,9 +2729,9 @@ export default function MasterShell() {
       `}</style>
       <SvgDefs />
 
-      {!widgetMode && (
+      {(!widgetMode || kernel.bridge==="pywebview") && (
       <div data-theme={isLightTheme(theme) ? "light" : "dark"} className="relative isolate h-screen w-screen select-none overflow-hidden font-sans antialiased"
-           style={{ ...THEMES[theme], fontFamily: DISPLAY, color: "var(--text)", background: widgetMode ? "transparent" : "radial-gradient(120% 90% at 50% 100%,var(--bg-a) 0%,var(--bg-b) 75%)", transition: "color .5s" }}>
+           style={{ ...THEMES[theme], fontFamily: DISPLAY, color: "var(--text)", background: widgetMode && kernel.bridge!=="pywebview" ? "transparent" : "radial-gradient(120% 90% at 50% 100%,var(--bg-a) 0%,var(--bg-b) 75%)", transition: "color .5s" }}>
         
         {showPointers && Object.keys(pointers).length > 0 && <div className="absolute bottom-2 right-3 z-50 p-2 text-xs" style={{background:"var(--cell)",border:"1px solid var(--edge)"}}>
           {Object.values(pointers).slice(0,12).map(({id,action,target})=><div key={id}>{action} · {id.slice(-4)} {Array.isArray(target)&&target.every(Number.isInteger)?target.join(", "):""}</div>)}
@@ -2849,7 +2871,7 @@ export default function MasterShell() {
         )}
       </AnimatePresence>
 
-      {widgetMode && (
+      {widgetMode && kernel.bridge!=="pywebview" && (
         <Hotbar 
           isMicActive={voiceOn}
           onMic={toggleVoice}

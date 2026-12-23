@@ -1,129 +1,156 @@
-"""Native hotbar lifecycle checks without Qt imports, real processes or windows."""
+"""Native window contract tests. No Qt, OS windows or actual desktop input."""
 import ast
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict
-import unittest
+from typing import Dict, Any
 from unittest.mock import Mock, patch
+import threading
+import unittest
+from main_hotbar import HotbarAPI, HotbarSession, choose_work_area, hotbar_geometry, local_hotbar_url
 
+ROOT=Path(__file__).resolve().parent
 
-ROOT = Path(__file__).resolve().parent
+class Event:
+    def __init__(self):self.callbacks=[]
+    def __iadd__(self,callback):self.callbacks.append(callback);return self
+    def fire(self):
+        for callback in self.callbacks:callback()
 
+def bridge_class(webview):
+    cls=next(n for n in ast.parse((ROOT/'BRAINNET.py').read_text(encoding='utf-8')).body
+             if isinstance(n,ast.ClassDef) and n.name=='BrainnetBridge')
+    names={'set_widget_mode','_hotbar_closed','_close_hotbar_for_shutdown',
+           'close_window','hotbar_claim','hotbar_complete'}
+    methods=[n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name in names]
+    ns={'Dict':Dict,'Any':Any,'logger':Mock(),'webview':webview}
+    exec(compile(ast.Module(body=methods,type_ignores=[]),'bridge','exec'),ns)
+    return type('Bridge',(),{n.name:ns[n.name] for n in methods})
 
-def isolated_bridge_class():
-    path = ROOT / "BRAINNET.py"
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "BrainnetBridge")
-    methods = [n for n in cls.body if isinstance(n, ast.FunctionDef)
-               and n.name in ("set_widget_mode", "close_window")]
-    import threading
-    env = {"__file__": str(path), "Dict": Dict, "Any": Any, "logger": Mock(), "threading": threading}
-    exec(compile(ast.Module(body=methods, type_ignores=[]), str(path), "exec"), env)
-    return type("IsolatedBridge", (), {n.name: env[n.name] for n in methods})
-
-
-class NativeHotbarLifecycleTests(unittest.TestCase):
+class HotbarNativeContract(unittest.TestCase):
     def setUp(self):
-        self.bridge = isolated_bridge_class()()
-        self.bridge._window = Mock()
-        self.bridge._hotbar_process = None
-        self.bridge._widget_mode = False
-        self.process = Mock()
-        self.process.poll.return_value = None
-        self.process.wait.return_value = 0
-        self.workers = []
+        self.main=Mock(x=100,y=10,width=900,height=700)
+        self.child=Mock()
+        self.child.events.closed=Event()
+        self.child.get_current_url.return_value='http://127.0.0.1:5198/?hotbar=1'
+        self.screens=[SimpleNamespace(x=0,y=0,width=1920,height=1080,frame=SimpleNamespace(X=0,Y=0,Width=1920,Height=1040)),
+            SimpleNamespace(x=-1600,y=0,width=1600,height=900,frame=None)]
+        self.create=Mock(return_value=self.child)
+        self.timer=Mock()
+        self.enterContext(patch('main_hotbar.Timer',return_value=self.timer))
+        self.b=bridge_class(SimpleNamespace(screens=self.screens,create_window=self.create))()
+        self.b._window=self.main
+        self.b._hotbar_session=None
+        self.b._hotbar_lock=threading.RLock()
+        self.b._widget_mode=False
+        self.b._preview_origin='http://127.0.0.1:5198'
+        self.b._push_event=Mock()
+        self.b.get_voice_status=Mock(return_value={'ok':True,'active':False})
+        self.b.set_voice=Mock(return_value={'ok':True,'active':True})
 
-        def capture_worker(*, target, daemon):
-            self.assertTrue(daemon)
-            self.workers.append(target)
-            return SimpleNamespace(start=Mock())
+    def opened(self,ready=True):
+        self.assertEqual(self.b.set_widget_mode(True),{'ok':True,'widget':True})
+        api=self.create.call_args.kwargs['js_api']
+        self.assertIsInstance(api,HotbarAPI)
+        if ready:self.assertTrue(api.ready()['ok'])
+        return api
 
-        self.popen = self.enterContext(patch("subprocess.Popen", return_value=self.process))
-        self.enterContext(patch("threading.Thread", side_effect=capture_worker))
+    def test_child_is_transparent_topmost_and_restores_main(self):
+        api=self.opened(ready=False)
+        kw=self.create.call_args.kwargs
+        self.assertEqual((kw['x'],kw['y'],kw['width'],kw['height']),hotbar_geometry((0,0,1920,1040)))
+        self.assertTrue(kw['transparent'] and kw['frameless'] and kw['on_top'] and kw['focus'])
+        self.assertFalse(kw['easy_drag'])
+        self.main.hide.assert_not_called()
+        self.assertTrue(api.ready()['ok'])
+        self.main.hide.assert_called_once();self.child.show.assert_called_once()
+        self.assertTrue(api.restore()['ok'])
+        self.main.show.assert_called_once();self.child.destroy.assert_called_once()
+        self.assertEqual(self.b._widget_mode,False)
+        self.main.resize.assert_not_called()
+        self.b._push_event.assert_called_once_with('aios:widget_closed',{})
 
-    def test_launches_python312_and_hides_only_main_window(self):
-        self.assertEqual(self.bridge.set_widget_mode(True), {"ok": True, "widget": True})
-        args, kwargs = self.popen.call_args
-        self.assertEqual(args[0][:2], ["py", "-3.12"])
-        self.assertEqual(Path(args[0][2]), ROOT / "main_hotbar.py")
-        self.assertEqual(Path(kwargs["cwd"]), ROOT)
-        self.bridge._window.hide.assert_called_once()
-        self.assertEqual(len(self.workers), 1)
+    def test_pending_message_is_claimed_once_and_returns_exact_reply(self):
+        api=self.opened()
+        r=api.send('  olá  ')
+        self.assertTrue(r['ok'])
+        self.assertIn(r['id'],self.main.evaluate_js.call_args.args[0])
+        self.assertNotIn('olá',self.main.evaluate_js.call_args.args[0])
+        self.assertFalse(api.send('duplicada')['ok'])
+        self.assertTrue(api.status()['pending'])
+        self.assertEqual(self.b.hotbar_claim(r['id']),{'ok':True,'text':'olá'})
+        self.assertFalse(self.b.hotbar_claim(r['id'])['ok'])
+        self.assertFalse(self.b.hotbar_complete('other','err','CONVERSATION')['ok'])
+        self.assertTrue(self.b.hotbar_complete(r['id'],'resposta local','CONVERSATION')['ok'])
+        state=api.status();self.assertFalse(state['pending']);self.assertEqual(state['result']['reply'],'resposta local')
 
-    def test_child_exit_restores_main_and_notifies_react(self):
-        self.bridge.set_widget_mode(True)
-        self.workers[0]()
-        self.process.wait.assert_called_once()
-        self.assertIsNone(self.bridge._hotbar_process)
-        self.assertFalse(self.bridge._widget_mode)
-        self.bridge._window.show.assert_called_once()
-        self.assertIn("aios:widget_closed", self.bridge._window.evaluate_js.call_args.args[0])
+    def test_unclaimed_message_times_out_without_redispatch(self):
+        api=self.opened()
+        with patch('main_hotbar.monotonic',return_value=0):r=api.send('teste')
+        with patch('main_hotbar.monotonic',return_value=16):
+            state=api.status()
+        self.assertFalse(state['pending'])
+        self.assertEqual(state['result']['status'],'UNAVAILABLE')
+        self.assertFalse(self.b.hotbar_claim(r['id'])['ok'])
+        self.main.evaluate_js.assert_called_once()
 
-    def test_repeated_activation_does_not_spawn_duplicate_process(self):
-        self.bridge.set_widget_mode(True)
-        self.bridge.set_widget_mode(True)
-        self.popen.assert_called_once()
-        self.assertEqual(len(self.workers), 1)
+    def test_expand_and_collapse_reposition_on_same_edge(self):
+        api=self.opened()
+        for expanded in (True,False):
+            self.assertTrue(api.set_chat(expanded)['ok'])
+            x,y,w,h=hotbar_geometry((0,0,1920,1040),expanded)
+            self.child.resize.assert_called_with(w,h)
+            self.child.move.assert_called_with(x,y)
+        self.main.resize.assert_not_called()
 
-    def test_explicit_disable_terminates_child_and_restores_once(self):
-        self.bridge.set_widget_mode(True)
-        self.assertEqual(self.bridge.set_widget_mode(False), {"ok": True, "widget": False})
-        self.process.terminate.assert_called_once()
-        self.workers[0]()
-        self.bridge._window.show.assert_called_once()
-        self.assertFalse(self.bridge._widget_mode)
+    def test_duplicate_activation_and_native_close(self):
+        api=self.opened()
+        self.assertTrue(self.b.set_widget_mode(True)['ok'])
+        self.create.assert_called_once()
+        self.child.events.closed.fire()
+        self.main.show.assert_called_once()
+        self.child.destroy.assert_not_called()
+        self.assertFalse(self.b._widget_mode)
+        self.assertFalse(api.send('old')['ok'])
 
-    def test_old_waiter_cannot_clear_a_new_child(self):
-        self.bridge.set_widget_mode(True)
-        newer = Mock()
-        self.bridge._hotbar_process = newer
-        self.workers[0]()
-        self.assertIs(self.bridge._hotbar_process, newer)
-        self.assertTrue(self.bridge._widget_mode)
-        self.bridge._window.show.assert_not_called()
+    def test_start_failure_does_not_hide_main(self):
+        self.create.side_effect=RuntimeError('not available')
+        self.assertFalse(self.b.set_widget_mode(True)['ok'])
+        self.main.hide.assert_not_called()
+        self.assertIsNone(self.b._hotbar_session)
 
-    def test_start_failure_does_not_leave_main_hidden(self):
-        self.popen.side_effect = FileNotFoundError("py launcher unavailable")
-        result = self.bridge.set_widget_mode(True)
-        self.assertFalse(result["ok"])
-        self.assertFalse(self.bridge._widget_mode)
-        self.bridge._window.hide.assert_not_called()
-        self.bridge._window.show.assert_called_once()
+    def test_readiness_timeout_keeps_main_visible(self):
+        self.opened(ready=False)
+        self.b._hotbar_session._startup_timeout()
+        self.main.hide.assert_not_called()
+        self.main.show.assert_called_once()
+        self.child.destroy.assert_called_once()
 
-    def test_closing_main_terminates_owned_child_and_suppresses_restore(self):
-        self.bridge.set_widget_mode(True)
-        self.assertEqual(self.bridge.close_window(), {"ok": True})
-        self.process.terminate.assert_called_once()
-        self.bridge._window.destroy.assert_called_once()
-        self.workers[0]()
-        self.bridge._window.show.assert_not_called()
+    def test_close_main_closes_only_child_without_restoration(self):
+        self.opened()
+        self.assertEqual(self.b.close_window(),{'ok':True})
+        self.child.destroy.assert_called_once();self.main.destroy.assert_called_once()
+        self.main.show.assert_not_called()
 
+    def test_reject_foreign_origin_and_invalid_text(self):
+        api=self.opened()
+        self.assertFalse(api.send(' '*5)['ok'])
+        self.assertFalse(api.send('x'*4001)['ok'])
+        self.child.get_current_url.return_value='https://example.org/?hotbar=1'
+        self.assertFalse(api.send('é externo')['ok'])
+        self.main.evaluate_js.assert_not_called()
+        self.assertFalse(api.microphone()['ok'])
+        self.b.set_voice.assert_not_called()
 
-class NativeNavigationTests(unittest.TestCase):
-    def test_close_and_expand_are_intercepted_without_real_qt(self):
-        path = ROOT / "main_hotbar.py"
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "CustomWebEnginePage")
+    def test_user_mic_toggle_routes_existing_voice(self):
+        api=self.opened()
+        self.assertTrue(api.microphone()['active'])
+        self.b.set_voice.assert_called_once_with(True)
 
-        class PageBase:
-            def __init__(self, profile, parent=None):
-                pass
+    def test_screen_geometry_negative_coordinates_and_small_monitor(self):
+        area=choose_work_area(self.screens,-800,400)
+        self.assertEqual(area,(-1600,0,1600,900))
+        self.assertEqual(hotbar_geometry(area,True),( -440,190,440,520))
+        self.assertEqual(hotbar_geometry((0,0,320,400),True),(0,0,320,400))
+        with self.assertRaises(ValueError):local_hotbar_url('https://example.org/')
 
-            def acceptNavigationRequest(self, url, kind, is_main):
-                return "delegated"
-
-        app = Mock()
-        env = {"QWebEnginePage": PageBase, "QApplication": app}
-        exec(compile(ast.Module(body=[cls], type_ignores=[]), str(path), "exec"), env)
-        page = env["CustomWebEnginePage"](Mock())
-        for host in ("close", "expand"):
-            url = SimpleNamespace(scheme=lambda: "aios", host=lambda: host)
-            self.assertIs(page.acceptNavigationRequest(url, 0, True), False)
-        self.assertEqual(app.quit.call_count, 2)
-        url = SimpleNamespace(scheme=lambda: "http", host=lambda: "localhost")
-        self.assertEqual(page.acceptNavigationRequest(url, 0, True), "delegated")
-        self.assertEqual(app.quit.call_count, 2)
-
-
-if __name__ == "__main__":
-    unittest.main()
+if __name__=='__main__':unittest.main()

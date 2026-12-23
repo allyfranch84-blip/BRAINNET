@@ -541,6 +541,8 @@ class BrainnetBridge:
         self._last_task_event = None
         self._skill_abort = threading.Event()
         self._widget_mode = False
+        self._hotbar_session = None
+        self._hotbar_lock = threading.RLock()
         self._restore_geom: Dict[str, int] = {}
         self._modo_coder_ativo: bool = False
         self._modo_operacao: str = "TRAJETORIA"
@@ -614,6 +616,7 @@ class BrainnetBridge:
         """Close the real window through its existing lifecycle."""
         if self._window is None:
             return {"ok": False, "error": "Window unavailable"}
+        self._close_hotbar_for_shutdown()
         self._window.destroy()
         return {"ok": True}
 
@@ -9072,19 +9075,52 @@ class BrainnetBridge:
             return True
         return False
 
+    def _hotbar_closed(self, session, restore):
+        with self._hotbar_lock:
+            if self._hotbar_session is not session:return
+            self._hotbar_session=None
+            self._widget_mode=False
+        if restore:self._push_event('aios:widget_closed',{})
+
+    def _close_hotbar_for_shutdown(self):
+        session=getattr(self,'_hotbar_session',None)
+        if session is not None:session.close(restore=False)
+
     def set_widget_mode(self, enabled: bool) -> Dict[str, Any]:
-        self._widget_mode = bool(enabled)
-        if not self._window:
-            return {"ok": False, "widget": self._widget_mode}
-        sw = ctypes.windll.user32.GetSystemMetrics(0)
-        sh = ctypes.windll.user32.GetSystemMetrics(1)
-        if enabled:
-            self._window.resize(128, 128)
-            self._window.move(sw - 160, sh - 200)
-            return {"ok": True, "widget": True}
-        self._window.resize(int(sw * 0.94), int(sh * 0.90))
-        self._window.move(int(sw * 0.03), int(sh * 0.05))
-        return {"ok": True, "widget": False}
+        """A native transparent companion to the same MasterShell and Kernel."""
+        if type(enabled) is not bool or not self._window:
+            return {'ok':False,'error':'Janela principal indisponível.'}
+        with self._hotbar_lock:
+            session=self._hotbar_session
+            if enabled and session is not None:return {'ok':True,'widget':True}
+            if not enabled:
+                if session is not None:session.close()
+                self._widget_mode=False
+                return {'ok':True,'widget':False}
+            try:
+                from main_hotbar import HotbarSession,choose_work_area
+                area=choose_work_area(webview.screens,
+                    self._window.x+self._window.width//2,self._window.y+self._window.height//2)
+                session=HotbarSession(self._window,self._preview_origin,webview.create_window,
+                    area,self._hotbar_closed,self.get_voice_status,self.set_voice)
+                self._hotbar_session=session
+                self._widget_mode=True
+                session.start()
+                return {'ok':True,'widget':True}
+            except Exception as exc:
+                logger.warning('[HOTBAR] %s',type(exc).__name__)
+                if session is not None:session.close()
+                self._hotbar_session=None
+                self._widget_mode=False
+                return {'ok':False,'widget':False,'error':'Não foi possível abrir a hotbar.'}
+
+    def hotbar_claim(self, request_id):
+        session=getattr(self,'_hotbar_session',None)
+        return session.claim(request_id) if session else {'ok':False,'error':'Hotbar encerrada.'}
+
+    def hotbar_complete(self, request_id, reply, status):
+        session=getattr(self,'_hotbar_session',None)
+        return session.complete(request_id,reply,status) if session else {'ok':False,'error':'Hotbar encerrada.'}
 
 
 # ------------------------------------------------------------------------------
@@ -9177,6 +9213,7 @@ if __name__ == "__main__":
             kernel.is_running = False
             if kernel.loop and kernel.loop.is_running():
                 kernel.loop.call_soon_threadsafe(lambda: None)
+    window.events.closing += bridge._close_hotbar_for_shutdown
     if kernel.minimal_mode:
         window.events.closing += shutdown_minimal
     proprioception=bridge._get_global_proprioception()
