@@ -144,3 +144,48 @@ body:has(.bn-hotbar-root),
 .bn-hotbar-composer button {height:36px;width:36px;flex:none;display:grid;place-items:center;border-radius:12px;background:#79eedf24;color:#79eedf;border:1px solid #79eedf55}
 .bn-hotbar-composer button:disabled {opacity:.35}
 @media (prefers-reduced-motion:reduce) {.bn-hotbar-chat,.bn-hotbar-pending i{animation:none}.bn-hotbar-button{transition:none}}
+
+/* The same palette bends into a vertical or horizontal dock. Native clipping
+   follows the rounded rail and flared shoulders instead of the white HWND. */
+.bn-hotbar-root[data-edge="left"]{flex-direction:row-reverse;padding:8px 8px 8px 0}
+.bn-hotbar-root[data-edge="top"]{flex-direction:column-reverse;padding:0 8px 8px}
+.bn-hotbar-root[data-edge="bottom"]{flex-direction:column;padding:8px 8px 0}
+.bn-hotbar-root[data-edge="left"] .bn-hotbar-rail{
+  border-radius:0 29px 29px 0;border-right:1px solid #ffffff16;border-left:0;
+  box-shadow:5px 0 20px #0004;
+}
+.bn-hotbar-root:is([data-edge="top"],[data-edge="bottom"]) .bn-hotbar-rail{
+  flex-direction:row; flex:0 0 64px; min-width:0; max-width:100%; padding:11px 9px 9px; gap:7px;
+}
+.bn-hotbar-root[data-edge="top"] .bn-hotbar-rail{
+  border-radius:0 0 29px 29px;border-right:1px solid #ffffff16;border-top:0;box-shadow:0 5px 20px #0004;
+}
+.bn-hotbar-root[data-edge="bottom"] .bn-hotbar-rail{
+  border-radius:29px 29px 0 0;border-right:1px solid #ffffff16;border-bottom:0;box-shadow:0 -5px 20px #0004;
+}
+.bn-hotbar-root[data-edge="left"] .bn-hotbar-rail:before,.bn-hotbar-root[data-edge="left"] .bn-hotbar-rail:after{
+  left:0;right:auto;
+}
+.bn-hotbar-root[data-edge="left"] .bn-hotbar-rail:before{background:radial-gradient(circle at 100% 0,transparent 18px,rgba(7,10,16,.94) 18.5px)}
+.bn-hotbar-root[data-edge="left"] .bn-hotbar-rail:after{background:radial-gradient(circle at 100% 100%,transparent 18px,rgba(7,10,16,.94) 18.5px)}
+.bn-hotbar-root[data-edge="top"] .bn-hotbar-rail:before,.bn-hotbar-root[data-edge="top"] .bn-hotbar-rail:after{top:0;bottom:auto}
+.bn-hotbar-root[data-edge="bottom"] .bn-hotbar-rail:before,.bn-hotbar-root[data-edge="bottom"] .bn-hotbar-rail:after{top:auto;bottom:0}
+.bn-hotbar-root:is([data-edge="top"],[data-edge="bottom"]) .bn-hotbar-rail:before{left:-18px;right:auto}
+.bn-hotbar-root:is([data-edge="top"],[data-edge="bottom"]) .bn-hotbar-rail:after{right:-18px;left:auto}
+.bn-hotbar-root[data-edge="top"] .bn-hotbar-rail:before{background:radial-gradient(circle at 0 100%,transparent 18px,rgba(7,10,16,.94) 18.5px)}
+.bn-hotbar-root[data-edge="top"] .bn-hotbar-rail:after{background:radial-gradient(circle at 100% 100%,transparent 18px,rgba(7,10,16,.94) 18.5px)}
+.bn-hotbar-root[data-edge="bottom"] .bn-hotbar-rail:before{background:radial-gradient(circle at 0 0,transparent 18px,rgba(7,10,16,.94) 18.5px)}
+.bn-hotbar-root[data-edge="bottom"] .bn-hotbar-rail:after{background:radial-gradient(circle at 100% 0,transparent 18px,rgba(7,10,16,.94) 18.5px)}
+.bn-hotbar-root[data-edge="left"] .bn-hotbar-chat{transform-origin:left center}
+.bn-hotbar-root[data-edge="top"] .bn-hotbar-chat{transform-origin:top center}
+.bn-hotbar-root[data-edge="bottom"] .bn-hotbar-chat{transform-origin:bottom center}
+.bn-hotbar-root:is([data-edge="top"],[data-edge="bottom"]) .bn-hotbar-chat{width:100%;align-self:stretch}
+.bn-hotbar-mark{cursor:grab;touch-action:none;user-select:none}
+.bn-hotbar-mark:active{cursor:grabbing}
+.bn-hotbar-rail{transition:border-radius 260ms cubic-bezier(.22,1.28,.38,1),box-shadow 260ms ease}
+.bn-hotbar-root[data-dragging="true"] .bn-hotbar-mark{box-shadow:0 0 17px #79eedf70}
+@keyframes bn-dock-vertical{0%{transform:scale(.91,.98)}60%{transform:scale(1,1)}80%{transform:scale(.98,1)}100%{transform:scale(1)}}
+@keyframes bn-dock-horizontal{0%{transform:scale(.98,.91)}60%{transform:scale(1,1)}80%{transform:scale(1,.98)}100%{transform:scale(1)}}
+.bn-hotbar-root:is([data-edge="left"],[data-edge="right"]) .bn-hotbar-rail{animation:bn-dock-vertical 300ms cubic-bezier(.22,1,.38,1) backwards}
+.bn-hotbar-root:is([data-edge="top"],[data-edge="bottom"]) .bn-hotbar-rail{animation:bn-dock-horizontal 300ms cubic-bezier(.22,1,.38,1) backwards}
+@media (prefers-reduced-motion:reduce){.bn-hotbar-root .bn-hotbar-rail{animation:none;transition:none}}

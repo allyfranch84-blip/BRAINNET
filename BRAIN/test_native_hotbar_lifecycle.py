@@ -153,4 +153,113 @@ class HotbarNativeContract(unittest.TestCase):
         self.assertEqual(hotbar_geometry((0,0,320,400),True),(0,0,320,400))
         with self.assertRaises(ValueError):local_hotbar_url('https://example.org/')
 
+
+
+class DockGeometryTests(unittest.TestCase):
+    def test_four_edges_keep_all_pixels_inside_monitor_at_corner(self):
+        from main_hotbar import EDGES
+        for area in ((0,0,1920,1040),(-1600,-200,1600,860),(1920,0,1600,860)):
+            for edge in EDGES:
+                for expanded in (True,False):
+                    for scale in (1,1.25,1.5):
+                        for anchor in (-10000,10000):
+                            x,y,w,h=hotbar_geometry(area,expanded,edge,anchor,scale)
+                            ax,ay,aw,ah=area
+                            self.assertGreaterEqual(x,ax);self.assertGreaterEqual(y,ay)
+                            self.assertLessEqual(x+w,ax+aw);self.assertLessEqual(y+h,ay+ah)
+                            if edge=='left':self.assertEqual(x,ax)
+                            if edge=='right':self.assertEqual(x+w,ax+aw)
+                            if edge=='top':self.assertEqual(y,ay)
+                            if edge=='bottom':self.assertEqual(y+h,ay+ah)
+                            if not expanded:self.assertEqual(w<h,edge in ('left','right'))
+
+    def test_nearest_edge_has_corner_hysteresis_but_can_rotate(self):
+        from main_hotbar import nearest_edge
+        area=(0,0,1920,1040)
+        self.assertEqual(nearest_edge(area,(1916,20),'right'),'right')
+        self.assertEqual(nearest_edge(area,(1895,2),'right'),'right')
+        self.assertEqual(nearest_edge(area,(1840,2),'right'),'top')
+        self.assertEqual(nearest_edge(area,(960,1036)),'bottom')
+
+    def test_native_minimum_width_is_measured_and_reanchored(self):
+        from main_hotbar import Win32Dock
+        from types import SimpleNamespace
+        dock=Win32Dock.__new__(Win32Dock)
+        dock._hwnd=lambda:1
+        dock.con=SimpleNamespace(SWP_NOACTIVATE=16,SWP_NOOWNERZORDER=512,SWP_NOSIZE=1,HWND_TOPMOST=-1)
+        # Simulate Windows enforcing 120 pixels instead of requested 72.
+        state=[0,0,120,284]
+        def pos(_hwnd,_z,x,y,w,h,flags):
+            if flags&1:w,h=state[2]-state[0],state[3]-state[1]
+            else:w=max(120,w)
+            state[:]=[x,y,x+w,y+h]
+        dock.gui=SimpleNamespace(SetWindowPos=Mock(side_effect=pos),GetWindowRect=lambda _hwnd:tuple(state))
+        dock._shape=Mock();dock._style=Mock();dock._last_rect=None
+        result=dock.place((0,0,1920,1040),'right',520,False,1)
+        self.assertEqual(result,(1800,378,120,284))
+        self.assertEqual(state[2],1920)
+        self.assertEqual(dock.gui.SetWindowPos.call_count,1)
+        dock._shape.assert_called_once_with(1,120,284,'right',False,1)
+        # Repositioning again reuses actual size instead of crossing seam.
+        dock.place((0,0,1920,1040),'right',600,False,1)
+        self.assertEqual(dock.gui.SetWindowPos.call_count,2)
+        self.assertEqual(state[2],1920)
+        # Simulate an unexpected enlargement on a later rotation/resize.
+        state[:]=[0,0,50,50];dock._mode_key=None;dock._last_rect=None
+        dock.place((0,0,1920,1040),'right',600,False,1)
+        self.assertEqual(dock.gui.SetWindowPos.call_count,4)
+        self.assertEqual(state[2],1920)
+
+    def test_mask_rotates_rail_and_leaves_white_margin_outside(self):
+        from main_hotbar import _region_parts,EDGES
+        for edge in EDGES:
+            w,h=(120,284) if edge in ('left','right') else (284,120)
+            parts=_region_parts(w,h,edge,False,1)
+            l,t,r,b=parts[0][1]
+            for kind,rect,_ in parts:
+                a,c,d,e=rect
+                self.assertTrue(0<=a<d<=w and 0<=c<e<=h,(edge,rect,w,h))
+            if edge=='right':self.assertEqual((l,r),(56,120))
+            elif edge=='left':self.assertEqual((l,r),(0,64))
+            elif edge=='top':self.assertEqual((t,b),(0,64))
+            else:self.assertEqual((t,b),(56,120))
+            # The thin white Windows track-size surplus is not included.
+            self.assertEqual(len(parts),4)
+            full=_region_parts(440,520,edge,True,1)
+            self.assertEqual(full[-1][0],'round')
+
+    def test_explicit_drag_crosses_monitor_and_releases_on_new_edge(self):
+        from main_hotbar import HotbarSession
+        session=HotbarSession(Mock(),'http://127.0.0.1:5198',Mock(),(0,0,1920,1040),Mock())
+        session.trusted=lambda:True
+        session._ready=True;session.window=Mock()
+        native=SimpleNamespace(contains_cursor=lambda:True,point=Mock(),monitor=Mock(),place=Mock())
+        session._native=native
+        self.assertFalse(session.dock('move')['ok'])
+        self.assertTrue(session.dock('start')['ok'])
+        native.point.return_value=(1935,420)
+        native.monitor.return_value=((1920,0,1600,860),1.25)
+        self.assertEqual(session.dock('move')['edge'],'left')
+        native.point.return_value=(2600,2)
+        self.assertEqual(session.dock('end')['edge'],'top')
+        self.assertEqual(session.area,(1920,0,1600,860))
+        self.assertFalse(session.dock('move')['ok'])
+        session.resize_chat(True)
+        native.place.assert_called_with((1920,0,1600,860),'top',2600,True,1.25)
+
+
+    def test_region_handled_by_windows_not_deleted_after_success(self):
+        from main_hotbar import Win32Dock
+        dock=Win32Dock.__new__(Win32Dock)
+        dock.gdi=Mock();dock.user=Mock();dock._shape_key=None
+        dock.gdi.CreateRectRgn.side_effect=[100,101,102,103]
+        dock.gdi.CreateRoundRectRgn.return_value=104
+        dock.gdi.CreateEllipticRgn.side_effect=[105,106]
+        dock.gdi.CombineRgn.return_value=2;dock.user.SetWindowRgn.return_value=1
+        dock._shape(9,120,284,'right',False,1)
+        dock.user.SetWindowRgn.assert_called_once_with(9,100,True)
+        deleted=[c.args[0] for c in dock.gdi.DeleteObject.call_args_list]
+        self.assertEqual(set(deleted),{101,102,103,104,105,106})
+        self.assertNotIn(100,deleted)
+
 if __name__=='__main__':unittest.main()
