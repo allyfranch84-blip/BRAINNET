@@ -1,3 +1,23 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* BrainNet GUI: hide native scrollbar chrome without changing overflow.
+   Includes nested panels, menus, textareas, code and horizontal scrolling.
+   The app rule does not affect documents loaded inside external webviews. */
+html,
+body,
+#root,
+#root * {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+
+html::-webkit-scrollbar,
+body::-webkit-scrollbar,
+#root::-webkit-scrollbar,
+#root *::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
