@@ -868,7 +868,7 @@ class BrainnetBridge:
             task_deadline=extended_generation['task_timeout']
         if re.match(r'^/vis[aã]o (?:monitor|janela)\b',text.strip(),re.I):
             task_deadline=max(task_deadline,45)
-        if text.strip().casefold()=='/refletir':
+        if text.strip().casefold()=='/refletir' or text.strip().casefold().startswith('/aios '):
             task_deadline=max(task_deadline,45)
         from owned_command_sequence import compile_sequence
         owned_sequence=compile_sequence(text)
@@ -934,6 +934,9 @@ class BrainnetBridge:
                 from visual_attention import observation_request,observe_requested
                 if isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision':
                     result=self._vision_chat(text,workspace_context)
+                elif not surface and text.strip().casefold().split(maxsplit=1)[:1]==['/aios']:
+                    from visual_attention import aios_command
+                    result=aios_command(self,text,task_budget)
                 elif not surface and (read_request:=observation_request(text)):
                     result=observe_requested(self._kernel,read_request)
                 elif text.strip().casefold()=='/identidade historico':

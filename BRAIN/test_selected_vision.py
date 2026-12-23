@@ -665,3 +665,95 @@ for line in sys.stdin:
         self.assertFalse(worker.is_alive())
         self.assertEqual(len(children),1)
         self.assertIsNotNone(children[0].poll())
+
+    def aios(self,answer='{"id":2}',command='/aios apontar monitor 1 forma círculo azul',offset=0):
+        import os,json,threading
+        import inference_backend
+        from unittest.mock import Mock
+        self.deskdive()
+        budget=Mock(deadline_monotonic=time.monotonic()+60,cancellation_event=threading.Event())
+        def motor(gesture,point):
+            return dict(status='EFFECT_VERIFIED',own_cursor=dict(window_position_verified=True,
+                after=[point[0]+offset,point[1]]))
+        self._move_desktop_cursor=Mock(side_effect=motor)
+        self.requests=[]
+        def respond(req,timeout):
+            self.requests.append((req.full_url,json.loads(req.data)))
+            data=dict(model='brainnet-qwen3:0.6b-q8',done=True,done_reason='stop',
+                      message=dict(content=answer),eval_count=6,prompt_eval_count=90)
+            return io.BytesIO(json.dumps(data).encode())
+        prompts=NS(OLLAMA_GENERATE_URL='http://127.0.0.1:11435/api/generate')
+        with patch.dict(os.environ,BRAINNET_AIOS_MODEL='brainnet-qwen3:0.6b-q8'),              patch.dict(sys.modules,{'assistant_prompts':prompts}),              patch.object(inference_backend,'local_http_opener',return_value=respond):
+            result=va.aios_command(self,command,budget)
+        self.budget=budget
+        return result
+
+    def test_aios_own_pointer(self):
+        r=self.aios()
+        self.assertEqual(r['status'],'EFFECT_VERIFIED',r)
+        self.assertTrue(r['target_pixels_stable'])
+        self.assertFalse(r['semantic_verified'])
+        self.assertFalse(r['dispatched'])
+        gesture,(x,y)=self._move_desktop_cursor.call_args.args
+        self.assertEqual(gesture,'point')
+        self.assertTrue(-250<x<-230 and 178<y<194)
+        self.budget.finish_inference.assert_called_once()
+        self.assertEqual(len(self.requests),1)
+        url,body=self.requests[0]
+        self.assertEqual(url,'http://127.0.0.1:11435/api/chat')
+        self.assertEqual(body['format']['properties']['id']['enum'],[0,1,2])
+        self.assertTrue(all('images' not in msg for msg in body['messages']))
+        self.vision.extrair_texto_e_coordenadas.assert_not_called()
+
+    def test_aios_ocr_locate_only(self):
+        self.vision.extrair_texto_e_coordenadas.return_value=[
+            dict(x=100,y=305,w=90,h=20,texto='SOL 42',confianca=.99)]
+        r=self.aios('{"id":1}','/aios localizar monitor 1 texto SOL 42')
+        self.assertEqual(r['status'],'VISUAL_CANDIDATE',r)
+        self.assertEqual(r['point'],(-708,315))
+        self._move_desktop_cursor.assert_not_called()
+
+    def test_aios_invalid_id(self):
+        self.assertEqual(self.aios('{"id":3}')['status'],'INCONCLUSIVE')
+        self._move_desktop_cursor.assert_not_called()
+
+    def test_aios_extra_action(self):
+        self.assertEqual(self.aios('{"id":2,"click":true}')['status'],'INCONCLUSIVE')
+        self._move_desktop_cursor.assert_not_called()
+
+    def test_aios_changed_window(self):
+        with patch.object(va,'_monitor_window',side_effect=[self.window,self.window,None]):
+            self.assertEqual(self.aios()['status'],'TARGET_CHANGED')
+        self._move_desktop_cursor.assert_not_called()
+
+    def test_aios_missed_target(self):
+        self.assertEqual(self.aios(offset=20)['status'],'GOAL_UNVERIFIED')
+
+    def test_aios_changed_pixels(self):
+        original=va._DeskDiveCamera.image
+        def changed(camera):
+            frame=original(camera)
+            if camera.seq==4:frame.paste('white',(510,90,710,290))
+            return frame
+        with patch.object(va._DeskDiveCamera,'image',changed):
+            self.assertEqual(self.aios()['status'],'GOAL_UNVERIFIED')
+        self._move_desktop_cursor.assert_called_once()
+
+    def test_aios_reject_other_commands(self):
+        self.assertEqual(self.aios(command='/aios clicar monitor 1 texto OK')['status'],'TARGET_REQUIRED')
+        self.assertEqual(self.requests,[])
+        self._move_desktop_cursor.assert_not_called()
+
+    def test_aios_chat_dispatch(self):
+        tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8-sig'))
+        branch=next(node for node in ast.walk(tree) if isinstance(node,ast.If)
+                    and any(isinstance(n,ast.Constant) and n.value=='/aios' for n in ast.walk(node.test)))
+        branch.orelse=[]
+        code=compile(ast.Module(body=[branch],type_ignores=[]),'aios','exec')
+        scope=dict(self=self,surface=None,text='/aios localizar monitor 1 forma círculo azul',task_budget=object())
+        with patch.object(va,'aios_command') as command:
+            exec(code,scope)
+            command.assert_called_once_with(self,scope['text'],scope['task_budget'])
+            scope.update(surface={'surface':'notes'})
+            exec(code,scope)
+            command.assert_called_once()
