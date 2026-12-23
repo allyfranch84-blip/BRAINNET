@@ -8,7 +8,7 @@ import unicodedata
 from browser_local_motor import valid_point, next_point, script_for, marker_matches
 from native_browser_authority import native_authority_live
 
-SHAPES=('circulo','quadrado','triangulo')
+SHAPES=('circulo','quadrado','triangulo','retangulo','oito')
 
 def gesture_intent(text):
     if not isinstance(text,str) or len(text)>240:return None
@@ -17,9 +17,10 @@ def gesture_intent(text):
     if '?' in s:return None
     own=r'(?:o )?(?:(?:seu proprio|seu|proprio) (?:mouse|cursor)|(?:seu )?(?:mouse|cursor) (?:proprio|virtual|interno|da brainnet))'
     scope=r'(?: (?:no navegador(?: interno)?|nesta aba))?'
-    match=re.fullmatch(r'(?:faca|desenhe|trace|forme) (?:um )?(circulo|quadrado|triangulo) (?:com|usando) '+own+scope,s)
+    pointer=r'(?:'+own+r'|(?:o )?(?:cursor|mouse|ponteiro))'
+    match=re.fullmatch(r'(?:faca|desenhe|trace|forme) (?:um )?(circulo|quadrado|triangulo|retangulo|oito) (?:com|usando) '+pointer+scope,s)
     if match:return match[1]
-    match=re.fullmatch(r'(?:mova|movimente) '+own+r' (?:em (?:forma de |um )?|fazendo (?:um )?)(circulo|quadrado|triangulo)'+scope,s)
+    match=re.fullmatch(r'(?:mova|movimente) '+pointer+r' (?:em (?:forma de |um )?|fazendo (?:um )?)(circulo|quadrado|triangulo|retangulo|oito)'+scope,s)
     if match:return match[1]
     match=re.fullmatch(r'(?:de (?:um )?clique|clique|click)(?: com (?:o )?(?:botao )?| )(direito|esquerdo)(?: (?:com|usando) '+own+r')?'+scope,s)
     if match:return 'click_'+match[1]
@@ -40,6 +41,11 @@ def path_for(width,height,previous,gesture,distance=None):
         cx=max(radius+12,min(width-radius-12,sx));cy=max(radius+12,min(height-radius-12,sy))
         if gesture=='circulo':
             outline=[(cx+radius*math.cos(-math.pi/2+2*math.pi*i/48),cy+radius*math.sin(-math.pi/2+2*math.pi*i/48)) for i in range(49)]
+        elif gesture=='oito':
+            outline=[(cx+radius*math.sin(math.pi*i/32),cy+radius*.55*math.sin(math.pi*i/16)) for i in range(65)]
+        elif gesture=='retangulo':
+            h=radius//2
+            outline=[(cx-radius,cy-h),(cx+radius,cy-h),(cx+radius,cy+h),(cx-radius,cy+h),(cx-radius,cy-h)]
         elif gesture=='quadrado':
             outline=[(cx-radius,cy-radius),(cx+radius,cy-radius),(cx+radius,cy+radius),(cx-radius,cy+radius),(cx-radius,cy-radius)]
         else:

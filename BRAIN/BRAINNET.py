@@ -932,11 +932,17 @@ class BrainnetBridge:
                 from operational_self import capability_query,report
                 from genisis_self import identity_query,report_identity,report_history
                 from visual_attention import observation_request,observe_requested
+                from own_cursor import direct_motion
                 if isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision':
                     result=self._vision_chat(text,workspace_context)
                 elif not surface and text.strip().casefold().split(maxsplit=1)[:1]==['/aios']:
                     from visual_attention import aios_command
                     result=aios_command(self,text,task_budget)
+                elif not surface and re.match(r'^/mouse (?:ensinar|repetir|esquecer|localizar|clicar|confirmar)\b',text.strip(),re.I):
+                    from desktop_own_cursor import mouse_command
+                    result=mouse_command(self,text,task_budget,command_chat_scope)
+                elif not surface and (motion_intent:=direct_motion(text)):
+                    result=self._route_own_cursor(motion_intent)
                 elif not surface and (read_request:=observation_request(text)):
                     result=observe_requested(self._kernel,read_request)
                 elif text.strip().casefold()=='/identidade historico':
@@ -4561,6 +4567,9 @@ class BrainnetBridge:
         else:
             message=(f'Movi meu cursor próprio de {observed[0]} para {observed[-1]} no desktop Windows, sem movimentar seu ponteiro.' if verified else
                 'Ainda não confirmei o deslocamento completo do cursor próprio: '+str(result.get('error') or result.get('status'))+'.')
+        if verified and gesture in ('circulo','quadrado','retangulo','triangulo','oito','demonstration'):
+            shape={'circulo':'círculo','retangulo':'retângulo','triangulo':'triângulo','demonstration':'demonstração'}.get(gesture,gesture)
+            message=f'Tracei a trajetória ({shape}) com meu cursor próprio em {len(observed)} posições verificadas. Não cliquei.'
         motion=result.get('motion_plan')
         partial=False
         if motion is not None:
@@ -8580,6 +8589,9 @@ class BrainnetBridge:
         """Read-only local conversation. No image, raw selection or capability key in prompts."""
         import json
         result={'logs':[],'dispatched':False,'semantic_learning_blocked':True}
+        from own_cursor import direct_motion
+        if direct_motion(text) or text.strip().casefold().startswith('/mouse '):
+            return {**result,'status':'ACTION_BLOCKED','reply':'Reconheci um comando de cursor. Use a Conversa principal para executá-lo. A prévia é somente leitura.'}
         data=None
         if context.get('key') is not None:
             manager=getattr(self._kernel,'visual_attention',None)

@@ -162,8 +162,8 @@ MARKER_SCRIPT=r"""((args)=>{
  e.style.cssText='all:initial!important;position:fixed!important;z-index:2147483647!important;pointer-events:none!important;width:14px!important;height:14px!important;display:block!important;border-radius:50%!important;box-sizing:border-box!important;background:radial-gradient(circle at 35% 30%,#e0faff,#38bdf8 38%,#2563eb 90%)!important;border:1px solid rgba(255,255,255,.8)!important;box-shadow:0 0 9px rgba(56,189,248,.6)!important;transition:opacity 180ms ease!important;opacity:1!important;transform:translate(-50%,-50%)!important;left:'+args.x+'px!important;top:'+args.y+'px!important;';
  // Preserve marker geometry after fading. No continuous rendering loop.
  clearTimeout(e.__brainnetFade);clearTimeout(e.__brainnetHide);
- e.__brainnetFade=setTimeout(()=>e.style.setProperty('opacity','0.2','important'),1200);
- e.__brainnetHide=setTimeout(()=>e.style.setProperty('opacity','0','important'),2600);
+ e.__brainnetFade=setTimeout(()=>e.style.setProperty('opacity','0.55','important'),8000);
+ e.__brainnetHide=setTimeout(()=>e.style.setProperty('opacity','0','important'),20000);
  const r=e.getBoundingClientRect();
  const x=Math.round((r.left+r.right)/2),y=Math.round((r.top+r.bottom)/2);
  return {status:Math.abs(x-args.x)<=2&&Math.abs(y-args.y)<=2?'MARKER_POSITION_OBSERVED':'MARKER_UNCONFIRMED',x,y};

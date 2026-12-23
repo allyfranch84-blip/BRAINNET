@@ -757,3 +757,206 @@ for line in sys.stdin:
             scope.update(surface={'surface':'notes'})
             exec(code,scope)
             command.assert_called_once()
+
+
+class CursorLearning(unittest.TestCase):
+    def setUp(self):
+        import threading,contextlib
+        from unittest.mock import Mock
+        from execution_authority import authorization_scope
+        import desktop_own_cursor as motor
+        self.motor=motor
+        self.token=threading.Event()
+        self.stack=contextlib.ExitStack()
+        self.addCleanup(self.stack.close)
+        self.stack.enter_context(authorization_scope(self.token))
+        self.display=dict(number=1,left=-853,top=0,width=853,height=480)
+        self.window=(101,63,100.,'paint.exe','Documento')
+        self.pattern=Mock()
+        self.pattern.Invoke.return_value=True
+        self.node=NS(IsPassword=False,IsEnabled=True,IsOffscreen=False,ProcessId=63,
+            ControlTypeName='ButtonControl',Name='Pincel',AutomationId='paintBrush',
+            GetRuntimeId=lambda:[1,22],GetInvokePattern=lambda:self.pattern)
+        self.row=dict(name='Pincel',process_id=63,control_type='ButtonControl',
+            is_enabled=True,is_offscreen=False,is_password=False,automation_id='paintBrush',runtime_id=(1,22))
+        self.resize((-500,100,-460,140))
+        self.auto=NS(UIAutomationInitializerInThread=contextlib.nullcontext,ControlFromPoint=lambda x,y:self.node)
+        self.manager=NS(allow_capture=True)
+        self.scan=Mock(return_value=[self.row])
+        self.bridge=NS(_active_workspace_chat='a',_kernel=NS(get_foveal_attention=lambda:self.manager,
+            eye=NS(scan_uia_properties=self.scan)),_move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED'}))
+        self.budget=Mock()
+        for ctx in (patch.dict(sys.modules,{'uiautomation':self.auto}),
+                    patch.object(va,'preview_displays',return_value=[self.display]),
+                    patch.object(va,'_monitor_window',side_effect=lambda *a:self.window)):
+            self.stack.enter_context(ctx)
+
+    def resize(self,rect):
+        self.row['rect']=rect
+        self.node.BoundingRectangle=NS(left=rect[0],top=rect[1],right=rect[2],bottom=rect[3])
+
+    def send(self,text):
+        return self.motor.mouse_command(self.bridge,'/mouse '+text,self.budget,self.bridge._active_workspace_chat)
+
+    def teach(self,button=1):
+        samples=iter([(-550,101),(-520,105),(-480,120)])
+        pos=[]
+        def cursor():
+            pos.append(next(samples))
+            return pos[-1]
+        api=NS(GetCursorPos=cursor,GetAsyncKeyState=lambda k:32768 if k==button and len(pos)==3 else 0)
+        with patch.dict(sys.modules,{'win32api':api}):
+            self.assertEqual(self.send('ensinar monitor 1')['status'],'OBSERVED_SAMPLE')
+
+    def confirm_text(self,cmd='clicar monitor 1 botão Pincel'):
+        r=self.send(cmd)
+        self.assertEqual(r['status'],'AUTHORIZATION_REQUIRED',r)
+        self.pattern.Invoke.assert_not_called()
+        return 'confirmar '+r['reply'].split()[-1]
+
+    def test_paths_and_intent(self):
+        from own_cursor import direct_motion,plan_desktop_motion
+        self.assertEqual(direct_motion('mova o mouse em qualquer direção')['gesture'],'any')
+        for name in ('quadrado','círculo','retângulo','triângulo','oito'):
+            intent=direct_motion('faça um '+name+' com o cursor')
+            pts,_=plan_desktop_motion([(-853,0,0,480)],(-850,4),intent['gesture'])
+            self.assertGreater(len(set(pts)),15)
+            self.assertTrue(all(-853<=x<0 and 0<=y<480 for x,y in pts))
+            self.assertIn(pts[-1],pts[:-1])
+        for text in ('não mova o cursor','mova meu mouse em qualquer direção','clique esquerdo',
+                     'faça um quadrado com o cursor e clique','qual a direção?'):
+            self.assertIsNone(direct_motion(text))
+
+    def test_vision_stays_read_only(self):
+        self.assertEqual(route()(self,'mova o mouse em qualquer direção',{})['status'],'ACTION_BLOCKED')
+
+    def test_replay_rebinds_and_never_clicks(self):
+        from own_cursor import replay_path
+        self.teach()
+        self.resize((-440,120,-360,140))
+        self.assertEqual(self.send('repetir')['status'],'EFFECT_VERIFIED')
+        gesture,demo=self.bridge._move_desktop_cursor.call_args.args
+        self.assertEqual(gesture,'demonstration')
+        self.assertEqual(replay_path([(-853,0,0,480)],demo),[(-470,111),(-440,115),(-400,130)])
+        self.pattern.Invoke.assert_not_called()
+        self.assertEqual(self.send('esquecer')['status'],'CLEARED')
+        self.assertEqual(self.send('repetir')['status'],'TARGET_REQUIRED')
+
+    def test_learned_button(self):
+        self.teach()
+        self.resize((-700,2,-660,22))
+        self.assertEqual(self.send(self.confirm_text('clicar aprendido'))['status'],'INVOKE_SENT')
+        self.pattern.Invoke.assert_called_once()
+
+    def test_nonleft_demonstration(self):
+        self.teach(2)
+        self.assertEqual(self.send('clicar aprendido')['status'],'TARGET_REQUIRED')
+        self.pattern.Invoke.assert_not_called()
+
+    def test_single_use(self):
+        self.assertEqual(self.send('localizar monitor 1 botão Pincel')['status'],'OBSERVED')
+        confirm=self.confirm_text()
+        self.assertEqual(self.send(confirm)['status'],'INVOKE_SENT')
+        self.assertEqual(self.send(confirm)['status'],'EXPIRED')
+        self.pattern.Invoke.assert_called_once()
+
+    def test_changed_target(self):
+        confirm=self.confirm_text()
+        self.resize((-480,120,-390,180))
+        self.assertEqual(self.send(confirm)['status'],'TARGET_CHANGED')
+        self.pattern.Invoke.assert_not_called()
+
+    def test_ambiguous_occluded_and_disabled(self):
+        self.scan.return_value=[self.row,self.row]
+        self.assertEqual(self.send('clicar monitor 1 botão Pincel')['status'],'TARGET_CHANGED')
+        self.scan.return_value=[self.row]
+        self.node.IsEnabled=False
+        self.assertEqual(self.send('clicar monitor 1 botão Pincel')['status'],'TARGET_CHANGED')
+        self.auto.ControlFromPoint=lambda *args:None
+        self.assertEqual(self.send('clicar monitor 1 botão Pincel')['status'],'TARGET_CHANGED')
+        self.pattern.Invoke.assert_not_called()
+
+    def test_expiry_and_chat_isolation(self):
+        confirm=self.confirm_text()
+        self.bridge._active_workspace_chat='b'
+        self.assertEqual(self.send(confirm)['status'],'EXPIRED')
+        self.bridge._active_workspace_chat='a'
+        with patch.object(self.motor.time,'monotonic',return_value=time.monotonic()+31):
+            self.assertEqual(self.send(confirm)['status'],'EXPIRED')
+        self.pattern.Invoke.assert_not_called()
+
+    def test_revocation(self):
+        confirm=self.confirm_text()
+        self.token.set()
+        self.assertEqual(self.send(confirm)['status'],'UNAVAILABLE')
+        self.pattern.Invoke.assert_not_called()
+
+    def test_numbered_memories(self):
+        self.teach(1)
+        self.teach(4)
+        self.assertEqual(self.send('clicar aprendido')['status'],'TARGET_REQUIRED')
+        self.assertEqual(self.send('clicar aprendido 1')['status'],'AUTHORIZATION_REQUIRED')
+        self.assertEqual(self.send('repetir 3')['status'],'TARGET_REQUIRED')
+        self.bridge._active_workspace_chat='b'
+        self.assertEqual(self.send('repetir 1')['status'],'TARGET_REQUIRED')
+        self.pattern.Invoke.assert_not_called()
+
+    def test_route_before_observation(self):
+        import re
+        from own_cursor import direct_motion
+        from unittest.mock import Mock
+        tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8-sig'))
+        node=next(n for n in ast.walk(tree) if isinstance(n,ast.If) and 'self._vision_chat(text, workspace_context)' in ast.unparse(n.body[0]) and isinstance(n.body[0],ast.Assign))
+        code=compile(ast.Module(body=[node],type_ignores=[]),'bridge','exec')
+        self.bridge._route_own_cursor=Mock(return_value={'status':'MOVED'})
+        for text in ('mova o mouse em qualquer direção','faça um quadrado com o cursor'):
+            scope=dict(self=self.bridge,text=text,workspace_context=None,surface=None,re=re,direct_motion=direct_motion)
+            exec(code,scope)
+            self.assertEqual(scope['result']['status'],'MOVED')
+        self.assertEqual(self.bridge._route_own_cursor.call_count,2)
+
+    def test_idle_timer_and_shape_execution(self):
+        from unittest.mock import Mock
+        import threading
+        class Event:
+            def __iadd__(self,fn):
+                self.run=fn
+                return self
+        class Timer:
+            def __init__(self):self.Tick=Event()
+            def Start(self):
+                self.running=True
+                if self.Interval==16:
+                    for _ in range(130):
+                        if not self.running:break
+                        self.Tick.run()
+            def Stop(self):self.running=False
+            def Dispose(self):pass
+        rect=(-853,0,0,480)
+        api=NS(MonitorFromPoint=lambda *a:1,GetMonitorInfo=lambda h:dict(Device='screen',Monitor=rect))
+        controller=self.motor.DesktopOwnCursor(None)
+        controller.marker=Mock()
+        controller.marker.move.side_effect=lambda pt:pt
+        controller._invoke=lambda fn:fn(NS(FormClosed=Event()))
+        controller._topology=lambda:[dict(id='screen',rect=rect)]
+        with patch.dict(sys.modules,{'win32api':api,'System.Windows.Forms':NS(Timer=Timer)}):
+            result=controller.run('quadrado',None,(-425,240),threading.Event(),time.monotonic()+4)
+            self.assertEqual(result['status'],'PATH_OBSERVED')
+            self.assertIn((-535,130),result['trajectory'])
+            timer=controller.idle_timer
+            self.assertEqual(timer.Interval,8000)
+            timer.Tick.run()
+            controller.marker.dim.assert_called_once()
+            controller.marker.hide.assert_not_called()
+            self.assertEqual(timer.Interval,12000)
+            timer.Tick.run()
+            controller.marker.hide.assert_called_once()
+
+    def test_uncertain_invoke_never_retried(self):
+        confirm=self.confirm_text()
+        self.pattern.Invoke.side_effect=OSError()
+        result=self.send(confirm)
+        self.assertTrue(result['dispatched'])
+        self.assertFalse(result['goal_verified'])
+        self.assertEqual(self.send(confirm)['status'],'EXPIRED')
+        self.pattern.Invoke.assert_called_once()

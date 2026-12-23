@@ -52,7 +52,7 @@ class DesktopMarker(NativeChatOverlay):
     def dim(self,point):
         if self.hwnd and self.u.IsWindow(self.hwnd):
             image=self.image.copy()
-            image.putalpha(image.getchannel('A').point(lambda a:a//5))
+            image.putalpha(image.getchannel('A').point(lambda a:a*55//100))
             self.present_image(image,point[0]-SIZE//2,point[1]-SIZE//2)
             self.faded=True
 
@@ -83,14 +83,14 @@ class DesktopOwnCursor:
         from System.Windows.Forms import Timer
         self.stop_idle()
         if not self.marker or self.position is None:return
-        timer=Timer();self.idle_timer=timer;timer.Interval=1200
+        timer=Timer();self.idle_timer=timer;timer.Interval=8000
         phase=[0]
         def tick(*_):
             if self.idle_timer is not timer:return
             try:
                 if phase[0]==0:
                     self.marker.dim(self.position);phase[0]=1
-                    timer.Stop();timer.Interval=1400;timer.Start()
+                    timer.Stop();timer.Interval=12000;timer.Start()
                 else:
                     self.marker.hide();self.stop_idle()
             except Exception:self.stop_idle()
@@ -140,7 +140,12 @@ class DesktopOwnCursor:
                     state['expected_position']=points[-1]
                 else:
                     monitors=self._topology()
-                    points,plan=plan_desktop_motion([tuple(m['rect']) for m in monitors],origin,gesture,distance)
+                    rects=[tuple(m['rect']) for m in monitors]
+                    if gesture=='demonstration':
+                        from own_cursor import replay_path
+                        points,plan=replay_path(rects,distance),None
+                    else:
+                        points,plan=plan_desktop_motion(rects,origin,gesture,distance)
                     if plan is not None:state['motion_plan']=plan
                     if not points:
                         state['status']='GEOMETRY_LIMIT';done.set();return
@@ -199,3 +204,201 @@ class DesktopOwnCursor:
             return {'status':'TARGET_REQUIRED' if isinstance(exc,ValueError) else 'UNAVAILABLE',
                     'trajectory':list(state['trajectory']),'error':str(exc)[:160]}
         finally:self.lock.release()
+
+
+def _display_rect(d):
+    x,y=d['left'],d['top']
+    return x,y,x+d['width'],y+d['height']
+
+
+def _window_at(d,point):
+    from visual_attention import _monitor_window
+    x,y=point
+    u,v=(x-d['left']+.5)/d['width'],(y-d['top']+.5)/d['height']
+    return _monitor_window(d,(u,v,u,v))
+
+
+def _button_at(auto,d,point):
+    """Return a live UIA element only inside the caller's COM scope."""
+    window=_window_at(d,point)
+    if not window:return None,None
+    node=auto.ControlFromPoint(*point)
+    for _ in range(6):
+        if not node or node.ProcessId!=window[1] or node.IsPassword:return None,None
+        if node.ControlTypeName=='ButtonControl':break
+        node=node.GetParentControl()
+    else:return None,None
+    if not node.IsEnabled or node.IsOffscreen:return None,None
+    r=node.BoundingRectangle
+    rect=tuple(map(int,(r.left,r.top,r.right,r.bottom)))
+    runtime=tuple(node.GetRuntimeId())
+    name=' '.join((node.Name or '').split())
+    if (not runtime or not contains(rect,point) or not contains(_display_rect(d),point)
+            or _window_at(d,point)!=window):return None,None
+    return (window,runtime,node.AutomationId,name,rect),node
+
+
+def _find_button(bridge,auto,d,window,name=None,learned=None):
+    if not window:return None
+    rows=bridge._kernel.eye.scan_uia_properties(window[0],max_controls=800,max_depth=30,include_sensitive=True)
+    matches=[]
+    for row in rows:
+        if (row.get('control_type')!='ButtonControl' or row.get('process_id')!=window[1]
+                or not row.get('is_enabled') or row.get('is_offscreen') is not False
+                or row.get('is_password') is not False or not row.get('runtime_id') or not row.get('rect')):continue
+        label=' '.join((row.get('name') or '').split())
+        runtime=tuple(row['runtime_id'])
+        if learned:
+            if (runtime,row.get('automation_id'),label)!=learned[1:4]:continue
+        elif label.casefold()!=name.casefold():continue
+        rect=tuple(row['rect'])
+        point=((rect[0]+rect[2])//2,(rect[1]+rect[3])//2)
+        if contains(_display_rect(d),point):
+            matches.append(((window,runtime,row.get('automation_id'),label,rect),point))
+    if len(matches)!=1:return None
+    expected,point=matches[0]
+    actual,_=_button_at(auto,d,point)
+    return (actual,point) if actual==expected else None
+
+
+def _record_gesture(auto,d,check):
+    """Explicit, bounded demonstration. Never install hooks or sample keyboard keys."""
+    import win32api
+    rect=_display_rect(d)
+    points=[]
+    keys=(1,2,4)  # VK_LBUTTON, VK_RBUTTON, VK_MBUTTON
+    def down():return [k for k in keys if win32api.GetAsyncKeyState(k)&0x8000]
+    armed=False
+    end=time.monotonic()+8
+    while time.monotonic()<end:
+        check()
+        point=tuple(win32api.GetCursorPos())
+        pressed=down()
+        if not pressed:armed=True
+        if not contains(rect,point):
+            points.clear()
+            if pressed and armed:return None
+        elif armed:
+            if not points or points[-1]!=point:points.append(point)
+            if pressed:
+                if len(pressed)!=1 or len(points)<2:return None
+                button,_=_button_at(auto,d,point)
+                if not button:return None
+                n=min(120,len(points))
+                samples=[points[round(i*(len(points)-1)/(n-1))] for i in range(n)]
+                return button,pressed[0],tuple((x-point[0],y-point[1]) for x,y in samples)
+        time.sleep(.02)
+    return None
+
+
+def mouse_command(bridge,text,budget,scope):
+    """Bounded volatile demonstrations and one single-use proposal per workspace chat."""
+    import re,secrets
+    from execution_authority import require_action_allowed
+    from visual_attention import preview_displays
+    def reply(status,message,**extra):
+        return dict(status=status,reply=message,logs=[],dispatched=False,semantic_learning_blocked=True) | extra
+    if not isinstance(scope,str) or not scope:
+        return reply('TARGET_REQUIRED','Abra uma conversa para usar demonstrações e botões.')
+    lock=bridge.__dict__.setdefault('_mouse_lock',threading.Lock())
+    if not lock.acquire(False):return reply('BUSY','Uma operação de cursor está em curso.')
+    attempted=False
+    try:
+        budget.check_active()
+        require_action_allowed('OWN_CURSOR_DEMONSTRATION')
+        states=bridge.__dict__.setdefault('_mouse_sessions',{})
+        if scope not in states and len(states)>=8:states.pop(next(iter(states)))
+        state=states.setdefault(scope,{})
+        pending=state.pop('pending',None)
+        cmd=text.strip()
+        if cmd.casefold()=='/mouse esquecer':
+            states.pop(scope,None)
+            return reply('CLEARED','Demonstração e confirmação desta conversa apagadas.')
+        if not bridge._kernel.get_foveal_attention().allow_capture:
+            return reply('DENIED','Observação desativada.')
+        confirm=re.fullmatch(r'/mouse confirmar ([a-f0-9]{10})',cmd)
+        request=re.fullmatch(r'/mouse (ensinar|localizar|clicar) monitor ([1-9][0-9]?)(?: bot[ãa]o ([^\r\n]{1,96}))?',cmd,re.I)
+        recall=re.fullmatch(r'/mouse (repetir|clicar aprendido)(?: ([1-9][0-9]{0,8}))?',cmd.casefold())
+        learned_click=bool(recall and recall[1]=='clicar aprendido')
+        if confirm:
+            if not pending or pending[0]!=confirm[1] or time.monotonic()>=pending[1]:
+                return reply('EXPIRED','Confirmação ausente, inválida ou vencida.')
+            _,expires,d,expected,point=pending
+        elif recall:
+            demos=state.get('demos',{})
+            index=int(recall[2]) if recall[2] else state.get('last')
+            if index not in demos:return reply('TARGET_REQUIRED','Demonstração ausente nesta conversa.')
+            d,(learned,key,offsets)=demos[index]
+        elif request and (request[1].lower()=='ensinar')==(request[3] is None):
+            displays=[x for x in preview_displays() if x['number']==int(request[2])]
+            if len(displays)!=1:return reply('TARGET_REQUIRED','Monitor indisponível.')
+            d=displays[0]
+        else:return reply('TARGET_REQUIRED','Use /mouse ensinar monitor 1 ou /mouse localizar monitor 1 botão Nome.')
+        def check():
+            budget.check_active()
+            if (bridge._active_workspace_chat!=scope or not bridge._kernel.get_foveal_attention().allow_capture):
+                raise PermissionError('scope changed')
+        def current():
+            check()
+            return d in preview_displays()
+        def propose(expected,point):
+            window,_,aid,label,_=expected
+            token=secrets.token_hex(5)
+            state['pending']=(token,time.monotonic()+30,d,expected,point)
+            identity=(label or aid)[:96]
+            return reply('AUTHORIZATION_REQUIRED',f'Botão “{identity}” em {window[3]}, monitor {d["number"]}, posição {point}. Para ativar uma vez em até 30 segundos, use /mouse confirmar {token}')
+        changed=reply('TARGET_CHANGED','Não confirmei o mesmo botão visível nessa janela e monitor. Nenhuma ativação enviada.')
+        if not current():return changed
+        import uiautomation as auto
+        with auto.UIAutomationInitializerInThread():
+            if confirm:
+                actual,node=_button_at(auto,d,point)
+                if actual!=expected:return changed
+                pattern=node.GetInvokePattern()
+                if not pattern or not getattr(pattern,'pattern',None):return changed
+                if not current() or _button_at(auto,d,point)[0]!=expected or time.monotonic()>=expires:return changed
+                check()
+                require_action_allowed('UIA_BUTTON_INVOKE')
+                attempted=True
+                ok=pattern.Invoke(waitTime=0)
+                return reply('INVOKE_SENT' if ok else 'GOAL_UNVERIFIED',
+                    'Ativação solicitada ao Windows. Efeito no aplicativo ainda não verificado.' if ok else
+                    'Ativação tentada sem confirmação do Windows. Não repeti.',dispatched=True,goal_verified=False)
+            if recall:
+                if learned_click and key!=1:
+                    return reply('TARGET_REQUIRED','A demonstração não usou o botão esquerdo. Não ativei o controle.')
+                found=_find_button(bridge,auto,d,learned[0],learned=learned)
+                if not found or not current():return changed
+                if learned_click:
+                    expected,point=found
+                    if not expected[3] and not expected[2]:
+                        return reply('TARGET_REQUIRED','O botão não possui nome nem identificador acessível.')
+                    return propose(expected,point)
+                demo=(_display_rect(d),found[1],offsets)
+                result=bridge._move_desktop_cursor('demonstration',demo)
+                if result.get('status')=='EFFECT_VERIFIED' and (not current() or _button_at(auto,d,found[1])[0]!=found[0]):
+                    return reply('GOAL_UNVERIFIED','Trajeto percorrido, mas o botão mudou. Nenhum clique enviado.')
+                return result
+            if request[1].lower()=='ensinar':
+                demo=_record_gesture(auto,d,check)
+                if not demo or not current():
+                    return reply('INCONCLUSIVE','Não confirmei deslocamento até um botão acessível em 8 segundos.')
+                demos=state.setdefault('demos',{})
+                if len(demos)>=8:demos.pop(next(iter(demos)))
+                index=state['last']=state.get('last',0)+1
+                demos[index]=(d,demo)
+                side={1:'esquerdo',2:'direito',4:'central'}[demo[1]]
+                return reply('OBSERVED_SAMPLE',f'Demonstração {index} em {demo[0][0][3]}. Memorizei {len(demo[2])} posições relativas e o botão {side} do mouse nesta conversa. /mouse repetir {index} refaz só o movimento.')
+            name=' '.join(request[3].split())
+            center=(d['left']+d['width']//2,d['top']+d['height']//2)
+            window=_window_at(d,center)
+            found=_find_button(bridge,auto,d,window,name=name)
+            if not found or not current():return changed
+            expected,point=found
+            summary=f'Botão “{name}” em {window[3]}, monitor {d["number"]}, posição {point}.'
+            if request[1].lower()=='localizar':return reply('OBSERVED',summary)
+            return propose(expected,point)
+    except Exception as exc:
+        if attempted:return reply('GOAL_UNVERIFIED','Resultado da ativação incerto. Não repeti.',dispatched=True,goal_verified=False)
+        return reply('UNAVAILABLE',f'Operação interrompida ({type(exc).__name__}).')
+    finally:lock.release()

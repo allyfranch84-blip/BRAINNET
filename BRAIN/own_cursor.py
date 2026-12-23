@@ -49,6 +49,13 @@ def own_cursor_intent(text):
                     candidates.append(intent)
     return candidates[0] if candidates and all(c==candidates[0] for c in candidates) else None
 
+def direct_motion(text):
+    """Only complete movement imperatives, never clicks or approximate repairs."""
+    intent=_strict_own_cursor_intent(text)
+    if intent and intent['gesture'] in (*SHAPES,'any','direita','esquerda','cima','baixo'):
+        return intent
+
+
 def _strict_own_cursor_intent(text):
     if not isinstance(text,str) or len(text)>300:return None
     s=fold(text)
@@ -156,3 +163,14 @@ def plan_desktop_motion(rects,position,gesture,distance=None):
           'limited_by_geometry':reachable<requested}
     if not reachable:return [],plan
     return desktop_path(rects,position,direction,reachable),plan
+
+
+def replay_path(rects,demo):
+    """Replay only the shape of a gesture, aligned to a freshly observed button."""
+    rect,target,offsets=demo
+    if rect not in rects or not 2<=len(offsets)<=120 or offsets[-1]!=(0,0):
+        raise ValueError('Demonstração fora do contexto.')
+    points=[(target[0]+dx,target[1]+dy) for dx,dy in offsets]
+    if not all(contains(rect,p) for p in points) or len(set(points))<2:
+        raise ValueError('Trajetória fora da tela.')
+    return points
