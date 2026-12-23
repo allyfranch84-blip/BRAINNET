@@ -11,7 +11,7 @@ import uuid
 import os
 from time import monotonic
 
-RAIL_WIDTH, RAIL_HEIGHT = 72, 284
+RAIL_WIDTH, RAIL_HEIGHT = 52, 228
 CHAT_WIDTH, CHAT_HEIGHT = 440, 520
 
 
@@ -77,38 +77,9 @@ def hotbar_geometry(area, chat=False, edge='right', anchor=None, scale=1.0):
 
 
 def _region_parts(width,height,edge,chat,scale):
-    """Canonical right-attached contour, reflected/rotated for each edge.
-    The native mask covers the CSS rail and optional rounded chat, not the
-    invisible bounding rectangle. Flared shoulders follow the CSS arcs.
-    """
-    W,H=(width,height) if edge in ('left','right') else (height,width)
-    t=min(W,round(64*scale));length=min(H,round(228*scale))
-    radius=min(t//2,round(29*scale));f=max(1,round(19*scale));curve=max(1,round(18*scale))
-    L=W-t;T=(H-length)//2;B=T+length
-    def transform(rect):
-        l,t,r,b=rect
-        if edge=='left':return (W-r,t,W-l,b)
-        if edge=='bottom':return (t,l,b,r)
-        if edge=='top':return (t,W-r,b,W-l)
-        return rect
-    def clip(rect):
-        l,t,r,b=rect
-        return (max(0,l),max(0,t),min(W,r),min(H,b))
-    parts=[('round',transform((L,T,W,B)),radius),
-           ('rect',transform((W-radius,T,W,B)),0)]
-    # CSS radial-gradient shoulders: subtract the quarter circle from the
-    # small edge rectangle. Do not mask the entire rectangular window.
-    for center_y,rect in ((T-curve,(W-f,T-curve,W,T+1)),(B+curve,(W-f,B-1,W,B+curve))):
-        r=clip(rect)
-        if r[2]>r[0] and r[3]>r[1]:
-            cx=W-f
-            e=(cx-curve,center_y-curve,cx+curve,center_y+curve)
-            parts.append(('flare',transform(r),transform(e)))
-    if chat:
-        pad=round(8*scale);r=(pad,pad,L-pad,H-pad)
-        if r[2]>r[0] and r[3]>r[1]:
-            parts.append(('round',transform(r),round(23*scale)))
-    return parts
+    """Temporary compact rectangle; no transparent shoulders or gutters."""
+    radius=max(1,min(width//2,height//2,round(6*scale)))
+    return [('round',(0,0,width,height),radius)]
 
 
 class Win32Dock:
@@ -128,7 +99,7 @@ class Win32Dock:
         if hasattr(self.user,'GetDpiForWindow'):
             self.user.GetDpiForWindow.argtypes=[wintypes.HWND]
             self.user.GetDpiForWindow.restype=wintypes.UINT
-        for name,n in [('CreateRectRgn',4),('CreateRoundRectRgn',6),('CreateEllipticRgn',4)]:
+        for name,n in [('CreateRectRgn',4),('CreateRoundRectRgn',6)]:
             fn=getattr(self.gdi,name)
             fn.argtypes=[ctypes.c_int]*n
             fn.restype=wintypes.HANDLE
@@ -188,12 +159,6 @@ class Win32Dock:
                 else:piece=g.CreateRectRgn(*rect)
                 if not piece:raise RuntimeError('Recorte inválido.')
                 try:
-                    if kind=='flare':
-                        hole=g.CreateEllipticRgn(*extra)
-                        if not hole:raise RuntimeError('Contorno inválido.')
-                        try:
-                            if not g.CombineRgn(piece,piece,hole,4):raise RuntimeError('Curva indisponível.')
-                        finally:g.DeleteObject(hole)
                     if not g.CombineRgn(total,total,piece,2):raise RuntimeError('Contorno indisponível.')
                 finally:g.DeleteObject(piece)
             # The OS owns the combined HRGN after success.
@@ -204,9 +169,8 @@ class Win32Dock:
             if total:g.DeleteObject(total)
 
     def _style(self,chat):
-        # Edge WebView2 transparency can expose the default white WinForms
-        # backing surface. Use a dark backing and a native glass alpha only
-        # for the expanded chat; the shaped collapsed rail stays opaque.
+        # Match the opaque web content. Preserve the existing optional glass
+        # alpha for the expanded chat; the collapsed palette stays opaque.
         if self._style_chat==chat:return
         try:
             from System import Action
@@ -262,8 +226,7 @@ class Win32Dock:
             self._shape(hwnd,r-l,b-t,edge,chat,actual_scale)
             self.clipped=True
         except Exception:
-            # A backend without HRGN support still keeps correct geometry.
-            # The dark backing prevents the old white gutter when supported.
+            # A backend without HRGN support still has a usable solid rectangle.
             self.clipped=False
         return l,t,r-l,b-t
 
@@ -333,7 +296,7 @@ class HotbarSession:
         x,y,w,h=hotbar_geometry(self.area)
         window=self.create_window('BRAINNET · Hotbar',url=self.url,js_api=HotbarAPI(self),
                                   width=w,height=h,x=x,y=y,min_size=(RAIL_WIDTH,RAIL_WIDTH),
-                                  transparent=True,frameless=True,on_top=True,focus=True,
+                                  transparent=False,frameless=True,on_top=True,focus=True,
                                   resizable=False,easy_drag=False,shadow=False,text_select=True,
                                   background_color='#0d1119')
         if window is None:

@@ -37,6 +37,8 @@ class HotbarNativeContract(unittest.TestCase):
         self.create=Mock(return_value=self.child)
         self.timer=Mock()
         self.enterContext(patch('main_hotbar.Timer',return_value=self.timer))
+        # These lifecycle fixtures use a fake window, not a real Win32 HWND.
+        self.enterContext(patch('main_hotbar.os',SimpleNamespace(name='posix')))
         self.b=bridge_class(SimpleNamespace(screens=self.screens,create_window=self.create))()
         self.b._window=self.main
         self.b._hotbar_session=None
@@ -54,11 +56,13 @@ class HotbarNativeContract(unittest.TestCase):
         if ready:self.assertTrue(api.ready()['ok'])
         return api
 
-    def test_child_is_transparent_topmost_and_restores_main(self):
+    def test_child_is_opaque_topmost_and_restores_main(self):
         api=self.opened(ready=False)
         kw=self.create.call_args.kwargs
         self.assertEqual((kw['x'],kw['y'],kw['width'],kw['height']),hotbar_geometry((0,0,1920,1040)))
-        self.assertTrue(kw['transparent'] and kw['frameless'] and kw['on_top'] and kw['focus'])
+        self.assertFalse(kw['transparent'])
+        self.assertTrue(kw['frameless'] and kw['on_top'] and kw['focus'])
+        self.assertEqual(kw['background_color'],'#0d1119')
         self.assertFalse(kw['easy_drag'])
         self.main.hide.assert_not_called()
         self.assertTrue(api.ready()['ok'])
@@ -68,6 +72,26 @@ class HotbarNativeContract(unittest.TestCase):
         self.assertEqual(self.b._widget_mode,False)
         self.main.resize.assert_not_called()
         self.b._push_event.assert_called_once_with('aios:widget_closed',{})
+
+    def test_windows_ready_places_native_window_before_hiding_main(self):
+        api=self.opened(ready=False)
+        native=Mock()
+        native.main_monitor.return_value=((0,0,1920,1040),1.25)
+        with patch('main_hotbar.os',SimpleNamespace(name='nt')), patch('main_hotbar.Win32Dock',return_value=native):
+            def place(*args):
+                self.main.hide.assert_not_called()
+            native.place.side_effect=place
+            self.assertTrue(api.ready()['ok'])
+        native.place.assert_called_once_with((0,0,1920,1040),'right',None,False,1.25)
+        self.main.hide.assert_called_once()
+
+    def test_windows_ready_failure_preserves_main_window(self):
+        api=self.opened(ready=False)
+        with patch('main_hotbar.os',SimpleNamespace(name='nt')), patch('main_hotbar.Win32Dock',side_effect=RuntimeError('no HWND')):
+            self.assertFalse(api.ready()['ok'])
+        self.main.hide.assert_not_called()
+        self.main.show.assert_called_once()
+        self.child.destroy.assert_called_once()
 
     def test_pending_message_is_claimed_once_and_returns_exact_reply(self):
         api=self.opened()
@@ -187,8 +211,8 @@ class DockGeometryTests(unittest.TestCase):
         dock=Win32Dock.__new__(Win32Dock)
         dock._hwnd=lambda:1
         dock.con=SimpleNamespace(SWP_NOACTIVATE=16,SWP_NOOWNERZORDER=512,SWP_NOSIZE=1,HWND_TOPMOST=-1)
-        # Simulate Windows enforcing 120 pixels instead of requested 72.
-        state=[0,0,120,284]
+        # Simulate Windows enforcing 120 pixels instead of requested 52.
+        state=[0,0,120,228]
         def pos(_hwnd,_z,x,y,w,h,flags):
             if flags&1:w,h=state[2]-state[0],state[3]-state[1]
             else:w=max(120,w)
@@ -196,10 +220,10 @@ class DockGeometryTests(unittest.TestCase):
         dock.gui=SimpleNamespace(SetWindowPos=Mock(side_effect=pos),GetWindowRect=lambda _hwnd:tuple(state))
         dock._shape=Mock();dock._style=Mock();dock._last_rect=None
         result=dock.place((0,0,1920,1040),'right',520,False,1)
-        self.assertEqual(result,(1800,378,120,284))
+        self.assertEqual(result,(1800,406,120,228))
         self.assertEqual(state[2],1920)
         self.assertEqual(dock.gui.SetWindowPos.call_count,1)
-        dock._shape.assert_called_once_with(1,120,284,'right',False,1)
+        dock._shape.assert_called_once_with(1,120,228,'right',False,1)
         # Repositioning again reuses actual size instead of crossing seam.
         dock.place((0,0,1920,1040),'right',600,False,1)
         self.assertEqual(dock.gui.SetWindowPos.call_count,2)
@@ -210,23 +234,15 @@ class DockGeometryTests(unittest.TestCase):
         self.assertEqual(dock.gui.SetWindowPos.call_count,4)
         self.assertEqual(state[2],1920)
 
-    def test_mask_rotates_rail_and_leaves_white_margin_outside(self):
+    def test_native_mask_covers_entire_rectangle_in_all_orientations(self):
         from main_hotbar import _region_parts,EDGES
         for edge in EDGES:
-            w,h=(120,284) if edge in ('left','right') else (284,120)
-            parts=_region_parts(w,h,edge,False,1)
-            l,t,r,b=parts[0][1]
-            for kind,rect,_ in parts:
-                a,c,d,e=rect
-                self.assertTrue(0<=a<d<=w and 0<=c<e<=h,(edge,rect,w,h))
-            if edge=='right':self.assertEqual((l,r),(56,120))
-            elif edge=='left':self.assertEqual((l,r),(0,64))
-            elif edge=='top':self.assertEqual((t,b),(0,64))
-            else:self.assertEqual((t,b),(56,120))
-            # The thin white Windows track-size surplus is not included.
-            self.assertEqual(len(parts),4)
-            full=_region_parts(440,520,edge,True,1)
-            self.assertEqual(full[-1][0],'round')
+            for chat in (False,True):
+                for scale in (1,1.5):
+                    w,h=(120,228) if edge in ('left','right') else (228,120)
+                    if chat:w,h=440,520
+                    self.assertEqual(_region_parts(w,h,edge,chat,scale),
+                                     [('round',(0,0,w,h),round(6*scale))])
 
     def test_explicit_drag_crosses_monitor_and_releases_on_new_edge(self):
         from main_hotbar import HotbarSession
@@ -252,14 +268,13 @@ class DockGeometryTests(unittest.TestCase):
         from main_hotbar import Win32Dock
         dock=Win32Dock.__new__(Win32Dock)
         dock.gdi=Mock();dock.user=Mock();dock._shape_key=None
-        dock.gdi.CreateRectRgn.side_effect=[100,101,102,103]
+        dock.gdi.CreateRectRgn.return_value=100
         dock.gdi.CreateRoundRectRgn.return_value=104
-        dock.gdi.CreateEllipticRgn.side_effect=[105,106]
         dock.gdi.CombineRgn.return_value=2;dock.user.SetWindowRgn.return_value=1
-        dock._shape(9,120,284,'right',False,1)
+        dock._shape(9,120,228,'right',False,1)
         dock.user.SetWindowRgn.assert_called_once_with(9,100,True)
         deleted=[c.args[0] for c in dock.gdi.DeleteObject.call_args_list]
-        self.assertEqual(set(deleted),{101,102,103,104,105,106})
+        self.assertEqual(set(deleted),{104})
         self.assertNotIn(100,deleted)
 
 if __name__=='__main__':unittest.main()
