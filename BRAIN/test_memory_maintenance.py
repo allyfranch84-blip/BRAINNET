@@ -101,3 +101,83 @@ def test_worker_real_thread_start_pause(tmp_path):
     w.pause();thread.join(2)
     assert not thread.is_alive() and not w.status()['running']
     assert w.status()['status']=='PAUSED'
+
+
+def test_worker_online_starts_from_public_evidence_and_projects_target(tmp_path):
+    p=tmp_path/'hmem.db';i=seed(p);queries=[]
+    def lookup(term,timeout):
+        queries.append(term)
+        return [dict(title=term.capitalize(),extract=term.capitalize()+' é um material natural.',
+                     url='https://pt.wikipedia.org/?oldid=123')]
+    w=Maintenance(host(),p,lambda:{},lookup=lookup,resource=lambda:True)
+    w._research=True;w._level='normal';w.cycle()
+    assert len(queries)==1 and queries[0] in ('madeira','ponta')
+    assert w.status()['counts']['added']>0
+    assert w.status()['counts']['learned']>0
+    graph=i.graph(PUBLIC_SCOPE)
+    assert any(e.get('origin')=='PUBLIC_MAINTENANCE' for e in graph['edges'])
+    assert any(e.get('origin')=='PUBLIC_RELATION_LEXICAL_TARGET' for e in graph['edges'])
+    assert not graph['facts_verified']
+    assert 'segredo' not in str(queries)
+
+
+def test_online_empty_or_private_only_requires_public_seed(tmp_path):
+    p=tmp_path/'hmem.db';queries=[]
+    def lookup(term,timeout):
+        queries.append(term)
+        return [dict(title=term.capitalize(),extract=term.capitalize()+' é um material natural.',
+                     url='https://pt.wikipedia.org/?oldid=456')]
+    w=Maintenance(host(),p,lambda:{},lookup=lookup,resource=lambda:True)
+    w._research=True;w.cycle()
+    assert w.status()['status']=='PUBLIC_SEED_REQUIRED' and not queries
+    i=ConceptualIndex(p)
+    i.ingest('private',kind='document',reference='ac01:secret',label='segredo',text='segredo',
+             proposals=[dict(kind='relation',roles=dict(subject='segredo',predicate='has_part',object='madeira'),gloss='',start=0,end=7)])
+    w.cycle()
+    assert w.status()['status']=='PUBLIC_SEED_REQUIRED' and not queries
+    assert w.enqueue(['Madeira'])['ok']
+    w.cycle()
+    assert queries==['madeira'] and w.status()['counts']['learned']>0
+    assert any(n['label'].casefold()=='madeira' for n in i.graph(PUBLIC_SCOPE)['nodes'])
+
+
+def test_global_auto_research_setting_is_visible_and_enforced(tmp_path):
+    w=Maintenance(host(),tmp_path/'hmem.db',lambda:{'research_auto':False},lookup=lambda *a,**k:pytest.fail('network disabled'),resource=lambda:True)
+    w._research=True;w.cycle()
+    assert w.status()['status']=='RESEARCH_DISABLED'
+    assert not w.status()['research_available']
+
+
+def test_projection_limit_applied_after_visible_sources(tmp_path):
+    p=tmp_path/'hmem.db';i=seed(p)
+    for title,rev in [('Tijolo',31),('Telha',32)]:
+        body=title+' possui parte: argila.'
+        i.ingest(PUBLIC_SCOPE,kind='public',reference='https://pt.wikipedia.org/?oldid='+str(rev),
+                 label=title,text=body,origin_scope='fixture',lookup_keys=[title.lower()],
+                 proposals=[dict(kind='relation',roles=dict(subject=title.lower(),predicate='has_part',object='argila'),
+                                 gloss='',start=0,end=len(body))])
+    step(i,cap=12)
+    with closing(i._connect()) as con:
+        pairs=con.execute("SELECT a.source_id,b.source_id FROM "+TABLE+" l "
+            "JOIN hmem_concept_units a ON a.scope=l.scope AND a.unit_id=l.left_unit "
+            "JOIN hmem_concept_units b ON b.scope=l.scope AND b.unit_id=l.right_unit ORDER BY l.key").fetchall()
+    assert len(pairs)>1
+    chosen=next(pair for pair in pairs[1:] if set(pair)!=set(pairs[0]))
+    visible=[n for n in i.graph(PUBLIC_SCOPE)['nodes'] if n.get('source_id') in chosen]
+    assert len(projected_edges(ConceptualIndex(p,read_only=True),visible,limit=1))==1
+
+
+def test_foreground_interrupt_during_lookup_does_not_consume_topic(tmp_path):
+    p=tmp_path/'hmem.db';i=seed(p);k=host();clock=[0.];queries=[]
+    def lookup(term,timeout):
+        queries.append(term)
+        if len(queries)==1:k._runtime_tasks['foreground']=True
+        return [dict(title=term.capitalize(),extract=term.capitalize()+' é um material natural.',
+                     url='https://pt.wikipedia.org/?oldid=789')]
+    w=Maintenance(k,p,lambda:{},lookup=lookup,resource=lambda:True,clock=lambda:clock[0])
+    w._research=True;w._level='normal'
+    with pytest.raises(Deferred,match='ACTIVE_TASK'):w.cycle()
+    assert queries and queries[0] not in w._attempted and not w.status()['counts']['learned']
+    k._runtime_tasks.clear();clock[0]=61.;w.cycle()
+    assert len(queries)==2 and queries[0]==queries[1]
+    assert w.status()['counts']['learned']>0

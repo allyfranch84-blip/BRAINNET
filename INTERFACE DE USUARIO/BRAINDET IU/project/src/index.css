@@ -21,3 +21,66 @@ body::-webkit-scrollbar,
   width: 0 !important;
   height: 0 !important;
 }
+
+/* Shared menu entrance: growth, a small elastic overshoot, then rest.
+   Animate the menu content, not its trigger or the Home cards. */
+@keyframes bn-menu-elastic-in {
+  0% { opacity: 0; transform: scale(.88, .78); }
+  62% { opacity: 1; transform: scale(1.025, 1.045); }
+  82% { transform: scale(.995, .985); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+.bn-chat-pop,
+.bn-perception-menu,
+.bn-map-drawer,
+.bn-ed-terminal-filters:not([hidden]),
+.bn-notes .bn-actions:has(> select[aria-label="Tipo de link"]),
+.bn-native-editor section[aria-label="Projeto proposto pela BRAINNET"]:not([hidden]),
+.bn-slash-palette,
+body > [role="menu"],
+.bn-wave-drawer[open] > .bn-wave-controls,
+.bn-wave-drawer details[open] > :not(summary),
+.bn-composer-models[open] > :not(summary),
+.bn-chat-archive-row > details[open] > :not(summary),
+.bn-side > details[open] > :not(summary),
+.bn-folder-row > details[open] > :not(summary) {
+  animation: bn-menu-elastic-in 290ms cubic-bezier(.2,.8,.2,1) backwards;
+  transform-origin: top left;
+}
+.bn-composer-menu > .bn-chat-pop,
+.bn-mic-control .bn-chat-pop,
+.bn-slash-palette {
+  transform-origin: bottom left;
+}
+.bn-map-drawer,
+.bn-wave-drawer[open] > .bn-wave-controls {
+  transform-origin: top right;
+}
+
+/* The main navigation drawer retains its existing width/layout values. */
+.bn-side {
+  transition: width 260ms ease-out, padding 200ms ease-out;
+}
+.bn-side:not(.bn-side-compact) {
+  transition-timing-function: cubic-bezier(.22,1.25,.38,1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .bn-chat-pop,
+  .bn-perception-menu,
+  .bn-map-drawer,
+  .bn-ed-terminal-filters:not([hidden]),
+  .bn-notes .bn-actions:has(> select[aria-label="Tipo de link"]),
+  .bn-native-editor section[aria-label="Projeto proposto pela BRAINNET"]:not([hidden]),
+  .bn-slash-palette,
+  body > [role="menu"],
+  .bn-wave-drawer[open] > .bn-wave-controls,
+  .bn-wave-drawer details[open] > :not(summary),
+  .bn-composer-models[open] > :not(summary),
+  .bn-chat-archive-row > details[open] > :not(summary),
+  .bn-side > details[open] > :not(summary),
+  .bn-folder-row > details[open] > :not(summary) {
+    animation: none;
+  }
+  .bn-side { transition: none; }
+}

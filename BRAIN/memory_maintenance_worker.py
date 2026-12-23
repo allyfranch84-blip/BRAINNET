@@ -16,11 +16,12 @@ class Maintenance:
     def __init__(self,kernel,path,preferences,*,lookup=None,resource=None,clock=monotonic,teacher=None):
         self.kernel=kernel;self.path=Path(path);self.preferences=preferences
         self.lookup=lookup;self.resource=resource or self._resources;self.clock=clock
-        self._lock=Lock();self._stop=Event();self._thread=None
+        self._lock=Lock();self._stop=Event();self._wake=Event();self._thread=None
         self._phase='PAUSED';self._research=False;self._level='reduced'
         self._cursor='';self._prune_cursor='';self._exploration_cursor='';self._review_cursor='';self._attempted=set()
         self._next_search=0.;self._next_codec=0.;self._seed=None;self._events=deque(maxlen=32)
         self._cache_receipt=None
+        self._batch_cap=None;self._sweep_eligible=0
         self._queue=[];self._queue_id=0;self._documents={}
         self.teacher=teacher;self._teacher_mode='economic';self._teacher_cancel=None
         self._counts=dict(batches=0,scanned=0,added=0,duplicates=0,pruned=0,
@@ -54,6 +55,7 @@ class Maintenance:
             self._thread and self._thread.is_alive() and not self._stop.is_set()),
             stopping=bool(self._thread and self._thread.is_alive() and self._stop.is_set()),
             status=self._phase,level=self._level,research=self._research,teacher_mode=self._teacher_mode,
+            research_available=self.preferences().get('research_auto',True) is True,
             counts=dict(self._counts),events=list(self._events),
             queue=[dict(row) for row in self._queue],queue_persistent=self._queue_error is None,queue_error=self._queue_error,
             token_cache=None if self._cache_receipt is None else dict(self._cache_receipt),
@@ -94,6 +96,7 @@ class Maintenance:
                 self._queue.append(dict(id=self._queue_id,kind=kind,value=value,status='PENDING',attempts=0,added=0))
             try:self._checkpoint()
             except Deferred as exc:return {'ok':False,'error':str(exc)}
+            self._wake.set()
             return self._snapshot()
 
     def clear_pending(self):
@@ -313,14 +316,14 @@ class Maintenance:
             if self._queue_error:return {'ok':False,'error':self._queue_error}
             if self._thread and self._thread.is_alive():return self._snapshot()
             if not self.kernel.is_running:return {'ok':False,'error':'Kernel indisponível'}
-            self._level=level;self._research=research;self._seed=seed;self._teacher_mode=teacher_mode
-            self._stop.clear();self._event('STARTED')
+            self._level=level;self._research=research;self._seed=seed;self._teacher_mode=teacher_mode;self._batch_cap=None
+            self._stop.clear();self._wake.clear();self._event('STARTED')
             self._thread=Thread(target=self._run,name='brainnet-public-memory-maintenance',daemon=True)
             self._thread.start()
             return self._snapshot()
 
     def pause(self):
-        self._stop.set()
+        self._stop.set();self._wake.set()
         with self._lock:
             if self._teacher_cancel is not None:self._teacher_cancel.set()
             self._event('PAUSING' if self._thread and self._thread.is_alive() else 'PAUSED')
@@ -411,7 +414,12 @@ class Maintenance:
             result=admit_seed(ConceptualIndex(self.path),term,source,check=self._check)
             self._counts['learned']+=result['added']
             self._event('SOURCE_ADMITTED' if result['added'] else 'NO_NEW_RELATION')
-        self._transaction(admit)
+        try:self._transaction(admit)
+        except Deferred:
+            # A foreground task may start during the HTTP request. Do not
+            # consume the seed until the source has actually been admitted.
+            with self._lock:self._seed=term;self._attempted.discard(term)
+            raise
         return True
 
     def _investigation_cycle(self):
@@ -457,9 +465,9 @@ class Maintenance:
         if self._queue_cycle():return
         if self._seed_cycle():return
         if not self.path.is_file():
-            with self._lock:self._event('NO_PUBLIC_MEMORY')
+            with self._lock:self._event('RESEARCH_DISABLED' if self._research and self.preferences().get('research_auto',True) is not True else 'PUBLIC_SEED_REQUIRED' if self._research else 'NO_PUBLIC_MEMORY')
             return
-        cap=4 if self._level=='reduced' else 12
+        cap=self._batch_cap or (4 if self._level=='reduced' else 12)
         def batch():
             start=self.clock()
             def guard():
@@ -470,10 +478,22 @@ class Maintenance:
             for k in ('scanned','added','duplicates','pruned','overflow','errors','eligible','categories','experiments'):
                 self._counts[k]+=result[k]
             self._counts['stored']=result['stored'];self._counts['batches']+=1
-            self._event('NO_ELIGIBLE_PUBLIC_UNITS' if result['complete'] and not result['eligible'] else 'SWEEP_COMPLETE' if result['complete'] else 'BATCH_COMPLETE')
+            self._sweep_eligible+=result['eligible']
+            if result['complete']:
+                phase=('PUBLIC_SEED_REQUIRED' if self._research else 'NO_ELIGIBLE_PUBLIC_UNITS') if not self._sweep_eligible else 'SWEEP_COMPLETE'
+                self._sweep_eligible=0
+            else:phase='BATCH_COMPLETE'
+            self._event(phase)
             return result
-        result=self._transaction(batch)
+        try:result=self._transaction(batch)
+        except Deferred as exc:
+            # The rolled-back cursor cannot advance; smaller slices can on slow disks.
+            if str(exc)=='SLICE_LIMIT' and cap>1:self._batch_cap=max(1,cap//2)
+            raise
         term,unit=result['topic'],result['topic_unit']
+        if self._research and self.preferences().get('research_auto',True) is not True:
+            with self._lock:self._event('RESEARCH_DISABLED')
+            return
         if (not term or self._counts['searches']%2==1) and self._investigation_cycle():return
         if (not term or not self._research or self.preferences().get('research_auto',True) is not True
                 or self.clock()<self._next_search or self._counts['searches']>=240 or term in self._attempted):
@@ -501,7 +521,12 @@ class Maintenance:
             added=admit_research(ConceptualIndex(self.path),term,unit,source,check=self._check)
             self._counts['learned']+=added
             self._event('SOURCE_ADMITTED' if added else 'NO_NEW_RELATION')
-        self._transaction(admit)
+        try:self._transaction(admit)
+        except Deferred:
+            # The candidate was reserved before HTTP, but no source commit
+            # occurred. Let the existing bounded sweep nominate it again.
+            with self._lock:self._attempted.discard(term)
+            raise
 
     def _run(self):
         try:
@@ -519,8 +544,9 @@ class Maintenance:
                     with self._lock:self._counts['errors']+=1;self._event('ERROR')
                     break
                 delay=15 if self._level=='reduced' else 5
-                if self._phase in ('SWEEP_COMPLETE','NO_PUBLIC_MEMORY','NO_EXACT_SOURCE'):delay=max(60,delay)
-                if self._stop.wait(delay):break
+                if self._phase in ('SWEEP_COMPLETE','NO_PUBLIC_MEMORY','NO_EXACT_SOURCE','PUBLIC_SEED_REQUIRED','RESEARCH_DISABLED'):delay=max(60,delay)
+                self._wake.wait(delay);self._wake.clear()
+                if self._stop.is_set():break
         finally:
             self._stop.set()
             with self._lock:self._event('PAUSED')

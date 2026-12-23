@@ -120,7 +120,9 @@ def step(index, cursor='', prune_cursor='', *, cap=4, excluded_topics=(), explor
     with closing(index._connect()) as con:
         con.execute("PRAGMA foreign_keys=ON")
         con.execute("PRAGMA busy_timeout=20")
-        if not _exists(con,'hmem_concept_units'):return stats
+        if not _exists(con,'hmem_concept_units'):
+            stats.update(complete=True,cursor='',prune_cursor='',exploration_cursor='')
+            return stats
         check()
         with con:
             con.execute("BEGIN IMMEDIATE")
@@ -248,9 +250,17 @@ def projected_edges(index,nodes,limit=48):
     out=[]
     with closing(index._connect()) as con:
         if not _exists(con,TABLE):return out
-        rows=con.execute("SELECT key,left_unit,right_unit FROM "+TABLE+
-                         " WHERE scope=? ORDER BY key LIMIT ?",
-                         (PUBLIC_SCOPE,limit)).fetchall()
+        # Filter to the visible source identities before applying the display
+        # cap; otherwise old invisible links can occupy the entire first page.
+        source_ids=sorted({n.get('source_id') for n in nodes
+                           if n.get('kind')=='sense_candidate' and isinstance(n.get('source_id'),str)})
+        if not source_ids:return out
+        marks=','.join('?' for _ in source_ids)
+        rows=con.execute("SELECT l.key,l.left_unit,l.right_unit FROM "+TABLE+" l "
+                         "JOIN hmem_concept_units a ON a.scope=l.scope AND a.unit_id=l.left_unit "
+                         "JOIN hmem_concept_units b ON b.scope=l.scope AND b.unit_id=l.right_unit "
+                         "WHERE l.scope=? AND a.source_id IN ("+marks+") AND b.source_id IN ("+marks+") "
+                         "ORDER BY l.key LIMIT ?", (PUBLIC_SCOPE,*source_ids,*source_ids,limit)).fetchall()
         for key,left,right in rows:
             a,b=_safe_get(con,left),_safe_get(con,right)
             if not _derived_valid(a,b,key):continue
