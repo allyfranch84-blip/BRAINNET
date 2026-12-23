@@ -152,3 +152,124 @@ export function LiveTask({pending,events,stream}){
  const label=last?.kind==="model_selected"?"Modelo em inferência":last?.kind==="task_finished"?"Recebendo resultado":last?.kind==="task_started"?"Processando solicitação":last?.state||"Aguardando resposta do kernel";
  return <div className="bn-live-task" role="status"><span className="bn-live-dot"/>{label}{last?.model?" · "+last.model:""}{stream?.gap?" · fluxo parcial":""}</div>;
 }
+
+// Linked chat mode intentionally does not use the global active-chat pointer,
+// streaming reducer or motor command path. The bridge owns both histories.
+export function LinkedChatWorkspace({kernel,onClose}){
+  const [data,setData]=useState(null),[drafts,setDrafts]=useState({}),[busy,setBusy]=useState({}),[errors,setErrors]=useState({});
+  const [loading,setLoading]=useState(true),[sharing,setSharing]=useState(false),[error,setError]=useState("");
+  const active=useRef({}),live=useRef(true),pairRef=useRef(null),sharedLock=useRef(false);
+  const load=useCallback(async(operation="open",id=null)=>{
+    const r=await kernel.call("workspace_linked_chat",operation,id);
+    if(!live.current)return;
+    if(!r?.ok){setError(r?.error||"Memória interligada indisponível");return;}
+    pairRef.current=r.pair_id;setData(r);setError("");
+  },[kernel.call]);
+  useEffect(()=>{
+    live.current=true;setLoading(true);
+    load().finally(()=>{if(live.current)setLoading(false);});
+    return()=>{live.current=false;};
+  },[load]);
+  // Reopening the panel during inference restores the saved human turn and
+  // polls only for actual server-side tasks (not on an idle computer).
+  useEffect(()=>{
+    if(!data?.running?.length||Object.values(busy).some(Boolean))return;
+    const timer=setInterval(()=>{if(!sharedLock.current)load("open",data.pair_id);},2000);
+    return()=>clearInterval(timer);
+  },[data?.pair_id,data?.running,busy,load]);
+
+  const send=async(chat)=>{
+    const key=chat.id,pair=data.pair_id,text=(drafts[key]||"").trim();
+    if(!text||active.current[key]||data.running?.includes(key))return;
+    active.current[key]=true;setBusy(prev=>({...prev,[key]:text}));
+    setErrors(prev=>({...prev,[key]:""}));setDrafts(prev=>({...prev,[key]:""}));
+    try{
+      const r=await kernel.call("workspace_linked_turn",pair,key,text);
+      if(!live.current||pair!==pairRef.current)return;
+      if(!r?.ok){
+        setErrors(prev=>({...prev,[key]:r?.error||"Falha no chat"}));
+        setDrafts(prev=>({...prev,[key]:text}));return;
+      }
+      // Update only the lane owning this result; the other result may arrive
+      // earlier or later, including while collective memory is edited.
+      setData(prev=>prev?.pair_id===pair?{...prev,chats:prev.chats.map(c=>c.id===key?{...c,messages:r.messages,model:r.model,status:r.status}:c),
+        running:(prev.running||[]).filter(id=>id!==key)}:prev);
+    }finally{
+      delete active.current[key];if(live.current)setBusy(prev=>({...prev,[key]:false}));
+    }
+  };
+  const share=async(chatId,messageId,enabled)=>{
+    if(sharedLock.current)return;
+    sharedLock.current=true;setSharing(true);
+    const pair=data.pair_id;
+    try{
+      const r=await kernel.call("workspace_linked_chat",enabled?"share":"unshare",pair,chatId,messageId);
+      if(live.current&&pair===pairRef.current){
+        if(r?.ok){setData(prev=>({...prev,shared:r.shared}));setError("");}
+        else setError(r?.error||"Memória coletiva não atualizada");
+      }
+    }finally{sharedLock.current=false;if(live.current)setSharing(false);}
+  };
+  const switchPair=async(operation,id=null)=>{
+    if(Object.keys(active.current).length||data?.running?.length||sharedLock.current)return;
+    setLoading(true);setDrafts({});setErrors({});
+    try{await load(operation,id);}finally{if(live.current)setLoading(false);}
+  };
+  const stop=async(key)=>{
+    const r=await kernel.call("workspace_linked_cancel",data.pair_id,key);
+    if(live.current)setErrors(prev=>({...prev,[key]:r?.ok?"Cancelamento solicitado; aguardando término.":r?.error||"Falha ao cancelar"}));
+  };
+  const anyBusy=Object.values(busy).some(Boolean)||Boolean(data?.running?.length);
+  return <section aria-label="Chats interligados" className="flex h-full min-h-0 min-w-0 flex-col gap-2 p-3">
+    <div className="flex flex-wrap items-center gap-2">
+      <strong>Chats interligados</strong>
+      <button type="button" disabled={anyBusy||loading||sharing} onClick={()=>switchPair("new")}>Novo par</button>
+      {data?.pairs?.length>0&&<select className="bn-field" aria-label="Par de conversas" value={data.pair_id}
+        disabled={anyBusy||loading||sharing} onChange={e=>switchPair("open",e.target.value)}>
+        {data.pairs.map(p=><option key={p.id} value={p.id}>{new Date(p.updated*1000).toLocaleString()} · {p.id.slice(0,6)}</option>)}
+      </select>}
+      <button type="button" disabled={anyBusy||sharing} onClick={onClose}>Voltar ao chat normal</button>
+    </div>
+    <small>Dois chats textuais locais com histórico individual. Compartilhe apenas mensagens escolhidas: ambos consultam até seis trechos relevantes da memória coletiva na próxima pergunta. O Ollama pode enfileirar as gerações conforme seus recursos. Sem execução de comandos.</small>
+    {error&&<p role="alert">{error}</p>}
+    {loading?<p role="status">Carregando memórias…</p>:data&&<>
+      <div className="grid min-h-0 flex-1 grid-cols-2 gap-2">
+        {data.chats.map((chat,i)=>{
+          const running=busy[chat.id]||data.running?.includes(chat.id);
+          return <section key={chat.id} aria-label={`Chat ${i+1}`} className="bn-note-card flex min-h-0 min-w-0 flex-col gap-2">
+            <header><strong>Chat {i+1}</strong> <small>{chat.model||""} {running?"· Processando":chat.status||""}</small></header>
+            <div className="min-h-0 flex-1 overflow-y-auto" aria-live="polite">
+              {chat.messages.map(m=>{
+                const selected=data.shared.some(r=>r.chat_id===chat.id&&r.message_id===m.id);
+                return <article key={m.id} className="mb-3 border-b border-white/10 pb-2">
+                  <strong>{m.role==="user"?"Você":"BrainNet"}</strong>
+                  <div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{m.text}</div>
+                  {!["ERROR","CANCELLED"].includes(m.resultStatus)&&<button type="button" disabled={sharing||Boolean(data.running?.length)}
+                    onClick={()=>share(chat.id,m.id,!selected)}>{selected?"Retirar da memória coletiva":"Compartilhar memória"}</button>}
+                </article>;
+              })}
+              {busy[chat.id]&&<article><strong>Você</strong><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{busy[chat.id]}</p><small>Processando…</small></article>}
+              {!chat.messages.length&&!running&&<p>Memória individual vazia.</p>}
+            </div>
+            {errors[chat.id]&&<small role="alert">{errors[chat.id]}</small>}
+            <form onSubmit={e=>{e.preventDefault();send(chat);}} className="flex flex-col gap-1">
+              <textarea aria-label={`Mensagem do chat ${i+1}`} className="bn-field" rows={3} maxLength={4000}
+                value={drafts[chat.id]||""} onChange={e=>setDrafts(prev=>({...prev,[chat.id]:e.target.value}))} />
+              <div className="flex gap-2"><button type="submit" disabled={running||!(drafts[chat.id]||"").trim()}>Enviar</button>
+                {running&&<button type="button" onClick={()=>stop(chat.id)}>Cancelar só este chat</button>}</div>
+            </form>
+          </section>;
+        })}
+      </div>
+      <section aria-label="Memória coletiva" className="bn-note-card max-h-[28%] overflow-y-auto">
+        <strong>Memória coletiva ({data.shared.length}/32)</strong>
+        {!data.shared.length&&<p>Nenhuma mensagem compartilhada. Os históricos continuam isolados.</p>}
+        {data.shared.map(r=><article key={r.chat_id+":"+r.message_id} className="mb-2">
+          <small>Chat {r.lane} · {r.role==="user"?"Você":"BrainNet"}{r.truncated?" · trecho":""}</small>
+          <p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{r.text}</p>
+          <button type="button" disabled={sharing||Boolean(data.running?.length)} onClick={()=>share(r.chat_id,r.message_id,false)}>Retirar</button>
+        </article>)}
+      </section>
+    </>}
+  </section>;
+}

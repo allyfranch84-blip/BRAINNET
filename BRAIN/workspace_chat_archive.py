@@ -16,6 +16,9 @@ def _db():
     con.execute("CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, title TEXT NOT NULL, messages TEXT NOT NULL, updated REAL NOT NULL)")
     con.execute("CREATE TABLE IF NOT EXISTS chat_folders (id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE)")
     con.execute("CREATE TABLE IF NOT EXISTS chat_metadata (id TEXT PRIMARY KEY, folder_id TEXT, parent_id TEXT, fork_index INTEGER, deleted INTEGER NOT NULL DEFAULT 0)")
+    # The existing archive remains the sole durable conversation store.
+    con.execute("CREATE TABLE IF NOT EXISTS linked_chat_pairs (id TEXT PRIMARY KEY, left_id TEXT NOT NULL UNIQUE, right_id TEXT NOT NULL UNIQUE, updated REAL NOT NULL)")
+    con.execute("CREATE TABLE IF NOT EXISTS linked_chat_shared (pair_id TEXT NOT NULL, chat_id TEXT NOT NULL, message_id TEXT NOT NULL, created REAL NOT NULL, PRIMARY KEY(pair_id,chat_id,message_id))")
     return con
 
 def _id(value):
@@ -137,6 +140,8 @@ def save(chat_id, messages, *, working_pending=()):
     title = next((m["text"].strip().replace("\n"," ")[:70] for m in rows if m["role"]=="user" and m["text"].strip()), "Nova conversa")
     with closing(_db()) as con, con:
         con.execute("BEGIN IMMEDIATE")
+        if _linked_member(con,chat_id):
+            raise ValueError("Use o painel de chats interligados para esta conversa.")
         meta = con.execute("SELECT deleted,parent_id FROM chat_metadata WHERE id=?", (chat_id,)).fetchone()
         if meta and meta[0]:
             raise ValueError("Conversa removida; salvamento recusado.")
@@ -164,12 +169,14 @@ def save(chat_id, messages, *, working_pending=()):
 
 def listing():
     with closing(_db()) as con, con:
-        rows=con.execute("SELECT c.id,c.title,c.updated,m.folder_id,m.parent_id,m.fork_index FROM chats c LEFT JOIN chat_metadata m ON c.id=m.id WHERE COALESCE(m.deleted,0)=0 ORDER BY c.updated DESC,c.id").fetchall()
+        rows=con.execute("SELECT c.id,c.title,c.updated,m.folder_id,m.parent_id,m.fork_index FROM chats c LEFT JOIN chat_metadata m ON c.id=m.id WHERE COALESCE(m.deleted,0)=0 AND NOT EXISTS (SELECT 1 FROM linked_chat_pairs p WHERE c.id IN (p.left_id,p.right_id)) ORDER BY c.updated DESC,c.id").fetchall()
     return [{"id":r[0],"title":r[1],"updated":r[2],"folder_id":r[3],"parent_id":r[4],"fork_index":r[5]} for r in rows]
 
 def load(chat_id):
     with closing(_db()) as con, con:
         chat_id=_id(chat_id)
+        if _linked_member(con,chat_id):
+            raise ValueError("Use o painel de chats interligados para esta conversa.")
         if con.execute("SELECT 1 FROM chat_metadata WHERE id=? AND deleted=1",(chat_id,)).fetchone():
             raise ValueError("Conversa removida.")
         row=con.execute("SELECT messages FROM chats WHERE id=?", (chat_id,)).fetchone()
@@ -204,7 +211,7 @@ def recall(term, limit=8):
     if not 2<=len(term)<=120:raise ValueError("Informe um termo de 2 a 120 caracteres.")
     hits=[]
     with closing(_db()) as con, con:
-        rows=con.execute("SELECT c.id,c.title,c.messages FROM chats c LEFT JOIN chat_metadata m ON c.id=m.id WHERE COALESCE(m.deleted,0)=0 ORDER BY c.updated DESC LIMIT 25").fetchall()
+        rows=con.execute("SELECT c.id,c.title,c.messages FROM chats c LEFT JOIN chat_metadata m ON c.id=m.id WHERE COALESCE(m.deleted,0)=0 AND NOT EXISTS (SELECT 1 FROM linked_chat_pairs p WHERE c.id IN (p.left_id,p.right_id)) ORDER BY c.updated DESC LIMIT 25").fetchall()
     for chat_id,title,raw in rows:
         for item in reversed(json.loads(raw)):
             pos=item["text"].casefold().find(term)
@@ -251,6 +258,8 @@ def delete_folder(folder_id):
 
 
 def _require_chat(con,chat_id):
+    if _linked_member(con,_id(chat_id)):
+        raise ValueError("Use o painel de chats interligados para esta conversa.")
     row=con.execute("SELECT c.title,c.messages,m.folder_id FROM chats c LEFT JOIN chat_metadata m ON c.id=m.id WHERE c.id=? AND COALESCE(m.deleted,0)=0",(_id(chat_id),)).fetchone()
     if row is None:
         raise ValueError("Conversa não encontrada.")
@@ -297,4 +306,111 @@ def concept_scope_available(chat_id):
     chat_id=_id(chat_id)
     with closing(_db()) as con:
         row=con.execute("SELECT deleted FROM chat_metadata WHERE id=?",(chat_id,)).fetchone()
-    return not (row and row[0])
+        return not _linked_member(con,chat_id) and not (row and row[0])
+
+# Linked chats: two isolated histories in chats, and explicit references to
+# shared messages (not a duplicate memory database or automatic assimilation).
+def _linked_member(con, chat_id):
+    return con.execute("SELECT 1 FROM linked_chat_pairs WHERE ? IN (left_id,right_id)", (chat_id,)).fetchone() is not None
+
+
+def _linked_pair(con, pair_id):
+    row=con.execute("SELECT left_id,right_id FROM linked_chat_pairs WHERE id=?",(_id(pair_id),)).fetchone()
+    if row is None:
+        raise ValueError("Par de chats não encontrado.")
+    return row
+
+
+def _linked_rows(con, chat_id):
+    row=con.execute("SELECT messages FROM chats WHERE id=?",(chat_id,)).fetchone()
+    if row is None:
+        raise ValueError("Histórico interligado indisponível.")
+    return json.loads(row[0])
+
+
+def _linked_shared(con,pair_id,chat_ids):
+    # Only explicitly selected source messages in this pair are visible.
+    refs=con.execute("SELECT chat_id,message_id FROM linked_chat_shared WHERE pair_id=? ORDER BY created DESC,rowid DESC LIMIT 32",(pair_id,)).fetchall()
+    by_chat={key:{m.get("id"):m for m in _linked_rows(con,key)} for key in chat_ids}
+    return [{"chat_id":key,"message_id":mid,"lane":chat_ids.index(key)+1,
+             "role":row["role"],"text":row["text"][:1200],"truncated":len(row["text"])>1200}
+            for key,mid in reversed(refs) if (row:=by_chat.get(key,{}).get(mid)) is not None]
+
+
+def linked_open(pair_id=None, *, create=False):
+    with closing(_db()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        if pair_id is None and not create:
+            row=con.execute("SELECT id FROM linked_chat_pairs ORDER BY updated DESC LIMIT 1").fetchone()
+            pair_id=row[0] if row else None
+        if create or pair_id is None:
+            pair_id,left,right=(uuid.uuid4().hex for _ in range(3))
+            con.execute("INSERT INTO linked_chat_pairs VALUES (?,?,?,?)",(pair_id,left,right,time()))
+            for i,chat_id in enumerate((left,right),1):
+                con.execute("INSERT INTO chats VALUES (?,?,?,?)",(chat_id,f"Chat interligado {i}","[]",time()))
+        chat_ids=_linked_pair(con,pair_id)
+        pairs=[{"id":r[0],"updated":r[1]} for r in con.execute("SELECT id,updated FROM linked_chat_pairs ORDER BY updated DESC")]
+        return {"ok":True,"pair_id":pair_id,"pairs":pairs,"chats":[{"id":key,"messages":_linked_rows(con,key)[-120:]} for key in chat_ids],
+                "shared":_linked_shared(con,pair_id,chat_ids)}
+
+
+def linked_share(pair_id,chat_id,message_id,enabled=True):
+    if type(enabled) is not bool:
+        raise ValueError("Seleção inválida.")
+    _id(message_id)
+    with closing(_db()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        keys=_linked_pair(con,pair_id)
+        if chat_id not in keys or not any(m.get("id")==message_id and m.get("resultStatus") not in ("ERROR","CANCELLED") for m in _linked_rows(con,chat_id)):
+            raise ValueError("Mensagem não pertence ao par ou não é compartilhável.")
+        if enabled:
+            # The displayed collective memory is bounded; never silently evict.
+            count=con.execute("SELECT COUNT(*) FROM linked_chat_shared WHERE pair_id=?",(pair_id,)).fetchone()[0]
+            present=con.execute("SELECT 1 FROM linked_chat_shared WHERE pair_id=? AND chat_id=? AND message_id=?",(pair_id,chat_id,message_id)).fetchone()
+            if count>=32 and not present:
+                raise ValueError("Memória coletiva cheia (32 itens). Remova um item.")
+            con.execute("INSERT OR IGNORE INTO linked_chat_shared VALUES (?,?,?,?)",(pair_id,chat_id,message_id,time()))
+        else:
+            con.execute("DELETE FROM linked_chat_shared WHERE pair_id=? AND chat_id=? AND message_id=?",(pair_id,chat_id,message_id))
+        return {"ok":True,"shared":_linked_shared(con,pair_id,keys)}
+
+
+def _linked_write(con,pair_id,chat_id,rows):
+    raw=json.dumps(rows,ensure_ascii=False)
+    if len(rows)>10000 or len(raw.encode("utf-8"))>16*1024*1024:
+        raise ValueError("Histórico cheio. Crie outro par.")
+    con.execute("UPDATE chats SET messages=?,updated=? WHERE id=?",(raw,time(),chat_id))
+    con.execute("UPDATE linked_chat_pairs SET updated=? WHERE id=?",(time(),pair_id))
+
+
+def linked_begin_turn(pair_id,chat_id,text):
+    if not isinstance(text,str) or not text.strip() or len(text)>4000:
+        raise ValueError("Mensagem deve ter entre 1 e 4.000 caracteres.")
+    with closing(_db()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        keys=_linked_pair(con,pair_id)
+        if chat_id not in keys:
+            raise ValueError("Conversa não pertence ao par.")
+        rows=_linked_rows(con,chat_id)
+        # Keep an independent, immutable snapshot for inference. Only a bounded
+        # subset of selected collective records is sent to the local model.
+        personal=history(rows)
+        shared=_linked_shared(con,pair_id,keys)
+        row={"id":uuid.uuid4().hex,"role":"user","text":text,"timestamp":int(time()*1000)}
+        _linked_write(con,pair_id,chat_id,rows+[row])
+        return row["id"],personal,shared
+
+
+def linked_finish_turn(pair_id,chat_id,source_id,text,status):
+    if not isinstance(text,str) or not text.strip() or len(text)>500000:
+        raise ValueError("Resposta inválida.")
+    with closing(_db()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        if chat_id not in _linked_pair(con,pair_id):
+            raise ValueError("Conversa não pertence ao par.")
+        rows=_linked_rows(con,chat_id)
+        if not rows or rows[-1].get("id")!=source_id or rows[-1]["role"]!="user":
+            raise ValueError("Turno não corresponde ao histórico atual.")
+        rows.append({"id":uuid.uuid4().hex,"role":"ai","text":text,"timestamp":int(time()*1000),"resultStatus":status})
+        _linked_write(con,pair_id,chat_id,rows)
+        return rows[-120:]

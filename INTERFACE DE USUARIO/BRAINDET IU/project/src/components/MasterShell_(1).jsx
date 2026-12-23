@@ -55,7 +55,7 @@ import BrowserDockLayout from "./shell/BrowserDockLayout";
 import StructuredVisual,{chatVisual} from "./shell/StructuredVisual";
 import BrowserPane from "./shell/BrowserPane";
 import {addRecentSite} from "./shell/browserNavigation.mjs";
-import {useChatArchive,MicControl} from "./shell/ChatWorkspace";
+import {useChatArchive,MicControl,LinkedChatWorkspace} from "./shell/ChatWorkspace";
 import CognitiveActivity from "./shell/CognitiveActivity.jsx";
 import {acceptNativeThinking} from "./shell/nativeThinking.mjs";
 import SemanticTrainer from "./SemanticTrainer";
@@ -2179,6 +2179,7 @@ export default function MasterShell() {
   const executionRef = useRef({ id: 0, processing: false, stopping: false, queue: null });
   const makeWelcome=useCallback(()=>({id:crypto.randomUUID(),role:"ai",text:"BRAINNET pronta.",timestamp:Date.now()}),[]);
   const archive=useChatArchive(kernel,messages,setMessages,pending,executionRef,makeWelcome);
+  const [linkedChatMode,setLinkedChatMode]=useState(false);
   const [voiceOn, setVoiceOn] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState(null);
@@ -2621,7 +2622,7 @@ export default function MasterShell() {
     if(!archive.id||archive.busy||pending||executionRef.current.processing)throw Error("Aguarde a conversa ficar disponível.");
     await archive.append(archive.id,{role:"user",text:"Visual salvo das notas · "+visual.title,visual});
   };
-  const openChatTab=async id=>{if(id===archive.id||await archive.open(id))navigate("chat");};
+  const openChatTab=async id=>{if(id===archive.id||await archive.open(id)){setLinkedChatMode(false);navigate("chat");}};
   const dropWorkspaceTab=item=>{
     if(item?.kind==='chat'&&archive.rows.some(r=>r.id===item.id))openChatTab(item.id);
     if(item?.kind==='note')openNoteTab(item.id,item.title);
@@ -2797,7 +2798,7 @@ export default function MasterShell() {
                 ) : v === "editor" ? (
                   <motion.div key="editor" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><GuiRecoveryBoundary scope="editor" onBack={()=>navigate("home")}><Suspense fallback={<p role="status">Carregando editor…</p>}><NativeCodeEditor initialPath={linkedFile} kernel={kernel} onClose={()=>navigate("chat")} messages={messages} runEditorTurn={runEditorTurn} pendingChat={pending||archive.busy||!archive.id} fallbackChat={<ChatPanel compact messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} nativeByTask={nativeByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus}/>}/></Suspense></GuiRecoveryBoundary></motion.div>
                 ) : v === "chat" ? (
-                  <motion.div key="chat" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><ChatPanel messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} nativeByTask={nativeByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus} /></motion.div>
+                  <motion.div key="chat" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}>{linkedChatMode?<LinkedChatWorkspace kernel={kernel} onClose={()=>setLinkedChatMode(false)}/>:<div className="flex h-full min-h-0 flex-col"><div className="flex justify-end px-3"><button type="button" disabled={pending||archive.busy||kernel.bridge!=="pywebview"} onClick={()=>setLinkedChatMode(true)}>Chats interligados</button></div><div className="min-h-0 flex-1"><ChatPanel messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} nativeByTask={nativeByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus} /></div></div>}</motion.div>
                 ) : (
                   <motion.div key="split" className="flex h-full min-h-0 min-w-0 flex-1 items-stretch" {...PAGE}>
                     <div className="min-h-0 min-w-0 shrink-0" style={{ flexBasis: `${split}%` }}><ChatPanel messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} nativeByTask={nativeByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus} /></div>
