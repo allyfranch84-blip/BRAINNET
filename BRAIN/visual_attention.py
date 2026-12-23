@@ -557,7 +557,7 @@ def _preview_analysis(frame, previous, display, search, hint=None, weight=0., re
     focus = None
     if search:
         x,y,r,b = search
-        u,v = ((x+r)/2-display['left'])/width, ((y+b)/2-display['top'])/height
+        u,v = ((x+r)/2-display['left'])/display['width'], ((y+b)/2-display['top'])/display['height']
         if 0<=u<1 and 0<=v<1:
             focus = (u,v,'search')
     # A screen-wide search or strong movement can outrank the user's suggestion.
@@ -778,6 +778,129 @@ def asks_motion(text):
                           r'desloc\w*|direção|direcao|parado|parada|para onde foi|mudou de (?:lugar|posição))\b',text,re.I))
 
 
+class DeskDiveUnavailable(RuntimeError):
+    """Only local diagnostic codes, never process output or captured data."""
+
+
+class _DeskDiveCamera:
+    """Read-only stdio MCP client for DeskDive's native Windows monitor.
+
+    Protocol reference: lymvista/DeskDive f785829, src/mcp.rs and
+    src/desktop/win32.rs. One outstanding observation, no queued frames.
+    """
+    def __init__(self,display,active,timeout=8):
+        self.display=dict(display)
+        self.active=active
+        self.timeout=timeout
+        self.process=None
+        self.seq=0
+        self.monitor=r'\\.\DISPLAY'+str(display['number'])
+        self.bounds=dict(x=display['left'],y=display['top'],width=display['width'],height=display['height'])
+
+    def __enter__(self):
+        import os,subprocess,queue
+        from pathlib import Path
+        exe=Path(os.environ.get('BRAINNET_DESKDIVE_EXE',''))
+        if not exe.is_absolute() or not exe.is_file() or exe.name.lower() not in ('deskdive.exe','deskdive'):
+            raise DeskDiveUnavailable('DESKDIVE_EXE_REQUIRED')
+        if not self.active():raise DeskDiveUnavailable('DESKDIVE_CANCELLED')
+        names=('SYSTEMROOT','WINDIR','USERPROFILE','LOCALAPPDATA','APPDATA','TEMP','TMP','HOME','XDG_RUNTIME_DIR')
+        self.inbox=queue.Queue(maxsize=1)
+        self.closed=threading.Event()
+        self.process=subprocess.Popen([str(exe),'mcp','--headless'],shell=False,cwd=str(exe.parent),
+            env={k:os.environ[k] for k in names if k in os.environ},
+            stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        try:
+            self.reader=threading.Thread(target=self._read,name='brainnet-desktop-observe',daemon=True)
+            self.reader.start()
+            result=self._call('initialize',dict(protocolVersion='2025-06-18',capabilities={},
+                    clientInfo=dict(name='brainnet-vision',version='1')))
+            if result.get('serverInfo',{}).get('name')!='deskdive' or result.get('protocolVersion')!='2025-06-18':
+                raise DeskDiveUnavailable('DESKDIVE_HANDSHAKE')
+            self._send({'jsonrpc':'2.0','method':'notifications/initialized'})
+            return self
+        except BaseException:
+            self.__exit__(None,None,None)
+            raise
+
+    def _read(self):
+        import queue
+        limit=12*1024*1024
+        while not self.closed.is_set():
+            try:line=self.process.stdout.readline(limit+1)
+            except (ValueError,OSError):line=b''
+            if len(line)>limit or not line.endswith(b'\n'):line=b''
+            try:self.inbox.put(line,timeout=.2)
+            except queue.Full:return
+            if not line:return
+
+    def _send(self,msg):
+        import json
+        self.process.stdin.write(json.dumps(msg,separators=(',',':')).encode()+b'\n')
+        self.process.stdin.flush()
+
+    def _call(self,method,params):
+        import json,queue
+        if not self.active():raise DeskDiveUnavailable('DESKDIVE_CANCELLED')
+        self.seq+=1
+        self._send(dict(jsonrpc='2.0',id=self.seq,method=method,params=params))
+        deadline=time.monotonic()+self.timeout
+        while self.active():
+            if time.monotonic()>=deadline:raise DeskDiveUnavailable('DESKDIVE_TIMEOUT')
+            try:line=self.inbox.get(timeout=.05)
+            except queue.Empty:continue
+            if not line:raise DeskDiveUnavailable('DESKDIVE_PIPE')
+            msg=json.loads(line)
+            if (msg.get('jsonrpc')!='2.0' or msg.get('id')!=self.seq or 'error' in msg
+                    or not isinstance(msg.get('result'),dict) or msg['result'].get('isError')):
+                raise DeskDiveUnavailable('DESKDIVE_REJECTED')
+            return msg['result']
+        raise DeskDiveUnavailable('DESKDIVE_CANCELLED')
+
+    def image(self):
+        import base64,io,json
+        from PIL import Image
+        result=self._call('tools/call',dict(name='desktop_observe',
+            arguments=dict(monitor_id=self.monitor,include_image=True)))
+        content=result.get('content',[])
+        if len(content)!=2 or content[0].get('type')!='text' or content[1].get('type')!='image':
+            raise DeskDiveUnavailable('DESKDIVE_CONTENT')
+        meta=json.loads(content[0]['text'])
+        if (meta.get('monitor_id')!=self.monitor or meta.get('bounds')!=self.bounds
+                or meta.get('roi') is not None or meta.get('viewport') is not None):
+            raise DeskDiveUnavailable('DESKDIVE_TARGET_CHANGED')
+        dims=meta.get('width'),meta.get('height')
+        w,h=self.bounds['width'],self.bounds['height']
+        if (not all(type(v) is int and v>0 for v in dims) or dims[0]>w or dims[1]>h
+                or abs(dims[0]*h-dims[1]*w)>max(w,h) or content[1].get('mimeType')!='image/jpeg'):
+            raise DeskDiveUnavailable('DESKDIVE_DIMENSIONS')
+        raw=base64.b64decode(content[1]['data'],validate=True)
+        with Image.open(io.BytesIO(raw),formats=['JPEG']) as im:
+            if im.size!=dims or not self.active():raise DeskDiveUnavailable('DESKDIVE_INVALID_FRAME')
+            return im.convert('RGB')
+
+    def __exit__(self,*args):
+        import subprocess
+        self.closed.set()
+        p=self.process
+        try:p.stdin.close()
+        except OSError:pass
+        try:p.wait(timeout=.5)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait(timeout=2)
+        if self.reader.is_alive():self.reader.join(timeout=.5)
+        if not self.reader.is_alive():p.stdout.close()
+
+
+def _capture_backend():
+    import os
+    mode=os.environ.get('BRAINNET_VISION_BACKEND','mss').strip().casefold()
+    if mode not in ('mss','deskdive'):raise DeskDiveUnavailable('INVALID_VISION_BACKEND')
+    return mode
+
+
 class LivePreview:
     """One volatile frame per active tab. No persistence, actions, or implicit startup."""
     def __init__(self, manager):
@@ -947,7 +1070,7 @@ class LivePreview:
                     if row['status']=='FRAME':
                         if row['revision']!=self.revision:return
                         region=row.get('region')
-                        evidence=dict(display=display,monitor=display['number'],quadro=row['seq'],foco=row['focus'],
+                        evidence=dict(display=display,backend=row.get('backend','mss'),monitor=display['number'],quadro=row['seq'],foco=row['focus'],
                                       regiao=region,shape_boxes=tuple(tuple(s['box']) for s in row['shapes']),
                                       formas_na_tela=[s['kind'] for s in row['shapes']])
                         if region:
@@ -964,7 +1087,6 @@ class LivePreview:
                     self.condition.notify_all()
         try:
             import cv2
-            import mss
             import numpy as np
             from PIL import Image
             from visual_object_detector import detect_configured
@@ -986,15 +1108,25 @@ class LivePreview:
             next_tick=time.monotonic()
             detector=None
             next_detection=0.
-            with mss.mss() as camera:
+            backend=_capture_backend()
+            use_deskdive=backend=='deskdive'
+            if use_deskdive:
+                source=_DeskDiveCamera(display,lambda:self._active(key) and display in preview_displays())
+            else:
+                import mss
+                source=mss.mss()
+            with source as camera:
                 while self._active(key):
                     if display not in preview_displays():
                         publish(dict(status='TARGET_CHANGED',seq=seq+1))
                         return
-                    raw=np.asarray(camera.grab(capture_rect))
+                    if use_deskdive:
+                        rgb=camera.image()
+                        raw=cv2.cvtColor(np.asarray(rgb),cv2.COLOR_RGB2BGRA)
+                    else:raw=np.asarray(camera.grab(capture_rect))
                     captured_at=time.monotonic()
                     if not self._active(key):break
-                    if raw.shape[:2]!=(display['height'],display['width']) or display not in preview_displays():
+                    if (not use_deskdive and raw.shape[:2]!=(display['height'],display['width'])) or display not in preview_displays():
                         publish(dict(status='TARGET_CHANGED',seq=seq+1))
                         return
                     seq+=1
@@ -1022,7 +1154,7 @@ class LivePreview:
                     if economy:sample.clear()
                     if not economy and time.monotonic()>=next_detection and (detector is None or not detector.is_alive()):
                         next_detection=time.monotonic()+2
-                        ratio=min(1,480/display['width'],480/display['height'])
+                        ratio=min(1,480/raw.shape[1],480/raw.shape[0])
                         image=cv2.cvtColor(cv2.resize(raw,None,fx=ratio,fy=ratio),cv2.COLOR_BGRA2RGB)
                         detector=threading.Thread(target=classify,args=(image,seq),daemon=True)
                         detector.start()
@@ -1036,16 +1168,16 @@ class LivePreview:
                         except Exception as exc:
                             tracker=None
                             logger.debug('Track unavailable: %s',type(exc).__name__)
-                    scaled=cv2.resize(raw,(width,height)) if height!=display['height'] else raw
+                    scaled=cv2.resize(raw,(width,height)) if raw.shape[:2]!=(height,width) else raw
                     jpeg=encode('.jpg',cv2.cvtColor(scaled,cv2.COLOR_BGRA2BGR),[cv2.IMWRITE_JPEG_QUALITY,76])
-                    publish(dict(status='FRAME',seq=seq,image=jpeg,edges=encode('.png',edges) if self.show_edges else None,
+                    publish(dict(status='FRAME',backend=backend,seq=seq,image=jpeg,edges=encode('.png',edges) if self.show_edges else None,
                                  revision=revision,region=region,
                                  shapes=shapes,focus=focus,objects=sample.get('result'),action_authorized=False))
-                    next_tick=max(next_tick+(.2 if economy else .04),time.monotonic())
+                    next_tick=max(next_tick+(.2 if economy or use_deskdive else .04),time.monotonic())
                     with self.condition:
                         self.condition.wait_for(lambda:not self._active(key),max(0,next_tick-time.monotonic()))
         except Exception as exc:
-            publish(dict(status='CAPTURE_FAILED',seq=seq+1,reason=type(exc).__name__))
+            publish(dict(status='CAPTURE_FAILED',seq=seq+1,reason=str(exc) if isinstance(exc,DeskDiveUnavailable) else type(exc).__name__))
         finally:
             with self.condition:
                 if self.session==key and self.latest and self.latest['status']!='FRAME':
@@ -1337,9 +1469,19 @@ def observe_requested(kernel,request,*,preview=None,context=None,data=None):
                 if frame is None:return stale
             else:
                 x,y=display['left'],display['top']
-                frame=kernel.vision.capture_screen_region((x,y,x+display['width'],y+display['height']))
-                if frame.size!=(display['width'],display['height']):return stale
+                backend=_capture_backend()
+                if backend=='deskdive':
+                    def active():
+                        check()
+                        return manager.allow_capture and valid()
+                    with _DeskDiveCamera(display,active) as camera:
+                        frame=camera.image()
+                else:
+                    frame=kernel.vision.capture_screen_region((x,y,x+display['width'],y+display['height']))
+                    if frame.size!=(display['width'],display['height']):return stale
             if not valid():return stale
+        except DeskDiveUnavailable as exc:
+            return result('UNAVAILABLE','Captura indisponível ('+str(exc)+').')
         except Exception as exc:
             return result('UNAVAILABLE','Captura indisponível ('+type(exc).__name__+').')
         if 'shapes' in wants:
@@ -1372,6 +1514,8 @@ def observe_requested(kernel,request,*,preview=None,context=None,data=None):
                 else:missing.append('Título indisponível.')
         else:missing.append('Não confirmei uma janela externa no centro da área.')
     label=f'Monitor {number}'
+    if wants & {'text','shapes'} and (data.get('backend') if live else backend)=='deskdive':
+        label+=' · DeskDive'
     if live and wants & {'text','shapes'}:label+=f" · quadro {context['seq']}"
     return result('PARTIAL' if parts and missing else 'OBSERVED_SAMPLE' if parts else 'INCONCLUSIVE',
                   label+' — '+'\n'.join(parts+missing))

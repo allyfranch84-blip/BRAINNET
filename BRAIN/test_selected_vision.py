@@ -542,3 +542,126 @@ class PaintObservation(unittest.TestCase):
         r=self.chat('o que está escrito no monitor 1?',self.ctx)
         self.assertIn('LUA 73',r['reply'])
         self.assertLess(self.vision.extrair_texto_e_coordenadas.call_args.args[0].width,853)
+
+    def deskdive(self,mode='ok',cleanup=None):
+        """Exercise real pipes with a strict, local substitute for the Rust server."""
+        import os,subprocess,tempfile
+        folder=tempfile.TemporaryDirectory()
+        cleanup=cleanup or self.addCleanup
+        cleanup(folder.cleanup)
+        exe=Path(folder.name)/'deskdive.exe'
+        exe.touch()
+        (exe.parent/'sample').write_bytes(self.p._images[13])
+        server=r"""
+import sys,json,time,os
+def receive():
+    msg=json.loads(input())
+    assert msg['jsonrpc']=='2.0'
+    return msg
+def reply(req,result):
+    print(json.dumps(dict(jsonrpc='2.0',id=req['id'],result=result)),flush=True)
+assert 'BRAINNET_DESKDIVE_EXE' not in os.environ
+req=receive()
+assert req['method']=='initialize'
+reply(req,dict(protocolVersion=req['params']['protocolVersion'],serverInfo=dict(name='deskdive')))
+assert receive()['method']=='notifications/initialized'
+for line in sys.stdin:
+    req=json.loads(line)
+    assert req['method']=='tools/call'
+    assert req['params']==dict(name='desktop_observe',arguments=dict(monitor_id=r'\\.\DISPLAY1',include_image=True))
+    mode=sys.argv[1]
+    if mode=='timeout':time.sleep(10)
+    meta=dict(monitor_id=r'\\.\DISPLAY1',bounds=dict(x=-853,y=0,width=853,height=480),width=853,height=480,roi=None)
+    if mode=='monitor':meta['monitor_id']=r'\\.\DISPLAY2'
+    if mode=='bounds':meta['bounds']['x']=0
+    if mode=='size':meta.update(width=426,height=240)
+    with open('sample') as f:data=f.read()
+    reply(req,dict(isError=mode=='deny',content=[dict(type='text',text=json.dumps(meta)),
+        dict(type='image',mimeType='image/jpeg',data=data)]))
+"""
+        original=subprocess.Popen
+        children=[]
+        def spawn(args,**kwargs):
+            self.assertEqual(args,[str(exe),'mcp','--headless'])
+            self.assertFalse(kwargs['shell'])
+            child=original([sys.executable,'-I','-u','-c',server,mode],**kwargs)
+            children.append(child)
+            return child
+        for mock in (patch.dict(os.environ,BRAINNET_DESKDIVE_EXE=str(exe),BRAINNET_VISION_BACKEND='deskdive'),
+                     patch.object(subprocess,'Popen',side_effect=spawn)):
+            mock.start()
+            cleanup(mock.stop)
+        return children
+
+    def test_deskdive_chat(self):
+        children=self.deskdive()
+        request=va.observation_request('Quais formas e cores no monitor 1?')
+        r=va.observe_requested(self._kernel,request)
+        self.assertIn('Monitor 1 · DeskDive',r['reply'])
+        self.assertIn('círculo azul à direita',r['reply'])
+        self.assertIn('retângulo preto à esquerda',r['reply'])
+        self.assertEqual([c.poll() for c in children],[0])
+        self.vision.capture_screen_region.assert_not_called()
+
+    def test_deskdive_reuse_and_cancel(self):
+        children=self.deskdive()
+        with va._DeskDiveCamera(self.display,lambda:self.p.manager.allow_capture) as camera:
+            for _ in range(2):self.assertEqual(camera.image().size,(853,480))
+            self.p.manager.allow_capture=False
+            with self.assertRaisesRegex(va.DeskDiveUnavailable,'CANCELLED'):camera.image()
+        self.assertEqual([c.poll() for c in children],[0])
+
+    def test_deskdive_no_fallback(self):
+        from contextlib import ExitStack
+        for mode,code in [('monitor','TARGET_CHANGED'),('bounds','TARGET_CHANGED'),('size','INVALID_FRAME'),('deny','REJECTED')]:
+            with self.subTest(mode=mode), ExitStack() as stack:
+                children=self.deskdive(mode,stack.callback)
+                r=va.observe_requested(self._kernel,va.observation_request('Leia o texto no monitor 1'))
+                self.assertIn('DESKDIVE_'+code,r['reply'])
+                self.assertEqual([c.poll() for c in children],[0])
+        self.vision.extrair_texto_e_coordenadas.assert_not_called()
+        self.vision.capture_screen_region.assert_not_called()
+
+    def test_deskdive_timeout(self):
+        children=self.deskdive('timeout')
+        with self.assertRaisesRegex(va.DeskDiveUnavailable,'TIMEOUT'):
+            with va._DeskDiveCamera(self.display,lambda:True) as camera:
+                camera.timeout=.1
+                camera.image()
+        self.assertIsNotNone(children[0].poll())
+
+    def test_deskdive_missing_exe(self):
+        import os
+        with patch.dict(os.environ,BRAINNET_VISION_BACKEND='deskdive',BRAINNET_DESKDIVE_EXE=''):
+            r=va.observe_requested(self._kernel,va.observation_request('Leia o texto no monitor 1'))
+        self.assertIn('DESKDIVE_EXE_REQUIRED',r['reply'])
+        self.vision.capture_screen_region.assert_not_called()
+
+    def test_deskdive_preview(self):
+        import threading
+        children=self.deskdive()
+        self.p.manager._last_foveal_sample=None
+        self.p.manager._continuous_vision=NS(mode='economy')
+        self.p.show_edges=False
+        def encode(ext,array,options):
+            buf=io.BytesIO()
+            Image.fromarray(array).save(buf,'JPEG')
+            return True,buf.getvalue()
+        cv=NS(COLOR_RGB2BGRA=1,COLOR_BGRA2BGR=2,IMWRITE_JPEG_QUALITY=3,
+              cvtColor=lambda a,k:a,imencode=encode)
+        worker=threading.Thread(target=self.p._run,args=('preview',self.display,480))
+        with patch.dict(sys.modules,{'cv2':cv,'visual_object_detector':NS(detect_configured=None)}),              patch.object(va,'_preview_analysis',return_value=(None,None,[],None)):
+            worker.start()
+            try:
+                with self.p.condition:
+                    self.assertTrue(self.p.condition.wait_for(lambda:self.p.latest is not None,3))
+                    self.assertEqual(self.p.latest['status'],'FRAME')
+                    self.assertEqual(self.p.evidence[1][2]['backend'],'deskdive')
+                    self.assertFalse(self.p.latest['action_authorized'])
+                    self.assertEqual(self.p.pixels('preview',1,0).size,(853,480))
+            finally:
+                self.p.stop()
+                worker.join(3)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(len(children),1)
+        self.assertIsNotNone(children[0].poll())
