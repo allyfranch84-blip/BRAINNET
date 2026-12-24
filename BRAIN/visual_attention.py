@@ -1615,10 +1615,13 @@ def describe_interface(window,rect,rows,words,image,goal=None):
         x,y,u,v=node.bbox
         position=f'{((x+u)/2-l)/(r-l):.0%}, {((y+v)/2-t)/(b-t):.0%}'
         status=' · conflito entre fontes' if item['conflict'] else ' · OCR associado' if item['ocr_associated'] else ''
+        if item['ambiguous']:status+=' · controles sobrepostos'
+        elif not item['grounded']:status+=' · função a confirmar'
         if node.object_state['enabled'] is not True:status+=' · habilitação não confirmada'
         desc=f"{kind(nodes[item['container']])} → {kind(node)} · {labels[name]} ({position})"+status
         if len(lines)<14:lines.append(desc)
-        if goal==name and not item['conflict'] and node.object_state['enabled'] is True:
+        if (goal==name and not item['conflict'] and not item['ambiguous'] and item['grounded']
+                and node.object_state['enabled'] is True):
             choices.append((node,position))
     if goal:
         if goal=='search':
@@ -1924,10 +1927,11 @@ def observe_requested(kernel,request,*,preview=None,context=None,data=None):
                 if routing.get('rows'):
                     # Same HWND does not imply the same controls after a slow OCR pass.
                     def signature(rows):
-                        return [(row.get('runtime_id'),row.get('control_type'),row.get('rect'),
+                        from collections import Counter
+                        return Counter((tuple(row.get('runtime_id') or ()),row.get('control_type'),tuple(row.get('rect') or ()),
                                  row.get('is_enabled'),row.get('keyboard_focusable'),row.get('value_readonly'),row.get('name')) for row in rows
                                 if row.get('process_id')==before[1] and row.get('is_password') is False
-                                and row.get('is_offscreen') is False and row.get('control_type')!='TextControl']
+                                and row.get('is_offscreen') is False and row.get('control_type')!='TextControl')
                     try:latest=kernel.eye.scan_uia_properties(before[0],max_controls=800,max_depth=28,include_sensitive=True)
                     except Exception:return stale
                     if signature(latest)!=signature(routing['rows']):return stale

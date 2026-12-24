@@ -595,6 +595,88 @@ class PaintObservation(unittest.TestCase):
             dict(texto='privado',x=55,y=88,w=67,h=20,confianca=.98)]
         return rows
 
+    def test_map_declines_zoom_symbol_named_search(self):
+        rows=self.map_fixture()
+        rows[1].update(name='Pesquisar',rect=(-805,22,-751,76))
+        self.vision.extrair_texto_e_coordenadas.return_value=[]
+        frame=Image.new('RGB',(853,480),'white')
+        frame.paste(self.icon_panel().crop((383,38,437,92)),(48,22))
+        self.install(frame)
+        result=self.chat('Plano visual para pesquisar',self.ctx)
+        self.assertIn('conflito entre fontes',result['reply'])
+        self.assertNotIn('Plano sugerido',result['reply'])
+
+    def test_reference_shapes_are_cached_without_screen_pixels(self):
+        from visual_shape_candidates import _icon_library,symbol_candidates
+        _icon_library.cache_clear()
+        for frame in (self.icon_panel(),Image.new('RGB',(100,100),'white')):
+            symbol_candidates(frame)
+        self.assertEqual(_icon_library.cache_info().misses,1)
+        self.assertFalse(_icon_library()[1].flags.writeable)
+
+    def test_map_external_label_ignores_other_panel_and_low_confidence(self):
+        rows=self.map_fixture()
+        rows[3].update(rect=(-694,80,-540,122),keyboard_focusable=True,value_readonly=False)
+        word=dict(texto='Pesquisar',x=55,y=88,w=87,h=20,confianca=.69)
+        self.vision.extrair_texto_e_coordenadas.return_value=[word]
+        q='Plano para pesquisar'
+        self.assertNotIn('Plano sugerido',self.chat(q,self.ctx)['reply'])
+        word['confianca']=.99
+        rows.append(dict(rows[0],rect=(-840,70,-700,140)))
+        self.assertNotIn('Plano sugerido',self.chat(q,self.ctx)['reply'])
+
+    def test_input_contents_are_not_a_search_label(self):
+        rows=self.map_fixture()
+        rows[3].update(keyboard_focusable=True,value_readonly=False)
+        self.vision.extrair_texto_e_coordenadas.return_value=[
+            dict(texto='Pesquisar',x=55,y=88,w=87,h=20,confianca=.98)]
+        self.assertNotIn('Plano sugerido',self.chat('Plano para pesquisar',self.ctx)['reply'])
+
+    def test_external_ocr_label_binds_one_field(self):
+        rows=self.map_fixture()
+        rows[3].update(rect=(-694,80,-540,122),keyboard_focusable=True,value_readonly=False)
+        self.vision.extrair_texto_e_coordenadas.return_value=[
+            dict(texto='Pesquisar',x=55,y=88,w=87,h=20,confianca=.98)]
+        q='Plano para pesquisar'
+        self.assertIn('conferir o campo',self.chat(q,self.ctx)['reply'])
+        rows.append(dict(rows[3],rect=(-690,80,-550,122),runtime_id=(5,)))
+        self.assertNotIn('Plano sugerido',self.chat(q,self.ctx)['reply'])
+
+    def test_non_focusable_search_field_is_excluded(self):
+        rows=self.map_fixture()
+        rows[3].update(name='Pesquisar',keyboard_focusable=False)
+        self.vision.extrair_texto_e_coordenadas.return_value=[]
+        self.assertNotIn('Plano sugerido',self.chat('Plano para pesquisar',self.ctx)['reply'])
+
+    def test_send_is_not_upload_or_submit(self):
+        rows=self.map_fixture()
+        self.vision.extrair_texto_e_coordenadas.return_value=[]
+        rows[1].update(rect=(-579,80,-510,120))
+        rows[3].update(name='Mensagem',value_readonly=False,keyboard_focusable=True)
+        for name in ('Enviar arquivo','Enviar convite','Submit','Send payment'):
+            rows[1]['name']=name
+            with self.subTest(name=name):
+                ans=self.chat('Plano para enviar uma mensagem',self.ctx)
+                self.assertNotIn('Plano sugerido',ans['reply'])
+                self.assertFalse(ans['dispatched'])
+
+    def test_duplicate_target_in_same_position(self):
+        rows=self.map_fixture()
+        self.vision.extrair_texto_e_coordenadas.return_value=[]
+        rows[1]['name']='Pesquisar'
+        rows.append(dict(rows[1],name='Excluir',runtime_id=(45,)))
+        self.assertNotIn('Plano sugerido',self.chat('Plano para pesquisar',self.ctx)['reply'])
+
+    def test_reordering_uia_rows_is_not_window_change(self):
+        rows=self.map_fixture()
+        self._kernel.eye.scan_uia_properties.side_effect=[rows,list(reversed(rows))]
+        self.assertIn('Mapa local',self.chat('Mapeie a interface',self.ctx)['reply'])
+
+    def test_transient_name_change_after_ocr(self):
+        rows=self.map_fixture()
+        self._kernel.eye.scan_uia_properties.side_effect=[rows,[dict(r,name='Excluir') for r in rows]]
+        self.assertEqual(self.chat('Plano para pesquisar',self.ctx)['status'],'TARGET_CHANGED')
+
     def test_live_map_plan_ocr_and_privacy(self):
         self.map_fixture()
         result=self.chat('Plano visual para pesquisar',self.ctx)
@@ -1799,6 +1881,42 @@ m._conn.close()
         self.assertIn('sem confirmação',answer)
         self.assertFalse(route['resolved'])
         self.pattern.Invoke.assert_not_called()
+
+    def test_stale_writer_cannot_restore_forgotten_student(self):
+        memory=self.hmem()
+        memory.ui_persist('a',True)
+        old=type(memory)(None,memory.db_path)
+        self.addCleanup(old._conn.close)
+        a,b=self.icons()
+        old.ui_review('a',a,'menu_expanded',1)
+        memory.forget_ui('a')
+        old.ui_review('a',b,'search_focused',2)
+        self.assertEqual(memory._conn.execute('SELECT count(*) FROM ui_student_v1').fetchone()[0],0)
+
+    def test_atomic_checkpoint_rejects_concurrent_reenrollment(self):
+        mem=self.hmem()
+        mem.ui_persist('a',True)
+        prior=mem._ui_bank('a')
+        peer=type(mem)(None,mem.db_path)
+        self.addCleanup(peer._conn.close)
+        peer.forget_ui('a')
+        peer.ui_persist('a',True)
+        self.assertFalse(mem._save_student('a',prior))
+        self.assertEqual(mem._ui_bank('a')['revision'],peer._ui_bank('a')['revision'])
+
+    def test_late_review_does_not_overwrite_newer_checkpoint(self):
+        memory=self.hmem()
+        memory.ui_persist('a',True)
+        old=type(memory)(None,memory.db_path)
+        self.addCleanup(old._conn.close)
+        a,b=self.icons()
+        old.ui_student('a',a)
+        for _ in range(4):
+            memory.ui_review('a',a,'menu_expanded',1)
+            memory.ui_review('a',b,'search_focused',2)
+        old.ui_review('a',a,'menu_expanded',1)
+        memory._ui_memory.clear()
+        self.assertEqual(memory.ui_student('a',b),'search_focused')
 
     def test_contrastive_ambiguity_disables_student(self):
         mem=self.hmem()

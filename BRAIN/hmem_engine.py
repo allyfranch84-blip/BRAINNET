@@ -132,15 +132,21 @@ class HMemEngine:
 
     def _ui_bank(self,scope):
         if scope in self._ui_memory:
-            self._ui_memory.move_to_end(scope)
-            return self._ui_memory[scope]
+            cached=self._ui_memory[scope]
+            # Another desktop instance can delete or replace a saved model.
+            if not cached.get('persistent') or self._conn.execute(
+                    'SELECT 1 FROM ui_student_v1 WHERE rowid=? AND scope=?',
+                    (cached['revision'],self._scope_key(scope))).fetchone():
+                self._ui_memory.move_to_end(scope)
+                return cached
+            del self._ui_memory[scope]
         if len(self._ui_memory)>=8:self._ui_memory.popitem(last=False)
         bank={'vectors':{},'confusions':[]}
-        row=self._conn.execute('SELECT examples,weights FROM ui_student_v1 WHERE scope=?',
+        row=self._conn.execute('SELECT rowid,examples,weights FROM ui_student_v1 WHERE scope=?',
                                (self._scope_key(scope),)).fetchone()
         if row:
             try:
-                examples,weights=row
+                revision,examples,weights=row
                 if not isinstance(examples,bytes) or len(examples)>24*129 or len(examples)%129:raise ValueError
                 classes={'menu_expanded':[],'search_focused':[]}
                 for i in range(0,len(examples),129):
@@ -153,25 +159,40 @@ class HMemEngine:
                     model=np.frombuffer(weights,dtype='<f4').copy()
                     if not np.isfinite(model).all() or np.max(np.abs(model))>100:raise ValueError
                     bank['student']=(model[:-16].reshape(16,1024),model[-16:])
-                bank.update(examples=classes,persistent=True)
+                bank.update(examples=classes,persistent=True,revision=revision)
             except (IndexError,TypeError,ValueError):
                 bank['invalid_checkpoint']=True
         self._ui_memory[scope]=bank
         return bank
 
-    def _save_student(self,scope,bank):
+    def _save_student(self,scope,bank,*,explicit=False):
         # Fixed-size binary arrays only. Never serialize a Python object or an episode.
         samples=bank.get('examples',{})
         packed=b''.join(bytes([i])+np.packbits(x>0).tobytes()
                         for i,k in enumerate(('menu_expanded','search_focused')) for x in samples.get(k,()))
         weights=b''.join(x.astype('<f4').tobytes() for x in bank.get('student',()))
-        self._conn.execute('INSERT OR REPLACE INTO ui_student_v1 VALUES(?,?,?)',
-                           (self._scope_key(scope),packed,weights))
+        # Use a fresh row identity even when a deleted conversation is enrolled again.
+        revision=uuid.uuid4().int >> 65
+        key=self._scope_key(scope)
+        if explicit:
+            self._conn.execute('INSERT INTO ui_student_v1(rowid,scope,examples,weights) VALUES(?,?,?,?) '
+                               'ON CONFLICT(scope) DO UPDATE SET rowid=excluded.rowid, '
+                               'examples=excluded.examples, weights=excluded.weights',
+                               (revision,key,packed,weights))
+        else:
+            changed=self._conn.execute('UPDATE ui_student_v1 SET rowid=?,examples=?,weights=? '
+                                       'WHERE scope=? AND rowid=?',
+                                       (revision,packed,weights,key,bank['revision']))
+            if not changed.rowcount:
+                self._ui_memory.pop(scope,None)
+                return False
+        bank['revision']=revision
+        return True
 
     def ui_persist(self,scope,enabled):
         with self._ui_lock:
             bank=self._ui_bank(scope)
-            if enabled:self._save_student(scope,bank)
+            if enabled:self._save_student(scope,bank,explicit=True)
             else:self._conn.execute('DELETE FROM ui_student_v1 WHERE scope=?',(self._scope_key(scope),))
             bank['persistent']=enabled
 
@@ -305,7 +326,7 @@ class HMemEngine:
                     delta=err[:,None]*(1-h*h)*v
                     w+=.25*np.einsum('ik,ij->kj',delta,batch)/len(items)
                     v+=.25*(err@h)/len(items)
-            if bank.get('persistent'):self._save_student(scope,bank)
+            if bank.get('persistent'):return self._save_student(scope,bank)
             return True
 
     def forget_ui(self,scope):

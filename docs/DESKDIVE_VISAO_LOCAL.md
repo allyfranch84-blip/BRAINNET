@@ -139,3 +139,17 @@ Esses planos são sugestões de leitura. Não geram tokens de ativação. Se o c
 A tabela ui_student_v1 na H-MEM armazena uma chave derivada do identificador da conversa, até 12 vetores binários por classe e os pesos da rede. Os vetores são derivados de imagens e devem ser protegidos como dados locais. A tabela não armazena imagens originais, textos, títulos, trajetórias ou permissões. O aluno distingue expansão de menu e foco em pesquisa. Ele pode se abster quando exemplos de classes diferentes são semelhantes. Ao reiniciar, o aluno pode sugerir uma função, mas a rota rápida precisa de novas verificações. Um registro inválido é ignorado. A exclusão é lógica no SQLite.
 
 A suíte de testes verifica a restauração em processo Python separado, o isolamento entre conversas, o descarte após exclusão, OCR com coordenadas negativas do desktop e a rejeição de propostas ambíguas. A integração nativa com o Windows, programas reais e o tempo de resposta no Dell ainda precisam de medição.
+
+### Ambiguidade, concorrência e custo do mapa
+
+A leitura do conteúdo digitado em um campo não define a função dele. Para vincular um rótulo externo de pesquisa, o mapa exige uma palavra à esquerda com confiança de pelo menos 80%, alinhada a um único campo no mesmo contêiner e fora de outros controles. O plano recusa alvos sobrepostos, campos explicitamente sem foco e conflitos como lupa de zoom com nome de pesquisa. Um ícone sozinho não sustenta o plano de envio. A legenda de envio precisa corresponder à mensagem, excluindo outras funções como enviar um arquivo ou convite. Uma simples reordenação das linhas de acessibilidade preserva a observação.
+
+Cada gravação do aluno troca a identificação da linha SQLite. Uma atualização automática só pode substituir a revisão que leu. Assim, a exclusão por outra instância invalida uma gravação pendente. Os testes cobrem duas conexões ao mesmo banco, inclusive exclusão seguida de nova ativação.
+
+Em Linux, foram medidos 30 ciclos após aquecimento para cada tamanho de mapa. O ensaio chamou `describe_interface` em uma imagem branca de 853 × 480 com 16 colunas de botões simulados de 46 × 31 px, passos de 50 × 36 px, um botão Menu e os demais Salvar. Foram fornecidas até 99 palavras Salvar já localizadas. A biblioteca geométrica reutiliza apenas máscaras sintéticas imutáveis. As buscas por vizinhos são limitadas às funções que usam contexto. O tempo abaixo exclui captura, UIA, execução de OCR e apresentação da resposta.
+
+| Controles | Mediana anterior em ms | Mediana atual em ms | p95 anterior em ms | p95 atual em ms |
+| --- | ---: | ---: | ---: | ---: |
+| 12 | 25,8 | 2,9 | 31,2 | 7,6 |
+| 96 | 72,4 | 12,4 | 88,9 | 19,9 |
+| 192 | 121,9 | 24,4 | 160,7 | 30,7 |

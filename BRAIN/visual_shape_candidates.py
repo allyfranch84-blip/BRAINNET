@@ -1,4 +1,7 @@
 """Bounded CPU polygon evidence, not object identity or action."""
+from functools import lru_cache
+
+
 def shape_candidates(gray, *, outlines=False, edges=None):
     import cv2
     import numpy as np
@@ -137,6 +140,7 @@ def _icon_mask(mask):
     return np.asarray(image.resize((24,24),Image.Resampling.BOX))>=110
 
 
+@lru_cache(maxsize=1)
 def _icon_library():
     """Simple stroke models. No fonts, screenshots or downloaded icon packs."""
     from PIL import Image,ImageDraw
@@ -173,7 +177,9 @@ def _icon_library():
             mask=_icon_mask(np.asarray(im.crop(im.getbbox()))>0)
             names.append(kind)
             masks.append(mask)
-    return names,np.array(masks)
+    bank=np.array(masks)
+    bank.setflags(write=False)
+    return tuple(names),bank
 
 
 def _icon_fit(mask,bank):

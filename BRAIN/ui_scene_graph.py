@@ -46,7 +46,7 @@ class SceneElement:
         d['action_authorized']=False;return d
 
 def overlap(a,b):
-    if not a or not b:return 0.0
+    if not a or not b or a[2]<=b[0] or b[2]<=a[0] or a[3]<=b[1] or b[3]<=a[1]:return 0.0
     x=max(0,min(a[2],b[2])-max(a[0],b[0]));y=max(0,min(a[3],b[3])-max(a[1],b[1]));inter=x*y
     union=(a[2]-a[0])*(a[3]-a[1])+(b[2]-b[0])*(b[3]-b[1])-inter
     return inter/union if union>0 else 0.0
@@ -120,6 +120,23 @@ def spatial_labels(controls,words):
     return labels
 
 
+def field_labels(fields,words,controls,parents):
+    """A field's contents are not its label. Accept a unique nearby caption on the left."""
+    from collections import defaultdict
+    if not fields:return {}
+    matches=defaultdict(list)
+    for source,box,text in words:
+        x,y,u,v=box
+        if any(overlap(box,rect)>0 for _,rect in controls):continue
+        owners=[]
+        for key,(l,t,r,b) in fields:
+            if parents.get(source)!=parents.get(key):continue
+            if 0<=l-u<=min(80,2*(b-t)) and min(v,b)-max(y,t)>=.6*min(v-y,b-t):
+                owners.append(key)
+        if len(owners)==1:matches[owners[0]].append(text)
+    return {key:items[0] for key,items in matches.items() if len(items)==1}
+
+
 def build_scene_graph(*,app,frame,uia=(),dom=(),ocr=(),visual=(),observed_at=None):
     """Fuse only mutually unique overlaps from different sources in the same coordinate space."""
     if not isinstance(app,dict) or not isinstance(frame,dict):raise ValueError('app and frame must be dicts')
@@ -139,9 +156,15 @@ def build_scene_graph(*,app,frame,uia=(),dom=(),ocr=(),visual=(),observed_at=Non
     # UIA/DOM before probabilistic sources; DOM wins over UIA for equivalent page controls.
     records.sort(key=lambda e:{'DOM':0,'UIA':1,'OCR':2,'VISION':3}[e.source])
     nodes=[]
+    previous_source=None
+    previous_nodes=[]
     for i,e in enumerate(records):
+        # Sources are grouped. Nodes created in this group cannot match this source.
+        if previous_source!=e.source:
+            previous_nodes=nodes.copy()
+            previous_source=e.source
         matches=[]
-        for node in nodes:
+        for node in previous_nodes:
             if any(a.source==e.source for a in node.evidence):continue
             first=node.evidence[0]
             if e.coordinate_space=='UNKNOWN' or e.coordinate_space!=first.coordinate_space:continue

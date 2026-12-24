@@ -34,13 +34,20 @@ def functional_context(scene,image=None,graph=None):
     rect=scene.frame.get('window_rect')
     eligible=[e for e in scene.elements if e.bbox and any(
         v.coordinate_space=='screen_physical' and v.state.get('offscreen') is not True for v in e.evidence)]
-    from ui_scene_graph import spatial_labels
+    from ui_scene_graph import spatial_labels,field_labels,overlap
     graph=graph or build_knowledge_graph(scene)
     parent={c.node_id:n.node_id for n in graph.flatten() for c in n.children}
     controls=[(e.element_id,e.bbox) for e in eligible if e.role in ('button','menuitem','hyperlink','textbox')]
     words=[(v.bbox,v.name) for e in eligible for v in e.evidence if v.source=='OCR'
            and v.coordinate_space=='screen_physical' and (v.confidence is None or v.confidence>=.65)]
     labels=spatial_labels(controls,words)
+    fields=[(e.element_id,e.bbox) for e in eligible if e.role=='textbox']
+    captions=[(e.element_id,v.bbox,v.name) for e in eligible for v in e.evidence
+              if v.source=='OCR' and v.bbox and v.coordinate_space=='screen_physical'
+              and v.confidence is not None and v.confidence>=.8]
+    external=field_labels(fields,captions,controls,parent)
+    for key,_ in fields:labels.pop(key,None)
+    labels.update(external)
     result=[]
     crops=0
     eligible.sort(key=lambda e:e.role not in ('button','menuitem','hyperlink','textbox'))
@@ -58,26 +65,46 @@ def functional_context(scene,image=None,graph=None):
                                 int((r-rect[0])*sx),int((b-rect[1])*sy)))
                 icons=symbol_candidates(roi) if min(roi.size)>=6 else []
                 if len(icons)==1:symbol=icons[0]['kind']
-        adjacent=[]
-        for other in eligible[:512]:
-            if parent.get(other.element_id)!=parent.get(e.element_id):continue
-            if all(a.source=='OCR' and a.confidence is not None and a.confidence<.65 for a in other.evidence):continue
-            if other is e or not other.name or other.role not in ('text','textbox','label','unknown','button'):continue
-            x,y,u,v=other.bbox
-            gap=max(0,l-u,x-r)
-            if gap<=max(100,3*(b-t)) and min(b,v)>max(t,y):adjacent.append((gap,other.name))
-        nearby=[name for _,name in sorted(adjacent)[:8]]
-        top=bool(rect and t<rect[1]+.15*(rect[3]-rect[1]))
         names=[a.name for a in e.evidence if a.source in ('UIA','DOM') and a.name]
         label=labels.get(e.element_id,'')
-        functions=function_candidates(e.role,names[0] if names else label,symbol,nearby,top=top)
+        native=function_candidates(e.role,names[0]) if names else ()
         read=function_candidates(e.role,label) if label else ()
-        conflict=bool(names and read and read[0] not in function_candidates(e.role,names[0]))
+        base=native if names else read
+        functions=base
+        # Only ambiguous symbols and option menus consume neighbouring words.
+        if symbol or 'options' in base:
+            adjacent=[]
+            if symbol in ('pontos_h','pontos_v','lupa','zoom') or 'options' in base:
+                for other in eligible[:512]:
+                    if other is e or not other.name or other.role not in ('text','textbox','label','unknown','button'):continue
+                    x,y,u,v=other.bbox
+                    if v<=t or b<=y or parent.get(other.element_id)!=parent.get(e.element_id):continue
+                    if all(a.source=='OCR' and a.confidence is not None and a.confidence<.65 for a in other.evidence):continue
+                    gap=max(0,l-u,x-r)
+                    if gap<=max(100,3*(b-t)):adjacent.append((gap,other.name))
+            nearby=[name for _,name in sorted(adjacent)[:8]]
+            top=bool(rect and t<rect[1]+.15*(rect[3]-rect[1]))
+            functions=function_candidates(e.role,names[0] if names else label,symbol,nearby,top=top)
+        conflict=bool(names and read and read[0] not in native)
         functions=tuple(dict.fromkeys((*functions,*read)))
-        if functions:
-            result.append(dict(element_id=e.element_id,hypotheses=functions,role=e.role,
-                               symbol=symbol,container=parent.get(e.element_id),ocr_associated=bool(label),
-                               conflict=conflict,action_authorized=False))
+        if not functions:continue
+        ambiguous=any(key!=e.element_id and overlap(e.bbox,box)>=.7 for key,box in controls)
+        grounded=functions[0] in (*native,*read)
+        if symbol and base:
+            visual=function_candidates(e.role,'',symbol,nearby,top=top)
+            if visual and base[0] not in visual:conflict=True
+            if symbol=='zoom' and base[0]=='search':conflict=True
+        if functions[0]=='send':
+            import re
+            def message_label(value):
+                return bool(re.fullmatch(r'(enviar|send)( (uma |a )?(mensagem|message))?',
+                                         ' '.join(value.casefold().split())))
+            grounded=bool(names or label) and all(message_label(v) for v in [*names,label] if v)
+        if e.role=='textbox' and any(a.state.get('focusable') is False for a in e.evidence):
+            grounded=False
+        result.append(dict(element_id=e.element_id,hypotheses=functions,role=e.role,
+                           symbol=symbol,container=parent.get(e.element_id),ocr_associated=bool(label),
+                           conflict=conflict,ambiguous=ambiguous,grounded=grounded,action_authorized=False))
     return result
 
 
