@@ -112,8 +112,7 @@ class HMemEngine:
         vector=self.ui_vector(crop)
         if vector is None:return False
         with self._ui_lock:
-            if scope not in self._ui_memory and len(self._ui_memory)>=8:self._ui_memory.popitem(last=False)
-            bank=self._ui_memory.setdefault(scope,{'vectors':{},'confusions':[]})
+            bank=self._ui_bank(scope)
             for label,score in self.ui_recall(scope,crop):
                 if label!=effect:
                     bank['confusions'].append((label,effect,score,np.packbits(vector>0).tobytes()))
@@ -122,6 +121,105 @@ class HMemEngine:
             bank['vectors'][effect]=vector.astype(np.float32) if prior is None else .9*prior+vector
             self._ui_memory.move_to_end(scope)
         return True
+
+    def _ui_bank(self,scope):
+        if scope not in self._ui_memory and len(self._ui_memory)>=8:self._ui_memory.popitem(last=False)
+        if scope in self._ui_memory:self._ui_memory.move_to_end(scope)
+        return self._ui_memory.setdefault(scope,{'vectors':{},'confusions':[]})
+
+    @staticmethod
+    def _student_input(crop):
+        """Center the foreground before projection. Reject blank/oversized regions."""
+        if crop is None or min(crop.size)<8:return None
+        from PIL import Image,ImageOps
+        im=crop.convert('L')
+        im.thumbnail((96,96))
+        pixels=np.asarray(im,dtype=np.int16)
+        bg=np.median(np.concatenate((pixels[0],pixels[-1],pixels[:,0],pixels[:,-1])))
+        ys,xs=np.where(np.abs(pixels-bg)>max(20,pixels.std()*.6))
+        if len(xs)<8:return None
+        bounds=(int(xs.min()),int(ys.min()),int(xs.max()+1),int(ys.max()+1))
+        roi=im.crop(bounds)
+        return HMemEngine.ui_vector(ImageOps.expand(roi,max(2,max(roi.size)//8),int(bg)))
+
+    def ui_propose(self,scope,target,crop,icon):
+        """Temporary teacher region paired with the enclosing accessible control."""
+        if not scope:return
+        vector=self.ui_vector(crop)
+        region=self._student_input(icon)
+        if vector is None or region is None:return
+        with self._ui_lock:
+            pending=self._ui_bank(scope).setdefault('teacher',OrderedDict())
+            pending[target]=(time.monotonic(),vector,region)
+            pending.move_to_end(target)
+            if len(pending)>16:pending.popitem(last=False)
+
+    @staticmethod
+    def _student_vote(bank,vector):
+        if vector is None or 'student' not in bank:return None
+        w,v=bank['student']
+        hidden=np.tanh(np.einsum('ij,j->i',w,vector)/32.)
+        score=float(v@hidden)
+        if abs(score)<.5:return None
+        label='menu_expanded' if score>0 else 'search_focused'
+        if max(np.mean(vector==x) for x in bank['examples'][label])<.78:return None
+        return label
+
+    def ui_student(self,scope,crop):
+        vector=self._student_input(crop)
+        with self._ui_lock:return self._student_vote(self._ui_memory.get(scope,{}),vector)
+
+    def ui_policy(self,scope):
+        """Require prequential evidence before relying on a compact prediction."""
+        with self._ui_lock:
+            scores=self._ui_memory.get(scope,{}).get('scores',[])
+            eligible=[]
+            for i,name in enumerate(('memory','student')):
+                results=[row[i] for row in scores if row[i] is not None]
+                if len(results)>=6 and all(results[-6:]):
+                    eligible.append((sum(results)/len(results),-sum(row[i+2] for row in scores),name))
+            return max(eligible)[2] if eligible else None
+
+    def ui_review(self,scope,crop,effect,target):
+        """Caller checked UIA, timing and a matched no-click control. Score before updating."""
+        if not scope or effect not in ('menu_expanded','search_focused'):return False
+        x=self._student_input(crop)
+        if x is None:return False
+        with self._ui_lock:
+            bank=self._ui_bank(scope)
+            start=time.perf_counter_ns()
+            votes=self.ui_recall(scope,crop)
+            mid=time.perf_counter_ns()
+            guess=self.ui_student(scope,crop)
+            end=time.perf_counter_ns()
+            scores=bank.setdefault('scores',[])
+            scores.append((votes[0][0]==effect if len(votes)==1 else None,
+                           guess==effect if guess else None,mid-start,end-mid))
+            del scores[:-32]
+            classes=bank.setdefault('examples',{'menu_expanded':[],'search_focused':[]})
+            examples=classes[effect]
+            examples.append(x)
+            proposal=bank.get('teacher',{}).pop(target,None)
+            if proposal:
+                at,control,icon=proposal
+                if 0<=time.monotonic()-at<=20 and np.mean(control==self.ui_vector(crop))>=.90:
+                    examples.append(icon)
+            del examples[:-12]
+            if not all(classes.values()):return False
+            if 'student' not in bank:
+                rng=np.random.default_rng(37)
+                bank['student']=(rng.normal(0,.25,(16,1024)).astype(np.float32),np.zeros(16,np.float32))
+            w,v=bank['student']
+            # Bounded balanced replay, one hidden layer, both weight matrices updated.
+            for _ in range(4):
+                for label,items in classes.items():
+                    batch=np.asarray(items,dtype=np.float32)/32.
+                    h=np.tanh(np.einsum('ij,kj->ik',batch,w))
+                    err=(1 if label=='menu_expanded' else -1)-np.tanh(h@v)
+                    delta=err[:,None]*(1-h*h)*v
+                    w+=.25*np.einsum('ik,ij->kj',delta,batch)/len(items)
+                    v+=.25*(err@h)/len(items)
+            return True
 
     def forget_ui(self,scope):
         with self._ui_lock:self._ui_memory.pop(scope,None)

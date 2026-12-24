@@ -339,11 +339,76 @@ def _observed_effect(auto,d,point,button,baseline):
     return None
 
 
+def _forecast_text(value):
+    return {'menu_expanded':'abrir menu','search_focused':'dar foco à pesquisa',
+            'unchanged':'sem mudança no controle'}.get(value,'incerta')
+
+
+def _prediction(state,button,action,scene=None):
+    """Small sliding transition table. Only compare the same live target and action."""
+    rows=[e for e in state.get('interactions',()) if e['window']==button[0]
+          and e['target']==button[1:] and e.get('action')==action
+          and (scene is None or _similar_scene(scene,e['before']))]
+    outcomes=[e['outcome'] for e in rows if e.get('outcome')
+              and (action=='hover' or e.get('reviewed') or e['outcome']=='unchanged')]
+    if outcomes:
+        from collections import Counter
+        best,count=Counter(outcomes).most_common(1)[0]
+        if count*2>len(outcomes):return best
+        return 'unknown'
+    if action=='hover':return 'unchanged'
+    if action not in ('left','invoke'):return 'unknown'
+    from control_affordance import function_candidates
+    names=function_candidates('button',button[3])
+    if 'search' in names:return 'search_focused'
+    if {'options','menu'}.intersection(names):return 'menu_expanded'
+    return 'unknown'
+
+
+def _similar_scene(a,b):
+    return bool(a and b and len(a)==len(b) and max(abs(x-y) for x,y in zip(a,b))<=12)
+
+
+def _attribute(state,event,action,start,end,unchanged=False):
+    button=(event['window'],*event['target'])
+    event.update(action=action,started=start,observed=end)
+    if 'prediction' not in event:event['prediction']=_prediction(state,button,action,event['before'])
+    if end<=start or end-start>3:return
+    effect=event['effect']
+    if action=='hover':
+        event['outcome']=effect or ('unchanged' if unchanged else None)
+        return
+    controls=[e for e in state['interactions'] if e.get('action')=='hover'
+              and e['window']==button[0] and e['target']==button[1:]
+              and 0<=start-e['observed']<=60 and _similar_scene(e['before'],event['before'])
+              and e.get('outcome')]
+    event['controls']=tuple(e['id'] for e in controls)
+    event['confounded']=bool(effect and any(e['outcome']==effect for e in controls))
+    if event['confounded']:return
+    event['outcome']=effect or ('unchanged' if unchanged else None)
+    event['reviewed']=bool(effect and controls and any(e['outcome']=='unchanged' for e in controls))
+
+
+def _unchanged(auto,d,point,button,baseline):
+    if not baseline:return False
+    try:
+        actual,node=_button_at(auto,d,point)
+        if actual!=button:return False
+        if baseline[1]==0:return node.GetExpandCollapsePattern().ExpandCollapseState==0
+        if baseline[2] and not baseline[2][1]:return _focus(auto,button[0])==baseline[2]
+    except Exception:pass
+    return False
+
+
 def _learn_effect(bridge,scope,event,crop):
-    if not event['effect'] or crop is None or bridge._active_workspace_chat!=scope:return
+    if event.get('confounded') or not event['effect'] or crop is None or bridge._active_workspace_chat!=scope:return
     try:
         memory=bridge._get_kiwix_hmem()
-        if memory is not None:event['learned']=memory.ui_learn(scope,crop,event['effect'])
+        if memory is not None:
+            if event.get('reviewed'):
+                target=(event['window'],event['target'][0],event['target'][-1])
+                event['student']=memory.ui_review(scope,crop,event['effect'],target)
+            event['learned']=memory.ui_learn(scope,crop,event['effect'])
     except Exception:event['learned']=False
 
 
@@ -377,6 +442,7 @@ def _invoke_verified(bridge,auto,d,point,expected,scope,state,current,expires,bu
         require_action_allowed('UIA_BUTTON_INVOKE')
         event=_episode(state,'brainnet','invoke',expected,cursor.get('trajectory',()),None,
                        _local_scene(prior[2],d,point) if prior else None,None,functions=baseline[0])
+        event['prediction']=_prediction(state,expected,'invoke',event['before'])
         sent=True
         ok=pattern.Invoke(waitTime=0)
         event['invoke_ack']=bool(ok)
@@ -390,8 +456,14 @@ def _invoke_verified(bridge,auto,d,point,expected,scope,state,current,expires,bu
         after=sample()
         if prior and after and prior[0]==after[0] and after[1]>event['at']:
             event['after']=_local_scene(after[2],d,point)
-        if effect and current() and _window_at(d,point)==expected[0]:
+        if current() and _window_at(d,point)==expected[0]:
             event['effect']=effect
+            _attribute(state,event,'invoke',event['at'],time.monotonic(),
+                       ok and not effect and _unchanged(auto,d,point,expected,baseline))
+            if event.get('confounded'):
+                return reply('INVOKE_SENT','A mesma mudança ocorreu sem clique. Causa incerta. Não repeti.',
+                             dispatched=True,goal_verified=False)
+        if effect and event.get('outcome')==effect and current() and _window_at(d,point)==expected[0]:
             if prior and after and prior[0]==after[0]:_learn_effect(bridge,scope,event,crop)
             label='O controle do menu foi expandido.' if effect=='menu_expanded' else 'Um campo de pesquisa recebeu foco.'
             return reply('EFFECT_VERIFIED',label,dispatched=True,goal_verified=True,effect=effect)
@@ -432,6 +504,9 @@ def mouse_command(bridge,text,budget,scope):
                 action={'hover':'passagem','invoke':'ativação','press':'pressão','manual':'demonstração','replay':'reprodução'}[e['event']]
                 effect={'menu_expanded':'menu expandido','search_focused':'pesquisa com foco'}.get(e['effect'])
                 detail=effect or ('mudança visual sem efeito confirmado' if e.get('pixels_changed') else 'sem efeito confirmado')
+                if e.get('confounded'):detail+=' · também ocorreu sem clique'
+                if e.get('student'):detail+=' · aluno atualizado'
+                if e.get('prediction'):detail+=' · previsão '+_forecast_text(e['prediction'])
                 lines.append(f"{who} · {action} · {len(e['path'])} pontos · {detail}"+(' · H-MEM atualizada' if e.get('learned') else ''))
             return reply('OBSERVED','\n'.join(lines) or 'Sem interações nesta conversa.')
         if cmd.casefold()=='/mouse esquecer':
@@ -491,7 +566,10 @@ def mouse_command(bridge,text,budget,scope):
             token=secrets.token_hex(5)
             state['pending']=(token,time.monotonic()+30,d,expected,point)
             identity=(label or aid)[:96]
-            return reply('AUTHORIZATION_REQUIRED',f'Botão “{identity}” em {window[3]}, monitor {d["number"]}, posição {point}. Para ativar uma vez em até 30 segundos, use /mouse confirmar {token}')
+            prior=visual_sample()
+            scene=_local_scene(prior[2],d,point) if prior else None
+            forecast=_forecast_text(_prediction(state,expected,'invoke',scene))
+            return reply('AUTHORIZATION_REQUIRED',f'Botão “{identity}” em {window[3]}, monitor {d["number"]}, posição {point}. Previsão de efeito · {forecast}. Para ativar uma vez em até 30 segundos, use /mouse confirmar {token}')
         changed=reply('TARGET_CHANGED','Não confirmei o mesmo botão visível nessa janela e monitor. Nenhuma ativação enviada.')
         if not current():return changed
         import uiautomation as auto
@@ -743,20 +821,28 @@ class VisualMouseLearning:
                         _local_scene(before,d,pos),_local_scene(grid,d,pos),index=index,effect=effect)
                     event['functions']=baseline[0] if baseline else ()
                     event['pixels_changed']=changed
+                    _attribute(state,event,{1:'left',2:'right',4:'middle'}[demo[1]],started,at,
+                               demo[1]==1 and not effect and _unchanged(auto,d,pos,demo[0],baseline))
                     _learn_effect(self.bridge,scope,event,crop)
             finally:self.lock.release()
             return
         if not pressed:self.armed=True
         if not self.armed:return
+        if self.hover and now-self.hover[3]>1.5 and self.hover[6] is not None:
+            self.hover=(*self.hover[:6],None)
         if not self.points or self.points[-1]!=point:
             if self.hover and not pressed and not contains(self.hover[0][4],point):
-                target,prior,_,_,path,*_=self.hover
+                target,prior,base,started,path,*_=self.hover
                 if self.lock.acquire(False):
                     try:
                         live=self.source(now)
                         if live and live[0]==context:
-                            _episode(_mouse_state(self.bridge,scope),'human','hover',target,path,None,
-                                     prior,_local_scene(grid,d,path[-1]))
+                            state=_mouse_state(self.bridge,scope)
+                            effect=_observed_effect(auto,d,path[-1],target,base)
+                            event=_episode(state,'human','hover',target,path,None,
+                                           prior,_local_scene(grid,d,path[-1]),effect=effect)
+                            stable=at-started>=.6 and _unchanged(auto,d,path[-1],target,base)
+                            _attribute(state,event,'hover',started,at,stable)
                     finally:self.lock.release()
                 self.hover=None
             self.probed=False
@@ -779,6 +865,8 @@ class VisualMouseLearning:
         button,_=_button_at(auto,d,point)
         if not button:return
         baseline=hover[2] if hover and hover[0]==button and now-hover[3]<=1.5 else None
+        # If already changed on button-down, the ordering cannot be established.
+        if baseline and not _unchanged(auto,d,point,button,baseline):baseline=None
         crop=hover[6] if baseline else None
         before=hover[5] if baseline else previous or grid
         offsets=tuple((x-point[0],y-point[1]) for x,y in

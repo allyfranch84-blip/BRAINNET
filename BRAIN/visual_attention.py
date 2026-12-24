@@ -1325,6 +1325,7 @@ def observation_request(text, *, live=False):
         if 'title' not in wants or re.search(r'\b(texto|ocr|escrito)\b',q):wants.add('text')
     if re.search(r'\b(formas|figuras geometricas|retangulos?|circulos?|quadrados?|triangulos?|cores|posicoes)\b',q):
         if not re.search(r'\b(objetos|contornos|profundamente|trajetoria)\b',q):wants.add('shapes')
+    if live and 'symbols' in wants and 'adaptativ' in q:wants.add('adaptive')
     if live and 'symbols' in wants and 'omniparser' in q:wants.add('icons')
     if live and 'text' in wants and 'paddleocr' in q:wants.add('paddle')
     if not wants:return None
@@ -1550,7 +1551,7 @@ def _read_words(vision,frame,valid):
 
 
 
-def _symbol_report(kernel,frame,display,area,window,check,boxes=()):
+def _symbol_report(kernel,frame,display,area,window,check,boxes=(),*,routing=None):
     from ui_ontology import ICON_HINTS,control_meaning
     from visual_shape_candidates import symbol_candidates
     l,t,r,b=area
@@ -1560,6 +1561,7 @@ def _symbol_report(kernel,frame,display,area,window,check,boxes=()):
         x,y,u,v=box
         return (x+u)/2,(y+v)/2
     controls=[]
+    targets={}
     words=[]
     learner=getattr(getattr(kernel,'visual_attention',None),'mouse_learner',None)
     bridge=getattr(learner,'bridge',None)
@@ -1584,6 +1586,8 @@ def _symbol_report(kernel,frame,display,area,window,check,boxes=()):
             if row.get('is_enabled') is False:label+=' (desativado)'
             elif row.get('is_enabled') is not True:label+=' (estado incerto)'
             controls.append((box,label))
+            if row.get('control_type')=='ButtonControl' and row.get('is_enabled') and row.get('runtime_id'):
+                targets[box]=(window,tuple(row['runtime_id']),tuple(rect))
     check()
     visual=[]
     paired=set()
@@ -1608,13 +1612,59 @@ def _symbol_report(kernel,frame,display,area,window,check,boxes=()):
     check()
     lines=[]
     if visual:lines.append('Hipóteses visuais\n• '+'\n• '.join(visual[:12]))
+    if routing is not None:
+        routing['uia']=bool(controls)
+        routing['resolved']=bool(controls) and all('não identificada' not in label for _,label in controls)
+    if routing is not None and scope and learner.mode!='paused' and learner.lock.acquire(False):
+        try:
+            events=getattr(bridge,'_mouse_sessions',{}).get(scope,{}).get('interactions',())
+            for box,target in list(targets.items())[:16]:
+                past=next((e for e in reversed(events) if e.get('action') in ('left','invoke')
+                           and (e['window'],e['target'][0],e['target'][-1])==target),None)
+                if past and past.get('reviewed') and 0<=time.monotonic()-past['observed']<60:
+                    meaning='expansão de menu' if past['effect']=='menu_expanded' else 'foco em pesquisa'
+                    lines.append('Efeito observado anteriormente · '+meaning+' ('+position(*center(box))+')')
+        finally:learner.lock.release()
+    if boxes and targets and scope and learner.mode!='paused' and memory is None:
+        try:memory=bridge._get_kiwix_hmem()
+        except Exception:pass
     if memory is not None and scope and hasattr(memory,'ui_recall') and learner.mode!='paused':
+        policy=memory.ui_policy(scope) if routing is not None and hasattr(memory,'ui_policy') else None
+        if (policy and not controls and routing.get('regional') and min(frame.size)>=8
+                and max(frame.size)<=256 and hasattr(memory,'ui_student')):
+            guess=memory.ui_student(scope,frame)
+            matches=memory.ui_recall(scope,frame)
+            if guess and len(matches)==1 and matches[0][0]==guess:
+                meaning='expansão de menu' if guess=='menu_expanded' else 'foco em pesquisa'
+                lines.append('Hipótese regional do aluno e da H-MEM · '+meaning)
+                routing['resolved']=True
         for box,label in controls[:16]:
             a,c,u,v=box
             if not (l<=a<u<=r and t<=c<v<=b):continue
             patch=frame.crop((int((a-l)*frame.width/(r-l)),int((c-t)*frame.height/(b-t)),
                               math.ceil((u-l)*frame.width/(r-l)),math.ceil((v-t)*frame.height/(b-t))))
+            if routing is not None and boxes and box in targets:
+                # Require a unique, fully contained teacher region inside one enabled control.
+                regions=[(x,y,z,w) for x,y,z,w in boxes[:12] if
+                         a<=l+x*(r-l)<l+z*(r-l)<=u and c<=t+y*(b-t)<t+w*(b-t)<=v]
+                if len(regions)==1:
+                    x,y,z,w=regions[0]
+                    cx,cy=l+(x+z)*(r-l)/2,t+(y+w)*(b-t)/2
+                    if sum(i<=cx<k and j<=cy<m for (i,j,k,m),_ in controls)!=1:continue
+                    icon=frame.crop((int(x*frame.width),int(y*frame.height),
+                                     math.ceil(z*frame.width),math.ceil(w*frame.height)))
+                    routing.setdefault('proposals',[]).append((memory,learner,scope,targets[box],patch,icon))
             votes=memory.ui_recall(scope,patch)
+            if box in targets and hasattr(memory,'ui_student') and 'não identificada' in label:
+                guess=memory.ui_student(scope,patch)
+                if routing is not None and len(controls)==1 and policy:
+                    if policy=='student' and guess and (not votes or (len(votes)==1 and votes[0][0]==guess)):
+                        routing['resolved']=True
+                    if policy=='memory' and len(votes)==1 and (not guess or guess==votes[0][0]):
+                        routing['resolved']=True
+                if guess:
+                    meaning='expansão de menu' if guess=='menu_expanded' else 'foco em pesquisa'
+                    lines.append('Hipótese do aluno local · '+meaning+' ('+position(*center(box))+')')
             if scope!=getattr(bridge,'_active_workspace_chat',None):return None
             if votes:
                 kinds=' ou '.join('expansão de menu' if k=='menu_expanded' else 'foco em pesquisa' for k,_ in votes)
@@ -1668,6 +1718,10 @@ def observe_requested(kernel,request,*,preview=None,context=None,data=None):
         try:return _monitor_window(display,area)
         except Exception:return None
     before=window() if metadata or 'symbols' in wants else None
+    observer=getattr(getattr(kernel,'visual_attention',None),'mouse_learner',None)
+    def identity():
+        return (getattr(observer,'epoch',None),getattr(getattr(observer,'bridge',None),'_active_workspace_chat',None))
+    original=identity()
     parts=[]
     missing=[]
     if wants & {'shapes','text','symbols'}:
@@ -1695,12 +1749,34 @@ def observe_requested(kernel,request,*,preview=None,context=None,data=None):
         except Exception as exc:
             return result('UNAVAILABLE','Captura indisponível ('+type(exc).__name__+').')
         neural={}
-        if live and wants & {'icons','paddle'}:
+        routing={'regional':bool(live and data.get('regiao'))}
+        report=None
+        route_note=None
+        adaptive=live and 'adaptive' in wants and not wants & {'icons','paddle'}
+        if adaptive:
+            report=_symbol_report(kernel,frame,display,area,before,check,routing=routing)
+            route=('UIA e memória' if routing['uia'] else 'aluno e memória') if routing['resolved'] else 'incerta'
+            if not routing['resolved'] and data.get('regiao') and 'text' not in wants:
+                from ui_ontology import control_meaning
+                try:
+                    words=_read_words(kernel.vision,frame,lambda:manager.allow_capture and valid())
+                except Exception:words=''
+                check()
+                if not manager.allow_capture or not valid() or window()!=before:return stale
+                label=control_meaning(dict(control_type='ButtonControl',name=words,
+                                      is_offscreen=False,is_password=False))
+                if label and 'não identificada' not in label and len(words.split())<=3:
+                    parts.append('Hipótese pelo texto da região · '+label)
+                    route='OCR regional'
+                    routing['resolved']=True
+            if not routing['resolved']:route='OmniParser'
+            route_note='Rota adaptativa · '+route+(' · com UIA' if routing['uia'] else ' · sem controle na UIA')
+        if live and (wants & {'icons','paddle'} or (adaptive and not routing['resolved'])):
             from gui_vision_adapter import analyze
-            mode='icons' if 'icons' in wants else 'ocr'
+            mode='icons' if 'icons' in wants or adaptive else 'ocr'
             def guard():
                 check()
-                if not manager.allow_capture or not valid():raise RuntimeError('stale')
+                if not manager.allow_capture or not valid() or ('symbols' in wants and window()!=before):raise RuntimeError('stale')
             try:neural=analyze(frame,mode,guard)
             except Exception as exc:
                 check()
@@ -1712,9 +1788,10 @@ def observe_requested(kernel,request,*,preview=None,context=None,data=None):
             elif mode=='icons':
                 parts.append(f"OmniParser encontrou {len(neural['boxes'])} regiões candidatas.")
         if 'symbols' in wants:
-            report=_symbol_report(kernel,frame,display,area,before,check,neural.get('boxes',()))
+            if not adaptive or neural.get('boxes'):
+                report=_symbol_report(kernel,frame,display,area,before,check,neural.get('boxes',()),routing=routing)
             if report:parts.append(report)
-            else:missing.append('Nenhum símbolo ou controle reconhecido. Marque uma região menor ou aumente a resolução.')
+            elif not (adaptive and routing['resolved']):missing.append('Nenhum símbolo ou controle reconhecido. Marque uma região menor ou aumente a resolução.')
         if 'shapes' in wants:
             shapes=_drawing_reply(frame)
             if shapes:parts.append('Formas candidatas: '+shapes+'.')
@@ -1733,7 +1810,15 @@ def observe_requested(kernel,request,*,preview=None,context=None,data=None):
     check()
     try:
         if not valid() or ((metadata or 'symbols' in wants) and window()!=before):return stale
-        if 'symbols' in wants and not manager.allow_capture:return stale
+        if 'symbols' in wants and (not manager.allow_capture or identity()!=original):return stale
+        if 'symbols' in wants:
+            for memory,learner,scope,target,patch,icon in routing.get('proposals',()):
+                if not learner.lock.acquire(False):continue
+                try:
+                    if learner.mode=='paused' or scope!=learner.bridge._active_workspace_chat:return stale
+                    if not manager.allow_capture or not valid() or window()!=before or identity()!=original:return stale
+                    memory.ui_propose(scope,target,patch,icon)
+                finally:learner.lock.release()
     except Exception:return stale
     if metadata:
         if before:
@@ -1745,6 +1830,7 @@ def observe_requested(kernel,request,*,preview=None,context=None,data=None):
                 if title:parts.insert(1,'Título da janela: '+title)
                 else:missing.append('Título indisponível.')
         else:missing.append('Não confirmei uma janela externa no centro da área.')
+    if 'symbols' in wants and route_note:(parts if parts else missing).append(route_note)
     label=f'Monitor {number}'
     if wants & {'text','shapes','symbols'} and (data.get('backend') if live else backend)=='deskdive':
         label+=' · DeskDive'

@@ -519,6 +519,23 @@ class PaintObservation(unittest.TestCase):
             self.assertEqual([row['kind'] for row in symbol_candidates(sample)],
               ['barras','pontos_h','pontos_v','lupa','zoom','lixeira','enviar','corrente'])
 
+    def test_adaptive_uia_and_missing_control(self):
+        from unittest.mock import Mock
+        self._kernel.eye=Mock()
+        self._kernel.eye.scan_uia_properties.return_value=[dict(control_type='ButtonControl',name='Menu',
+            rect=(-800,10,-750,60),process_id=99,is_offscreen=False,is_password=False,is_enabled=True)]
+        q='Identifique os botões no modo adaptativo'
+        with patch('gui_vision_adapter.analyze',return_value=dict(status='OK',boxes=[[.1,.1,.2,.2]])) as teacher:
+            self.assertIn('Rota adaptativa · UIA',self.chat(q,self.ctx)['reply'])
+            teacher.assert_not_called()
+            self._kernel.eye.scan_uia_properties.return_value=[]
+            self.assertIn('sem controle na UIA',self.chat(q,self.ctx)['reply'])
+            teacher.assert_called_once()
+            self.data['regiao']=dict(box=(.1,.1,.3,.3))
+            with patch.object(va,'_read_words',return_value='Pesquisar'):
+                self.assertIn('OCR regional',self.chat(q,self.ctx)['reply'])
+            teacher.assert_called_once()
+
     def test_symbol_readout(self):
         self.install(self.icon_panel())
         r=self.chat('Quais símbolos, botões e links aparecem e o que significam?',self.ctx)
@@ -1329,6 +1346,175 @@ class CursorLearning(unittest.TestCase):
         self.assertEqual(len(memory._ui_memory['a']['confusions']),1)
         self.send('esquecer')
         self.assertFalse(memory.ui_recall('a',crop))
+
+    def test_hover_effect_blocks_attribution(self):
+        self.menu()
+        self.learner()
+        for x in (-550,-480,-480,-480):self.sample(x)
+        self.expansion.ExpandCollapseState=1
+        self.sample(-540)
+        self.expansion.ExpandCollapseState=0
+        for x in (-480,-480,-480):self.sample(x)
+        self.sample(-480,1)
+        self.expansion.ExpandCollapseState=1
+        with patch.object(self.motor,'_button_crop',return_value=Image.new('L',(20,20))):
+            self.sample(-480)
+        hover,click=self.bridge._mouse_sessions['a']['interactions']
+        self.assertEqual(hover['outcome'],'menu_expanded')
+        self.assertEqual(click['controls'],(hover['id'],))
+        self.assertTrue(click['confounded'])
+        self.assertNotIn('outcome',click)
+        self.assertIn('também ocorreu sem clique',self.send('historico')['reply'])
+
+    def test_control_review_and_temporal_order(self):
+        self.menu()
+        self.learner()
+        memory=self.hmem()
+        crop=self.icons()[0]
+        target=(self.window,(1,22),self.row['rect'])
+        with patch.object(self.motor,'_button_crop',return_value=crop):
+            for x in [-550]+[-480]*11+[-540]:self.sample(x)
+            with patch.object(self.motor.time,'monotonic',return_value=self.now):
+                memory.ui_propose('a',target,crop,crop)
+            for x in (-480,-480,-480):self.sample(x)
+            self.sample(-480,1)
+            self.expansion.ExpandCollapseState=1
+            self.sample(-480)
+        hover,click=self.bridge._mouse_sessions['a']['interactions']
+        self.assertTrue(click['reviewed'])
+        self.assertLess(hover['observed'],click['started'])
+        self.assertLess(click['started'],click['observed'])
+        self.assertEqual(len(memory._ui_memory['a']['examples']['menu_expanded']),2)
+        self.assertEqual(click['prediction'],'menu_expanded')
+
+    @staticmethod
+    def icons():
+        from PIL import ImageDraw
+        a,b=[Image.new('L',(40,40),255) for _ in range(2)]
+        for y in (8,18,28):ImageDraw.Draw(a).rectangle((5,y,34,y+3),fill=0)
+        d=ImageDraw.Draw(b)
+        d.ellipse((5,5,27,27),outline=0,width=3)
+        d.line((24,24,35,35),fill=0,width=4)
+        return a,b
+
+    def test_student_review_and_policy(self):
+        mem=self.hmem()
+        a,b=self.icons()
+        mem.ui_propose('a','other',a,a)
+        self.assertIsNone(mem.ui_student('a',a))
+        self.assertFalse(mem.ui_review('a',a,'pixels_changed','here'))
+        for _ in range(6):
+            for crop,effect in ((a,'menu_expanded'),(b,'search_focused')):
+                mem.ui_review('a',crop,effect,'here')
+        self.assertEqual(len(mem._ui_memory['a']['examples']['menu_expanded']),6)
+        self.assertEqual(mem.ui_student('a',a),'menu_expanded')
+        self.assertEqual(mem.ui_student('a',b),'search_focused')
+        self.assertIsNone(mem.ui_student('b',a))
+        self.assertEqual(mem.ui_policy('a'),'student')
+        mem.forget_ui('a')
+        self.assertIsNone(mem.ui_student('a',a))
+
+    def test_teacher_pairing_and_uncertain_button(self):
+        self.learner()
+        mem=self.hmem()
+        kernel=self.bridge._kernel
+        kernel.visual_attention=self.manager
+        self.manager.mouse_learner=self.learning
+        im=Image.new('L',(853,480),255)
+        a,b=self.icons()
+        im.paste(a,(353,100))
+        box=(354/853,101/480,392/853,139/480)
+        route={}
+        va._symbol_report(kernel,im,self.display,(0,0,1,1),self.window,lambda:None,[box],routing=route)
+        self.assertFalse(route['resolved'])
+        memory,_,scope,target,control,icon=route['proposals'][0]
+        memory.ui_propose(scope,target,control,icon)
+        self.assertNotIn('examples',mem._ui_memory['a'])
+        for _ in range(6):
+            mem.ui_review('a',a,'menu_expanded',target)
+            mem.ui_review('a',b,'search_focused',target)
+        route={}
+        answer=va._symbol_report(kernel,im,self.display,(0,0,1,1),self.window,lambda:None,routing=route)
+        self.assertIn('Hipótese do aluno local',answer)
+        self.assertTrue(route['resolved'])
+        self.scan.return_value=[self.row,dict(self.row,runtime_id=(2,55))]
+        route={}
+        va._symbol_report(kernel,im,self.display,(0,0,1,1),self.window,lambda:None,[box],routing=route)
+        self.assertNotIn('proposals',route)
+
+    def test_no_uia_requires_agreement_on_selected_crop(self):
+        self.learner()
+        mem=self.hmem()
+        kernel=self.bridge._kernel
+        kernel.visual_attention=self.manager
+        self.manager.mouse_learner=self.learning
+        a,b=self.icons()
+        for _ in range(6):
+            for im,label in ((a,'menu_expanded'),(b,'search_focused')):
+                mem.ui_review('a',im,label,1)
+                mem.ui_learn('a',im,label)
+        for selected in (False,True):
+            route={'regional':selected}
+            va._symbol_report(kernel,a,self.display,(0,0,.05,.1),None,lambda:None,routing=route)
+            self.assertEqual(route['resolved'],selected)
+        mem.ui_learn('a',a,'search_focused')
+        with patch.object(type(mem),'ui_recall',return_value=(('search_focused',.9),)):
+            route={'regional':True}
+            va._symbol_report(kernel,a,self.display,(0,0,.05,.1),None,lambda:None,routing=route)
+            self.assertFalse(route['resolved'])
+
+    def test_student_translation_and_unseen_shapes(self):
+        from PIL import ImageDraw,ImageOps
+        memory=self.hmem()
+        def draw(w,x,y):
+            a,b=[Image.new('L',(40,40),255) for _ in range(2)]
+            for j in (8,18,28):
+                ImageDraw.Draw(a).rectangle((5+x,j+y,34+x,j+y+w),fill=0)
+            d=ImageDraw.Draw(b)
+            d.ellipse((5+x,5+y,27+x,27+y),outline=0,width=w)
+            d.line((24+x,24+y,35+x,35+y),fill=0,width=w+1)
+            return a,b
+        labels=('menu_expanded','search_focused')
+        for w in (2,3,4):
+            for im,label in zip(draw(w,0,0),labels):
+                memory.ui_review('a',im,label,1)
+                memory.ui_learn('a',im,label)
+        for x in (-2,-1,1,2):
+            for y in (-2,-1,1,2):
+                for w in (2,3,4):
+                    for im,label in zip(draw(w,x,y),labels):
+                        for sample in (im,ImageOps.invert(im)):
+                            self.assertEqual(memory.ui_student('a',sample),label)
+        panel=PaintObservation().icon_panel()
+        for x in (132,210,410,508,610,706):
+            self.assertIsNone(memory.ui_student('a',panel.crop((x-27,38,x+27,92))))
+
+    def test_failure_transition_same_screen(self):
+        self.menu()
+        self.learner()
+        for x in (-550,-480,-480,-480):self.sample(x)
+        self.sample(-480,1)
+        for _ in range(8):self.sample(-480)
+        state=self.bridge._mouse_sessions['a']
+        event=state['interactions'][-1]
+        self.assertEqual(event['outcome'],'unchanged')
+        button=(self.window,*event['target'])
+        predict=self.motor._prediction
+        self.assertEqual(predict(state,button,'left'),'unchanged')
+        self.assertEqual(predict(state,button,'invoke'),'menu_expanded')
+        self.assertEqual(predict(state,button,'right'),'unknown')
+        other=(self.window,(1,23),'find','Pesquisar',(-450,100,-410,140))
+        self.assertEqual(predict(state,other,'left'),'search_focused')
+        self.assertEqual(predict(state,button,'left',bytes([120])*9),'menu_expanded')
+
+    def test_change_before_press_is_not_evidence(self):
+        self.menu()
+        self.learner()
+        for x in (-550,-480,-480,-480):self.sample(x)
+        self.expansion.ExpandCollapseState=1
+        self.sample(-480,1)
+        self.sample(-480)
+        self.assertIsNone(self.bridge._mouse_sessions['a']['interactions'][-1]['effect'])
 
     def test_delayed_menu_effect(self):
         self.menu()
