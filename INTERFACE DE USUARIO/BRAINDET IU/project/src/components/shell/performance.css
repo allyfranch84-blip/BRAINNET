@@ -95,3 +95,14 @@
   flex: 1; display: grid; place-items: center; border: 2px dashed var(--cyan);
   background: color-mix(in srgb, var(--bg-a) 90%, transparent); border-radius: 18px;
 }
+
+.bn-pair-layout { display:flex; flex-direction:column; height:100%; gap:6px; min-width:0; }
+.bn-pair-layout > .bn-chat-pair { flex:1; min-height:0; }
+.bn-pair-toolbar { display:flex; flex-wrap:wrap; gap:6px; }
+.bn-pair-toolbar :is(button,select) {
+  max-width:100%; padding:5px 9px; color:var(--text); background:var(--cell);
+  border:1px solid var(--edge); border-radius:9px; font-size:13px;
+}
+.bn-pair-toolbar select { max-width:min(100%,220px); text-overflow:ellipsis; }
+.bn-pair-toolbar :disabled { opacity:.6; }
+.bn-pair-layout [role=alert] { color:var(--err); overflow-wrap:anywhere; }

@@ -172,7 +172,11 @@ class ManagedServices:
         args, cwd = command
         try:
             with (self.scratch / (name + ".log")).open("ab") as log:
-                process = subprocess.Popen(args, cwd=cwd, env=service_env(),
+                env=service_env()
+                if name=="ollama":
+                    env.setdefault("OLLAMA_NUM_PARALLEL","2")
+                    env.setdefault("OLLAMA_MAX_LOADED_MODELS","2")
+                process = subprocess.Popen(args, cwd=cwd, env=env,
                     stdin=subprocess.DEVNULL, stdout=log, stderr=log, shell=False,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             self.processes[name] = process

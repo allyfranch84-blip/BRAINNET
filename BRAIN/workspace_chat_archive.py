@@ -93,7 +93,7 @@ def working_sources(chat_id):
             and (meta:=_anchor_metadata(r.get('text'),r.get('workingAnchor')))]
 
 
-def save(chat_id, messages, *, working_pending=()):
+def save(chat_id, messages, *, working_pending=(), expected_rows=None):
     _id(chat_id)
     if not isinstance(messages, list) or len(messages) > 10000:
         raise ValueError("Histórico excede o limite de 10.000 mensagens")
@@ -142,6 +142,8 @@ def save(chat_id, messages, *, working_pending=()):
             raise ValueError("Conversa removida; salvamento recusado.")
         prior = con.execute("SELECT title,messages FROM chats WHERE id=?", (chat_id,)).fetchone()
         prior_rows=json.loads(prior[1]) if prior else []
+        if expected_rows is not None and prior_rows!=expected_rows:
+            raise ValueError("O histórico mudou durante a geração. Resposta não gravada.")
         bound=_merge_working_anchors(rows,prior_rows,working_pending)
         raw=json.dumps(rows,ensure_ascii=False)
         if len(raw.encode('utf-8'))>16*1024*1024:

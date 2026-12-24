@@ -2197,10 +2197,11 @@ export default function MasterShell() {
   const [queueRunning,setQueueRunning]=useState(false);
   const [queueState,setQueueState]=useState(null);
   const queueRun=useRef(null);
-  const pending = isProcessing || isStopping || queueRunning;
+  const commandPending = isProcessing || isStopping || queueRunning;
   const executionRef = useRef({ id: 0, processing: false, stopping: false, queue: null });
   const makeWelcome=useCallback(()=>({id:crypto.randomUUID(),role:"ai",text:"BRAINNET pronta.",timestamp:Date.now()}),[]);
-  const archive=useChatArchive(kernel,messages,setMessages,pending,executionRef,makeWelcome);
+  const archive=useChatArchive(kernel,messages,setMessages,commandPending,executionRef,makeWelcome);
+  const pending=commandPending||archive.pairBusy;
   const [voiceOn, setVoiceOn] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState(null);
@@ -2841,7 +2842,7 @@ export default function MasterShell() {
                 ) : v === "editor" ? (
                   <motion.div key="editor" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><GuiRecoveryBoundary scope="editor" onBack={()=>navigate("home")}><Suspense fallback={<p role="status">Carregando editor…</p>}><NativeCodeEditor initialPath={linkedFile} kernel={kernel} onClose={()=>navigate("chat")} messages={messages} runEditorTurn={runEditorTurn} pendingChat={pending||archive.busy||!archive.id} fallbackChat={<ChatPanel compact messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} nativeByTask={nativeByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus}/>}/></Suspense></GuiRecoveryBoundary></motion.div>
                 ) : v === "chat" ? (
-                  <motion.div key="chat" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><ChatPair archive={archive} pending={pending} kernel={kernel}>{(request,clearRequest)=><ChatPanel paired request={request} clearRequest={clearRequest} messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} nativeByTask={nativeByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus} />}</ChatPair></motion.div>
+                  <motion.div key="chat" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><ChatPair archive={archive} pending={commandPending} kernel={kernel}>{(request,clearRequest)=><ChatPanel paired request={request} clearRequest={clearRequest} messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} nativeByTask={nativeByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus} />}</ChatPair></motion.div>
                 ) : (
                   <motion.div key="split" className="flex h-full min-h-0 min-w-0 flex-1 items-stretch" {...PAGE}>
                     <div className="min-h-0 min-w-0 shrink-0" style={{ flexBasis: `${split}%` }}><ChatPanel messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} nativeByTask={nativeByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus} /></div>

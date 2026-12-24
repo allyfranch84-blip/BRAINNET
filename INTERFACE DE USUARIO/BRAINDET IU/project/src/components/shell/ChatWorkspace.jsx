@@ -8,6 +8,8 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
   const [openIds,setOpenIds]=useState([]);
   const [pair,setPair]=useState([]);
   const drafts=useRef(new Map());
+  const mode=useRef("independent");
+  const modelChoices=useRef([]);
   function pairWith(other,left){
     if(!ready.current||pending||busy||!id||id===other||
        (!rows.some(row=>row.id===other)&&!openIds.includes(other)))return;
@@ -19,8 +21,55 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
   const last=useRef(messages);last.current=messages;
   const saved=useRef(null);
   const writes=useRef(0);
+  // Keep the normal command lane closed while either text-only request is active.
+  const running=useRef(new Map());
+  const cancelled=useRef(new Set());
+  function cancelPair(key){
+    const token=running.current.get(key);
+    if(!token)return;
+    cancelled.current.add(token);
+    setPairErrors(old=>({...old,[key]:"Cancelamento solicitado…"}));
+    kernel.call("workspace_pair_cancel",key,token);
+  }
+  const [jobs,setJobs]=useState({});
+  const [pairErrors,setPairErrors]=useState({});
+  const [revisions,setRevisions]=useState({});
+  async function sendPair(key,draft,mode,models){
+    if(!pair.includes(key)||pending||running.current.has(key)||
+       (!running.current.size&&(!ready.current||busy||executionRef.current.queue||
+       executionRef.current.processing||executionRef.current.stopping)))return;
+    const token=newId();
+    running.current.set(key,token);
+    ready.current=false;setBusy(true);
+    setJobs(old=>({...old,[key]:token}));
+    setPairErrors(old=>({...old,[key]:""}));
+    try{
+      await queue.current;
+      if(key===active.current&&last.current!==saved.current)await persist(key,last.current);
+      if(cancelled.current.has(token))throw Error("Geração cancelada.");
+      const result=await kernel.call("workspace_pair_chat",key,token,draft,mode,models);
+      if(!result?.ok||result.id!==key||result.request!==token||result.turns?.length!==2)
+        throw Error(result?.error||"Não foi possível confirmar a resposta.");
+      if(key===active.current){
+        const next=[...last.current,...result.turns];
+        saved.current=last.current=next;setMessages(next);
+      }
+      if(drafts.current.get(key)===draft)drafts.current.delete(key);
+      setPairErrors(old=>({...old,[key]:""}));
+      setRevisions(old=>({...old,[key]:token}));
+      try{await refresh();}catch{setError("Resposta salva. Lista de conversas indisponível.");}
+    }catch(e){
+      setPairErrors(old=>({...old,[key]:String(e.message||e)}));
+    }finally{
+      cancelled.current.delete(token);
+      running.current.delete(key);
+      setJobs(old=>({...old,[key]:null}));
+      if(!running.current.size){ready.current=true;setBusy(false);}
+    }
+  }
+
   useEffect(()=>{
-    const warn=e=>{if(writes.current|| (active.current&&saved.current!==last.current)){e.preventDefault();e.returnValue="";}};
+    const warn=e=>{if(running.current.size||writes.current|| (active.current&&saved.current!==last.current)){e.preventDefault();e.returnValue="";}};
     window.addEventListener("beforeunload",warn);
     return()=>window.removeEventListener("beforeunload",warn);
   },[]);
@@ -123,7 +172,7 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
     setPair(old=>old.includes(key)?[]:old);
     setOpenIds(old=>old.filter(x=>x!==key));return true;
   },[openIds,open,persist,pending,busy,executionRef]);
-  return {id,rows,folders,error,busy,ready,isCurrent,pair,setPair,pairWith,drafts,append,retry,open,openIds,close,create:()=>open(newId()),manage,
+  return {id,rows,folders,error,busy,ready,isCurrent,pair,setPair,pairWith,drafts,mode,modelChoices,sendPair,cancelPair,jobs,pairErrors,revisions,pairBusy:Object.values(jobs).some(Boolean),append,retry,open,openIds,close,create:()=>open(newId()),manage,
           fork:index=>manage("fork",active.current,index)};
 }
 const TAB_TYPE="application/x-brainnet-tab";
@@ -132,7 +181,7 @@ export function dragConversation(e,id){
   e.dataTransfer.effectAllowed="copy";
 }
 
-function PreviewChat({id,kernel,archive,blocked,activate}){
+function PreviewChat({id,kernel,archive,blocked,activate,direct=false}){
   const [preview,setPreview]=useState(null);
   const [draft,setDraft]=useState(()=>archive.drafts.current.get(id)||"");
   const scroll=useRef(null);
@@ -158,15 +207,83 @@ function PreviewChat({id,kernel,archive,blocked,activate}){
       </>}
     </div>
     <form className="bn-chat-composer" onSubmit={e=>{e.preventDefault();if(!blocked&&draft.trim())activate(draft);}}>
-      <textarea aria-label="Mensagem da segunda conversa" rows={2} disabled={archive.busy} value={draft}
-        placeholder="Escreva aqui enquanto o outro chat responde…"
+      <textarea rows={2} maxLength={direct?4000:undefined}
+        aria-label={direct?"Mensagem da conversa "+id:"Mensagem da segunda conversa"}
+        onKeyDown={e=>{if(direct&&e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){
+          e.preventDefault();if(!blocked&&preview?.messages&&draft.trim())activate(draft);
+        }}}
+        disabled={direct?!!archive.jobs[id]:archive.busy} value={draft}
+        placeholder={direct?"Mensagem · Shift + Enter para nova linha":"Escreva aqui enquanto o outro chat responde…"}
         onChange={e=>{archive.drafts.current.set(id,e.target.value);setDraft(e.target.value);}}/>
-      <button type="submit" disabled={blocked||!preview?.messages||!draft.trim()}>Enviar</button>
+      {direct&&archive.jobs[id]?<button type="button" onClick={()=>archive.cancelPair(id)}>Parar</button>:
+       <button type="submit" disabled={blocked||!preview?.messages||!draft.trim()}>Enviar</button>}
     </form>
   </div>;
 }
 
+function ParallelChats({archive,kernel,pending,mode,setMode}){
+  const [catalog,setCatalog]=useState([]);
+  const [selection,setSelection]=useState([]);
+  const [status,setStatus]=useState("Consultando o Ollama local…");
+  const [retry,setRetry]=useState(0);
+  useEffect(()=>{
+    let live=true;
+    kernel.call("workspace_pair_models").then(r=>{
+      if(!live)return;
+      const available=r?.ok&&Array.isArray(r.models)?r.models:[];
+      setCatalog(available);
+      const retained=archive.modelChoices.current.filter(name=>available.includes(name));
+      setSelection([...new Set([...retained,...available])].slice(0,2));
+      setStatus(r?.error||(!available.length?"Nenhum modelo local de 0,6B encontrado.":""));
+    });
+    return ()=>{live=false;};
+  },[kernel.call,retry,archive.modelChoices]);
+  const shared=mode==="shared";
+  const missing=shared?!selection[0]:!selection[1]||selection[0]===selection[1];
+  const blocked=pending||archive.busy;
+  function choose(index,name){
+    const next=[...selection];
+    if(next[1-index]===name)next[1-index]=next[index];
+    next[index]=name;archive.modelChoices.current=next;setSelection(next);
+  }
+  return <div className="bn-pair-layout">
+    <div className="bn-pair-toolbar">
+      <select aria-label="Modo do chat dividido" value={mode} disabled={blocked} onChange={e=>setMode(e.target.value)}>
+        <option value="independent">Independentes</option>
+        <option value="cooperative">Cooperativos</option>
+        <option value="shared">Compartilhado</option>
+      </select>
+      {(shared?[0]:[0,1]).map(i=><select key={i} aria-label={shared?"Modelo compartilhado":i?"Modelo da direita":"Modelo da esquerda"}
+          disabled={blocked||!catalog.length} value={selection[i]||""} onChange={e=>choose(i,e.target.value)}>
+          {!selection[i]&&<option value="">Falta um modelo</option>}
+          {catalog.map(name=><option key={name} value={name}>{name}</option>)}
+        </select>)}
+        <button disabled={blocked} onClick={()=>setRetry(x=>x+1)}>Atualizar</button>
+      <button disabled={blocked} onClick={()=>setMode("tools")}>Ferramentas</button>
+      <button disabled={blocked} onClick={()=>archive.setPair([])}>Encerrar divisão</button>
+    </div>
+    <small role="status">{status||(missing?"Instale dois modelos distintos de 0,6B ou escolha Compartilhado.":mode==="cooperative"?
+      "Cada lado escreve com seu modelo e usa o outro para revisar. Os históricos continuam separados.":
+      shared?"Um modelo atende as duas conversas com históricos separados.":"Um modelo por conversa. Use Ferramentas para comandos e ações.")}</small>
+    <div className="bn-chat-pair" data-split="true">
+      {archive.pair.map((id,i)=>{
+        const models=shared?[selection[0]]:[selection[i],selection[1-i]];
+        const title=archive.rows.find(r=>r.id===id)?.title||"Nova conversa";
+        return <section className="bn-chat-column" key={id}>
+          <header><strong title={title}>{title}</strong><small>{archive.jobs[id]?"Gerando…":i?"Direita":"Esquerda"}</small></header>
+          {archive.pairErrors[id]&&<small role="alert">{archive.pairErrors[id]}</small>}
+          <PreviewChat key={archive.revisions[id]||id} id={id} archive={archive} kernel={kernel}
+            direct blocked={missing||pending||!!archive.jobs[id]||(archive.busy&&!archive.pairBusy)}
+            activate={draft=>archive.sendPair(id,draft,mode,models)}/>
+        </section>;
+      })}
+    </div>
+  </div>;
+}
+
 export function ChatPair({archive,pending,kernel,children}){
+  const [mode,changeMode]=useState(()=>archive.mode.current);
+  const setMode=value=>{archive.mode.current=value;changeMode(value);};
   const [highlight,setHighlight]=useState(false);
   const [request,setRequest]=useState(null);
   useEffect(()=>{
@@ -195,6 +312,7 @@ export function ChatPair({archive,pending,kernel,children}){
     const box=e.currentTarget.getBoundingClientRect();
     archive.pairWith(item.id,e.clientX<box.left+box.width/2);
   }
+  if(split&&mode!=="tools")return <ParallelChats archive={archive} kernel={kernel} pending={pending} mode={mode} setMode={setMode}/>;
   return <div className="bn-chat-pair" data-split={split} onDragOverCapture={over} onDropCapture={drop}
     onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget))setHighlight(false);}}>
     {highlight&&<div className="bn-pair-drop"><span>Soltar à esquerda</span><span>Soltar à direita</span></div>}
@@ -208,7 +326,7 @@ export function ChatPair({archive,pending,kernel,children}){
       return <section key={id||"loading"} className="bn-chat-column" data-current={active}>
         {split&&<header>
           <strong title={title}>{title}</strong>
-          {active?<small>Ativa</small>:<button disabled={blocked} onClick={()=>activate()}>Ativar</button>}
+          {active?<button disabled={blocked} onClick={()=>setMode("independent")}>Modelos paralelos</button>:<button disabled={blocked} onClick={()=>activate()}>Ativar</button>}
           {!active&&<button aria-label="Encerrar divisão" title="Encerrar divisão" onClick={()=>archive.setPair([])}>×</button>}
         </header>}
         {active?children(request,()=>setRequest(null)): <PreviewChat id={id} kernel={kernel} archive={archive} blocked={blocked} activate={activate}/>}
