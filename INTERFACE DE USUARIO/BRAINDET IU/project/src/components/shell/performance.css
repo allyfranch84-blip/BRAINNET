@@ -16,3 +16,45 @@
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
+
+/* Static paint only. Keep text opaque and never sample content behind a pane. */
+.bn-settings-card { background: var(--glass); }
+.bn-glass-options {
+  min-width: 0;
+  margin: 0;
+  padding: 8px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+}
+.bn-glass-options legend { padding: 0 6px; font-weight: 600; }
+.bn-glass-options small { display: block; margin-bottom: 6px; }
+.bn-glass-options label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  cursor: pointer;
+}
+.bn-glass-options input { accent-color: var(--cyan); cursor: pointer; }
+.bn-glass-options input:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+
+@media (forced-colors: none) {
+  [data-shell-glass] :is(.bn-side, .bn-tabs, .bn-settings-card, .bn-home-settings, .bn-notes, .bn-shell-head) {
+    background: var(--bn-reflection, none) var(--bg-a);
+    background-color: rgb(from var(--cell) r g b / 1);
+    box-shadow: var(--bn-highlight, none);
+  }
+  [data-shell-glass] .bn-tabs { border-radius: 10px 10px 0 0; }
+  [data-shell-glass~="side"] .bn-side { background-color: color-mix(in srgb, var(--cell) 74%, transparent); }
+  [data-shell-glass~="tabs"] .bn-tabs { background-color: color-mix(in srgb, var(--cell) 38%, transparent); }
+  [data-shell-glass~="panels"] :is(.bn-settings-card, .bn-home-settings, .bn-notes, .bn-shell-head) {
+    background-color: color-mix(in srgb, var(--cell) 64%, transparent);
+  }
+  [data-shell-glass~="shine"] {
+    --bn-reflection: linear-gradient(145deg, color-mix(in srgb, var(--spec) 36%, transparent), transparent 38%, transparent 72%, color-mix(in srgb, var(--rim) 9%, transparent));
+  }
+  [data-shell-glass~="rim"] {
+    --bn-highlight: inset 0 1px var(--spec), inset 0 0 0 1px color-mix(in srgb, var(--rim) 36%, transparent);
+  }
+}

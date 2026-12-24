@@ -1,7 +1,8 @@
 import React, {useEffect,useState} from "react";
+import {GLASS_OPTIONS} from "./useShellSettings";
 import ThemePicker from "./ThemePicker";
 import RemoteChatLauncher from "./RemoteChatLauncher";
-export default function SettingsPage({theme,onToggleTheme,browserPreference,onBrowserPreference,browserPreferenceError,autoMemory,onAutoMemory,lite,onLite,showPointers,onShowPointers,onHotbar,kernel,homeLayout,onBack}){
+export default function SettingsPage({theme,onToggleTheme,browserPreference,onBrowserPreference,browserPreferenceError,autoMemory,onAutoMemory,lite,onLite,glass,onGlass,showPointers,onShowPointers,onHotbar,kernel,homeLayout,onBack}){
  const [reviewPrefs,setReviewPrefs]=useState(null);
  const [reviewBusy,setReviewBusy]=useState(false);
  const [reviewResult,setReviewResult]=useState(null);
@@ -28,22 +29,34 @@ export default function SettingsPage({theme,onToggleTheme,browserPreference,onBr
   }catch(e){setReviewError(String(e.message||e));}finally{setReviewBusy(false);}
  }
  const reviewStates={PREVIEW_READY:"Propostas disponíveis",NO_SUPPORTED_PATTERN:"Nenhuma analogia sustentada nesta revisão",NO_EVIDENCE:"Sem relações elegíveis no chat ativo",WINDOW_LIMIT:"Janela excedida; revisão não concluída",TIME_LIMIT:"Orçamento de tempo atingido",DEFERRED:"Adiada por orçamento, carga ou outra tarefa",DISABLED:"Desativada",UNAVAILABLE:"Indisponível",SCOPE_REJECTED:"Escopo alterado ou indisponível",PREFERENCE_CHANGED:"Preferência alterada",CANCELLED:"Cancelada",UNSUPPORTED_RELATION_FORMAT:"Formato de relação incompatível"};
- const card={border:"1px solid var(--edge)",borderRadius:16,padding:18,background:"var(--glass)",display:"flex",flexDirection:"column",gap:14};
+ const card={border:"1px solid var(--edge)",borderRadius:16,padding:18,display:"flex",flexDirection:"column",gap:14};
  const line={display:"flex",alignItems:"center",justifyContent:"space-between",gap:14,flexWrap:"wrap"};
  return <div style={{height:"100%",overflowY:"auto",padding:12,display:"flex",flexDirection:"column",gap:16}}>
   <header style={line}><div><h1 style={{fontSize:34,fontWeight:300}}>Configurações</h1><p style={{opacity:.7}}>Preferências e conexões da BRAINNET</p></div><button className="bn-field" onClick={onBack}>Voltar ao início</button></header>
-  <section style={card}><h2 style={{fontSize:20}}>Aparência e desempenho</h2>
+  <section className="bn-settings-card" style={card}><h2 style={{fontSize:20}}>Aparência e desempenho</h2>
    <label style={line}>Tema <ThemePicker theme={theme} onToggle={onToggleTheme}/></label>
-   <label style={line}><span>Modo leve<small style={{display:"block",opacity:.7}}>Reduz efeitos visuais da interface</small></span><input type="checkbox" checked={lite} onChange={e=>onLite(e.target.checked)}/></label>
+   <label style={line}><span>Modo leve<small style={{display:"block",opacity:.7}}>Reduz animações e desativa o desfoque</small></span><input type="checkbox" checked={lite} onChange={e=>onLite(e.target.checked)}/></label>
+   <fieldset className="bn-glass-options">
+    <legend>Efeitos de transparência</legend>
+    <small>Escolha cada efeito separadamente, inclusive no modo leve. Os painéis incluem Notas e Configurações.</small>
+    {GLASS_OPTIONS.map(([key,label]) => (
+     <label key={key}>{label}
+      <input type="checkbox" checked={glass.includes(key)} onChange={e=>{
+       const enabled=e.target.checked;
+       onGlass(previous=>enabled ? [...previous,key] : previous.filter(item=>item!==key));
+      }}/>
+     </label>
+    ))}
+   </fieldset>
    <label style={line}>Indicadores de ações <input type="checkbox" checked={showPointers} onChange={e=>onShowPointers(e.target.checked)}/></label>
    <div style={line}><span>Hotbar</span><button className="bn-field" disabled={kernel.bridge!=="pywebview"} onClick={onHotbar}>Abrir Hotbar</button></div>
   </section>
-  <section style={card}><h2 style={{fontSize:20}}>Cognição e navegação</h2>
+  <section className="bn-settings-card" style={card}><h2 style={{fontSize:20}}>Cognição e navegação</h2>
    <label style={line}><span>Memória seletiva automática<small style={{display:"block",opacity:.7}}>Registra preferências e objetivos explícitos como notas locais.</small></span><input type="checkbox" checked={autoMemory} onChange={e=>onAutoMemory(e.target.checked)}/></label>
    <label style={line}>Navegador padrão <select className="bn-field" value={browserPreference} onChange={e=>onBrowserPreference(e.target.value)}><option value="ask">Perguntar</option><option value="internal">Interno por padrão</option></select></label>
    {browserPreferenceError&&<p role="alert">{browserPreferenceError}</p>}
   </section>
-  <section style={card}><h2 style={{fontSize:20}}>Reestruturação da memória</h2>
+  <section className="bn-settings-card" style={card}><h2 style={{fontSize:20}}>Reestruturação da memória</h2>
    <p style={{opacity:.8}}>Prévia não destrutiva de analogias entre relações armazenadas no H-MEM do chat ativo. Não altera fatos nem apaga memórias.</p>
    <label style={line}>Modo <select className="bn-field" disabled={!reviewPrefs||reviewBusy} value={reviewPrefs?.mode||"off"} onChange={e=>saveReview(e.target.value,reviewPrefs.level)}><option value="off">Desativada</option><option value="manual">Manual</option><option value="auto">Automática após aquisição</option></select></label>
    <label style={line}>Orçamento <select className="bn-field" disabled={!reviewPrefs||reviewBusy} value={reviewPrefs?.level||"reduced"} onChange={e=>saveReview(reviewPrefs.mode,e.target.value)}><option value="reduced">Reduzido · 16 relações / 4 pares</option><option value="normal">Normal · 48 relações / 12 pares</option></select></label>
@@ -59,7 +72,7 @@ export default function SettingsPage({theme,onToggleTheme,browserPreference,onBr
      <small>Hipótese estrutural não verificada; nenhuma conexão permanente gravada.</small></div>)}
    </div>}
   </section>
-  <section style={card}><h2 style={{fontSize:20}}>ChatGPT e colaboração</h2><RemoteChatLauncher kernel={kernel}/></section>
-  <section style={card}><h2 style={{fontSize:20}}>Organização da Home</h2><p>Arraste os blocos para reorganizá-los dentro de Sistema ou Habilidades.</p><button className="bn-field" disabled={!homeLayout.ready} onClick={homeLayout.reset}>Restaurar disposição original</button>{homeLayout.notice&&<small role="status">{homeLayout.notice}</small>}</section>
+  <section className="bn-settings-card" style={card}><h2 style={{fontSize:20}}>ChatGPT e colaboração</h2><RemoteChatLauncher kernel={kernel}/></section>
+  <section className="bn-settings-card" style={card}><h2 style={{fontSize:20}}>Organização da Home</h2><p>Arraste os blocos para reorganizá-los dentro de Sistema ou Habilidades.</p><button className="bn-field" disabled={!homeLayout.ready} onClick={homeLayout.reset}>Restaurar disposição original</button>{homeLayout.notice&&<small role="status">{homeLayout.notice}</small>}</section>
  </div>;
 }

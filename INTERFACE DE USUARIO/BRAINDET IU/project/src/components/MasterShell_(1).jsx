@@ -2085,7 +2085,7 @@ export default function MasterShell() {
     return () => window.removeEventListener('aios:stream', onStream);
   }, []);
 
-  const {theme, toggleTheme, lite, setLite} = useShellSettings(kernel);
+  const {theme, toggleTheme, lite, setLite, glass, setGlass} = useShellSettings(kernel);
 
   // 2. CONTROLE DO MENU LATERAL
   const [menuOpen, setMenuOpen] = useState(() => {
@@ -2815,7 +2815,7 @@ export default function MasterShell() {
                 ) : ["semantic","automations"].includes(v) ? (
                   <motion.div key={v} className="h-full min-h-0 min-w-0 flex-1" {...PAGE}>{v==="semantic"?<KnowledgeGraph kernel={kernel} kind="concept" scopeKey={archive.id}/>:<CognitiveStatus type={v} task={taskTelemetry} conversationStatus={conversationStatus} skills={skills} kernel={kernel}/>}</motion.div>
                 ) : v === "settings" ? (
-                  <motion.div key="settings" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><SettingsPage theme={theme} onToggleTheme={toggleTheme} browserPreference={browserPreference} onBrowserPreference={changeBrowserPreference} browserPreferenceError={browserPreferenceError} autoMemory={autoMemory} onAutoMemory={toggleAutoMemory} lite={lite} onLite={setLite} showPointers={showPointers} onShowPointers={setShowPointers} onHotbar={toggleWidget} kernel={kernel} homeLayout={homeLayout} onBack={()=>navigate("home")}/></motion.div>
+                  <motion.div key="settings" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><SettingsPage theme={theme} onToggleTheme={toggleTheme} browserPreference={browserPreference} onBrowserPreference={changeBrowserPreference} browserPreferenceError={browserPreferenceError} autoMemory={autoMemory} onAutoMemory={toggleAutoMemory} lite={lite} onLite={setLite} glass={glass} onGlass={setGlass} showPointers={showPointers} onShowPointers={setShowPointers} onHotbar={toggleWidget} kernel={kernel} homeLayout={homeLayout} onBack={()=>navigate("home")}/></motion.div>
                 ) : v === "editor" ? (
                   <motion.div key="editor" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><GuiRecoveryBoundary scope="editor" onBack={()=>navigate("home")}><Suspense fallback={<p role="status">Carregando editor…</p>}><NativeCodeEditor initialPath={linkedFile} kernel={kernel} onClose={()=>navigate("chat")} messages={messages} runEditorTurn={runEditorTurn} pendingChat={pending||archive.busy||!archive.id} fallbackChat={<ChatPanel compact messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} nativeByTask={nativeByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus}/>}/></Suspense></GuiRecoveryBoundary></motion.div>
                 ) : v === "chat" ? (

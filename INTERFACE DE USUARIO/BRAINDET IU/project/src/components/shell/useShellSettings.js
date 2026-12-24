@@ -14,7 +14,27 @@ function save(key, value) {
   try { localStorage.setItem(key, value); } catch {}
 }
 
+export const GLASS_OPTIONS = [
+  ["side", "Barra lateral translúcida"],
+  ["tabs", "Barra de abas translúcida"],
+  ["panels", "Painéis translúcidos"],
+  ["shine", "Reflexo de vidro"],
+  ["rim", "Bordas iluminadas"],
+];
+
+function readGlass() {
+  const saved = read("brainnet_glass_v1", "side tabs panels shine").split(" ");
+  return GLASS_OPTIONS.map(([key]) => key).filter(key => saved.includes(key));
+}
+
 export function useShellSettings(kernel) {
+  const [glass, setGlass] = useState(readGlass);
+  useEffect(() => {
+    const tokens = glass.join(" ");
+    document.documentElement.dataset.shellGlass = tokens;
+    save("brainnet_glass_v1", tokens);
+  }, [glass]);
+
   const [theme, setTheme] = useState(
     () => validTheme(read("brainnet_theme", "dark"))
   );
@@ -53,5 +73,5 @@ export function useShellSettings(kernel) {
     chooseTheme(keys[(keys.indexOf(theme) + 1) % keys.length]);
   }, [theme, chooseTheme]);
 
-  return {theme, toggleTheme, lite, setLite};
+  return {theme, toggleTheme, lite, setLite, glass, setGlass};
 }
