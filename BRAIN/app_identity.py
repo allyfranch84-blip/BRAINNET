@@ -1,6 +1,7 @@
 """Read observed executable metadata; derive names without an application catalog."""
 from functools import lru_cache
 import os
+import re
 import unicodedata
 
 def words(value):
@@ -55,3 +56,42 @@ def matching_windows(entity,windows):
     # Abbreviations shared by distinct executable names are not identities.
     if len({key(w.get('app')) for w in matches})>1:return []
     return matches
+
+# Adapted from ThinkFlowLab/openSkydive first_look.py, revision
+# 9b5e30aafa44027b4010201576043b0fc7af1111 (Apache-2.0).
+# The upstream chooses a running app to read before a model call. Here the
+# selector returns metadata only: no new read, driver, focus or permission.
+# Modified to require complete observed names and reject ambiguous windows.
+def named_window_candidate(request, windows):
+    """Select one observed app/window by full name; no fuzzy or title match."""
+    if not isinstance(request,str) or not request or len(request)>4096:
+        return None
+    def fold(value):
+        return unicodedata.normalize('NFKC',value).casefold()
+    text=fold(request)
+    # Keep punctuation used in application names (Paint.NET, Notepad++).
+    # A bare dot at the end of a sentence is not a name suffix.
+    names=[]
+    for w in windows[:256]:
+        app=w.get('app')
+        if not isinstance(app,str) or not app or w.get('owned'):
+            continue
+        labels=[app,app[:-4] if app.casefold().endswith('.exe') else app]
+        observed=w.get('product_labels')
+        if isinstance(observed,(list,tuple)):
+            labels.extend(x for x in observed[:12] if isinstance(x,str))
+        for label in set(labels):
+            if not 2<=len(label)<=120:continue
+            n=fold(label.strip())
+            if not n:continue
+            for match in re.finditer(r'(?<![\w+#.\-])'+re.escape(n)+r'(?![\w+#\-]|\.[\w])',text):
+                names.append((match.start(),match.end(),w))
+                if len(names)>512:return None  # bounded ambiguity work
+    # As upstream first_look does, a longer explicitly named app supersedes
+    # a shorter name contained in that same occurrence, not a separate app
+    # mentioned elsewhere in the request.
+    prominent=[(start,end,w) for start,end,w in names if not any(
+        a<=start and end<=b and (a<start or end<b)
+        for a,b,_ in names)]
+    matches={(w.get('hwnd'),w.get('pid'),w.get('started')):w for _,_,w in prominent}
+    return next(iter(matches.values())) if len(matches)==1 else None

@@ -171,3 +171,26 @@ A memória temporária conserva a identidade da janela, resumos visuais, posiç�
 5. Se o controle se deslocar ou o efeito permanecer incerto, a releitura pode sugerir nova localização ou revisão da região. Nenhuma segunda ação é disparada automaticamente. Uma mudança de janela pode impedir a releitura.
 
 Essas duas rotas executam no máximo uma ativação confirmada. Não digitam termos nem enviam mensagens. Os testes desta etapa usam UIA e área de trabalho simuladas. Ainda é necessário medir o ciclo em aplicativos Windows reais.
+
+## Assimilação OpenSkydive — primeiro recorte de contexto (revisão)
+
+Fonte: [ThinkFlowLab/openSkydive, first_look.py, 9b5e30a](https://github.com/ThinkFlowLab/openSkydive/blob/9b5e30aafa44027b4010201576043b0fc7af1111/bridge/openskydive_bridge/first_look.py).
+Licença Apache-2.0, cópia em `docs/third_party/licenses/OpenSkydive-APACHE-2.0.txt`.
+Adaptação da seleção de aplicativo explicitamente nomeado: aqui é consultado o inventário
+já observado pela BrainNet (nome de processo e metadados de produto), sem introduzir o
+driver externo nem executar uma leitura, foco ou clique. Exige nome completo; não
+herda o fallback por prefixo. Menções separadas ou duas janelas compatíveis não
+permitem recorte. Nome não é autorização: `ground_plan` e o atuador existente continuam
+responsáveis pelo contrato e verificação.
+
+O consumidor é `CognitiveContext.planner_context`, incorporado ao prompt real do
+planejador motor por `_execute_semantic_motor`. Com candidato único, reduz a lista
+de aplicações e hipóteses de finalidade enviadas ao LLM; sem candidato, mantém
+o contexto anterior. Não filtra o próprio pedido nem substitui histórico por
+autoridade. Metadados da janela e textos da GUI não são publicados. Nenhuma nova
+inferência, captura contínua, dependência ou memória paralela.
+
+DeskDive continua sendo o adaptador de observação fixado em f785829 descrito acima;
+o código nativo Rust e o driver OpenSkydive ainda não foram incorporados ao
+repositório. Próximo passo: comparar as observações na mesma cena Paint, com
+identidade de janela, monitor e escala física, antes de portar execução.
