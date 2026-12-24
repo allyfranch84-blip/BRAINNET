@@ -18,12 +18,14 @@ export const GLASS_OPTIONS = [
   ["side", "Barra lateral translúcida"],
   ["tabs", "Barra de abas translúcida"],
   ["panels", "Painéis translúcidos"],
+  ["chat", "Conversas translúcidas"],
   ["shine", "Reflexo de vidro"],
   ["rim", "Bordas iluminadas"],
 ];
 
 function readGlass() {
-  const saved = read("brainnet_glass_v1", "side tabs panels shine").split(" ");
+  const previous = read("brainnet_glass_v1", "side tabs panels shine");
+  const saved = read("brainnet_glass_v2", previous.includes("panels") ? previous+" chat" : previous).split(" ");
   return GLASS_OPTIONS.map(([key]) => key).filter(key => saved.includes(key));
 }
 
@@ -32,7 +34,7 @@ export function useShellSettings(kernel) {
   useEffect(() => {
     const tokens = glass.join(" ");
     document.documentElement.dataset.shellGlass = tokens;
-    save("brainnet_glass_v1", tokens);
+    save("brainnet_glass_v2", tokens);
   }, [glass]);
 
   const [theme, setTheme] = useState(

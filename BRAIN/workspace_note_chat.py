@@ -427,7 +427,11 @@ def selective_memory_turn(bridge,text,*,automatic=False):
     if not isinstance(scope,str) or not scope:return None
     raw=text.strip()
     explicit=re.fullmatch(r'(?:lembre(?:-se)?|memorize|guarde na memória)\s+(?:que\s+)?(.+)',raw,re.I)
-    if explicit:
+    scoped=re.fullmatch(r'/mem[oó]ria\s+(individual|coletiva)(?:\s+(.+))?',raw,re.I|re.S)
+    if scoped:
+        body=(scoped[2] or '').strip()
+        origin='CHAT_USER' if scoped[1].casefold()=='individual' else 'EXPLICIT_USER'
+    elif explicit:
         body=explicit[1].strip()
         origin='EXPLICIT_USER'
     elif automatic and re.fullmatch(r'(?:eu prefiro|prefiro|meu objetivo [ée]|minha preferência [ée])\s+[^?!;\n]{8,650}[.!]?',raw,re.I):
@@ -451,14 +455,17 @@ def selective_memory_turn(bridge,text,*,automatic=False):
         ('Registrei sua declaração como memória pessoal.' if created else 'Essa memória pessoal já está registrada.')+
         ' Você pode editar ou excluir a nota; não é um fato verificado sobre o mundo.',frame,ref,True)
     out['reply']=('Registrei sua declaração como memória pessoal.' if created else 'Essa memória pessoal já está registrada.')+' Você pode editar ou excluir a nota.'
+    if scoped:
+        destination='desta conversa' if origin=='CHAT_USER' else 'coletiva'
+        out['reply']=('Salvei na memória ' if created else 'Já estava na memória ')+destination+'. Você pode editar ou excluir em Notas.'
     out['memory_origin']=origin
     return out
 
-def relevant_note_memories(query,selected=()):
+def relevant_note_memories(query,selected=(),*,scope=None):
     """Retrieve only small user-declared context, without changing permissions."""
     result=list(selected)
     if len(result)>=3:return result
-    try:rows=Notes().relevant_memories(query,limit=3-len(result))
+    try:rows=Notes().relevant_memories(query,limit=3-len(result),scope=scope)
     except (ValueError,OSError,sqlite3.Error):return result
     seen={n['title'] for n in result}
     return result+[n for n in rows if n['title'] not in seen]

@@ -136,12 +136,15 @@ class Notes:
 
     def remember(self,body,origin,scope):
         """Only user-declared text, not model guesses. Idempotent exact memory."""
-        if origin not in ('EXPLICIT_USER','AUTO_USER_DECLARATION') or not isinstance(body,str) or not 8<=len(body)<=700:
+        if origin not in ('EXPLICIT_USER','AUTO_USER_DECLARATION','CHAT_USER') or not isinstance(body,str) or not 8<=len(body)<=700:
             raise ValueError('Memória inválida')
         if not isinstance(scope,str) or not scope or len(scope)>120:raise ValueError('Escopo inválido')
-        digest=hashlib.sha256(body.strip().casefold().encode()).hexdigest()[:16]
+        identity=body.strip().casefold()
+        if origin=='CHAT_USER':
+            identity=scope+'\0'+identity
+        digest=hashlib.sha256(identity.encode()).hexdigest()[:16]
         label=' '.join(body.split())[:65]
-        title='Memória · '+label+' · '+digest
+        title=('Memória do chat · ' if origin=='CHAT_USER' else 'Memória · ')+label+' · '+digest
         with self.db() as c:
             c.execute('BEGIN IMMEDIATE')
             row=c.execute('SELECT n.id,n.body FROM notes n JOIN note_memory m ON m.note_id=n.id WHERE n.title_key=?',(title.casefold(),)).fetchone()
@@ -163,18 +166,21 @@ class Notes:
         stop={'para','como','sobre','esta','esse','essa','isso','quero','gosto','prefiro','sempre','quando','porque','meu','minha','mais','muito','qual','quais','pelo','pela','cada','deve','usar','entre','nota','notas','memoria','lembre','lembra','voce','você','pode','tenho','fazer','seria','aqui','tudo','tambem','também','conteudo','conteúdo'}
         return {w for w in re.findall(r'[^\W\d_]{4,}',text.casefold()) if w not in stop}
 
-    def relevant_memories(self,query,limit=3):
+    def relevant_memories(self,query,limit=3,*,scope=None):
         """Bounded lexical retrieval; not semantic identity or user profiling."""
         terms=self._terms(query)
         if not terms:return []
         with self.db() as c:
-            rows=c.execute('SELECT n.id,n.title,n.body,n.revision,m.origin FROM notes n JOIN note_memory m ON m.note_id=n.id ORDER BY n.updated DESC LIMIT 250').fetchall()
+            rows=c.execute('''SELECT n.id,n.title,n.body,n.revision,m.origin
+                FROM notes n JOIN note_memory m ON m.note_id=n.id
+                WHERE m.origin!='CHAT_USER' OR m.scope=?
+                ORDER BY n.updated DESC LIMIT 250''',(scope,)).fetchall()
         ranked=[]
         for r in rows:
             common=terms & self._terms(r['body'])
             if len(common)>=2:
                 ranked.append((len(common),r))
-        ranked.sort(key=lambda pair:-pair[0])
+        ranked.sort(key=lambda pair:(-pair[0],pair[1]['origin']!='CHAT_USER'))
         return [{'id':r['id'],'title':r['title'],'revision':r['revision'],'body':r['body'][:700],
                  'origin':r['origin'],'status':'USER_DECLARATION_NOT_VERIFIED','truncated':len(r['body'])>700}
                 for _,r in ranked[:max(0,min(3,limit))]]

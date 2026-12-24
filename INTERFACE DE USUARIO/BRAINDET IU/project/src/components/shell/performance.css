@@ -40,7 +40,7 @@
 .bn-glass-options input:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
 
 @media (forced-colors: none) {
-  [data-shell-glass] :is(.bn-side, .bn-tabs, .bn-settings-card, .bn-home-settings, .bn-notes, .bn-shell-head) {
+  [data-shell-glass] :is(.bn-side, .bn-tabs, .bn-chat-glass, .bn-settings-card, .bn-home-settings, .bn-notes, .bn-shell-head) {
     background: var(--bn-reflection, none) var(--bg-a);
     background-color: rgb(from var(--cell) r g b / 1);
     box-shadow: var(--bn-highlight, none);
@@ -51,10 +51,47 @@
   [data-shell-glass~="panels"] :is(.bn-settings-card, .bn-home-settings, .bn-notes, .bn-shell-head) {
     background-color: color-mix(in srgb, var(--cell) 64%, transparent);
   }
+  [data-shell-glass~="chat"] .bn-chat-glass { background-color: color-mix(in srgb, var(--cell) 58%, transparent); }
+  [data-shell-glass~="chat"] .bn-chat-composer { background-color: color-mix(in srgb, var(--cell) 62%, transparent); }
   [data-shell-glass~="shine"] {
     --bn-reflection: linear-gradient(145deg, color-mix(in srgb, var(--spec) 36%, transparent), transparent 38%, transparent 72%, color-mix(in srgb, var(--rim) 9%, transparent));
   }
   [data-shell-glass~="rim"] {
     --bn-highlight: inset 0 1px var(--spec), inset 0 0 0 1px color-mix(in srgb, var(--rim) 36%, transparent);
   }
+}
+
+.bn-chat-pair {
+  position: relative; display: flex; gap: 10px;
+  height: 100%; min-height: 0; min-width: 0; overflow-x: auto;
+}
+.bn-chat-column { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; min-height: 0; }
+.bn-chat-pair[data-split="true"] .bn-chat-column { min-width: 300px; }
+.bn-chat-column > .bn-chat-panel, .bn-preview-chat { flex: 1 1 0; min-height: 0; }
+.bn-chat-column > header { display: flex; align-items: center; gap: 8px; height: 38px; flex-shrink: 0; }
+.bn-chat-column > header strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bn-chat-column[data-current="true"] > header { color: var(--cyan); }
+.bn-chat-column > header button, .bn-preview-chat button {
+  padding: 4px 10px; background: var(--chip); color: var(--text);
+  border: 1px solid var(--edge); border-radius: 8px; cursor: pointer;
+}
+.bn-chat-column > header button:disabled, .bn-preview-chat button:disabled { opacity: .55; cursor: default; }
+.bn-preview-chat {
+  display: flex; flex-direction: column; border-radius: 18px;
+  border: 1px solid var(--edge); padding: 16px; overflow: hidden;
+}
+.bn-preview-history { overflow-y: auto; flex: 1; user-select: text; overflow-wrap: anywhere; }
+.bn-preview-history article { padding: 12px; margin-bottom: 10px; background: var(--chip); border-radius: 14px; }
+.bn-preview-history article div { white-space: pre-wrap; font-size: 14px; line-height: 1.65; }
+.bn-preview-history article strong { font-size: 12px; color: var(--cyan); }
+.bn-preview-history article[data-role="user"] { margin-left: 12%; background: var(--bubble-user); }
+.bn-preview-chat form { display: flex; align-items: center; gap: 8px; }
+.bn-preview-chat textarea { min-width: 0; flex: 1; resize: vertical; max-height: 140px; color: var(--text); background: transparent; }
+.bn-pair-drop {
+  position: absolute; inset: 0; display: flex; gap: 8px; z-index: 45;
+  pointer-events: none; color: var(--cyan); font-weight: 600;
+}
+.bn-pair-drop span {
+  flex: 1; display: grid; place-items: center; border: 2px dashed var(--cyan);
+  background: color-mix(in srgb, var(--bg-a) 90%, transparent); border-radius: 18px;
 }

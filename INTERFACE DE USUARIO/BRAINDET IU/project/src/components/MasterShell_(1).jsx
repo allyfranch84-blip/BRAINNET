@@ -55,7 +55,7 @@ import BrowserDockLayout from "./shell/BrowserDockLayout";
 import StructuredVisual,{chatVisual} from "./shell/StructuredVisual";
 import BrowserPane from "./shell/BrowserPane";
 import {addRecentSite} from "./shell/browserNavigation.mjs";
-import {useChatArchive,MicControl} from "./shell/ChatWorkspace";
+import {useChatArchive,MicControl,ChatPair} from "./shell/ChatWorkspace";
 import CognitiveActivity from "./shell/CognitiveActivity.jsx";
 import {acceptNativeThinking} from "./shell/nativeThinking.mjs";
 import SemanticTrainer from "./SemanticTrainer";
@@ -457,9 +457,9 @@ function Atmosphere() {
 /* ── 6. Primitivos: Bolha, Orbe ────────────────────────────────── */
 const Bubble = React.forwardRef(function Bubble({ className = "", inner = "", style, tag, smoke = 0, morph = "a", delay = 0, children, ...rest }, ref) {
   const { lite } = useContext(ShellFxCtx);
-  if (lite) return (
+  if (lite || tag==="comms") return (
     <div ref={ref} className={`relative overflow-hidden ${className}`}
-         style={{background:"var(--glass)",
+         style={{background:tag==="comms"?undefined:"var(--glass)",
                  border:"1px solid var(--edge)",
                  borderRadius:18, ...style}}>
       <div className={`relative h-full min-h-0 ${inner}`}>
@@ -1152,11 +1152,26 @@ const MessageVisual=React.memo(function MessageVisual({message,kernel,onOpen,inN
   return data?<StructuredVisual data={data} kernel={kernel} onOpen={onOpen} inNotes={inNotes}/>:null;
 });
 
-function ChatPanel({ inNotes=false, messages, pending, onSend, kernel, effortMode, changeEffort, effortError, reasoningByTask, streamByTask, nativeByTask, currentTaskId, taskTelemetry, conversationStatus, compact=false, peek=false }) {
+function ChatPanel({ paired=false, request, clearRequest, inNotes=false, messages, pending, onSend, kernel, effortMode, changeEffort, effortError, reasoningByTask, streamByTask, nativeByTask, currentTaskId, taskTelemetry, conversationStatus, compact=false, peek=false }) {
   const [isDragging, setIsDragging] = useState(false);
   const [dropNotice, setDropNotice] = useState("");
   const { lite, stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab, openNoteTab, queueOpen, setQueueOpen, queueRunning, queueState, runMessageQueue } = useContext(ShellFxCtx);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(()=>paired?archive.drafts.current.get(archive.id)||"":"");
+  const handled=useRef(null);
+  useEffect(()=>{
+    if(!paired||!archive.id)return;
+    if(text)archive.drafts.current.set(archive.id,text);
+    else archive.drafts.current.delete(archive.id);
+  },[paired,archive.id,archive.drafts,text]);
+  useEffect(()=>{
+    if(!request||handled.current===request)return;
+    handled.current=request;
+    clearRequest();
+    // Consume once, after React has rebound the command to the activated chat.
+    if(!pending&&!archive.busy&&archive.isCurrent(request.id)&&archive.id===request.id&&text===request.draft){
+      onSend(text.trim());setText("");
+    }
+  },[request,clearRequest,pending,archive,onSend,text]);
   const [videoOpen,setVideoOpen]=useState(false);
   const [visibleCount, setVisibleCount] = useState(100);
   const visibleMessages = useMemo(() => peek?messages.slice(-2):visibleChatMessages(messages, visibleCount), [messages, visibleCount, peek]);
@@ -1249,7 +1264,7 @@ function ChatPanel({ inNotes=false, messages, pending, onSend, kernel, effortMod
           <p className="text-lg font-light text-[var(--cyan)]">Solte o arquivo (PDF ou TXT) aqui</p>
         </div>
       )}
-    <Bubble morph="a" delay={2} tag="comms" className="h-full" inner={compact?"flex flex-col p-3":"flex flex-col p-5"}>
+    <Bubble morph="a" delay={2} tag="comms" className="h-full bn-chat-glass" inner={compact?"flex flex-col p-3":"flex flex-col p-5"}>
       {dropNotice && (
         <p role="status" className="mb-2 text-xs">
           {dropNotice}
@@ -1312,7 +1327,14 @@ function ChatPanel({ inNotes=false, messages, pending, onSend, kernel, effortMod
       <form onSubmit={submit} className="bn-main-form" style={{ background: "var(--chip)", border: "1px solid var(--edge)" }}>
         <EditableChatInput data-brainnet-composer="true" aria-label="Compositor de mensagens da BRAINNET" inputRef={inputRef} value={text} onValueChange={setText} placeholder="Digite uma mensagem ou /comando…" className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
         <div className="bn-chat-tools">
-          <details className="bn-composer-menu"><summary aria-label="Menu de ferramentas da conversa" title="Ferramentas da conversa">+</summary><div className="bn-chat-pop">{!peek&&<button type="button" onClick={()=>setVideoOpen(true)}>Vídeo local</button>}<CopyButton text={historyText} label="Copiar chat inteiro"/><small>{conversationStatus?.automatic?"Modelo automático":conversationStatus?.model||"Modelo não confirmado"} · {effortMode||"Modo não confirmado"}</small>{latestResearch&&<button type="button" aria-expanded={showSources} onClick={()=>setShowSources(v=>!v)}>Fontes da pesquisa</button>}<button type="button" onClick={()=>onSend("/editor")}>Editor de código</button><button type="button" onClick={()=>onSend("/fila")}>Fila de mensagens</button><button type="button" disabled={pending} onClick={()=>onSend("/visual monitores")}>Mapa dos monitores</button><button type="button" disabled={pending} onClick={()=>onSend("/visual memoria")}>Gráfico de memória</button><button type="button" disabled={pending} onClick={()=>onSend("/simular workflow")}>Simulação de tokens</button><button type="button" disabled={pending} onClick={()=>onSend("/navegador")}>Navegador</button><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><details className="bn-composer-models"><summary>Modelo LLM</summary><div className="flex flex-col gap-2"><button type="button" disabled={pending||modelMenuBusy} onClick={refreshModelCatalog}>{modelCatalog?"Atualizar catálogo":"Carregar modelos do Ollama"}</button><select aria-label="Modelo de conversação" disabled={pending||modelMenuBusy} value={conversationStatus?.automatic?"auto":modelCatalog?.includes(conversationStatus?.model)?conversationStatus.model:""} onChange={e=>chooseConversationModel(e.target.value)}><option value="" disabled>{conversationStatus?.model||"Modelo não confirmado"}</option><option value="auto">Automático</option>{(modelCatalog||[]).filter(m=>m!=="auto").map(m=><option key={m} value={m}>{m}</option>)}</select>{modelMenuStatus&&<small role="status">{modelMenuStatus}</small>}</div></details><details className="bn-composer-models"><summary>Veículo de linguagem</summary><div className="flex flex-col gap-1">{[["auto","Automático · memória e fallback"],["llm","LLM direto · ensaio"],["hibrido","Híbrido · ensaio"],["memoria","Somente memória · experimental"],["complementar","Memória + complemento · experimental"],["status","Consultar modo"]].map(([id,label])=><button key={id} type="button" disabled={pending} onClick={()=>onSend(id==="status"?"/veiculo modo":"/veiculo modo "+id)}>{label}</button>)}</div></details></div></details>
+          <details className="bn-composer-menu"><summary aria-label="Menu de ferramentas da conversa" title="Ferramentas da conversa">+</summary><div className="bn-chat-pop">{!peek&&<button type="button" onClick={()=>setVideoOpen(true)}>Vídeo local</button>}<CopyButton text={historyText} label="Copiar chat inteiro"/>
+          {paired&&["individual","coletiva"].map(scope=><button key={scope} type="button"
+            title={scope==="individual"?"Recuperar automaticamente só nesta conversa. Editável em Notas.":"Recuperar em todas as conversas. Editável em Notas."}
+            onClick={e=>{
+              setText(old=>"/memoria "+scope+" "+old.replace(/^\/mem[oó]ria (individual|coletiva)\s*/i,""));
+              e.currentTarget.closest("details").open=false;
+              inputRef.current?.focus();
+            }}>Memória {scope}</button>)}<small>{conversationStatus?.automatic?"Modelo automático":conversationStatus?.model||"Modelo não confirmado"} · {effortMode||"Modo não confirmado"}</small>{latestResearch&&<button type="button" aria-expanded={showSources} onClick={()=>setShowSources(v=>!v)}>Fontes da pesquisa</button>}<button type="button" onClick={()=>onSend("/editor")}>Editor de código</button><button type="button" onClick={()=>onSend("/fila")}>Fila de mensagens</button><button type="button" disabled={pending} onClick={()=>onSend("/visual monitores")}>Mapa dos monitores</button><button type="button" disabled={pending} onClick={()=>onSend("/visual memoria")}>Gráfico de memória</button><button type="button" disabled={pending} onClick={()=>onSend("/simular workflow")}>Simulação de tokens</button><button type="button" disabled={pending} onClick={()=>onSend("/navegador")}>Navegador</button><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><details className="bn-composer-models"><summary>Modelo LLM</summary><div className="flex flex-col gap-2"><button type="button" disabled={pending||modelMenuBusy} onClick={refreshModelCatalog}>{modelCatalog?"Atualizar catálogo":"Carregar modelos do Ollama"}</button><select aria-label="Modelo de conversação" disabled={pending||modelMenuBusy} value={conversationStatus?.automatic?"auto":modelCatalog?.includes(conversationStatus?.model)?conversationStatus.model:""} onChange={e=>chooseConversationModel(e.target.value)}><option value="" disabled>{conversationStatus?.model||"Modelo não confirmado"}</option><option value="auto">Automático</option>{(modelCatalog||[]).filter(m=>m!=="auto").map(m=><option key={m} value={m}>{m}</option>)}</select>{modelMenuStatus&&<small role="status">{modelMenuStatus}</small>}</div></details><details className="bn-composer-models"><summary>Veículo de linguagem</summary><div className="flex flex-col gap-1">{[["auto","Automático · memória e fallback"],["llm","LLM direto · ensaio"],["hibrido","Híbrido · ensaio"],["memoria","Somente memória · experimental"],["complementar","Memória + complemento · experimental"],["status","Consultar modo"]].map(([id,label])=><button key={id} type="button" disabled={pending} onClick={()=>onSend(id==="status"?"/veiculo modo":"/veiculo modo "+id)}>{label}</button>)}</div></details></div></details>
           <select data-brainnet-selector="effort-mode" aria-label="Profundidade" title={effortError || "Profundidade de raciocínio"} value={effortMode || ""} disabled={pending} onChange={e=>changeEffort(e.target.value)}><option value="" disabled>Indisponível</option>{['FAST','BALANCED','DEEP','AUTO'].map(mode=><option key={mode} value={mode}>{mode==="DEEP"?"DeepThink":mode}</option>)}</select>
           <MicControl voiceOn={voiceOn} toggleVoice={toggleVoice} voiceMode={voiceMode} setVoiceMode={setVoiceMode}/>
         </div>
@@ -2325,7 +2347,7 @@ export default function MasterShell() {
       setQueueOpen(true);setView("chat");return {status:"QUEUE_PANEL"};
     }
     if(executionRef.current.queue && executionRef.current.queue!==queueToken)return;
-    if (!archive.ready.current || executionRef.current.processing || executionRef.current.stopping) return;
+    if (!archive.isCurrent(archive.id) || executionRef.current.processing || executionRef.current.stopping) return;
     setBrowserChoice(null);
     const request = ++executionRef.current.id;
     const originView=floatingChat?"chat":workspaceViewRef.current;
@@ -2402,7 +2424,7 @@ export default function MasterShell() {
         setIsProcessing(false);
       }
     }
-  }, [kernel.call, pushLog, pushMessage, archive.ready,archive.id,archive.append,openBrowserTab,titleBrowserTab]);
+  }, [kernel.call, pushLog, pushMessage, archive.ready,archive.isCurrent,archive.id,archive.append,openBrowserTab,titleBrowserTab]);
 
   // The native hotbar sends an opaque ID. Claim once through the Kernel
   // bridge, then use the existing archive + command pipeline (no second chat).
@@ -2819,7 +2841,7 @@ export default function MasterShell() {
                 ) : v === "editor" ? (
                   <motion.div key="editor" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><GuiRecoveryBoundary scope="editor" onBack={()=>navigate("home")}><Suspense fallback={<p role="status">Carregando editor…</p>}><NativeCodeEditor initialPath={linkedFile} kernel={kernel} onClose={()=>navigate("chat")} messages={messages} runEditorTurn={runEditorTurn} pendingChat={pending||archive.busy||!archive.id} fallbackChat={<ChatPanel compact messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} nativeByTask={nativeByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus}/>}/></Suspense></GuiRecoveryBoundary></motion.div>
                 ) : v === "chat" ? (
-                  <motion.div key="chat" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><ChatPanel messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} nativeByTask={nativeByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus} /></motion.div>
+                  <motion.div key="chat" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><ChatPair archive={archive} pending={pending} kernel={kernel}>{(request,clearRequest)=><ChatPanel paired request={request} clearRequest={clearRequest} messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} nativeByTask={nativeByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus} />}</ChatPair></motion.div>
                 ) : (
                   <motion.div key="split" className="flex h-full min-h-0 min-w-0 flex-1 items-stretch" {...PAGE}>
                     <div className="min-h-0 min-w-0 shrink-0" style={{ flexBasis: `${split}%` }}><ChatPanel messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} nativeByTask={nativeByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus} /></div>

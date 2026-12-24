@@ -938,6 +938,10 @@ class BrainnetBridge:
                 from own_cursor import direct_motion
                 if isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision':
                     result=self._vision_chat(text,workspace_context)
+                elif not surface and re.match(r'^/mem[oó]ria\s+(individual|coletiva)\b',text.strip(),re.I):
+                    from workspace_note_chat import selective_memory_turn,reply as memory_reply
+                    result=selective_memory_turn(self,text) or memory_reply('CLARIFICATION_REQUIRED','Abra uma conversa e informe a lembrança.')
+                    result['semantic_learning_blocked']=True
                 elif not surface and text.strip().casefold().split(maxsplit=1)[:1]==['/aios']:
                     from visual_attention import aios_command
                     result=aios_command(self,text,task_budget)
@@ -5376,7 +5380,7 @@ class BrainnetBridge:
         cold=mode in ('llm','hibrido')
         if mode=='auto':
             from workspace_note_chat import relevant_note_memories
-            notes=relevant_note_memories(question,notes)
+            notes=relevant_note_memories(question,notes,scope=scope)
         meta={'mode':mode,'path':'LLM_DIRECT'}
         if association_state is not None:
             from concept_association import state_summary
@@ -8464,6 +8468,16 @@ class BrainnetBridge:
     def workspace_chat_list(self):
         import workspace_chat_archive as archive
         try:return {"ok":True,"chats":archive.listing(),"folders":archive.folders()}
+        except Exception as exc:return {"ok":False,"error":str(exc)[:300]}
+
+    def workspace_chat_preview(self, chat_id):
+        """Read recent text without changing the active history, task or motor."""
+        import workspace_chat_archive as archive
+        try:
+            rows=archive.load(chat_id)
+            return {"ok":True,"id":chat_id,"count":len(rows),
+                    "messages":[{"role":m["role"],"text":m["text"][:3000],
+                                 "truncated":len(m["text"])>3000} for m in rows[-100:]]}
         except Exception as exc:return {"ok":False,"error":str(exc)[:300]}
 
     def workspace_chat_save(self, chat_id, messages):

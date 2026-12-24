@@ -6,7 +6,16 @@ const newId=()=>crypto.randomUUID().replaceAll("-","");
 export function useChatArchive(kernel,messages,setMessages,pending,executionRef,makeWelcome){
   const [id,setId]=useState(null),[rows,setRows]=useState([]),[folders,setFolders]=useState([]),[error,setError]=useState(""),[busy,setBusy]=useState(true);
   const [openIds,setOpenIds]=useState([]);
+  const [pair,setPair]=useState([]);
+  const drafts=useRef(new Map());
+  function pairWith(other,left){
+    if(!ready.current||pending||busy||!id||id===other||
+       (!rows.some(row=>row.id===other)&&!openIds.includes(other)))return;
+    setOpenIds(old=>old.includes(other)?old:[...old,other]);
+    setPair(left?[other,id]:[id,other]);
+  }
   const ready=useRef(false), active=useRef(null), queue=useRef(Promise.resolve());
+  const isCurrent=useCallback(key=>ready.current&&!!key&&active.current===key,[]);
   const last=useRef(messages);last.current=messages;
   const saved=useRef(null);
   const writes=useRef(0);
@@ -35,6 +44,7 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
   const activate=useCallback(async(key)=>{
     const r=await kernel.call("workspace_chat_activate",key);
     if(r?.ok!==true)throw Error(r?.error||"Não foi possível abrir a conversa");
+    setPair(old=>old.length&&!old.includes(key)?[]:old);
     active.current=key;setId(key);setOpenIds(old=>old.includes(key)?old:[...old,key]);
     const restored=r.messages.length?r.messages:[makeWelcome()];
     last.current=restored;saved.current=restored;setMessages(restored);
@@ -94,7 +104,11 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
       const result=await kernel.call("workspace_chat_manage",action,...args);
       if(result?.ok!==true)throw Error(result?.error||"Operação indisponível");
       if(action==="fork")await activate(result.id);
-      if(action==="delete")setOpenIds(old=>old.filter(key=>key!==args[0]));
+      if(action==="delete"){
+        drafts.current.delete(args[0]);
+        setPair(old=>old.includes(args[0])?[]:old);
+        setOpenIds(old=>old.filter(key=>key!==args[0]));
+      }
       await refresh();setError("");return true;
     }catch(e){setError(String(e.message||e));return false;}
     finally{ready.current=true;setBusy(false);}
@@ -106,11 +120,103 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
       if(next){if(!await open(next))return false;}
       else {try{await persist(key,last.current);}catch(e){setError(String(e.message||e));return false;}}
     }
+    setPair(old=>old.includes(key)?[]:old);
     setOpenIds(old=>old.filter(x=>x!==key));return true;
   },[openIds,open,persist,pending,busy,executionRef]);
-  return {id,rows,folders,error,busy,ready,append,retry,open,openIds,close,create:()=>open(newId()),manage,
+  return {id,rows,folders,error,busy,ready,isCurrent,pair,setPair,pairWith,drafts,append,retry,open,openIds,close,create:()=>open(newId()),manage,
           fork:index=>manage("fork",active.current,index)};
 }
+const TAB_TYPE="application/x-brainnet-tab";
+export function dragConversation(e,id){
+  e.dataTransfer.setData(TAB_TYPE,JSON.stringify({kind:"chat",id}));
+  e.dataTransfer.effectAllowed="copy";
+}
+
+function PreviewChat({id,kernel,archive,blocked,activate}){
+  const [preview,setPreview]=useState(null);
+  const [draft,setDraft]=useState(()=>archive.drafts.current.get(id)||"");
+  const scroll=useRef(null);
+  useEffect(()=>{
+    let live=true;
+    kernel.call("workspace_chat_preview",id).then(r=>{
+      if(live)setPreview(r?.ok&&r.id===id?r:{error:r?.error||"Conversa indisponível"});
+    }).catch(()=>{if(live)setPreview({error:"Falha ao ler a conversa."});});
+    return ()=>{live=false;};
+  },[id,kernel.call]);
+  useEffect(()=>{if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight;},[preview]);
+  return <div className="bn-chat-glass bn-preview-chat"
+    onDragOver={e=>{if(Array.from(e.dataTransfer.types).includes("Files")){e.preventDefault();e.dataTransfer.dropEffect="none";}}}
+    onDrop={e=>e.preventDefault()}>
+    <div ref={scroll} tabIndex={0} className="bn-preview-history" aria-label="Histórico da segunda conversa">
+      {!preview?"Carregando…":preview.error?<p role="alert">{preview.error}</p>:<>
+        {preview.count>preview.messages.length&&<small>Últimas 100 mensagens · ative para ler todo o histórico</small>}
+        {!preview.count&&<small>Nova conversa</small>}
+        {preview.messages.map((m,i)=><article key={i} data-role={m.role}>
+          <strong>{m.role==="user"?"Você":"BrainNet"}</strong>
+          <div>{m.text}{m.truncated?"…":""}</div>
+        </article>)}
+      </>}
+    </div>
+    <form className="bn-chat-composer" onSubmit={e=>{e.preventDefault();if(!blocked&&draft.trim())activate(draft);}}>
+      <textarea aria-label="Mensagem da segunda conversa" rows={2} disabled={archive.busy} value={draft}
+        placeholder="Escreva aqui enquanto o outro chat responde…"
+        onChange={e=>{archive.drafts.current.set(id,e.target.value);setDraft(e.target.value);}}/>
+      <button type="submit" disabled={blocked||!preview?.messages||!draft.trim()}>Enviar</button>
+    </form>
+  </div>;
+}
+
+export function ChatPair({archive,pending,kernel,children}){
+  const [highlight,setHighlight]=useState(false);
+  const [request,setRequest]=useState(null);
+  useEffect(()=>{
+    if(!highlight)return;
+    const reset=()=>setHighlight(false);
+    window.addEventListener("dragend",reset);
+    return ()=>window.removeEventListener("dragend",reset);
+  },[highlight]);
+  const blocked=pending||archive.busy||!archive.id;
+  const pair=archive.pair;
+  const split=pair.length===2&&pair.includes(archive.id)&&pair.every(id=>archive.openIds.includes(id));
+  const isTab=e=>Array.from(e.dataTransfer.types).includes(TAB_TYPE);
+  function over(e){
+    if(!isTab(e))return;
+    e.stopPropagation();e.preventDefault();
+    e.dataTransfer.dropEffect=blocked?"none":"copy";
+    if(!blocked)setHighlight(true);
+  }
+  function drop(e){
+    if(!isTab(e))return;
+    e.preventDefault();e.stopPropagation();setHighlight(false);
+    if(blocked)return;
+    let item;
+    try{item=JSON.parse(e.dataTransfer.getData(TAB_TYPE));}catch{return;}
+    if(item?.kind!=="chat")return;
+    const box=e.currentTarget.getBoundingClientRect();
+    archive.pairWith(item.id,e.clientX<box.left+box.width/2);
+  }
+  return <div className="bn-chat-pair" data-split={split} onDragOverCapture={over} onDropCapture={drop}
+    onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget))setHighlight(false);}}>
+    {highlight&&<div className="bn-pair-drop"><span>Soltar à esquerda</span><span>Soltar à direita</span></div>}
+    {(split?pair:[archive.id]).map(id=>{
+      const active=id===archive.id;
+      const title=archive.rows.find(row=>row.id===id)?.title||"Nova conversa";
+      async function activate(draft){
+        if(blocked||active)return;
+        if(await archive.open(id)&&draft)setRequest({id,draft});
+      }
+      return <section key={id||"loading"} className="bn-chat-column" data-current={active}>
+        {split&&<header>
+          <strong title={title}>{title}</strong>
+          {active?<small>Ativa</small>:<button disabled={blocked} onClick={()=>activate()}>Ativar</button>}
+          {!active&&<button aria-label="Encerrar divisão" title="Encerrar divisão" onClick={()=>archive.setPair([])}>×</button>}
+        </header>}
+        {active?children(request,()=>setRequest(null)): <PreviewChat id={id} kernel={kernel} archive={archive} blocked={blocked} activate={activate}/>}
+      </section>;
+    })}
+  </div>;
+}
+
 export function ChatArchiveMenu({archive,pending,onNavigate}){
  const [folderName,setFolderName]=useState(""),[confirm,setConfirm]=useState(null),[folderConfirm,setFolderConfirm]=useState(null);
  const blocked=pending||archive.busy||!archive.id;
@@ -118,7 +224,7 @@ export function ChatArchiveMenu({archive,pending,onNavigate}){
  const create=async()=>{if(await archive.create())onNavigate?.();};
  const remove=async key=>{if(await archive.manage("delete",key))setConfirm(null);};
  const row=x=><div key={x.id} className="bn-chat-archive-row">
-   <div className="bn-archive-line"><button type="button" className="bn-archive-title" draggable={!blocked} onDragStart={e=>{e.dataTransfer.setData("application/x-brainnet-tab",JSON.stringify({kind:"chat",id:x.id}));e.dataTransfer.effectAllowed="copy";}} title={x.title+" · arraste para a barra de abas"} aria-current={x.id===archive.id?"true":undefined} disabled={blocked} onClick={()=>choose(x.id)}>{x.parent_id?"↳ ":""}{x.title}</button>
+   <div className="bn-archive-line"><button type="button" className="bn-archive-title" draggable={!blocked} onDragStart={e=>dragConversation(e,x.id)} title={x.title+" · arraste sobre outra conversa para dividir ou para a barra de abas"} aria-current={x.id===archive.id?"true":undefined} disabled={blocked} onClick={()=>choose(x.id)}>{x.parent_id?"↳ ":""}{x.title}</button>
    <button type="button" className="bn-archive-x" title="Remover conversa" aria-label={"Remover "+x.title} disabled={blocked} onClick={()=>setConfirm(x.id)}>×</button></div>
    {confirm===x.id&&<div className="bn-delete-confirm"><small>Remover esta conversa? As ramificações serão mantidas.</small><button type="button" disabled={blocked} onClick={()=>remove(x.id)}>Remover</button><button type="button" onClick={()=>setConfirm(null)}>Cancelar</button></div>}
    <details><summary aria-label={"Mover "+x.title}>Mover para pasta</summary>
