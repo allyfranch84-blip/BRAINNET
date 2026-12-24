@@ -1591,11 +1591,18 @@ def _symbol_report(kernel,frame,display,area,window,check,boxes=(),*,routing=Non
     check()
     visual=[]
     paired=set()
+    unmatched=False
+    kinds_by_box={}
+    visible_kinds=set()
     candidates=[{'box':box,'kind':None} for box in boxes[:12]]
     for item in candidates+list(symbol_candidates(frame)):
         x,y=center(item['box'])
         x,y=l+x*(r-l),t+y*(b-t)
         nearby=[(box,label) for box,label in controls if box[0]<=x<box[2] and box[1]<=y<box[3]]
+        if item['kind']:
+            visible_kinds.add(item['kind'])
+            if len(nearby)!=1:unmatched=True
+            else:kinds_by_box.setdefault(nearby[0][0],set()).add(item['kind'])
         hint=ICON_HINTS[item['kind']] if item['kind'] else 'OmniParser · região candidata'
         if len(nearby)==1 and 'não identificada' not in nearby[0][1] and len(visual)<12:
             paired.add(nearby[0])
@@ -1614,7 +1621,8 @@ def _symbol_report(kernel,frame,display,area,window,check,boxes=(),*,routing=Non
     if visual:lines.append('Hipóteses visuais\n• '+'\n• '.join(visual[:12]))
     if routing is not None:
         routing['uia']=bool(controls)
-        routing['resolved']=bool(controls) and all('não identificada' not in label for _,label in controls)
+        routing['single']=len(visual)<=1 and len(controls)<=1 and not (unmatched and controls)
+        routing['resolved']=bool(controls) and not unmatched and all('não identificada' not in label for _,label in controls)
     if routing is not None and scope and learner.mode!='paused' and learner.lock.acquire(False):
         try:
             events=getattr(bridge,'_mouse_sessions',{}).get(scope,{}).get('interactions',())
@@ -1625,16 +1633,19 @@ def _symbol_report(kernel,frame,display,area,window,check,boxes=(),*,routing=Non
                     meaning='expansão de menu' if past['effect']=='menu_expanded' else 'foco em pesquisa'
                     lines.append('Efeito observado anteriormente · '+meaning+' ('+position(*center(box))+')')
         finally:learner.lock.release()
+    def compatible(effect,kinds):
+        allowed={'lupa'} if effect=='search_focused' else {'barras','pontos_h','pontos_v'}
+        return not kinds or kinds<=allowed
     if boxes and targets and scope and learner.mode!='paused' and memory is None:
         try:memory=bridge._get_kiwix_hmem()
         except Exception:pass
     if memory is not None and scope and hasattr(memory,'ui_recall') and learner.mode!='paused':
         policy=memory.ui_policy(scope) if routing is not None and hasattr(memory,'ui_policy') else None
-        if (policy and not controls and routing.get('regional') and min(frame.size)>=8
+        if (policy and not controls and len(visual)<=1 and routing.get('regional') and min(frame.size)>=8
                 and max(frame.size)<=256 and hasattr(memory,'ui_student')):
             guess=memory.ui_student(scope,frame)
             matches=memory.ui_recall(scope,frame)
-            if guess and len(matches)==1 and matches[0][0]==guess:
+            if guess and compatible(guess,visible_kinds) and len(matches)==1 and matches[0][0]==guess:
                 meaning='expansão de menu' if guess=='menu_expanded' else 'foco em pesquisa'
                 lines.append('Hipótese regional do aluno e da H-MEM · '+meaning)
                 routing['resolved']=True
@@ -1654,10 +1665,17 @@ def _symbol_report(kernel,frame,display,area,window,check,boxes=(),*,routing=Non
                     icon=frame.crop((int(x*frame.width),int(y*frame.height),
                                      math.ceil(z*frame.width),math.ceil(w*frame.height)))
                     routing.setdefault('proposals',[]).append((memory,learner,scope,targets[box],patch,icon))
-            votes=memory.ui_recall(scope,patch)
+            # A known different function must not become a menu or search by similarity.
+            kinds=kinds_by_box.get(box,set())
+            if 'não identificada' not in label:
+                if 'pesquis' in label:kinds=kinds|{'lupa'}
+                elif 'menu' in label or 'opções' in label:kinds=kinds|{'barras'}
+            if 'não identificada' not in label and not any(k in label for k in ('menu','pesquis','opções')):continue
+            votes=[v for v in memory.ui_recall(scope,patch) if compatible(v[0],kinds)]
             if box in targets and hasattr(memory,'ui_student') and 'não identificada' in label:
                 guess=memory.ui_student(scope,patch)
-                if routing is not None and len(controls)==1 and policy:
+                if guess and not compatible(guess,kinds):guess=None
+                if routing is not None and not unmatched and len(controls)==1 and policy:
                     if policy=='student' and guess and (not votes or (len(votes)==1 and votes[0][0]==guess)):
                         routing['resolved']=True
                     if policy=='memory' and len(votes)==1 and (not guess or guess==votes[0][0]):
@@ -1667,8 +1685,8 @@ def _symbol_report(kernel,frame,display,area,window,check,boxes=(),*,routing=Non
                     lines.append('Hipótese do aluno local · '+meaning+' ('+position(*center(box))+')')
             if scope!=getattr(bridge,'_active_workspace_chat',None):return None
             if votes:
-                kinds=' ou '.join('expansão de menu' if k=='menu_expanded' else 'foco em pesquisa' for k,_ in votes)
-                lines.append('Semelhança na H-MEM · '+kinds+' ('+position(*center(box))+')')
+                meanings=' ou '.join('expansão de menu' if k=='menu_expanded' else 'foco em pesquisa' for k,_ in votes)
+                lines.append('Semelhança na H-MEM · '+meanings+' ('+position(*center(box))+')')
     controls=[pair for pair in controls if pair not in paired]
     if controls:
         controls.sort(key=lambda pair:('não identificada' in pair[1],pair[0][1],pair[0][0]))
@@ -1756,7 +1774,7 @@ def observe_requested(kernel,request,*,preview=None,context=None,data=None):
         if adaptive:
             report=_symbol_report(kernel,frame,display,area,before,check,routing=routing)
             route=('UIA e memória' if routing['uia'] else 'aluno e memória') if routing['resolved'] else 'incerta'
-            if not routing['resolved'] and data.get('regiao') and 'text' not in wants:
+            if not routing['resolved'] and routing['single'] and data.get('regiao') and 'text' not in wants:
                 from ui_ontology import control_meaning
                 try:
                     words=_read_words(kernel.vision,frame,lambda:manager.allow_capture and valid())

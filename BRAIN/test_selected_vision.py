@@ -536,6 +536,50 @@ class PaintObservation(unittest.TestCase):
                 self.assertIn('OCR regional',self.chat(q,self.ctx)['reply'])
             teacher.assert_called_once()
 
+    def test_adaptive_does_not_ignore_icons_outside_uia(self):
+        from unittest.mock import Mock
+        self._kernel.eye=Mock()
+        self._kernel.eye.scan_uia_properties.return_value=[dict(control_type='ButtonControl',name='Menu',
+            rect=(-840,40,-780,88),process_id=99,is_offscreen=False,is_password=False,is_enabled=True)]
+        self.install(self.icon_panel())
+        with patch('gui_vision_adapter.analyze',return_value=dict(status='UNAVAILABLE')) as teacher:
+            result=self.chat('Identifique os botões no modo adaptativo',self.ctx)
+            teacher.assert_called_once()
+        self.assertIn('OmniParser indisponível',result['reply'])
+        self.assertIn('lixeira',result['reply'])
+        self.assertFalse(result['dispatched'])
+
+    def test_single_ocr_label_cannot_resolve_panel(self):
+        self.data['regiao']=dict(box=(0.,0.,1.,1.))
+        self.install(self.icon_panel())
+        with patch.object(va,'_read_words',return_value='Pesquisar') as reader, \
+             patch('gui_vision_adapter.analyze',return_value=dict(status='UNAVAILABLE')) as teacher:
+            result=self.chat('Identifique os botões no modo adaptativo',self.ctx)
+            reader.assert_not_called()
+            teacher.assert_called_once()
+        self.assertIn('lixeira',result['reply'])
+        self.assertFalse(result['dispatched'])
+
+    def test_adaptive_and_fixed_queries_use_same_frame(self):
+        from unittest.mock import Mock
+        self._kernel.eye=Mock()
+        self.install(Image.new('RGB',(853,480),'white'))
+        for label in ['Menu','Pesquisar','Enviar','Excluir',None]:
+            rows=[dict(control_type='ButtonControl',name=label,rect=(-810,10,-780,45),
+                       process_id=99,is_offscreen=False,is_password=False,is_enabled=True)] if label else []
+            self._kernel.eye.scan_uia_properties.return_value=rows
+            with patch('gui_vision_adapter.analyze',return_value=dict(status='OK',boxes=[])) as teacher:
+                fixed=self.chat('Identifique os botões com OmniParser',self.ctx)
+                teacher.assert_called_once()
+                teacher.reset_mock()
+                adaptive=self.chat('Identifique os botões no modo adaptativo',self.ctx)
+                self.assertEqual(teacher.call_count,int(not label))
+                for result in (fixed,adaptive):
+                    self.assertFalse(result['dispatched'])
+                    self.assertIn('quadro 13',result['reply'])
+                    if label:self.assertIn(label.lower(),result['reply'])
+        self.vision.capture_screen_region.assert_not_called()
+
     def test_symbol_readout(self):
         self.install(self.icon_panel())
         r=self.chat('Quais símbolos, botões e links aparecem e o que significam?',self.ctx)
@@ -1486,8 +1530,123 @@ class CursorLearning(unittest.TestCase):
                         for sample in (im,ImageOps.invert(im)):
                             self.assertEqual(memory.ui_student('a',sample),label)
         panel=PaintObservation().icon_panel()
+        for x,label in ((42,'menu_expanded'),(305,'search_focused')):
+            self.assertEqual(memory.ui_student('a',panel.crop((x-27,38,x+27,92))),label)
         for x in (132,210,410,508,610,706):
             self.assertIsNone(memory.ui_student('a',panel.crop((x-27,38,x+27,92))))
+
+    def test_hover_opens_and_closes_before_exit(self):
+        self.menu()
+        self.learner()
+        for x in (-550,-480,-480,-480):self.sample(x)
+        self.expansion.ExpandCollapseState=1
+        self.sample(-480)
+        self.expansion.ExpandCollapseState=0
+        for _ in range(7):self.sample(-480)
+        self.sample(-540)
+        for _ in range(3):self.sample(-480)
+        self.sample(-480,1)
+        self.expansion.ExpandCollapseState=1
+        self.sample(-480)
+        hover,press=self.bridge._mouse_sessions['a']['interactions']
+        self.assertEqual(hover['outcome'],'menu_expanded')
+        self.assertTrue(press['confounded'])
+        self.assertNotIn('learned',press)
+
+    def test_other_window_during_press_discards_episode(self):
+        self.learner()
+        self.approach()
+        self.window=(101,63,101.,'paint.exe','Documento')
+        self.sample(-480)
+        self.assertIsNone(self.learning.snapshot()['index'])
+        self.assertFalse(getattr(self.bridge,'_mouse_sessions',{}))
+
+    def test_mouse_chord_is_not_a_single_click(self):
+        self.learner()
+        self.approach()
+        self.sample(-480,2)
+        self.sample(-480)
+        self.assertIsNone(self.learning.snapshot()['index'])
+
+    def test_invalid_timing_never_updates_memory(self):
+        self.learner()
+        memory=self.hmem()
+        button,_=self.motor._button_at(self.auto,self.display,(-480,120))
+        for end in (1.,2.,5.1,float('nan')):
+            state={}
+            event=self.motor._episode(state,'human','press',button,(),1,None,None,effect='menu_expanded')
+            self.motor._attribute(state,event,'left',2.,end)
+            self.motor._learn_effect(self.bridge,'a',event,self.icons()[0])
+        self.assertFalse(memory._ui_memory)
+
+    def test_policy_needs_both_classes_and_recent_evidence(self):
+        mem=self.hmem()
+        a,b=self.icons()
+        for _ in range(8):
+            mem.ui_review('a',a,'menu_expanded',1)
+            mem.ui_learn('a',a,'menu_expanded')
+        self.assertIsNone(mem.ui_policy('a'))
+        for _ in range(6):
+            mem.ui_review('a',b,'search_focused',2)
+            mem.ui_review('a',a,'menu_expanded',1)
+        self.assertEqual(mem.ui_policy('a'),'student')
+        mem.ui_review('a',b,'menu_expanded',2)
+        self.assertIsNone(mem.ui_policy('a'))
+
+    def test_zoom_cannot_use_search_shortcut(self):
+        self.learner()
+        memory=self.hmem()
+        kernel=self.bridge._kernel
+        kernel.visual_attention=self.manager
+        self.manager.mouse_learner=self.learning
+        patch_image=PaintObservation().icon_panel().crop((383,38,437,92))
+        with patch.object(type(memory),'ui_policy',return_value='student'), \
+             patch.object(type(memory),'ui_student',return_value='search_focused'), \
+             patch.object(type(memory),'ui_recall',return_value=(('search_focused',.98),)):
+            route={'regional':True}
+            answer=va._symbol_report(kernel,patch_image,self.display,(0,0,.05,.1),None,
+                                     lambda:None,routing=route)
+            self.assertIn('zoom',answer)
+            self.assertFalse(route['resolved'])
+            self.assertNotIn('foco em pesquisa',answer)
+
+    def test_lists_and_layers_are_not_menu_examples(self):
+        from PIL import ImageDraw,ImageOps
+        from visual_shape_candidates import symbol_candidates
+        mem=self.hmem()
+        a,b=self.icons()
+        for _ in range(4):
+            mem.ui_review('a',a,'menu_expanded',1)
+            mem.ui_review('a',b,'search_focused',2)
+        for kind in ('list','layers'):
+            im=Image.new('L',(40,40),255)
+            d=ImageDraw.Draw(im)
+            for y in (6,17,28):
+                if kind=='list':
+                    d.rectangle((4,y,8,y+4),fill=0)
+                    d.rectangle((12,y,35,y+4),fill=0)
+                else:
+                    d.polygon([(5,y+5),(10,y),(35,y),(30,y+5)],fill=0)
+            for sample in (im,ImageOps.mirror(im),ImageOps.invert(im)):
+                self.assertIsNone(mem.ui_student('a',sample))
+                self.assertFalse({'barras','pontos_v'} & {row['kind'] for row in symbol_candidates(sample)})
+
+    def test_student_recognizes_resized_jpeg_and_rejects_zoom(self):
+        from PIL import ImageDraw,ImageOps
+        memory=self.hmem()
+        a,b=self.icons()
+        for _ in range(4):
+            memory.ui_review('a',a,'menu_expanded',1)
+            memory.ui_review('a',b,'search_focused',2)
+        zoom=b.copy()
+        ImageDraw.Draw(zoom).line((10,16,22,16),fill=0,width=3)
+        for im,expected in ((a,'menu_expanded'),(b,'search_focused'),(zoom,None)):
+            for n in (32,48,64):
+                for sample in (im,ImageOps.invert(im)):
+                    stream=io.BytesIO()
+                    sample.resize((n,n),Image.Resampling.LANCZOS).save(stream,'JPEG',quality=70)
+                    with Image.open(stream) as decoded:
+                        self.assertEqual(memory.ui_student('a',decoded),expected,(n,expected))
 
     def test_failure_transition_same_screen(self):
         self.menu()

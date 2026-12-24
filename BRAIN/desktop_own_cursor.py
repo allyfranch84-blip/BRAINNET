@@ -373,7 +373,7 @@ def _attribute(state,event,action,start,end,unchanged=False):
     button=(event['window'],*event['target'])
     event.update(action=action,started=start,observed=end)
     if 'prediction' not in event:event['prediction']=_prediction(state,button,action,event['before'])
-    if end<=start or end-start>3:return
+    if not 0<end-start<=3:return
     effect=event['effect']
     if action=='hover':
         event['outcome']=effect or ('unchanged' if unchanged else None)
@@ -401,7 +401,8 @@ def _unchanged(auto,d,point,button,baseline):
 
 
 def _learn_effect(bridge,scope,event,crop):
-    if event.get('confounded') or not event['effect'] or crop is None or bridge._active_workspace_chat!=scope:return
+    if (not event.get('effect') or event.get('outcome')!=event['effect'] or
+            event.get('confounded') or crop is None or bridge._active_workspace_chat!=scope):return
     try:
         memory=bridge._get_kiwix_hmem()
         if memory is not None:
@@ -732,6 +733,7 @@ class VisualMouseLearning:
         self.hover=None
         self.probed=False
         self.previous_grid=None
+        self.next_hover_check=0.
 
     def configure(self,mode=None):
         with self.guard:
@@ -796,7 +798,7 @@ class VisualMouseLearning:
         if not pressed:self.previous_grid=grid
         if self.pending:
             started,pos,demo,before,baseline,crop=self.pending
-            if now-started>3 or (pressed and self.armed):
+            if now-started>3 or (pressed and (self.armed or pressed!=[demo[1]])):
                 self.reset()
                 return
             if not pressed:self.armed=True
@@ -814,6 +816,9 @@ class VisualMouseLearning:
                 with self.guard:
                     live=self.source(time.monotonic())
                     if not live or live[0]!=context:return
+                    if _window_at(d,pos)!=demo[0][0]:
+                        self.reset()
+                        return
                     state=_mouse_state(self.bridge,scope)
                     index=_remember_mouse(state,d,demo,changed)
                     if index is None:self.status='FULL'
@@ -828,23 +833,30 @@ class VisualMouseLearning:
             return
         if not pressed:self.armed=True
         if not self.armed:return
-        if self.hover and now-self.hover[3]>1.5 and self.hover[6] is not None:
-            self.hover=(*self.hover[:6],None)
+        # A transient menu can open and close before the pointer leaves.
+        # Observe a bounded number of fresh frames even when the pointer is still.
+        if self.hover and not pressed:
+            target,prior,base,started,path,*_=self.hover
+            left=not contains(target[4],point)
+            probe=self.next_hover_check<=at<=started+1.5 and (base[1]==0 or base[2])
+            if left or probe:
+                self.next_hover_check=at+.12
+                effect=_observed_effect(auto,d,path[-1],target,base)
+                if left or effect:
+                    self.hover=None
+                    stable=not effect and at-started>=.6 and _unchanged(auto,d,path[-1],target,base)
+                    if self.lock.acquire(False):
+                        try:
+                            live=self.source(now)
+                            if live and live[0]==context and _window_at(d,path[-1])==target[0]:
+                                state=_mouse_state(self.bridge,scope)
+                                event=_episode(state,'human','hover',target,path,None,prior,
+                                               _local_scene(grid,d,path[-1]),effect=effect)
+                                _attribute(state,event,'hover',started,at,stable)
+                        finally:self.lock.release()
+            if self.hover and now-started>1.5 and self.hover[6] is not None:
+                self.hover=(*self.hover[:6],None)
         if not self.points or self.points[-1]!=point:
-            if self.hover and not pressed and not contains(self.hover[0][4],point):
-                target,prior,base,started,path,*_=self.hover
-                if self.lock.acquire(False):
-                    try:
-                        live=self.source(now)
-                        if live and live[0]==context:
-                            state=_mouse_state(self.bridge,scope)
-                            effect=_observed_effect(auto,d,path[-1],target,base)
-                            event=_episode(state,'human','hover',target,path,None,
-                                           prior,_local_scene(grid,d,path[-1]),effect=effect)
-                            stable=at-started>=.6 and _unchanged(auto,d,path[-1],target,base)
-                            _attribute(state,event,'hover',started,at,stable)
-                    finally:self.lock.release()
-                self.hover=None
             self.probed=False
             if now-self.last_move>1.2:self.points=[]
             self.points.append(point)
@@ -855,6 +867,7 @@ class VisualMouseLearning:
                 self.probed=True
                 target,node=_button_at(auto,d,point)
                 if target:
+                    self.next_hover_check=now+.08
                     self.hover=(target,_local_scene(grid,d,point),_baseline(auto,node,target),now,tuple(self.points),
                                 grid,_button_crop(self.manager,d,target,at))
             return

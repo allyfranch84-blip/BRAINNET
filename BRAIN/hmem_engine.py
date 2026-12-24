@@ -129,18 +129,49 @@ class HMemEngine:
 
     @staticmethod
     def _student_input(crop):
-        """Center the foreground before projection. Reject blank/oversized regions."""
+        """Encode normalized foreground contrast and reject blank or ambiguous crops."""
         if crop is None or min(crop.size)<8:return None
-        from PIL import Image,ImageOps
+        from PIL import Image,ImageFilter
         im=crop.convert('L')
         im.thumbnail((96,96))
-        pixels=np.asarray(im,dtype=np.int16)
+        pixels=np.asarray(im,dtype=np.float32)
         bg=np.median(np.concatenate((pixels[0],pixels[-1],pixels[:,0],pixels[:,-1])))
-        ys,xs=np.where(np.abs(pixels-bg)>max(20,pixels.std()*.6))
+        contrast=np.abs(pixels-bg)
+        peak=contrast.max()
+        if peak<24:return None
+        ys,xs=np.where(contrast>=peak*.45)
         if len(xs)<8:return None
-        bounds=(int(xs.min()),int(ys.min()),int(xs.max()+1),int(ys.max()+1))
-        roi=im.crop(bounds)
-        return HMemEngine.ui_vector(ImageOps.expand(roi,max(2,max(roi.size)//8),int(bg)))
+        roi=contrast[ys.min():ys.max()+1,xs.min():xs.max()+1]
+        if min(roi.shape)<5 or max(roi.shape)>2.3*min(roi.shape):return None
+        # Normalize the ring independently from the length of its handle.
+        h,w=roi.shape
+        ink=roi>=peak*.45
+        from visual_shape_candidates import _ambiguous_rows
+        if _ambiguous_rows(ink):return None
+        if (.8<w/h<1.25 and ink[-max(1,h//8):,-max(1,w//8):].any()
+                and not ink[:max(1,h//7),-max(1,w//6):].any()
+                and not ink[-max(1,h//7):,:max(1,w//6)].any()
+                and ink[-1,-max(2,w//4):].any() and ink[-max(2,h//4):,-1].any()):
+            top=np.flatnonzero(ink[:max(1,h//8)].any(axis=0))
+            left=np.flatnonzero(ink[:,:max(1,w//8)].any(axis=1))
+            cx,cy=int(round(top.mean())),int(round(left.mean()))
+            if (.27*w<=cx<=.48*w and .27*h<=cy<=.48*h and
+                    ink[cy,0:cx].any() and ink[cy,cx:].any() and
+                    ink[:cy,cx].any() and ink[cy:,cx].any()):
+                radius=max(1,min(cx,cy)//3)
+                # Interior marks (e.g. + or −) are outside the search vocabulary.
+                if ink[cy-radius:cy+radius+1,cx-radius:cx+radius+1].any():return None
+                aligned=np.zeros((round(2.75*cy),round(2.75*cx)),dtype=roi.dtype)
+                y,x=min(h,len(aligned)),min(w,aligned.shape[1])
+                aligned[:y,:x]=roi[:y,:x]
+                roi=aligned
+        # Smooth the foreground, not just its edges. Thin strokes then survive scale changes.
+        patch=Image.fromarray((roi*(255/peak)).clip(0,255).astype(np.uint8))
+        patch=patch.resize((16,16),Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(.65))
+        features=np.asarray(patch,dtype=np.float32)
+        if features.std()<15:return None
+        features-=features.mean()
+        return np.where(np.einsum('ij,j->i',_ui_projection(),features.ravel())>=0,1,-1).astype(np.int8)
 
     def ui_propose(self,scope,target,crop,icon):
         """Temporary teacher region paired with the enclosing accessible control."""
@@ -166,6 +197,8 @@ class HMemEngine:
         return label
 
     def ui_student(self,scope,crop):
+        with self._ui_lock:
+            if 'student' not in self._ui_memory.get(scope,{}):return None
         vector=self._student_input(crop)
         with self._ui_lock:return self._student_vote(self._ui_memory.get(scope,{}),vector)
 
@@ -176,7 +209,8 @@ class HMemEngine:
             eligible=[]
             for i,name in enumerate(('memory','student')):
                 results=[row[i] for row in scores if row[i] is not None]
-                if len(results)>=6 and all(results[-6:]):
+                if (len(scores)>=6 and all(row[i] for row in scores[-6:])
+                        and len({row[4] for row in scores[-6:]})==2):
                     eligible.append((sum(results)/len(results),-sum(row[i+2] for row in scores),name))
             return max(eligible)[2] if eligible else None
 
@@ -194,7 +228,7 @@ class HMemEngine:
             end=time.perf_counter_ns()
             scores=bank.setdefault('scores',[])
             scores.append((votes[0][0]==effect if len(votes)==1 else None,
-                           guess==effect if guess else None,mid-start,end-mid))
+                           guess==effect if guess else None,mid-start,end-mid,effect))
             del scores[:-32]
             classes=bank.setdefault('examples',{'menu_expanded':[],'search_focused':[]})
             examples=classes[effect]

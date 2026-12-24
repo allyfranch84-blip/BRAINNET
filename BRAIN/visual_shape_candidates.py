@@ -213,6 +213,25 @@ def _icon_fit(mask,bank):
     return name,float(scores[best])
 
 
+def _ambiguous_rows(ink):
+    """Three aligned bands may instead be list entries or a stack of layers."""
+    import numpy as np
+    rows=np.flatnonzero(ink.any(axis=1))
+    groups=np.split(rows,np.flatnonzero(np.diff(rows)>1)+1)
+    if len(groups)!=3:return False
+    width=ink.shape[1]
+    if width<8:return False
+    split=slanted=0
+    for group in groups:
+        band=ink[group]
+        columns=np.flatnonzero(band.any(axis=0))
+        if (np.diff(columns)>max(1,width*.05)).any():split+=1
+        if len(group)>=3:
+            first,last=(np.flatnonzero(row).mean() for row in (band[0],band[-1]))
+            if abs(first-last)>max(1,width*.09):slanted+=1
+    return split==3 or slanted==3
+
+
 def symbol_candidates(frame):
     """Bounded, polarity-independent hypotheses in normalized crop coordinates."""
     import numpy as np
@@ -264,6 +283,11 @@ def symbol_candidates(frame):
                 if label!='barras' and any(abs(k[1-axis]-p[1-axis])<=1 and
                         min(abs(k[axis]-p[axis]+step),abs(k[axis]-u[axis]-step))<=1 for k in parts):continue
                 if mask[t:b,l:r].sum()>sum(mask[y:v,x:k].sum() for x,y,k,v in aligned)*1.08:continue
+                if label in ('barras','pontos_v'):
+                    # Check adjacent aligned marks without including the next toolbar icon.
+                    reach=step if label=='barras' else step*3
+                    if _ambiguous_rows(mask[t:b,max(0,l-reach):min(w,r+reach)]):continue
+                    if label=='barras' and _ambiguous_rows(mask[t:b,l:r]):continue
                 emit(label,box,.98)
         # A chain can consist of disjoint, opposing C-shaped ends.
         for l,t,r,b in boxes:
