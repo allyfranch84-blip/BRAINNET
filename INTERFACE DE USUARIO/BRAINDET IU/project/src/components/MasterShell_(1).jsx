@@ -2983,6 +2983,7 @@ function simulatePlacement(canvas,plan,fraction){
 function VisionPreview({messages=[],pending=false,onSend}={}){
   const canvas=useRef(null),options=useRef({focus:true,shapes:true,edges:false});
   const [layers,setLayers]=useState(options.current);
+  const [modelFiles,setModelFiles]=useState({});
   const [displays,setDisplays]=useState([]),[number,setNumber]=useState(0),[height,setHeight]=useState(480);
   const [run,setRun]=useState(false),[error,setError]=useState(""),[stats,setStats]=useState(null);
   const lesson=useRef({}),[lab,setLab]=useState({note:""});
@@ -3153,7 +3154,7 @@ function VisionPreview({messages=[],pending=false,onSend}={}){
         const result=await window.pywebview?.api?.vision_preview?.("list");
         if(cancelled)return;
         if(!result?.monitors?.length)throw new Error(result?.status==="AVAILABLE"?"Nenhum monitor compatível.":visionErrors.UNAVAILABLE);
-        setDisplays(result.monitors);setNumber(result.monitors[0].number);setHeight(480);setError("");
+        setModelFiles(result.models||{});setDisplays(result.monitors);setNumber(result.monitors[0].number);setHeight(480);setError("");
       }catch(e){if(!cancelled){setDisplays([]);setError(e.message||visionErrors.UNAVAILABLE);}}
     })();
     return ()=>{cancelled=true;};
@@ -3308,6 +3309,9 @@ function VisionPreview({messages=[],pending=false,onSend}={}){
         {run&&<div className="layers" style={{marginTop:8}}>
           <small>Arraste para marcar ou mover. Use a roda para ajustar o tamanho.</small>
           <button type="button" disabled={pending||!stats} title="Comparar símbolos do quadro e controles acessíveis sem clicar" onClick={e=>ask(e,"Quais símbolos, botões e links aparecem e o que significam?")}>Reconhecer símbolos</button>
+          <button type="button" disabled={pending||!stats||!modelFiles.python||!modelFiles.OmniParser} onClick={e=>ask(e,"Quais símbolos aparecem com OmniParser?")}>OmniParser</button>
+          <button type="button" disabled={pending||!stats||!modelFiles.python||!modelFiles.PaddleOCR} onClick={e=>ask(e,"Leia o texto com PaddleOCR")}>PaddleOCR</button>
+          <small>Arquivos locais · {Object.keys(modelFiles).filter(k=>modelFiles[k]).join(", ")||"nenhum detectado"}</small>
           {box&&<><button type="button" disabled={pending} title="Consultar controles acessíveis da janela sob o centro da seleção" onClick={e=>ask(e,"Mapear chat")}>Mapear chat</button><button type="button" onClick={()=>selectBox(box)}>Sugerir de novo</button><button type="button" onClick={()=>selectBox(null)}>Limpar região</button></>}
         </div>}
         <div className="eye-chat">

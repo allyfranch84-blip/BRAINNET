@@ -1325,6 +1325,8 @@ def observation_request(text, *, live=False):
         if 'title' not in wants or re.search(r'\b(texto|ocr|escrito)\b',q):wants.add('text')
     if re.search(r'\b(formas|figuras geometricas|retangulos?|circulos?|quadrados?|triangulos?|cores|posicoes)\b',q):
         if not re.search(r'\b(objetos|contornos|profundamente|trajetoria)\b',q):wants.add('shapes')
+    if live and 'symbols' in wants and 'omniparser' in q:wants.add('icons')
+    if live and 'text' in wants and 'paddleocr' in q:wants.add('paddle')
     if not wants:return None
     if live and not numbers and not re.search(r'\b(que|qual|quais|onde|leia|ler|leitura|transcreva|identifique|descreva|observe|mostre|veja|diga|liste|informe|quantas|ha|tem|reconheca|teste de reconhecimento|formas|cores|posicoes|titulo|ocr)\b|\?',q):
         return None
@@ -1548,7 +1550,7 @@ def _read_words(vision,frame,valid):
 
 
 
-def _symbol_report(kernel,frame,display,area,window,check):
+def _symbol_report(kernel,frame,display,area,window,check,boxes=()):
     from ui_ontology import ICON_HINTS,control_meaning
     from visual_shape_candidates import symbol_candidates
     l,t,r,b=area
@@ -1578,11 +1580,12 @@ def _symbol_report(kernel,frame,display,area,window,check):
     check()
     visual=[]
     paired=set()
-    for item in symbol_candidates(frame):
+    candidates=[{'box':box,'kind':None} for box in boxes[:12]]
+    for item in candidates+list(symbol_candidates(frame)):
         x,y=center(item['box'])
         x,y=l+x*(r-l),t+y*(b-t)
         nearby=[(box,label) for box,label in controls if box[0]<=x<box[2] and box[1]<=y<box[3]]
-        hint=ICON_HINTS[item['kind']]
+        hint=ICON_HINTS[item['kind']] if item['kind'] else 'OmniParser · região candidata'
         if len(nearby)==1 and 'não identificada' not in nearby[0][1] and len(visual)<12:
             paired.add(nearby[0])
             hint=hint.split(' — ')[0]+' · Windows agora indica '+nearby[0][1]
@@ -1665,8 +1668,25 @@ def observe_requested(kernel,request,*,preview=None,context=None,data=None):
             return result('UNAVAILABLE','Captura indisponível ('+str(exc)+').')
         except Exception as exc:
             return result('UNAVAILABLE','Captura indisponível ('+type(exc).__name__+').')
+        neural={}
+        if live and wants & {'icons','paddle'}:
+            from gui_vision_adapter import analyze
+            mode='icons' if 'icons' in wants else 'ocr'
+            def guard():
+                check()
+                if not manager.allow_capture or not valid():raise RuntimeError('stale')
+            try:neural=analyze(frame,mode,guard)
+            except Exception as exc:
+                check()
+                neural={'status':type(exc).__name__}
+            if not manager.allow_capture or not valid():return stale
+            source='OmniParser' if mode=='icons' else 'PaddleOCR'
+            if neural['status']!='OK':
+                missing.append(f"{source} indisponível ({neural['status']}). Análise convencional.")
+            elif mode=='icons':
+                parts.append(f"OmniParser encontrou {len(neural['boxes'])} regiões candidatas.")
         if 'symbols' in wants:
-            report=_symbol_report(kernel,frame,display,area,before,check)
+            report=_symbol_report(kernel,frame,display,area,before,check,neural.get('boxes',()))
             if report:parts.append(report)
             else:missing.append('Nenhum símbolo ou controle reconhecido. Marque uma região menor ou aumente a resolução.')
         if 'shapes' in wants:
@@ -1678,11 +1698,11 @@ def observe_requested(kernel,request,*,preview=None,context=None,data=None):
             def can_read():
                 check()
                 return valid()
-            try:words=_read_words(kernel.vision,frame,can_read)
+            try:words=' '.join(neural['words']) if 'words' in neural else _read_words(kernel.vision,frame,can_read)
             except Exception as exc:
                 missing.append('OCR indisponível ('+type(exc).__name__+').')
             else:
-                if words:parts.append('Texto lido: '+words)
+                if words:parts.append(('PaddleOCR: ' if 'words' in neural else 'Texto lido: ')+words)
                 else:missing.append('Nenhum texto legível com confiança suficiente.')
     check()
     try:

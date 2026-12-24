@@ -8692,7 +8692,8 @@ class BrainnetBridge:
             from visual_attention import preview_displays
             monitors=preview_displays()
             if action=='list':
-                return {'status':'AVAILABLE','monitors':monitors}
+                from gui_vision_adapter import inventory
+                return {'status':'AVAILABLE','monitors':monitors,'models':inventory()}
             if action=='start' and authorized is True and isinstance(display,dict):
                 matches=[d for d in monitors if d['number']==display.get('number')]
                 if len(matches)!=1 or matches[0]!=display:return {'status':'TARGET_CHANGED'}
