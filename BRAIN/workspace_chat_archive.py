@@ -9,6 +9,11 @@ from time import time
 from contextlib import closing
 import uuid
 
+# Fixed identities survive browser storage resets. Older untagged conversations
+# stay with their original owner and are never guessed from message text.
+SPECIALISTS = {name:uuid.uuid5(uuid.NAMESPACE_URL,'brainnet:chat:v1:'+name).hex
+               for name in ('notes','editor','vision')}
+
 def _db():
     root = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "BRAINNET"
     root.mkdir(parents=True, exist_ok=True)
@@ -167,7 +172,7 @@ def save(chat_id, messages, *, working_pending=(), expected_rows=None):
 def listing():
     with closing(_db()) as con, con:
         rows=con.execute("SELECT c.id,c.title,c.updated,m.folder_id,m.parent_id,m.fork_index FROM chats c LEFT JOIN chat_metadata m ON c.id=m.id WHERE COALESCE(m.deleted,0)=0 ORDER BY c.updated DESC,c.id").fetchall()
-    return [{"id":r[0],"title":r[1],"updated":r[2],"folder_id":r[3],"parent_id":r[4],"fork_index":r[5]} for r in rows]
+    return [{"id":r[0],"title":r[1],"updated":r[2],"folder_id":r[3],"parent_id":r[4],"fork_index":r[5]} for r in rows if r[0] not in SPECIALISTS.values()]
 
 def load(chat_id):
     with closing(_db()) as con, con:
@@ -201,12 +206,16 @@ def editor_history(chat_id, path, sha):
     return list(reversed(selected))
 
 
-def recall(term, limit=8):
+def recall(term, limit=8, *, scope=None):
     term=term.strip().casefold()
     if not 2<=len(term)<=120:raise ValueError("Informe um termo de 2 a 120 caracteres.")
     hits=[]
     with closing(_db()) as con, con:
-        rows=con.execute("SELECT c.id,c.title,c.messages FROM chats c LEFT JOIN chat_metadata m ON c.id=m.id WHERE COALESCE(m.deleted,0)=0 ORDER BY c.updated DESC LIMIT 25").fetchall()
+        if scope in SPECIALISTS.values():
+            predicate,params="c.id=?",(scope,)
+        else:
+            predicate,params="c.id NOT IN (?,?,?)",tuple(SPECIALISTS.values())
+        rows=con.execute("SELECT c.id,c.title,c.messages FROM chats c LEFT JOIN chat_metadata m ON c.id=m.id WHERE COALESCE(m.deleted,0)=0 AND "+predicate+" ORDER BY c.updated DESC LIMIT 25",params).fetchall()
     for chat_id,title,raw in rows:
         for item in reversed(json.loads(raw)):
             pos=item["text"].casefold().find(term)

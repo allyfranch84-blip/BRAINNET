@@ -55,7 +55,7 @@ import BrowserDockLayout from "./shell/BrowserDockLayout";
 import StructuredVisual,{chatVisual} from "./shell/StructuredVisual";
 import BrowserPane from "./shell/BrowserPane";
 import {addRecentSite} from "./shell/browserNavigation.mjs";
-import {useChatArchive,MicControl,ChatPair} from "./shell/ChatWorkspace";
+import {useChatArchive,MicControl,ChatPair,chatArea} from "./shell/ChatWorkspace";
 import CognitiveActivity from "./shell/CognitiveActivity.jsx";
 import {acceptNativeThinking} from "./shell/nativeThinking.mjs";
 import SemanticTrainer from "./SemanticTrainer";
@@ -1152,17 +1152,22 @@ const MessageVisual=React.memo(function MessageVisual({message,kernel,onOpen,inN
   return data?<StructuredVisual data={data} kernel={kernel} onOpen={onOpen} inNotes={inNotes}/>:null;
 });
 
-function ChatPanel({ paired=false, request, clearRequest, inNotes=false, messages, pending, onSend, kernel, effortMode, changeEffort, effortError, reasoningByTask, streamByTask, nativeByTask, currentTaskId, taskTelemetry, conversationStatus, compact=false, peek=false }) {
+function ChatPanel(props){
+  const {archive}=useContext(ShellFxCtx);
+  if(!archive.aligned)return <small role="status">Aguardando o histórico desta área…</small>;
+  return <ChatPanelBody key={archive.id} {...props}/>;
+}
+function ChatPanelBody({ paired=false, request, clearRequest, inNotes=false, messages, pending, onSend, kernel, effortMode, changeEffort, effortError, reasoningByTask, streamByTask, nativeByTask, currentTaskId, taskTelemetry, conversationStatus, compact=false, peek=false }) {
   const [isDragging, setIsDragging] = useState(false);
   const [dropNotice, setDropNotice] = useState("");
   const { lite, stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab, openNoteTab, queueOpen, setQueueOpen, queueRunning, queueState, runMessageQueue } = useContext(ShellFxCtx);
-  const [text, setText] = useState(()=>paired?archive.drafts.current.get(archive.id)||"":"");
+  const [text, setText] = useState(()=>(paired||archive.area!=="common")?archive.drafts.current.get(archive.id)||"":"");
   const handled=useRef(null);
   useEffect(()=>{
-    if(!paired||!archive.id)return;
+    if((!paired&&archive.area==="common")||!archive.id)return;
     if(text)archive.drafts.current.set(archive.id,text);
     else archive.drafts.current.delete(archive.id);
-  },[paired,archive.id,archive.drafts,text]);
+  },[paired,archive.area,archive.id,archive.drafts,text]);
   useEffect(()=>{
     if(!request||handled.current===request)return;
     handled.current=request;
@@ -1270,7 +1275,7 @@ function ChatPanel({ paired=false, request, clearRequest, inNotes=false, message
           {dropNotice}
         </p>
       )}
-      {compact&&!peek&&<div className="bn-browser-chat-label"><strong>BRAINNET</strong><small>Conversa ativa · mesma memória do chat</small></div>}
+      {compact&&!peek&&<div className="bn-browser-chat-label"><strong>{inNotes?"Especialista · Notas":archive.area==="editor"?"Especialista · Código":"BRAINNET"}</strong><small>{archive.area==="common"?"Conversa ativa · mesma memória do chat":"Histórico próprio"}</small></div>}
       {!peek&&showSources&&latestResearch&&<section className="bn-research-pane"><header><strong>Última pesquisa desta conversa</strong><button type="button" aria-label="Fechar fontes" onClick={()=>setShowSources(false)}>×</button></header><RichText text={latestResearch.text} kernel={kernel} onOpenWeb={openBrowserTab}/></section>}
       <div ref={scrollRef} onScroll={onChatScroll} onWheel={onChatWheel} tabIndex={0} aria-label="Histórico da conversa" className="bn-chat-messages no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
         {!peek && visibleCount < messages.length && <button type="button" onClick={() => setVisibleCount(count => count + 100)} className="self-center text-xs" style={{color:'var(--cyan)'}}>Mostrar mensagens anteriores ({messages.length - visibleCount})</button>}
@@ -1298,7 +1303,7 @@ function ChatPanel({ paired=false, request, clearRequest, inNotes=false, message
                 <span>{m.timestamp ? new Date(m.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''}</span>
                 {Number.isFinite(m.durationMs) && <span>• {Math.round(m.durationMs)} ms · GUI↔kernel</span>}{m.resultStatus && <span>{m.resultStatus}</span>}
               </div>
-              {!peek && m.role === "ai" && <MessageActions text={splitChatReceipt(m.text).body} onSend={onSend} pending={pending} forkDisabled={pending||archive.busy||!archive.id} onFork={()=>archive.fork(messages.indexOf(m))}/>} 
+              {!peek && m.role === "ai" && <MessageActions text={splitChatReceipt(m.text).body} onSend={onSend} pending={pending} forkDisabled={pending||archive.busy||!archive.id||archive.area!=="common"} onFork={()=>archive.fork(messages.indexOf(m))}/>}
             </motion.div>
           ))}
         </AnimatePresence>
@@ -2188,7 +2193,7 @@ export default function MasterShell() {
   const [skills, setSkills] = useState([]);
   const [logs, setLogs] = useState([]);
   const [consoleOpen, setConsoleOpen] = useState(false);
-  const [messages, setMessages] = useState([
+  const [storedMessages, setMessages] = useState([
     { id: uid(), role: "ai", text: "BRAINNET V8 pronto. Toque num bloco, fale ou digite um comando." }
   ]);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -2200,8 +2205,11 @@ export default function MasterShell() {
   const commandPending = isProcessing || isStopping || queueRunning;
   const executionRef = useRef({ id: 0, processing: false, stopping: false, queue: null });
   const makeWelcome=useCallback(()=>({id:crypto.randomUUID(),role:"ai",text:"BRAINNET pronta.",timestamp:Date.now()}),[]);
-  const archive=useChatArchive(kernel,messages,setMessages,commandPending,executionRef,makeWelcome);
-  const pending=commandPending||archive.pairBusy;
+  const area=chatArea(view);
+  const archive=useChatArchive(kernel,storedMessages,setMessages,commandPending,executionRef,makeWelcome,area);
+  const messages=useMemo(()=>archive.aligned?storedMessages:[],[archive.aligned,storedMessages]);
+  const pending=commandPending||archive.pairBusy||!archive.aligned;
+  const visionDraft=useRef("");
   const [voiceOn, setVoiceOn] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState(null);
@@ -2214,6 +2222,8 @@ export default function MasterShell() {
   const [voiceMode,setVoiceMode] = useState(()=>{const v=readLS("bn_voice_mode","review");return ["auto","direct","review"].includes(v)?v:"review";});
   useEffect(()=>{try{localStorage.setItem("bn_voice_mode",voiceMode);}catch{}},[voiceMode]);
   const voiceChatRef=useRef(archive.id);voiceChatRef.current=archive.id;
+  const voiceTarget=useRef(null);
+  voiceTarget.current=archive.aligned&&(area==="common"||area==="notes")?archive.id:null;
   const voiceAutoCandidate=useRef(null);
   const [browserChoice,setBrowserChoice]=useState(null);
   const [browserPreference,setBrowserPreference]=useState("ask");
@@ -2241,7 +2251,7 @@ export default function MasterShell() {
     const onState = e => applyVoice(e.detail);
     const onDraft = e => {
       if(typeof e.detail?.text!=="string"||!e.detail.text.trim())return;
-      const item={id:crypto.randomUUID(),chat:archive.ready.current?voiceChatRef.current:null,text:e.detail.text.trim().slice(0,4000)};
+      const item={id:crypto.randomUUID(),chat:voiceTarget.current,text:e.detail.text.trim().slice(0,4000)};
       if(voiceQueueRef.current.length>=30){setVoiceOverflow(n=>n+1);return;}
       voiceQueueRef.current=[...voiceQueueRef.current,item];
       setVoiceQueue(old=>[...old,item]);
@@ -2250,7 +2260,7 @@ export default function MasterShell() {
     window.addEventListener("aios:voice_draft", onDraft);
     kernel.call("get_voice_status").then(v => { if (alive) applyVoice(v); });
     return () => {alive=false;window.removeEventListener("aios:voice_state", onState);window.removeEventListener("aios:voice_draft", onDraft);};
-  }, [kernel.call, applyVoice, archive.ready]);
+  }, [kernel.call, applyVoice]);
   const [fullscreen, setFullscreen] = useState(true);
   const [widgetMode, setWidgetMode] = useState(false);
   const [intuition, setIntuition] = useState(null);
@@ -2331,7 +2341,10 @@ export default function MasterShell() {
   }, [kernel.call, pushLog, pushMessage]);
 
   const sendCommand = useCallback(async (text, experimentTimings, queueToken=null, visionContext=null, floatingChat=false) => {
-    if(typeof text!=="string")return;
+    const originArea=chatArea(workspaceViewRef.current);
+    if(typeof text!=="string"||!archive.aligned||!archive.isCurrent(archive.id)||
+       archive.area!==originArea||(floatingChat&&originArea!=="common")||
+       (originArea==="vision")!==(visionContext?.surface==="vision"))return;
     let missingVideo=false;
     if(!visionContext && !queueToken && !experimentTimings){
       const request=text.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[.!?]+$/,"");
@@ -2425,7 +2438,7 @@ export default function MasterShell() {
         setIsProcessing(false);
       }
     }
-  }, [kernel.call, pushLog, pushMessage, archive.ready,archive.isCurrent,archive.id,archive.append,openBrowserTab,titleBrowserTab]);
+  }, [kernel.call, pushLog, pushMessage, archive.ready,archive.isCurrent,archive.area,archive.aligned,archive.id,archive.append,openBrowserTab,titleBrowserTab]);
 
   // The native hotbar sends an opaque ID. Claim once through the Kernel
   // bridge, then use the existing archive + command pipeline (no second chat).
@@ -2435,7 +2448,7 @@ export default function MasterShell() {
       if(typeof id!=="string"||!/^[a-f0-9]{32}$/.test(id))return;
       const claimed=await kernel.call("hotbar_claim",id);
       if(claimed?.ok!==true)return;
-      let reply="Conversa indisponível. Aguarde a tarefa atual.",status="BUSY";
+      let reply=chatArea(workspaceViewRef.current)==="common"?"Conversa indisponível. Aguarde a tarefa atual.":"Volte à conversa comum para usar a Hotbar.",status="BUSY";
       try{
         const r=await sendCommand(claimed.text,undefined,null,null,true);
         if(r){
@@ -2450,7 +2463,8 @@ export default function MasterShell() {
   },[kernel.call,sendCommand]);
 
   const runEditorTurn=useCallback(async args=>{
-    if(!archive.id||!archive.ready.current||executionRef.current.processing||executionRef.current.stopping||executionRef.current.queue)
+    if(workspaceViewRef.current!=="editor"||archive.area!=="editor"||!archive.aligned||!archive.isCurrent(archive.id)||
+       executionRef.current.processing||executionRef.current.stopping||executionRef.current.queue)
       return {ok:false,error:"Conversa ocupada ou indisponível"};
     const key=archive.id;
     executionRef.current.processing=true;executionRef.current.editor=true;activeTask.current=null;setIsProcessing(true);
@@ -2465,7 +2479,7 @@ export default function MasterShell() {
       return result;
     }catch(e){return {ok:false,error:String(e.message||e)};}
     finally{executionRef.current.editor=false;executionRef.current.processing=false;setIsProcessing(false);}
-  },[archive.id,archive.ready,archive.append,kernel.call]);
+  },[archive.id,archive.area,archive.aligned,archive.isCurrent,archive.append,kernel.call]);
 
   const runMessageQueue=useCallback(async (drafts,stopOnFailure=true)=>{
     const validation=validateMessageQueue(drafts);
@@ -2564,6 +2578,10 @@ export default function MasterShell() {
   useEffect(() => {
     const item=voiceQueue[0];
     if(!item||item.chat!==archive.id||pending||browserChoice||choiceResolving||!archive.ready.current)return;
+    if(chatArea(workspaceViewRef.current)!=="common"){
+      if(chatArea(workspaceViewRef.current)==="notes")setNoteChatMode("split");
+      return;
+    }
     if(!workspaceViewRef.current.startsWith("web-"))setView("chat");
     else if(voiceMode==="review"||!voiceOn)setBrowserChatMode("split");
     if(!voiceOn||voiceMode==="review"||item.edited||voiceAutoCandidate.current===item.id)return;
@@ -2663,7 +2681,7 @@ export default function MasterShell() {
   useEffect(()=>{if(view!=='editor')setLinkedFile(null);},[view]);
   const openLinkedFile=path=>{setLinkedFile(path);navigate('editor');};
   const saveVisualToChat=async visual=>{
-    if(!archive.id||archive.busy||pending||executionRef.current.processing)throw Error("Aguarde a conversa ficar disponível.");
+    if(archive.area!=="notes"||!archive.id||archive.busy||pending||executionRef.current.processing)throw Error("Aguarde a conversa ficar disponível.");
     await archive.append(archive.id,{role:"user",text:"Visual salvo das notas · "+visual.title,visual});
   };
   const openChatTab=async id=>{if(id===archive.id||await archive.open(id))navigate("chat");};
@@ -2679,7 +2697,7 @@ export default function MasterShell() {
     if(!await archive.close(id)&&last&&view==="chat")navigate("chat");
   };
   useEffect(()=>{
-    if(view==="chat"&&archive.id&&!archive.busy&&!archive.openIds.includes(archive.id))archive.open(archive.id);
+    if(view==="chat"&&archive.aligned&&archive.id&&!archive.busy&&!archive.openIds.includes(archive.id))archive.open(archive.id);
   },[view,archive.id,archive.busy,archive.openIds,archive.open]);
   const title = v === "schema" ? (dynamicSchema?.title || VIEW_NAMES.schema) : activeSkill ? activeSkill.name : VIEW_NAMES[v];
   const trail = activeSkill?.folder ? `INÍCIO / ${activeSkill.folder.toUpperCase()} /` : v === "schema" ? "KERNEL / SCHEMA /" : v === "home" && openFolder ? `INÍCIO / ${openFolder.toUpperCase()} /` : "BRAINNET /";
@@ -2762,7 +2780,7 @@ export default function MasterShell() {
         {(voiceOverflow>0||(voiceQueue.length>0&&voiceQueue[0].chat!==archive.id))&&
           <div role="status" className="absolute top-16 right-5 z-50 max-w-sm rounded-xl border p-3 text-xs" style={{background:"var(--bg-b)",borderColor:"var(--edge)"}}>
             {voiceOverflow>0&&<p>Fila de voz cheia: {voiceOverflow} transcrição(ões) não adicionadas. Revise ou envie as pendentes. <button onClick={()=>setVoiceOverflow(0)}>Fechar aviso</button></p>}
-            {voiceQueue.length>0&&voiceQueue[0].chat!==archive.id&&<p>Há {voiceQueue.length} transcrições pendentes. Volte à conversa de origem ou <button onClick={()=>setVoiceQueue(old=>old.slice(1))}>descarte a primeira</button>. {voiceQueue[0].chat===null&&<button onClick={()=>setVoiceQueue(old=>old.length?[{...old[0],chat:archive.id,edited:true},...old.slice(1)]:old)}>Revisar nesta conversa</button>}</p>}
+            {voiceQueue.length>0&&voiceQueue[0].chat!==archive.id&&<p>Há {voiceQueue.length} transcrições pendentes. Volte à conversa de origem ou <button onClick={()=>setVoiceQueue(old=>old.slice(1))}>descarte a primeira</button>. {voiceQueue[0].chat===null&&archive.aligned&&area==="common"&&<button onClick={()=>setVoiceQueue(old=>old.length?[{...old[0],chat:archive.id,edited:true},...old.slice(1)]:old)}>Revisar nesta conversa</button>}</p>}
           </div>}
         <AnimatePresence>
           {browserChoice&&browserChoice.chat===archive.id&&<motion.section role="dialog" aria-label="Escolher navegador"
@@ -2792,11 +2810,11 @@ export default function MasterShell() {
             {archive.error&&<div role="alert" className="bn-note-error">Histórico: {archive.error} <button disabled={pending||archive.busy} onClick={archive.retry}>Tentar salvar novamente</button></div>}
             {noteTabError&&<div role="alert" className="bn-note-error">{noteTabError} <button onClick={()=>setNoteTabError('')}>×</button></div>}
             {activeBrowser&&<BrowserDockLayout mode={browserChatMode} width={browserChatWidth} onMode={setBrowserChatMode} onWidth={setBrowserChatWidth} localPage={!activeBrowser.url}
-              main={<BrowserPane chatId={archive.id} key={activeBrowser.id} tab={activeBrowser} kernel={kernel} onTitle={titleBrowserTab} onClose={()=>closeBrowserTab(activeBrowser.id)} onBackChat={()=>navigate("chat")} recentSites={recentWebSites} onVisit={recordWebVisit} onClearRecent={clearWebVisits} chatOpen={browserChatMode!=='hidden'} nativePeek={browserChatMode==='compact'&&!!activeBrowser.url} overlayMessages={messages} onSendChat={sendCommand} pendingChat={pending} onToggleChat={()=>setBrowserChatMode(v=>v==='hidden'||v==='compact'?'split':'hidden')}/>}
+              main={<BrowserPane chatId={archive.commonId} key={activeBrowser.id} tab={activeBrowser} kernel={kernel} onTitle={titleBrowserTab} onClose={()=>closeBrowserTab(activeBrowser.id)} onBackChat={()=>navigate("chat")} recentSites={recentWebSites} onVisit={recordWebVisit} onClearRecent={clearWebVisits} chatOpen={browserChatMode!=='hidden'} nativePeek={browserChatMode==='compact'&&!!activeBrowser.url} overlayMessages={messages} onSendChat={sendCommand} pendingChat={pending} onToggleChat={()=>setBrowserChatMode(v=>v==='hidden'||v==='compact'?'split':'hidden')}/>}
               chat={<ChatPanel compact peek={browserChatMode==='compact'} messages={messages} pending={pending} onSend={sendCommand} kernel={kernel} effortMode={effortMode} changeEffort={changeEffort} effortError={effortError} reasoningByTask={reasoningByTask} streamByTask={streamByTask} nativeByTask={nativeByTask} currentTaskId={taskTelemetry?.budget?.task_id} taskTelemetry={taskTelemetry} conversationStatus={conversationStatus}/>}
             />}
             <div className="min-h-0 min-w-0 flex-1 flex flex-col gap-2" style={{display:v==="notes"||v.startsWith("note-")?undefined:"none"}}>
-              <div className="bn-actions"><button type="button" aria-expanded={noteChatMode!=="hidden"} onClick={()=>setNoteChatMode(x=>x==="hidden"?"split":"hidden")}>{noteChatMode==="hidden"?"Conversar com a IA":"Ocultar conversa"}</button>{noteChatMode!=="hidden"&&<button type="button" disabled={pending} onClick={()=>sendCommand("/nota limpar contexto")}>Limpar contexto de notas</button>}</div>
+              <div className="bn-actions"><button type="button" aria-expanded={noteChatMode!=="hidden"} onClick={()=>setNoteChatMode(x=>x==="hidden"?"split":"hidden")}>{noteChatMode==="hidden"?"Conversar com especialista de notas":"Ocultar conversa"}</button>{noteChatMode!=="hidden"&&<button type="button" disabled={pending} onClick={()=>sendCommand("/nota limpar contexto")}>Limpar contexto de notas</button>}</div>
               <BrowserDockLayout mode={noteChatMode} width={noteChatWidth} onMode={setNoteChatMode} onWidth={setNoteChatWidth} localPage notes
                 main={<div className="flex min-h-0 min-w-0 flex-1 flex-col">
                   {notesVisited && <div className="min-h-0 flex-1" style={{display:v === "notes" ? undefined : "none"}}><WorkspaceNotes active={v==='notes'} saveToChat={saveVisualToChat} kernel={kernel} chats={archive.rows} onChat={openChatTab} onFile={openLinkedFile} onOpenTab={openNoteTab} onDeleted={noteDeleted} onContextChange={id=>onNoteContext("notes",id)}/></div>}
@@ -2829,7 +2847,7 @@ export default function MasterShell() {
                   </motion.div>
                 ) : v === "vision" ? (
                   <motion.div key="vision" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}>
-                    <GuiRecoveryBoundary scope="vision" onBack={()=>navigate("home")}><VisionPreview messages={messages} pending={pending||archive.busy} onSend={sendCommand} /></GuiRecoveryBoundary>
+                    <GuiRecoveryBoundary scope="vision" onBack={()=>navigate("home")}><VisionPreview draftRef={visionDraft} messages={messages} pending={pending||archive.busy} onSend={sendCommand} /></GuiRecoveryBoundary>
                   </motion.div>
                 ) : v === "waves" ? (
                   <motion.div key="waves" className="h-full min-h-0 min-w-0 flex-1" {...PAGE}><GuiRecoveryBoundary scope="waves" onBack={()=>navigate("home")}><Suspense fallback={<p role="status">Carregando ondas…</p>}><WaveViewer kernel={kernel} lite={lite}/></Suspense></GuiRecoveryBoundary></motion.div>
@@ -3003,7 +3021,7 @@ function simulatePlacement(canvas,plan,fraction){
   else ctx.rect(u-rx,v-ry,2*rx,2*ry);
   ctx.fill();ctx.stroke();ctx.restore();
 }
-function VisionPreview({messages=[],pending=false,onSend}={}){
+function VisionPreview({draftRef,messages=[],pending=false,onSend}={}){
   const canvas=useRef(null),options=useRef({focus:true,shapes:true,edges:false});
   const [layers,setLayers]=useState(options.current);
   const [modelFiles,setModelFiles]=useState({});
@@ -3034,7 +3052,8 @@ function VisionPreview({messages=[],pending=false,onSend}={}){
     setLab({note:"Simulação em rosa na prévia. O mouse do Windows permanece livre."});
   }
   const hint=useRef({revision:0,box:null}),drag=useRef(null),shown=useRef(null);
-  const [box,setBox]=useState(null),[draft,setDraft]=useState(""),[expanded,setExpanded]=useState(false);
+  const [box,setBox]=useState(null),[draft,setDraft]=useState(()=>draftRef?.current||""),[expanded,setExpanded]=useState(false);
+  useEffect(()=>{if(draftRef)draftRef.current=draft;},[draft,draftRef]);
   const [notice,setNotice]=useState("");
   const thread=useRef(null);
   const selectBox=next=>{
@@ -3339,7 +3358,7 @@ function VisionPreview({messages=[],pending=false,onSend}={}){
         </div>}
         <div className="eye-chat">
           <div className="controls" style={{justifyContent:"space-between"}}>
-            <strong>Conversa local</strong>
+            <strong>Especialista · Detecção visual</strong>
             <small>{run?(box?"Região marcada":"Monitor "+number):"Sem imagem"} · Somente conversa</small>
             <button type="button" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded?"Recolher":"Histórico"}</button>
           </div>

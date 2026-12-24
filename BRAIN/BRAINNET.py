@@ -2261,7 +2261,7 @@ class BrainnetBridge:
         if prompt_raw.casefold().startswith('/memoria buscar '):
             import workspace_chat_archive as archive
             try:
-                hits=archive.recall(prompt_raw[len('/memoria buscar '):])
+                hits=archive.recall(prompt_raw[len('/memoria buscar '):],scope=getattr(self,'_active_workspace_chat',None))
                 text="Trechos recuperados das conversas recentes:\n\n"+"\n\n".join("- "+h["chat"]+" ("+h["role"]+"): "+h["excerpt"] for h in hits) if hits else "Nenhum trecho encontrado nas últimas 25 conversas arquivadas."
                 return workspace_reply('OBSERVED',text)
             except ValueError as exc:
@@ -8469,7 +8469,7 @@ class BrainnetBridge:
 
     def workspace_chat_list(self):
         import workspace_chat_archive as archive
-        try:return {"ok":True,"chats":archive.listing(),"folders":archive.folders()}
+        try:return {"ok":True,"chats":archive.listing(),"folders":archive.folders(),"specialists":dict(archive.SPECIALISTS)}
         except Exception as exc:return {"ok":False,"error":str(exc)[:300]}
 
     def workspace_pair_models(self):
@@ -8512,7 +8512,7 @@ class BrainnetBridge:
         from workspace_note_chat import relevant_note_memories
         from inference_backend import HTTPInferenceBackend, InferenceRequest, InferenceError
         import psutil
-        if (not isinstance(chat_id,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,80}',chat_id)
+        if (not isinstance(chat_id,str) or chat_id in archive.SPECIALISTS.values() or not re.fullmatch(r'[a-zA-Z0-9_-]{1,80}',chat_id)
                 or not isinstance(request_id,str) or not re.fullmatch(r'[a-f0-9]{32}',request_id)
                 or mode not in ('shared','independent','cooperative')
                 or not isinstance(models,list) or len(models)!=(1 if mode=='shared' else 2)
@@ -8595,6 +8595,8 @@ class BrainnetBridge:
         """Read recent text without changing the active history, task or motor."""
         import workspace_chat_archive as archive
         try:
+            if chat_id in archive.SPECIALISTS.values():
+                return {"ok":False,"error":"Abra a área do especialista."}
             rows=archive.load(chat_id)
             return {"ok":True,"id":chat_id,"count":len(rows),
                     "messages":[{"role":m["role"],"text":m["text"][:3000],
@@ -8637,6 +8639,8 @@ class BrainnetBridge:
                     return {"ok":False,"error":"Há uma tarefa ativa."}
                 if action not in operations:
                     return {"ok":False,"error":"Operação desconhecida."}
+                if action in ('delete','move','fork') and args and args[0] in archive.SPECIALISTS.values():
+                    return {"ok":False,"error":"Histórico reservado ao especialista."}
                 if action=='delete' and args and args[0]==getattr(self,'_active_workspace_chat',None):
                     return {"ok":False,"error":"Troque de conversa antes de remover."}
                 outcome=operations[action](*args)

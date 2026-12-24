@@ -3,7 +3,14 @@ import React,{useState,useEffect,useRef,useCallback} from "react";
 import {Mic,MicOff,ChevronDown,Plus} from "lucide-react";
 
 const newId=()=>crypto.randomUUID().replaceAll("-","");
-export function useChatArchive(kernel,messages,setMessages,pending,executionRef,makeWelcome){
+export function chatArea(view){
+  if(view==="notes"||view?.startsWith("note-"))return "notes";
+  return view==="editor"||view==="vision"?view:"common";
+}
+
+export function useChatArchive(kernel,messages,setMessages,pending,executionRef,makeWelcome,area="common"){
+  const common=useRef(null),specialists=useRef({});
+  const [failedTarget,setFailedTarget]=useState(null);
   const [id,setId]=useState(null),[rows,setRows]=useState([]),[folders,setFolders]=useState([]),[error,setError]=useState(""),[busy,setBusy]=useState(true);
   const [openIds,setOpenIds]=useState([]);
   const [pair,setPair]=useState([]);
@@ -87,17 +94,23 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
   const refresh=useCallback(async()=>{
     const r=await kernel.call("workspace_chat_list");
     if(r?.ok!==true)throw Error(r?.error||"Arquivo indisponível");
+    specialists.current=r.specialists||{};
     setRows(r.chats);setFolders(r.folders||[]);
     return r.chats;
   },[kernel.call]);
   const activate=useCallback(async(key)=>{
     const r=await kernel.call("workspace_chat_activate",key);
     if(r?.ok!==true)throw Error(r?.error||"Não foi possível abrir a conversa");
-    setPair(old=>old.length&&!old.includes(key)?[]:old);
-    active.current=key;setId(key);setOpenIds(old=>old.includes(key)?old:[...old,key]);
+    const specialist=Object.values(specialists.current).includes(key);
+    if(!specialist){
+      common.current=key;
+      setPair(old=>old.length&&!old.includes(key)?[]:old);
+      setOpenIds(old=>old.includes(key)?old:[...old,key]);
+      try{localStorage.setItem("bn_active_chat",key);}catch{}
+    }
+    active.current=key;setId(key);
     const restored=r.messages.length?r.messages:[makeWelcome()];
     last.current=restored;saved.current=restored;setMessages(restored);
-    try{localStorage.setItem("bn_active_chat",key);}catch{}
     ready.current=true;
   },[kernel.call,setMessages,makeWelcome]);
   useEffect(()=>{
@@ -128,22 +141,42 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
     try{await refresh();setError("");}catch(e){setError("Conversa salva; lista indisponível: "+String(e.message||e));}
     return row;
   },[persist,refresh,setMessages]);
+  const target=area==="common"?common.current:specialists.current[area];
+  const aligned=!!id&&id===target;
   const retry=useCallback(async()=>{
+    if(failedTarget){setFailedTarget(null);setError("");return true;}
     if(!ready.current||!active.current)return false;
     try{await persist(active.current,last.current);await refresh();setError("");return true;}
     catch(e){setError(String(e.message||e));return false;}
-  },[persist,refresh]);
+  },[persist,refresh,failedTarget]);
   const open=useCallback(async key=>{
     if(!ready.current||executionRef.current.queue||executionRef.current.processing||executionRef.current.stopping||pending||busy)return false;
-    if(key===active.current){setOpenIds(old=>old.includes(key)?old:[...old,key]);return true;}
+    if(key===active.current){
+      if(!Object.values(specialists.current).includes(key))setOpenIds(old=>old.includes(key)?old:[...old,key]);
+      return true;
+    }
     ready.current=false;setBusy(true);
     try{
-      await persist(active.current,last.current);
+      if(saved.current!==last.current)await persist(active.current,last.current);
       await activate(key);
       await refresh();setError("");return true;
     }catch(e){setError(String(e.message||e));ready.current=true;return false;}
     finally{setBusy(false);}
   },[persist,activate,refresh,pending,busy,executionRef]);
+  // Serialize transitions with the existing writer. If navigation changes while
+  // a command is pending, only the latest destination will be activated.
+  useEffect(()=>{
+    if(!id||busy||pending||!ready.current)return;
+    if(aligned){
+      if(failedTarget){setFailedTarget(null);setError("");}
+      return;
+    }
+    if(failedTarget===area)return;
+    if(!target){
+      setFailedTarget(area);setError("Especialista indisponível. Atualize o núcleo da BrainNet.");return;
+    }
+    open(target).then(ok=>{if(!ok)setFailedTarget(area);});
+  },[id,busy,pending,aligned,area,target,failedTarget,open]);
   const manage=useCallback(async(action,...args)=>{
     if(!ready.current||pending||busy||executionRef.current.queue||executionRef.current.processing||executionRef.current.stopping)return false;
     ready.current=false;setBusy(true);
@@ -155,6 +188,7 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
       if(action==="fork")await activate(result.id);
       if(action==="delete"){
         drafts.current.delete(args[0]);
+        if(common.current===args[0])common.current=newId();
         setPair(old=>old.includes(args[0])?[]:old);
         setOpenIds(old=>old.filter(key=>key!==args[0]));
       }
@@ -172,7 +206,7 @@ export function useChatArchive(kernel,messages,setMessages,pending,executionRef,
     setPair(old=>old.includes(key)?[]:old);
     setOpenIds(old=>old.filter(x=>x!==key));return true;
   },[openIds,open,persist,pending,busy,executionRef]);
-  return {id,rows,folders,error,busy,ready,isCurrent,pair,setPair,pairWith,drafts,mode,modelChoices,sendPair,cancelPair,jobs,pairErrors,revisions,pairBusy:Object.values(jobs).some(Boolean),append,retry,open,openIds,close,create:()=>open(newId()),manage,
+  return {id,area,aligned,commonId:common.current,rows,folders,error,busy:busy||!aligned,ready,isCurrent,pair,setPair,pairWith,drafts,mode,modelChoices,sendPair,cancelPair,jobs,pairErrors,revisions,pairBusy:Object.values(jobs).some(Boolean),append,retry,open,openIds,close,create:()=>open(newId()),manage,
           fork:index=>manage("fork",active.current,index)};
 }
 const TAB_TYPE="application/x-brainnet-tab";
@@ -362,7 +396,7 @@ export function ChatArchiveMenu({archive,pending,onNavigate}){
    {folderConfirm===f.id&&<div className="bn-delete-confirm"><small>Excluir a pasta? As conversas serão mantidas fora dela.</small><button type="button" disabled={blocked} onClick={async()=>{if(await archive.manage("delete_folder",f.id))setFolderConfirm(null);}}>Excluir pasta</button><button type="button" onClick={()=>setFolderConfirm(null)}>Cancelar</button></div>}
  </div>)}
  {archive.rows.filter(x=>!x.folder_id||!archive.folders.some(f=>f.id===x.folder_id)).map(row)}
- {!archive.rows.some(x=>x.id===archive.id)&&archive.id&&<small>Conversa atual (nova)</small>}
+ {archive.area==="common"&&!archive.rows.some(x=>x.id===archive.id)&&archive.id&&<small>Conversa atual (nova)</small>}
  {!archive.rows.length&&!archive.id&&<small>{archive.busy?"Carregando conversas…":"Nenhuma conversa disponível"}</small>}
  </div>{archive.error&&<small role="alert">{archive.error}</small>}</div>;
 }

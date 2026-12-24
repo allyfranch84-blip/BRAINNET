@@ -82,9 +82,9 @@ export default forwardRef(function EditorDocumentPane({kernel,id,active,onActiva
  const visibleTurns=runEditorTurn?messages.filter(m=>m.workspace?.surface==="editor"&&m.workspace.path===doc?.path).map(m=>({...m,role:m.role==="ai"?"assistant":m.role})):turns;
  const defaultMode=()=>/^(?:altere|alterar|edite|editar|corrija|corrigir|implemente|implementar|adicione|adicionar|refatore|refatorar|modifique|modificar|remova|remover|reescreva|reescrever)\b/i.test(instruction.trim())?"propose":"audit";
  const assistant=<div className="bn-ide-chat-inner">
- <header><strong>BRAINNET · Código</strong><small>Painel {id} {doc?"· "+doc.path:"· Abra um arquivo"}</small></header>
+ <header><strong>Especialista · Código</strong><small>Painel {id} {doc?"· "+doc.path:"· Abra um arquivo"}</small></header>
  {!doc?<p>Selecione um arquivo neste painel para enviar uma instrução.</p>:<>
- <small className="bn-ide-chat-context">Linhas {loadedFirst}–{loadedLast} · fonte original no disco · histórico da conversa atual</small>
+ <small className="bn-ide-chat-context">Linhas {loadedFirst}–{loadedLast} · fonte original no disco · histórico próprio deste arquivo</small>
  <div className="bn-ide-chat-log" aria-live="polite">
  {visibleTurns.length===0&&<p>Peça uma explicação ou alteração neste trecho. A fonte permanece intacta.</p>}
  {visibleTurns.map((t,i)=><div key={i} className="bn-ide-chat-message" data-role={t.role}><strong>{t.role==="user"?"Você":t.role==="assistant"?"BRAINNET":"Estado"}</strong><p>{t.text}</p>{t.model&&<small>{t.model} · {Math.round(t.elapsed||0)} ms · análise não verificada</small>}</div>)}
