@@ -485,6 +485,116 @@ class PaintObservation(unittest.TestCase):
                          'crie um texto','qual o título do livro?','/visao monitor 1'):
             self.assertIsNone(va.observation_request(question))
 
+    def icon_panel(self):
+        from PIL import ImageDraw
+
+        im=Image.new('RGB',(853,480),'white')
+        d=ImageDraw.Draw(im)
+        for y in [52,63,74]:
+            d.rounded_rectangle((22,y,62,y+4),2,fill='black')
+        for i in range(3):
+            d.ellipse((115+14*i,60,122+14*i,67),fill='black')
+            d.ellipse((207,48+14*i,214,55+14*i),fill='black')
+        for x in [285,390]:
+            d.ellipse((x,46,x+29,75),outline='black',width=4)
+            d.line((x+25,71,x+38,84),fill='black',width=4)
+        d.line((398,60,411,60),fill='black',width=3)
+        d.line((404,54,404,66),fill='black',width=3)
+        d.line((488,52,527,52),fill='black',width=4)
+        d.rectangle((501,46,514,50),outline='black',width=3)
+        d.line([(493,57),(495,84),(520,84),(522,57)],fill='black',width=3)
+        for x in [503,512]:d.line((x,61,x,78),fill='black',width=3)
+        d.line([(590,45),(632,64),(590,83),(596,64),(590,45)],fill='black',width=4)
+        d.line((596,64,628,64),fill='black',width=3)
+        for x in [690,715]:
+            d.rounded_rectangle((x,54,x+21,73),8,outline='black',width=4)
+        d.line((701,64,725,64),fill='black',width=4)
+        return im
+
+    def test_symbol_pixels(self):
+        from PIL import ImageOps
+        from visual_shape_candidates import symbol_candidates
+        im=self.icon_panel()
+        for sample in (im,ImageOps.invert(im),im.resize((512,288))):
+            self.assertEqual([row['kind'] for row in symbol_candidates(sample)],
+              ['barras','pontos_h','pontos_v','lupa','zoom','lixeira','enviar','corrente'])
+
+    def test_symbol_readout(self):
+        self.install(self.icon_panel())
+        r=self.chat('Quais símbolos, botões e links aparecem e o que significam?',self.ctx)
+        self.assertEqual(r['status'],'OBSERVED_SAMPLE',r)
+        for text in ('três barras','três pontos verticais','três pontos horizontais',
+                     'lupa','zoom','lixeira','avião de papel','elos','quadro 13'):
+            self.assertIn(text,r['reply'])
+        self.assertFalse(r['dispatched'])
+        self.vision.capture_screen_region.assert_not_called()
+
+    def test_symbol_accessibility(self):
+        from unittest.mock import Mock
+        def row(role,label,x,enabled=True):
+            return dict(control_type=role,name=label,rect=(x,10,x+25,35),process_id=99,
+                        is_offscreen=False,is_password=False,is_enabled=enabled)
+        records=[row('ButtonControl','Excluir',-800,False),
+                 row('ButtonControl','Send message',-740),
+                 row('ButtonControl','More options',-700),
+                 row('HyperlinkControl','não revelar endereço secreto',-660),
+                 row('EditControl','Pesquisar',-620),
+                 row('ButtonControl','Copiar link',-560),
+                 row('ButtonControl','Zoom in',-500),
+                 row('ButtonControl','Abrir menu',-440),
+                 row('ButtonControl','Cancelar envio',-400),
+                 dict(row('ButtonControl','Delete',-330),is_password=True),
+                 dict(row('ButtonControl','Delete',-280),is_offscreen=True),
+                 dict(row('ButtonControl','Delete',-230),process_id=12)]
+        self._kernel.eye=Mock()
+        self._kernel.eye.scan_uia_properties.return_value=records
+        self.install(Image.new('RGB',(853,480),'white'))
+        result=va.observe_requested(self._kernel,va.observation_request('Teste de reconhecimento no monitor 1'))
+        for phrase in ('botão — excluir (desativado)','botão — enviar','mais opções',
+                       'link — leva a uma página','campo de pesquisa','copiar link','botão — zoom','botão — menu'):
+            self.assertIn(phrase,result['reply'])
+        self.assertNotIn('secreto',result['reply'])
+        self.assertEqual(result['reply'].count('excluir'),1)
+        self.assertFalse(result['dispatched'])
+        self.assertEqual(len(self._kernel.eye.method_calls),1)
+
+    def test_symbol_restrict_region(self):
+        self.data['regiao']=dict(box=[0.,0.,.1,.3])
+        self.install(self.icon_panel())
+        r=self.chat('O que significam os símbolos na região marcada?',self.ctx)
+        self.assertIn('três barras',r['reply'])
+        self.assertNotIn('lixeira',r['reply'])
+
+    def test_symbol_negatives(self):
+        from PIL import ImageDraw
+        from visual_shape_candidates import symbol_candidates
+        im=Image.new('RGB',(853,480),'white')
+        d=ImageDraw.Draw(im)
+        for i in range(4):d.ellipse((20+i*18,10,27+i*18,17),fill='black')
+        d.ellipse((200,30,229,59),outline='black',width=3)
+        d.line((100,50,130,50),fill='black',width=3)
+        d.line((115,35,115,65),fill='black',width=3)
+        self.assertEqual(symbol_candidates(im),[])
+        for text in ('clique no botão enviar no monitor 1','abra o link na tela','o que é um link?'):
+            self.assertIsNone(va.observation_request(text))
+
+    def test_loupe_role_overrides_appearance(self):
+        from unittest.mock import Mock
+        self.install(self.icon_panel())
+        self._kernel.eye=Mock()
+        self._kernel.eye.scan_uia_properties.return_value=[dict(name='Zoom in',control_type='ButtonControl',
+            process_id=99,rect=(-580,38,-514,88),is_password=False,is_offscreen=False,is_enabled=True)]
+        result=self.chat('Quais ícones aparecem?',self.ctx)
+        self.assertIn('lupa · Windows agora indica botão — zoom',result['reply'])
+        self.assertNotIn('possível pesquisa',result['reply'])
+
+    def test_symbol_changed_window(self):
+        self.install(self.icon_panel())
+        with patch.object(va,'_monitor_window',side_effect=[self.window,None]):
+            r=self.chat('Quais botões estão na tela?',self.ctx)
+        self.assertEqual(r['status'],'TARGET_CHANGED')
+        self.assertNotIn('lixeira',r['reply'])
+
     def test_drawings(self):
         for width in (0,2,4):
             self.paint(width)

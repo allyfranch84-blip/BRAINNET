@@ -1312,11 +1312,13 @@ def observation_request(text, *, live=False):
     multiple=re.search(r'\b(?:monitores?|monitors?|telas?|displays?)\s+\d+\s*(?:,|e|ou)\s*\d+',q)
     if not live and not numbers and not multiple and not re.search(r'\b(tela|monitor|visao ao vivo|captura|janela atual|em foco|na previa)\b',q):
         return None
-    if not live and not re.search(r'\b(o que|que|quais|qual|onde|leia|ler|leitura|transcreva|identifique|descreva|observe|mostre|veja|diga|liste|informe|quantas|ha|tem)\b|\?',q):
+    if not live and not re.search(r'\b(o que|que|quais|qual|onde|leia|ler|leitura|transcreva|identifique|descreva|observe|mostre|veja|diga|liste|informe|quantas|ha|tem|reconheca|teste de reconhecimento)\b|\?',q):
         return None
     if re.search(r'\b(objeto|forma|contorno)\s*(?:#|n[o.]?|numero)?\s*\d',q) or asks_motion(text):
         return None
     wants=set()
+    if re.search(r'\b(simbolos?|icones?|botoes|botao|links?|hiperlinks?|lupas?|lixeiras?|menus?|tres barras|tres pontos|3 barras|3 pontos|teste de reconhecimento)\b',q):
+        wants.add('symbols')
     if re.search(r'\b(aplicativo|aplicacao|programa|app|janela aberta|janela ativa|janela em foco)\b',q):wants.add('app')
     if re.search(r'\b(titulo|nome da janela|nome da aba|aba atual do monitor)\b',q):wants.add('title')
     if re.search(r'\b(ocr|texto|textos|escrito|escrita|letras|palavras|transcreva|leia|leitura|ler|numeros)\b',q) and not re.search(r'\b(campo de (?:texto|escrita)|editor de texto)\b',q):
@@ -1324,7 +1326,7 @@ def observation_request(text, *, live=False):
     if re.search(r'\b(formas|figuras geometricas|retangulos?|circulos?|quadrados?|triangulos?|cores|posicoes)\b',q):
         if not re.search(r'\b(objetos|contornos|profundamente|trajetoria)\b',q):wants.add('shapes')
     if not wants:return None
-    if live and not numbers and not re.search(r'\b(que|qual|quais|onde|leia|ler|leitura|transcreva|identifique|descreva|observe|mostre|veja|diga|liste|informe|quantas|ha|tem|formas|cores|posicoes|titulo|ocr)\b|\?',q):
+    if live and not numbers and not re.search(r'\b(que|qual|quais|onde|leia|ler|leitura|transcreva|identifique|descreva|observe|mostre|veja|diga|liste|informe|quantas|ha|tem|reconheca|teste de reconhecimento|formas|cores|posicoes|titulo|ocr)\b|\?',q):
         return None
     if multiple:return -1,wants
     return (int(next(iter(numbers))) if len(numbers)==1 else -1 if numbers else None,wants)
@@ -1545,6 +1547,57 @@ def _read_words(vision,frame,valid):
     return ' '.join(lines)[:1600]
 
 
+
+def _symbol_report(kernel,frame,display,area,window,check):
+    from ui_ontology import ICON_HINTS,control_meaning
+    from visual_shape_candidates import symbol_candidates
+    l,t,r,b=area
+    def position(x,y):
+        return f'{x:.0%}, {y:.0%}'
+    def center(box):
+        x,y,u,v=box
+        return (x+u)/2,(y+v)/2
+    controls=[]
+    if window:
+        try:
+            rows=kernel.eye.scan_uia_properties(window[0],max_controls=800,max_depth=28,include_sensitive=True)
+        except Exception:rows=[]
+        for row in rows:
+            if row.get('process_id')!=window[1]:continue
+            rect=row.get('rect')
+            if not rect or len(rect)!=4 or rect[2]<=rect[0] or rect[3]<=rect[1]:continue
+            label=control_meaning(row)
+            if not label:continue
+            box=tuple((v-display[origin])/display[size] for v,origin,size in zip(rect,
+                ('left','top')*2,('width','height')*2))
+            x,y=center(box)
+            if not l<=x<r or not t<=y<b:continue
+            if row.get('is_enabled') is False:label+=' (desativado)'
+            elif row.get('is_enabled') is not True:label+=' (estado incerto)'
+            controls.append((box,label))
+    check()
+    visual=[]
+    paired=set()
+    for item in symbol_candidates(frame):
+        x,y=center(item['box'])
+        x,y=l+x*(r-l),t+y*(b-t)
+        nearby=[(box,label) for box,label in controls if box[0]<=x<box[2] and box[1]<=y<box[3]]
+        hint=ICON_HINTS[item['kind']]
+        if len(nearby)==1 and 'não identificada' not in nearby[0][1] and len(visual)<12:
+            paired.add(nearby[0])
+            hint=hint.split(' — ')[0]+' · Windows agora indica '+nearby[0][1]
+        visual.append(f"{hint} ({position(x,y)})")
+    check()
+    lines=[]
+    if visual:lines.append('Hipóteses visuais\n• '+'\n• '.join(visual[:12]))
+    controls=[pair for pair in controls if pair not in paired]
+    if controls:
+        controls.sort(key=lambda pair:('não identificada' in pair[1],pair[0][1],pair[0][0]))
+        labels=[f'{label} ({position(*center(box))})' for box,label in controls[:16]]
+        lines.append('Acessibilidade do Windows agora\n• '+'\n• '.join(labels))
+    if not lines:return None
+    return '\n'.join(lines)+'\nPosições em % do monitor (horizontal, vertical). Símbolos isolados não confirmam a função.'
+
 def observe_requested(kernel,request,*,preview=None,context=None,data=None):
     from adaptive_resource_controller import current_task_budget
     number,wants=request
@@ -1585,10 +1638,10 @@ def observe_requested(kernel,request,*,preview=None,context=None,data=None):
     def window():
         try:return _monitor_window(display,area)
         except Exception:return None
-    before=window() if metadata else None
+    before=window() if metadata or 'symbols' in wants else None
     parts=[]
     missing=[]
-    if wants & {'shapes','text'}:
+    if wants & {'shapes','text','symbols'}:
         try:
             manager=kernel.get_foveal_attention()
             if not manager.allow_capture:return result('DENIED','Captura visual desativada.')
@@ -1612,6 +1665,10 @@ def observe_requested(kernel,request,*,preview=None,context=None,data=None):
             return result('UNAVAILABLE','Captura indisponível ('+str(exc)+').')
         except Exception as exc:
             return result('UNAVAILABLE','Captura indisponível ('+type(exc).__name__+').')
+        if 'symbols' in wants:
+            report=_symbol_report(kernel,frame,display,area,before,check)
+            if report:parts.append(report)
+            else:missing.append('Nenhum símbolo ou controle reconhecido. Marque uma região menor ou aumente a resolução.')
         if 'shapes' in wants:
             shapes=_drawing_reply(frame)
             if shapes:parts.append('Formas candidatas: '+shapes+'.')
@@ -1629,7 +1686,8 @@ def observe_requested(kernel,request,*,preview=None,context=None,data=None):
                 else:missing.append('Nenhum texto legível com confiança suficiente.')
     check()
     try:
-        if not valid() or (metadata and window()!=before):return stale
+        if not valid() or ((metadata or 'symbols' in wants) and window()!=before):return stale
+        if 'symbols' in wants and not manager.allow_capture:return stale
     except Exception:return stale
     if metadata:
         if before:
@@ -1642,9 +1700,9 @@ def observe_requested(kernel,request,*,preview=None,context=None,data=None):
                 else:missing.append('Título indisponível.')
         else:missing.append('Não confirmei uma janela externa no centro da área.')
     label=f'Monitor {number}'
-    if wants & {'text','shapes'} and (data.get('backend') if live else backend)=='deskdive':
+    if wants & {'text','shapes','symbols'} and (data.get('backend') if live else backend)=='deskdive':
         label+=' · DeskDive'
-    if live and wants & {'text','shapes'}:label+=f" · quadro {context['seq']}"
+    if live and wants & {'text','shapes','symbols'}:label+=f" · quadro {context['seq']}"
     return result('PARTIAL' if parts and missing else 'OBSERVED_SAMPLE' if parts else 'INCONCLUSIVE',
                   label+' — '+'\n'.join(parts+missing))
 

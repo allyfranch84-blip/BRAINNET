@@ -116,3 +116,48 @@ def kind_from_role(role: str) -> UIKind:
 
 def catalog_affordances(kind: UIKind) -> tuple:
     return AFFORDANCES_BY_KIND.get(kind, ())
+
+
+# Labels stay local. A visual convention cannot establish an actionable role.
+ICON_HINTS = {
+    'barras': 'três barras — possível menu de navegação',
+    'pontos_v': 'três pontos verticais — possível menu de opções',
+    'pontos_h': 'três pontos horizontais — possíveis opções ou reticências',
+    'lupa': 'lupa — possível pesquisa ou ampliação',
+    'zoom': 'lupa com marca interna — possível zoom',
+    'lixeira': 'lixeira — possível exclusão',
+    'enviar': 'avião de papel — possível envio',
+    'envelope': 'envelope — possível mensagem ou envio',
+    'aviao': 'avião de papel — possível envio',
+    'seta': 'seta para cima — possível envio ou navegação',
+    'corrente': 'elos — possível referência a link',
+    'elos': 'elos — possível referência a link',
+}
+
+
+def control_meaning(row):
+    """Expose only closed vocabulary, never arbitrary window content."""
+    import re,unicodedata
+    kind=kind_from_role(row.get('control_type'))
+    if row.get('is_password') is not False or row.get('is_offscreen') is not False:return None
+    if kind==UIKind.LINK:return 'link — leva a uma página, arquivo ou seção'
+    if kind not in (UIKind.BUTTON,UIKind.MENU,UIKind.TEXTBOX):return None
+    label=unicodedata.normalize('NFKD',str(row.get('name') or '')[:160].casefold())
+    label=' '.join(''.join(c for c in label if not unicodedata.combining(c)).split())
+    if re.search(r'\b(nao|not|never|cancelar|cancel|undo|desfazer|evitar|disable|desativar)\b',label):return None
+    rules=(
+        ('zoom',r'(?:zoom|ampliar|reduzir zoom|aumentar zoom|diminuir zoom|magnify)'),
+        ('pesquisar',r'(?:pesquisar?|pesquisa|buscar?|busca|search|find|localizar)'),
+        ('excluir',r'(?:excluir|apagar|deletar|remover|delete|remove|move to trash|mover para a lixeira)'),
+        ('enviar',r'(?:enviar|send|submit)'),
+        ('mais opções',r'(?:mais opcoes|mais acoes|more options|more actions|more|opcoes|overflow menu)'),
+        ('menu',r'(?:(?:abrir |mostrar |open |show )?(?:menu|main menu|navigation menu|sidebar|barra lateral))'),
+        ('copiar link',r'(?:copiar link|copy link)'),
+        ('inserir link',r'(?:inserir link|insert link|adicionar link|add link)'),
+    )
+    for meaning,pattern in rules:
+        if re.match('^'+pattern+r'(?:$|[\s(:…])',label):
+            if kind==UIKind.TEXTBOX:return 'campo de pesquisa' if meaning=='pesquisar' else None
+            return ('item de menu' if kind==UIKind.MENU else 'botão')+' — '+meaning
+    if kind==UIKind.BUTTON:return 'botão de função não identificada'
+    if kind==UIKind.MENU:return 'menu ou item de menu'

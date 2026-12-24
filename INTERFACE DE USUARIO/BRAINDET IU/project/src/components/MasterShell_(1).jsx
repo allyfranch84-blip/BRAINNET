@@ -3307,6 +3307,7 @@ function VisionPreview({messages=[],pending=false,onSend}={}){
         <div className="layers">{[["focus","Foco"],["shapes","Formas"],["edges","Bordas"]].map(([id,label])=><label key={id}><input type="checkbox" checked={layers[id]} onChange={()=>{options.current={...layers,[id]:!layers[id]};setLayers(options.current);}}/>{label}</label>)}</div>
         {run&&<div className="layers" style={{marginTop:8}}>
           <small>Arraste para marcar ou mover. Use a roda para ajustar o tamanho.</small>
+          <button type="button" disabled={pending||!stats} title="Comparar símbolos do quadro e controles acessíveis sem clicar" onClick={e=>ask(e,"Quais símbolos, botões e links aparecem e o que significam?")}>Reconhecer símbolos</button>
           {box&&<><button type="button" disabled={pending} title="Consultar controles acessíveis da janela sob o centro da seleção" onClick={e=>ask(e,"Mapear chat")}>Mapear chat</button><button type="button" onClick={()=>selectBox(box)}>Sugerir de novo</button><button type="button" onClick={()=>selectBox(null)}>Limpar região</button></>}
         </div>}
         <div className="eye-chat">
