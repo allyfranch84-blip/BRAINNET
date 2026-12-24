@@ -941,7 +941,7 @@ class BrainnetBridge:
                 elif not surface and text.strip().casefold().split(maxsplit=1)[:1]==['/aios']:
                     from visual_attention import aios_command
                     result=aios_command(self,text,task_budget)
-                elif not surface and re.match(r'^/mouse (?:ensinar|repetir|esquecer|localizar|clicar|confirmar|hist[oó]rico)\b',text.strip(),re.I):
+                elif not surface and re.match(r'^/mouse (?:ensinar|repetir|esquecer|persistir|tempor[áa]rio|localizar|clicar|confirmar|hist[oó]rico)\b',text.strip(),re.I):
                     from desktop_own_cursor import mouse_command
                     result=mouse_command(self,text,task_budget,command_chat_scope)
                 elif not surface and (motion_intent:=direct_motion(text)):
@@ -8509,7 +8509,7 @@ class BrainnetBridge:
                     mouse_lock=getattr(self,'_mouse_lock',None)
                     if mouse_lock is not None:
                         with mouse_lock:getattr(self,'_mouse_sessions',{}).pop(args[0],None)
-                    memory=getattr(self._kernel,'_kiwix_hmem',None)
+                    memory=self._get_kiwix_hmem()
                     if memory is not None:memory.forget_ui(args[0])
                     focus=getattr(self,'_moac_focus',None)
                     if focus is not None:focus.forget_scope(args[0])

@@ -260,25 +260,31 @@ def build_knowledge_graph(scene: UISceneGraph) -> UIKnowledgeGraph:
                       'readonly': None, 'loading': None, 'pressed': None, 'offscreen': False},
     )
     nodes = [_from_element(element) for element in scene.elements]
-    _promote_players(nodes)
+    registered={e.element_id for e in scene.elements if any(
+        v.coordinate_space=='screen_physical' and v.state.get('offscreen') is not True
+        for v in e.evidence)}
+    active=[n for n in nodes if n.node_id in registered]
+    _promote_players(active)
     nodes.sort(key=lambda node: _area(node.bbox), reverse=True)
     graph = UIKnowledgeGraph(scene.observation_id, dict(scene.app), root, list(scene.warnings), [])
+    containers=[n for n in active if n.bbox and n.kind in {
+        UIKind.PANEL,UIKind.WINDOW,UIKind.TOOLBAR,UIKind.DIALOG,UIKind.MENU,
+        UIKind.LIST,UIKind.TREE,UIKind.DOCUMENT,UIKind.TAB,UIKind.VIDEOPLAYER}]
+    siblings={}
     for node in nodes:
-        parent = root
-        smallest = _area(root.bbox) if root.bbox else float('inf')
-        for candidate in [root, *nodes]:
-            if candidate is node:
-                continue
-            if candidate.bbox and node.bbox and _contains(candidate.bbox, node.bbox):
-                area = _area(candidate.bbox)
-                # Equal-area overlapping controls cannot parent one another:
-                # native accessibility providers often expose identical boxes.
-                if area > _area(node.bbox) and area < smallest:
-                    smallest = area
-                    parent = candidate
+        parent=root
+        if node.node_id in registered and node.bbox:
+            candidates=[c for c in containers if _area(c.bbox)>_area(node.bbox)
+                        and _contains(c.bbox,node.bbox)]
+            if candidates:
+                smallest=min(_area(c.bbox) for c in candidates)
+                owners=[c for c in candidates if _area(c.bbox)==smallest]
+                if len(owners)==1:parent=owners[0]
+                else:graph.warnings.append('ambiguous_container')
+            siblings.setdefault(parent.node_id,[]).append(node)
+            _add_relation(graph,node,RelationType.CONTAINED_IN,parent,'bbox_containment')
         parent.children.append(node)
-        _add_relation(graph, node, RelationType.CONTAINED_IN, parent, 'bbox_containment')
-    _spatial_relations(graph, nodes)
+    for group in siblings.values():_spatial_relations(graph,group)
     if any(n.uncertainty for n in nodes):
         graph.warnings.append('hypothesis_nodes_present')
     return graph

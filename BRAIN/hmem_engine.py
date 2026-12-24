@@ -40,6 +40,9 @@ class HMemEngine:
     """
 
     SCHEMA = """
+    CREATE TABLE IF NOT EXISTS ui_student_v1 (
+        scope TEXT PRIMARY KEY, examples BLOB NOT NULL, weights BLOB NOT NULL
+    );
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
 
@@ -104,7 +107,7 @@ class HMemEngine:
         if vector is None:return ()
         with self._ui_lock:
             scores=[(float(np.dot(v,vector)/(32*max(1.,np.linalg.norm(v)))),label)
-                    for label,v in self._ui_memory.get(scope,{}).get('vectors',{}).items()]
+                    for label,v in self._ui_bank(scope).get('vectors',{}).items()]
         return tuple((label,round(score,3)) for score,label in sorted(scores,reverse=True) if score>=.6)
 
     def ui_learn(self,scope,crop,effect):
@@ -122,10 +125,55 @@ class HMemEngine:
             self._ui_memory.move_to_end(scope)
         return True
 
+    @staticmethod
+    def _scope_key(scope):
+        import hashlib
+        return hashlib.sha256(scope.encode('utf-8')).hexdigest()
+
     def _ui_bank(self,scope):
-        if scope not in self._ui_memory and len(self._ui_memory)>=8:self._ui_memory.popitem(last=False)
-        if scope in self._ui_memory:self._ui_memory.move_to_end(scope)
-        return self._ui_memory.setdefault(scope,{'vectors':{},'confusions':[]})
+        if scope in self._ui_memory:
+            self._ui_memory.move_to_end(scope)
+            return self._ui_memory[scope]
+        if len(self._ui_memory)>=8:self._ui_memory.popitem(last=False)
+        bank={'vectors':{},'confusions':[]}
+        row=self._conn.execute('SELECT examples,weights FROM ui_student_v1 WHERE scope=?',
+                               (self._scope_key(scope),)).fetchone()
+        if row:
+            try:
+                examples,weights=row
+                if not isinstance(examples,bytes) or len(examples)>24*129 or len(examples)%129:raise ValueError
+                classes={'menu_expanded':[],'search_focused':[]}
+                for i in range(0,len(examples),129):
+                    name=tuple(classes)[examples[i]]
+                    bits=np.unpackbits(np.frombuffer(examples[i+1:i+129],dtype=np.uint8))
+                    classes[name].append(bits.astype(np.int8)*2-1)
+                    if len(classes[name])>12:raise ValueError
+                if all(classes.values()):
+                    if not isinstance(weights,bytes) or len(weights)!=4*16*1025:raise ValueError
+                    model=np.frombuffer(weights,dtype='<f4').copy()
+                    if not np.isfinite(model).all() or np.max(np.abs(model))>100:raise ValueError
+                    bank['student']=(model[:-16].reshape(16,1024),model[-16:])
+                bank.update(examples=classes,persistent=True)
+            except (IndexError,TypeError,ValueError):
+                bank['invalid_checkpoint']=True
+        self._ui_memory[scope]=bank
+        return bank
+
+    def _save_student(self,scope,bank):
+        # Fixed-size binary arrays only. Never serialize a Python object or an episode.
+        samples=bank.get('examples',{})
+        packed=b''.join(bytes([i])+np.packbits(x>0).tobytes()
+                        for i,k in enumerate(('menu_expanded','search_focused')) for x in samples.get(k,()))
+        weights=b''.join(x.astype('<f4').tobytes() for x in bank.get('student',()))
+        self._conn.execute('INSERT OR REPLACE INTO ui_student_v1 VALUES(?,?,?)',
+                           (self._scope_key(scope),packed,weights))
+
+    def ui_persist(self,scope,enabled):
+        with self._ui_lock:
+            bank=self._ui_bank(scope)
+            if enabled:self._save_student(scope,bank)
+            else:self._conn.execute('DELETE FROM ui_student_v1 WHERE scope=?',(self._scope_key(scope),))
+            bank['persistent']=enabled
 
     @staticmethod
     def _student_input(crop):
@@ -193,19 +241,21 @@ class HMemEngine:
         score=float(v@hidden)
         if abs(score)<.5:return None
         label='menu_expanded' if score>0 else 'search_focused'
-        if max(np.mean(vector==x) for x in bank['examples'][label])<.78:return None
+        # Abstain when a competing verified function has an equally close example.
+        scores={k:max(np.mean(vector==x) for x in xs) for k,xs in bank['examples'].items()}
+        if scores[label]<.78 or scores[label]-max(v for k,v in scores.items() if k!=label)<.06:return None
         return label
 
     def ui_student(self,scope,crop):
         with self._ui_lock:
-            if 'student' not in self._ui_memory.get(scope,{}):return None
+            if 'student' not in self._ui_bank(scope):return None
         vector=self._student_input(crop)
-        with self._ui_lock:return self._student_vote(self._ui_memory.get(scope,{}),vector)
+        with self._ui_lock:return self._student_vote(self._ui_bank(scope),vector)
 
     def ui_policy(self,scope):
         """Require prequential evidence before relying on a compact prediction."""
         with self._ui_lock:
-            scores=self._ui_memory.get(scope,{}).get('scores',[])
+            scores=self._ui_bank(scope).get('scores',[])
             eligible=[]
             for i,name in enumerate(('memory','student')):
                 results=[row[i] for row in scores if row[i] is not None]
@@ -239,7 +289,9 @@ class HMemEngine:
                 if 0<=time.monotonic()-at<=20 and np.mean(control==self.ui_vector(crop))>=.90:
                     examples.append(icon)
             del examples[:-12]
-            if not all(classes.values()):return False
+            if not all(classes.values()):
+                if bank.get('persistent'):self._save_student(scope,bank)
+                return False
             if 'student' not in bank:
                 rng=np.random.default_rng(37)
                 bank['student']=(rng.normal(0,.25,(16,1024)).astype(np.float32),np.zeros(16,np.float32))
@@ -253,10 +305,13 @@ class HMemEngine:
                     delta=err[:,None]*(1-h*h)*v
                     w+=.25*np.einsum('ik,ij->kj',delta,batch)/len(items)
                     v+=.25*(err@h)/len(items)
+            if bank.get('persistent'):self._save_student(scope,bank)
             return True
 
     def forget_ui(self,scope):
-        with self._ui_lock:self._ui_memory.pop(scope,None)
+        with self._ui_lock:
+            self._conn.execute('DELETE FROM ui_student_v1 WHERE scope=?',(self._scope_key(scope),))
+            self._ui_memory.pop(scope,None)
 
     @property
     def conceptual_index(self):

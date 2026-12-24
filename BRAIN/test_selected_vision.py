@@ -580,6 +580,97 @@ class PaintObservation(unittest.TestCase):
                     if label:self.assertIn(label.lower(),result['reply'])
         self.vision.capture_screen_region.assert_not_called()
 
+    def map_fixture(self):
+        from unittest.mock import Mock
+        self.install(Image.new('RGB',(853,480),'white'))
+        self._kernel.eye=Mock()
+        def row(role,rect,name=''):
+            return dict(control_type=role,rect=rect,name=name,process_id=99,is_password=False,
+                        is_enabled=True,is_offscreen=False,runtime_id=tuple(rect))
+        rows=[row('PaneControl',(-850,5,-370,180)),row('ButtonControl',(-805,22,-675,65)),
+              row('ButtonControl',(-640,22,-490,65),'Salvar'),row('EditControl',(-810,80,-590,122))]
+        self._kernel.eye.scan_uia_properties.return_value=rows
+        self.vision.extrair_texto_e_coordenadas.return_value=[
+            dict(texto='Pesquisar',x=58,y=30,w=95,h=20,confianca=.99),
+            dict(texto='privado',x=55,y=88,w=67,h=20,confianca=.98)]
+        return rows
+
+    def test_live_map_plan_ocr_and_privacy(self):
+        self.map_fixture()
+        result=self.chat('Plano visual para pesquisar',self.ctx)
+        self.assertFalse(result['dispatched'])
+        for text in ('painel → botão · pesquisa','OCR associado','salvar','Plano sugerido','recebeu foco'):
+            self.assertIn(text,result['reply'])
+        self.assertNotIn('privado',result['reply'])
+        self.vision.capture_screen_region.assert_not_called()
+
+    def test_live_map_selected_area_negative_monitor(self):
+        self.map_fixture()
+        self.data['regiao']=dict(box=(40/853,15/480,200/853,75/480))
+        self.vision.extrair_texto_e_coordenadas.return_value=[
+            dict(texto='Anexar',x=20,y=10,w=44,h=18,confianca=.97),
+            dict(texto='arquivo',x=68,y=11,w=45,h=16,confianca=.96)]
+        answer=self.chat('Mapeie a interface',self.ctx)['reply']
+        self.assertIn('anexar',answer)
+        self.assertNotIn('salvar',answer)
+
+    def test_send_plan_requires_same_panel_and_writable_message_field(self):
+        rows=self.map_fixture()
+        self.vision.extrair_texto_e_coordenadas.return_value=[]
+        rows[1].update(name='Enviar',rect=(-579,80,-510,120))
+        rows[3].update(name='Mensagem',value_readonly=False,keyboard_focusable=True)
+        def plan():
+            result=self.chat('Plano visual para enviar uma mensagem',self.ctx)
+            self.assertFalse(result['dispatched'])
+            return result['reply']
+        self.assertIn('pedir confirmação',plan())
+        rows[3]['value_readonly']=True
+        self.assertNotIn('Plano sugerido',plan())
+        rows[3]['value_readonly']=False
+        rows.append(dict(rows[0],rect=(-585,70,-500,140)))
+        self.assertNotIn('Plano sugerido',plan())
+
+    def test_plan_menu_and_disabled_target(self):
+        rows=self.map_fixture()
+        self.vision.extrair_texto_e_coordenadas.return_value=[]
+        rows[1]['name']='Menu'
+        q='Plano para abrir o menu'
+        self.assertIn('verificar se o menu abriu',self.chat(q,self.ctx)['reply'])
+        rows[1]['is_enabled']=False
+        self.assertNotIn('Plano sugerido',self.chat(q,self.ctx)['reply'])
+
+    def test_map_rejects_moved_control_during_ocr(self):
+        rows=self.map_fixture()
+        self._kernel.eye.scan_uia_properties.side_effect=[rows,rows[1:]]
+        self.assertEqual(self.chat('Mapeie a interface',self.ctx)['status'],'TARGET_CHANGED')
+
+    def test_map_conflicting_role_or_duplicate_never_plans(self):
+        rows=self.map_fixture()
+        rows[1]['name']='Excluir'
+        result=self.chat('Plano para pesquisar',self.ctx)
+        self.assertIn('conflito entre fontes',result['reply'])
+        self.assertNotIn('Plano sugerido',result['reply'])
+        rows[1]['name']=''
+        rows.append(dict(rows[1],runtime_id=(22,55)))
+        result=self.chat('Plano para pesquisar',self.ctx)
+        self.assertNotIn('OCR associado',result['reply'])
+        self.assertNotIn('Plano sugerido',result['reply'])
+
+    def test_map_no_cross_panel_hint_or_unregistered_label(self):
+        from ui_world_model import interpret_ui_world
+        rows=[dict(control_type='PaneControl',rect=r) for r in ((0,0,80,80),(80,0,160,80))]
+        rows.append(dict(control_type='ButtonControl',name='Mais opções',rect=(45,2,78,28)))
+        words=[dict(name='Responder',role='text',registration_id='current',
+                    coordinate_space='screen_physical',bbox=(82,4,152,21)),
+               dict(name='Excluir',role='text',registration_id='old',
+                    coordinate_space='screen_physical',bbox=(46,5,76,20))]
+        world=interpret_ui_world(app={'pid':99,'hwnd':20},frame={'window_rect':(0,0,160,200),
+            'registration_id':'current'},uia=rows,ocr=words)
+        item=world['functional_context'][0]
+        self.assertFalse(item['ocr_associated'])
+        self.assertIn('window_menu',item['hypotheses'])
+        self.assertLess(item['hypotheses'].index('window_menu'),item['hypotheses'].index('message_options'))
+
     def test_symbol_readout(self):
         self.install(self.icon_panel())
         r=self.chat('Quais símbolos, botões e links aparecem e o que significam?',self.ctx)
@@ -1647,6 +1738,92 @@ class CursorLearning(unittest.TestCase):
                     sample.resize((n,n),Image.Resampling.LANCZOS).save(stream,'JPEG',quality=70)
                     with Image.open(stream) as decoded:
                         self.assertEqual(memory.ui_student('a',decoded),expected,(n,expected))
+
+    def test_persistence_in_fresh_process_then_forget(self):
+        import subprocess
+        mem=self.hmem()
+        a,b=self.icons()
+        self.assertEqual(self.send('persistir')['status'],'UPDATED')
+        for _ in range(5):
+            mem.ui_review('a',a,'menu_expanded',('sensitive title',1))
+            mem.ui_review('a',b,'search_focused',('sensitive title',2))
+        def restart():
+            code="""import sys
+from hmem_engine import HMemEngine
+from test_selected_vision import CursorLearning
+m=HMemEngine(None,sys.argv[1])
+a,b=CursorLearning.icons()
+print(m.ui_student('a',a),m.ui_student('a',b),m.ui_student('other',a),m.ui_policy('a'))
+m._conn.close()
+"""
+            return subprocess.check_output([sys.executable,'-c',code,mem.db_path],
+                     cwd=Path(__file__).parent,text=True,timeout=30).strip()
+        self.assertEqual(restart(),'menu_expanded search_focused None None')
+        self.assertNotIn(b'sensitive title',Path(mem.db_path).read_bytes())
+        self.send('esquecer')
+        self.assertEqual(restart(),'None None None None')
+
+    def test_memory_default_temporary_and_corrupt_data(self):
+        mem=self.hmem()
+        a,b=self.icons()
+        for _ in range(4):
+            mem.ui_review('a',a,'menu_expanded',1)
+            mem.ui_review('a',b,'search_focused',2)
+        def count():return mem._conn.execute('SELECT count(*) FROM ui_student_v1').fetchone()[0]
+        self.assertEqual(count(),0)
+        self.send('persistir')
+        self.assertEqual(count(),1)
+        self.send('temporário')
+        self.assertEqual(count(),0)
+        self.assertEqual(mem.ui_student('a',a),'menu_expanded')
+        self.send('persistir')
+        mem._conn.execute("UPDATE ui_student_v1 SET weights=x'01'")
+        mem._ui_memory.clear()
+        self.assertIsNone(mem.ui_student('a',a))
+
+    def test_restored_hypothesis_needs_new_verification(self):
+        self.learner()
+        kernel=self.bridge._kernel
+        kernel.visual_attention=self.manager
+        self.manager.mouse_learner=self.learning
+        memory=self.hmem()
+        self.send('persistir')
+        a,b=self.icons()
+        for _ in range(5):
+            memory.ui_review('a',a,'menu_expanded',1)
+            memory.ui_review('a',b,'search_focused',2)
+        memory._ui_memory.clear()
+        kernel._kiwix_hmem=None
+        route={'regional':True}
+        answer=va._symbol_report(kernel,a,self.display,(0,0,.05,.1),None,lambda:None,routing=route)
+        self.assertIn('sem confirmação',answer)
+        self.assertFalse(route['resolved'])
+        self.pattern.Invoke.assert_not_called()
+
+    def test_contrastive_ambiguity_disables_student(self):
+        mem=self.hmem()
+        a,b=self.icons()
+        for _ in range(4):
+            mem.ui_review('a',a,'menu_expanded',1)
+            mem.ui_review('a',b,'search_focused',2)
+        self.assertEqual(mem.ui_student('a',a),'menu_expanded')
+        mem.ui_review('a',a,'search_focused',3)
+        self.assertIsNone(mem.ui_student('a',a))
+
+    def test_move_reuses_prediction_not_permission_and_corrects_failure(self):
+        button,_=self.motor._button_at(self.auto,self.display,(-480,120))
+        scene=bytes(9)
+        row=dict(window=self.window,target=button[1:],action='left',observed=time.monotonic(),
+                 before=scene,reviewed=True,outcome='menu_expanded')
+        state={'interactions':[row]*4}
+        moved=(*button[:-1],(-400,100,-360,140))
+        predict=self.motor._prediction
+        self.assertEqual(predict(state,moved,'left',scene),'menu_expanded')
+        self.assertEqual(predict(state,moved,'left',None),'unknown')
+        self.assertEqual(predict(state,moved,'left',bytes([80])*9),'unknown')
+        state['interactions']+=[dict(row,outcome='unchanged',reviewed=False)]*2
+        self.assertEqual(predict(state,moved,'left',scene),'unchanged')
+        self.pattern.Invoke.assert_not_called()
 
     def test_failure_transition_same_screen(self):
         self.menu()

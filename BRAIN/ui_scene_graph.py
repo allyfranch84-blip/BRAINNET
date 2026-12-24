@@ -60,7 +60,8 @@ def uia_evidence(row, *, coordinate_space='screen_physical'):
     if row.get('invoke_supported') is True:acts.append('CLICK')
     if row.get('expand_collapse_supported') is True:acts.append('EXPAND')
     return Evidence('UIA',role,str(row.get('name') or ''),tuple(row['rect']) if row.get('rect') else None,
-        {'enabled':row.get('is_enabled'),'offscreen':row.get('is_offscreen')},tuple(acts),None,coordinate_space,
+        {'enabled':row.get('is_enabled'),'offscreen':row.get('is_offscreen'),
+         'readonly':row.get('value_readonly'),'focusable':row.get('keyboard_focusable')},tuple(acts),None,coordinate_space,
         verified=False,reference=str(row.get('runtime_id')) if row.get('runtime_id') else None)
 
 @dataclass
@@ -101,6 +102,24 @@ class UISceneGraph:
                 self.app.get('process_started')==process_started and self.app.get('hwnd')==hwnd and
                 self.app.get('pid')==pid and 0<=now-self.observed_at<=max_age)
 
+def spatial_labels(controls,words):
+    """Attach words in a shared coordinate system only to a unique enclosing control."""
+    groups={}
+    boxes=list(controls)
+    for rect,text in words:
+        if not rect or not text:continue
+        x,y,u,v=rect
+        matches=[key for key,(l,t,r,b) in boxes if l<=x<u<=r and t<=y<v<=b]
+        if len(matches)==1:groups.setdefault(matches[0],[]).append((x,y,u,v,text))
+    labels={}
+    for key,items in groups.items():
+        if len(items)>8 or max(w[1] for w in items)>=min(w[3] for w in items):continue
+        items.sort()
+        if any(first[2]>second[0] for first,second in zip(items,items[1:])):continue
+        labels[key]=' '.join(w[-1].strip() for w in items)[:120]
+    return labels
+
+
 def build_scene_graph(*,app,frame,uia=(),dom=(),ocr=(),visual=(),observed_at=None):
     """Fuse only mutually unique overlaps from different sources in the same coordinate space."""
     if not isinstance(app,dict) or not isinstance(frame,dict):raise ValueError('app and frame must be dicts')
@@ -109,6 +128,8 @@ def build_scene_graph(*,app,frame,uia=(),dom=(),ocr=(),visual=(),observed_at=Non
     obs=uuid.uuid4().hex;records=[]
     for source,items in [('UIA',uia),('DOM',dom),('OCR',ocr),('VISION',visual)]:
         for row in items:
+            if source=='UIA' and (row.get('is_password') is True or
+                    (app.get('pid') and row.get('process_id') not in (None,app['pid']))):continue
             registered = (frame.get('registration_id') is not None and row.get('registration_id') == frame.get('registration_id'))
             e=uia_evidence(row) if source=='UIA' else Evidence(source,_role(row.get('role')),str(row.get('name') or ''),
                 tuple(row['bbox']) if row.get('bbox') else None,dict(row.get('state') or {}),tuple(row.get('interactions') or ()),

@@ -27,15 +27,23 @@ def _ocr_names(ocr) -> tuple:
     return tuple(names)
 
 
-def functional_context(scene,image=None):
+def functional_context(scene,image=None,graph=None):
     """Combine only registered regions. Neighbour labels never leave the interpreter."""
     from control_affordance import function_candidates
     from ui_ontology import ICON_HINTS
     rect=scene.frame.get('window_rect')
     eligible=[e for e in scene.elements if e.bbox and any(
         v.coordinate_space=='screen_physical' and v.state.get('offscreen') is not True for v in e.evidence)]
+    from ui_scene_graph import spatial_labels
+    graph=graph or build_knowledge_graph(scene)
+    parent={c.node_id:n.node_id for n in graph.flatten() for c in n.children}
+    controls=[(e.element_id,e.bbox) for e in eligible if e.role in ('button','menuitem','hyperlink','textbox')]
+    words=[(v.bbox,v.name) for e in eligible for v in e.evidence if v.source=='OCR'
+           and v.coordinate_space=='screen_physical' and (v.confidence is None or v.confidence>=.65)]
+    labels=spatial_labels(controls,words)
     result=[]
     crops=0
+    eligible.sort(key=lambda e:e.role not in ('button','menuitem','hyperlink','textbox'))
     for e in eligible[:256]:
         symbol=next((v.state.get('symbol') or v.name for v in e.evidence
                      if v.source=='VISION' and (v.state.get('symbol') or v.name) in ICON_HINTS),None)
@@ -52,6 +60,8 @@ def functional_context(scene,image=None):
                 if len(icons)==1:symbol=icons[0]['kind']
         adjacent=[]
         for other in eligible[:512]:
+            if parent.get(other.element_id)!=parent.get(e.element_id):continue
+            if all(a.source=='OCR' and a.confidence is not None and a.confidence<.65 for a in other.evidence):continue
             if other is e or not other.name or other.role not in ('text','textbox','label','unknown','button'):continue
             x,y,u,v=other.bbox
             gap=max(0,l-u,x-r)
@@ -59,10 +69,15 @@ def functional_context(scene,image=None):
         nearby=[name for _,name in sorted(adjacent)[:8]]
         top=bool(rect and t<rect[1]+.15*(rect[3]-rect[1]))
         names=[a.name for a in e.evidence if a.source in ('UIA','DOM') and a.name]
-        functions=function_candidates(e.role,names[0] if names else '',symbol,nearby,top=top)
+        label=labels.get(e.element_id,'')
+        functions=function_candidates(e.role,names[0] if names else label,symbol,nearby,top=top)
+        read=function_candidates(e.role,label) if label else ()
+        conflict=bool(names and read and read[0] not in function_candidates(e.role,names[0]))
+        functions=tuple(dict.fromkeys((*functions,*read)))
         if functions:
             result.append(dict(element_id=e.element_id,hypotheses=functions,role=e.role,
-                               symbol=symbol,action_authorized=False))
+                               symbol=symbol,container=parent.get(e.element_id),ocr_associated=bool(label),
+                               conflict=conflict,action_authorized=False))
     return result
 
 
@@ -113,7 +128,7 @@ def interpret_ui_world(*, app, frame, uia=(), dom=(), ocr=(), visual=(), profile
         'workflow': classification.get('workflow') or [],
         'kinds': classification.get('kinds') or graph.kinds(),
         'graph': tree,
-        'functional_context':functional_context(scene,image),
+        'functional_context':functional_context(scene,image,graph),
         'relations': tree.get('relations') or [],
         'physical_cursor': registry.physical.to_dict(),
         'attention_anchors': anchors,

@@ -170,6 +170,18 @@ def function_candidates(role,label='',symbol=None,nearby=(),*,top=False):
         if term in native:
             add(name)
             break
+    if not options and role in ('button','menuitem'):
+        import unicodedata
+        token=' '.join(''.join(c for c in unicodedata.normalize('NFKD',label.casefold())
+                               if not unicodedata.combining(c)).split())
+        for concept,aliases in {
+            'save':('salvar','save','guardar'),'close':('fechar','close'),
+            'cancel':('cancelar','cancel'),'open':('abrir','open'),
+            'copy':('copiar','copy'),'paste':('colar','paste'),
+            'settings':('configuracoes','settings'),'back':('voltar','back'),
+            'next':('avancar','proximo','next'),'undo':('desfazer','undo'),
+            'attach':('anexar','anexar arquivo','attach','attach file')}.items():
+            if token in aliases:add(concept)
     words=set()
     for text in nearby[:8]:words.update(functional_words(text))
     if symbol in ('pontos_h','pontos_v') or 'options' in options:

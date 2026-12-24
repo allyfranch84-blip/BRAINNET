@@ -1312,6 +1312,13 @@ def observation_request(text, *, live=False):
     multiple=re.search(r'\b(?:monitores?|monitors?|telas?|displays?)\s+\d+\s*(?:,|e|ou)\s*\d+',q)
     if not live and not numbers and not multiple and not re.search(r'\b(tela|monitor|visao ao vivo|captura|janela atual|em foco|na previa)\b',q):
         return None
+    if re.search(r'\b(?:mapeie|mapear|analise|mostre) (?:a |os )?(?:gui|interface|paineis)\b|\bplano (?:visual )?para (?:pesquisar|enviar (?:uma )?mensagem|abrir (?:o )?menu)\b',q):
+        wants={'symbols','map'}
+        if 'plano' in q:
+            if 'pesquisar' in q:wants.add('plan_search')
+            elif 'enviar' in q:wants.add('plan_send')
+            elif 'abrir' in q:wants.add('plan_menu')
+        return (-1 if multiple or len(numbers)>1 else int(next(iter(numbers))) if numbers else None,wants)
     if not live and not re.search(r'\b(o que|que|quais|qual|onde|leia|ler|leitura|transcreva|identifique|descreva|observe|mostre|veja|diga|liste|informe|quantas|ha|tem|reconheca|teste de reconhecimento)\b|\?',q):
         return None
     if re.search(r'\b(objeto|forma|contorno)\s*(?:#|n[o.]?|numero)?\s*\d',q) or asks_motion(text):
@@ -1524,7 +1531,7 @@ def _text_bands(img):
     return out[:2]
 
 
-def _read_words(vision,frame,valid):
+def _read_words(vision,frame,valid,locations=None):
     from PIL import Image
     img=frame.convert('RGB')
     img.thumbnail((1280,960),Image.Resampling.LANCZOS)
@@ -1535,7 +1542,14 @@ def _read_words(vision,frame,valid):
         return sorted((w for w in words if .65<=w.get('confianca',0)<=1 and
             0<=w['x']<w['x']+w['w']<=tile.width and 0<=w['y']<w['y']+w['h']<=tile.height),
             key=lambda w:(w['y']//10,w['x']))
+    def locate(items,left=0,top=0,scale=1):
+        if locations is None:return
+        for word in items[:100]:
+            x,y=left+word['x']/scale,top+word['y']/scale
+            locations.append(((x/img.width,y/img.height,(x+word['w']/scale)/img.width,
+                               (y+word['h']/scale)/img.height),word['texto'],word['confianca']))
     words=read(img)
+    locate(words)
     # A small isolated canvas caption may be absent even when menus were read.
     for box in _text_bands(img):
         l,t,r,b=box
@@ -1543,12 +1557,97 @@ def _read_words(vision,frame,valid):
         tile=img.crop(box)
         if tile.height<48 and tile.width<=480:
             tile=tile.resize((tile.width*2,tile.height*2),Image.Resampling.LANCZOS)
-        line=' '.join(w['texto'].strip() for w in read(tile))
+        items=read(tile)
+        locate(items,l,t,tile.width/(r-l))
+        line=' '.join(w['texto'].strip() for w in items)
         if line:lines.append(line)
     lines.extend(' '.join(w['texto'].split()) for w in words[:80] if len(w['texto'].strip())>1
                  or (w['texto'].isalnum() and w['h']<img.height*.25))
     return ' '.join(lines)[:1600]
 
+
+
+def describe_interface(window,rect,rows,words,image,goal=None):
+    """Read-only map for a registered monitor crop. Never emit arbitrary OCR or UIA names."""
+    from collections import Counter
+    from ui_scene_graph import build_scene_graph
+    from ui_knowledge_graph import build_knowledge_graph
+    from ui_world_model import functional_context
+    l,t,r,b=rect
+    selected=[]
+    for row in rows:
+        if (row.get('process_id')!=window[1] or row.get('is_password') is not False
+                or row.get('is_offscreen') is not False):continue
+        box=row.get('rect')
+        if not box or len(box)!=4:continue
+        x,y,u,v=box
+        if l<=x<u<=r and t<=y<v<=b:selected.append(row)
+    if not selected:return None
+    # Bound quadratic graph construction. Prefer controls and structural containers.
+    selected.sort(key=lambda row:row.get('control_type') in ('TextControl','ImageControl'))
+    registration=secrets.token_hex(8)
+    ocr=[dict(role='text',name=name,confidence=confidence,registration_id=registration,
+              coordinate_space='screen_physical',bbox=(l+x*(r-l),t+y*(b-t),l+u*(r-l),t+v*(b-t)))
+         for (x,y,u,v),name,confidence in words[:100]]
+    scene=build_scene_graph(app=dict(hwnd=window[0],pid=window[1],process_started=window[2]),
+         frame=dict(window_rect=rect,registration_id=registration),uia=selected[:192],ocr=ocr)
+    graph=build_knowledge_graph(scene)
+    context=functional_context(scene,image,graph)
+    nodes={n.node_id:n for n in graph.flatten()}
+    kinds={'Panel':'painel','Button':'botão','Menu':'menu','Toolbar':'barra','Window':'janela',
+           'Textbox':'campo','Link':'link','Document':'documento','List':'lista','Dialog':'diálogo',
+           'Tab':'aba','Tree':'árvore','Image':'imagem'}
+    labels={'menu':'menu','search':'pesquisa','send':'enviar','delete':'excluir','options':'opções',
+            'message_options':'opções da mensagem','window_menu':'menu da janela','link':'link',
+            'zoom':'zoom','save':'salvar','copy':'copiar','paste':'colar','back':'voltar','open':'abrir',
+            'close':'fechar','cancel':'cancelar','settings':'configurações','attach':'anexar',
+            'next':'avançar','undo':'desfazer','copy_link':'copiar link','insert_link':'inserir link'}
+    def kind(node):return kinds.get(node.kind.value,'conteúdo')
+    counts=Counter(kind(n) for n in nodes.values() if 'UIA' in n.sources)
+    lines=['Mapa local · '+', '.join(f'{k} × {v}' for k,v in counts.items())]
+    if len(selected)>192:lines.append('Mapa parcial · limite de 192 elementos acessíveis.')
+    choices=[]
+    for item in context:
+        node=nodes[item['element_id']]
+        if 'UIA' not in node.sources:continue
+        name=item['hypotheses'][0]
+        if name not in labels:continue
+        x,y,u,v=node.bbox
+        position=f'{((x+u)/2-l)/(r-l):.0%}, {((y+v)/2-t)/(b-t):.0%}'
+        status=' · conflito entre fontes' if item['conflict'] else ' · OCR associado' if item['ocr_associated'] else ''
+        if node.object_state['enabled'] is not True:status+=' · habilitação não confirmada'
+        desc=f"{kind(nodes[item['container']])} → {kind(node)} · {labels[name]} ({position})"+status
+        if len(lines)<14:lines.append(desc)
+        if goal==name and not item['conflict'] and node.object_state['enabled'] is True:
+            choices.append((node,position))
+    if goal:
+        if goal=='search':
+            fields=[pair for pair in choices if pair[0].role=='textbox'
+                    and pair[0].object_state['readonly'] is not True]
+            choices=fields or [pair for pair in choices if pair[0].role=='button']
+        if goal=='send' and len(choices)==1:
+            from control_affordance import functional_words
+            button=choices[0][0]
+            fields={rel.source_id for rel in graph.relations
+                    if rel.type=='connected_to' and rel.target_id==button.node_id}
+            composers=[e for e in scene.elements if e.element_id in fields and any(
+                v.source=='UIA' and v.state.get('enabled') is True and v.state.get('focusable') is True
+                and v.state.get('readonly') is not True and
+                functional_words(v.name)&{'mensagem','message','chat','responder','reply'}
+                for v in e.evidence)]
+            if len(composers)!=1 or len(fields)!=1:choices=[]
+        if len(choices)!=1 or len(selected)>192 or 'ambiguous_container' in graph.warnings:
+            lines.append('Sem alvo único e habilitado. Marque a região desejada para rever o plano.')
+        else:
+            node,pos=choices[0]
+            steps=('conferir a conversa e o campo de mensagem adjacente, revisar o texto, pedir confirmação '
+                   'antes do envio e verificar a nova mensagem na conversa' if goal=='send'
+                   else 'conferir o controle, solicitar expansão e verificar se o menu abriu' if goal=='menu'
+                   else 'conferir o campo, solicitar foco e verificar o foco antes de digitar'
+                   if node.role=='textbox' else 'conferir o botão, solicitar abertura e verificar se o campo de pesquisa recebeu foco')
+            lines.append(f'Plano sugerido em {pos} · {steps}. Se falhar, reler a região sem repetir a ação.')
+    lines.append('Posições relativas à área observada. Somente leitura.')
+    return '\n'.join(lines)
 
 
 def _symbol_report(kernel,frame,display,area,window,check,boxes=(),*,routing=None):
@@ -1571,6 +1670,7 @@ def _symbol_report(kernel,frame,display,area,window,check,boxes=(),*,routing=Non
         try:
             rows=kernel.eye.scan_uia_properties(window[0],max_controls=800,max_depth=28,include_sensitive=True)
         except Exception:rows=[]
+        if routing is not None and routing.get('map'):routing['rows']=[dict(row) for row in rows]
         for row in rows:
             if row.get('process_id')!=window[1]:continue
             rect=row.get('rect')
@@ -1636,19 +1736,22 @@ def _symbol_report(kernel,frame,display,area,window,check,boxes=(),*,routing=Non
     def compatible(effect,kinds):
         allowed={'lupa'} if effect=='search_focused' else {'barras','pontos_h','pontos_v'}
         return not kinds or kinds<=allowed
-    if boxes and targets and scope and learner.mode!='paused' and memory is None:
+    if scope and learner.mode!='paused' and memory is None:
         try:memory=bridge._get_kiwix_hmem()
         except Exception:pass
     if memory is not None and scope and hasattr(memory,'ui_recall') and learner.mode!='paused':
         policy=memory.ui_policy(scope) if routing is not None and hasattr(memory,'ui_policy') else None
-        if (policy and not controls and len(visual)<=1 and routing.get('regional') and min(frame.size)>=8
+        if (routing is not None and not controls and len(visual)<=1 and routing.get('regional') and min(frame.size)>=8
                 and max(frame.size)<=256 and hasattr(memory,'ui_student')):
             guess=memory.ui_student(scope,frame)
             matches=memory.ui_recall(scope,frame)
-            if guess and compatible(guess,visible_kinds) and len(matches)==1 and matches[0][0]==guess:
+            if guess and compatible(guess,visible_kinds):
                 meaning='expansão de menu' if guess=='menu_expanded' else 'foco em pesquisa'
-                lines.append('Hipótese regional do aluno e da H-MEM · '+meaning)
-                routing['resolved']=True
+                if policy and len(matches)==1 and matches[0][0]==guess:
+                    lines.append('Hipótese regional do aluno e da H-MEM · '+meaning)
+                    routing['resolved']=True
+                elif not matches:
+                    lines.append('Hipótese regional do aluno, sem confirmação · '+meaning)
         for box,label in controls[:16]:
             a,c,u,v=box
             if not (l<=a<u<=r and t<=c<v<=b):continue
@@ -1767,7 +1870,7 @@ def observe_requested(kernel,request,*,preview=None,context=None,data=None):
         except Exception as exc:
             return result('UNAVAILABLE','Captura indisponível ('+type(exc).__name__+').')
         neural={}
-        routing={'regional':bool(live and data.get('regiao'))}
+        routing={'regional':bool(live and data.get('regiao')),'map':'map' in wants}
         report=None
         route_note=None
         adaptive=live and 'adaptive' in wants and not wants & {'icons','paddle'}
@@ -1808,8 +1911,33 @@ def observe_requested(kernel,request,*,preview=None,context=None,data=None):
         if 'symbols' in wants:
             if not adaptive or neural.get('boxes'):
                 report=_symbol_report(kernel,frame,display,area,before,check,neural.get('boxes',()),routing=routing)
+            if 'map' in wants and before:
+                locations=[]
+                def still_current():
+                    check()
+                    return manager.allow_capture and valid() and window()==before and identity()==original
+                try:_read_words(kernel.vision,frame,still_current,locations)
+                except Exception:
+                    locations.clear()
+                    missing.append('OCR espacial indisponível.')
+                if not still_current():return stale
+                if routing.get('rows'):
+                    # Same HWND does not imply the same controls after a slow OCR pass.
+                    def signature(rows):
+                        return [(row.get('runtime_id'),row.get('control_type'),row.get('rect'),
+                                 row.get('is_enabled'),row.get('keyboard_focusable'),row.get('value_readonly'),row.get('name')) for row in rows
+                                if row.get('process_id')==before[1] and row.get('is_password') is False
+                                and row.get('is_offscreen') is False and row.get('control_type')!='TextControl']
+                    try:latest=kernel.eye.scan_uia_properties(before[0],max_controls=800,max_depth=28,include_sensitive=True)
+                    except Exception:return stale
+                    if signature(latest)!=signature(routing['rows']):return stale
+                rect=tuple(display[k]+v*display[size] for v,k,size in zip(area,('left','top')*2,('width','height')*2))
+                goal=next((k for k in ('search','menu','send') if 'plan_'+k in wants),None)
+                description=describe_interface(before,rect,routing.get('rows',()),locations,frame,goal)
+                if description:parts.append(description)
+                else:missing.append('Não confirmei controles acessíveis na área.')
             if report:parts.append(report)
-            elif not (adaptive and routing['resolved']):missing.append('Nenhum símbolo ou controle reconhecido. Marque uma região menor ou aumente a resolução.')
+            elif not parts and not (adaptive and routing['resolved']):missing.append('Nenhum símbolo ou controle reconhecido. Marque uma região menor ou aumente a resolução.')
         if 'shapes' in wants:
             shapes=_drawing_reply(frame)
             if shapes:parts.append('Formas candidatas: '+shapes+'.')

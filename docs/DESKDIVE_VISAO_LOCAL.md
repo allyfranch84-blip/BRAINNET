@@ -69,7 +69,7 @@ Na Visão ao vivo, **Aprendizado do mouse** começa em **Só na prévia**. Com u
 
 O observador consulta a posição e os três botões do mouse em intervalos de aproximadamente 25 ms sobre o monitor escolhido. Não lê teclas. Exige deslocamento recente, um botão acessível elegível e um quadro posterior à pressão. Não memoriza telas. A comparação usa uma grade temporária de luminosidade de 32 × 18. Uma mudança perto do botão pode vir de animação ou de outra janela e não comprova sucesso do clique.
 
-O painel mostra o número do último trajeto automático, amostras associadas e mudanças locais observadas. Trajetos semelhantes para o mesmo controle, monitor, janela, conversa e botão do mouse atualizam uma média de 32 posições relativas. Até oito exemplos compartilham a memória da conversa. A coleta automática não elimina exemplos manuais. A sessão mantém em RAM a identificação do botão, o título da janela e as trajetórias. Nada disso treina pesos ou é enviado ao modelo pelo observador.
+O painel mostra o número do último trajeto automático, amostras associadas e mudanças locais observadas. Trajetos semelhantes para o mesmo controle, monitor, janela, conversa e botão do mouse atualizam uma média de 32 posições relativas. Até oito exemplos compartilham a memória da conversa. A coleta automática não elimina exemplos manuais. A sessão mantém em RAM a identificação do botão, o título da janela e as trajetórias. O treinamento do aluno usa vetores de recortes revisados. Trajetórias e títulos não são entradas da rede.
 
 Use `/mouse repetir 1` para mostrar a trajetória 1 com o cursor da BrainNet. A identificação do controle é revalidada. A coleta nunca aciona botões. Para uma demonstração automática, uma proposta de ativação exige o número explícito, como em `/mouse clicar aprendido 1`, seguido da confirmação de uso único. Se a interface foi reconstruída, a janela mudou ou o controle não é acessível, ensine novamente. Cliques muito rápidos, arrastos e mudanças rápidas de janela podem não gerar exemplos.
 
@@ -88,7 +88,7 @@ A análise visual compara contornos, disposição de pontos e traços com desenh
 
 ## Aprendizagem de efeitos na visão ao vivo
 
-Com observação de mouse habilitada, deixe o ponteiro sobre um botão de menu por cerca de um segundo e saia sem clicar. Retorne, aguarde a identificação e clique. Faça o mesmo com um botão que abre e focaliza uma pesquisa. Consulte `/mouse histórico`. Use `/mouse esquecer` para eliminar os exemplos da conversa. Os dados de treinamento ficam em RAM e se perdem no encerramento.
+Com observação de mouse habilitada, deixe o ponteiro sobre um botão de menu por cerca de um segundo e saia sem clicar. Retorne, aguarde a identificação e clique. Faça o mesmo com um botão que abre e focaliza uma pesquisa. Consulte `/mouse histórico`. Use `/mouse esquecer` para eliminar os exemplos da conversa. Por padrão, os dados de treinamento ficam em RAM. A persistência do aluno é opcional por conversa.
 
 - A tabela usa os últimos 32 episódios da conversa. Distingue passagem, botões físicos e invocação por acessibilidade. Uma expansão exige transição de recolhido para expandido. Pesquisa exige novo foco em editor de busca na mesma janela. Sem evidência suficiente, o efeito fica desconhecido. “Sem mudança” se refere ao estado acompanhado durante a janela de medição.
 - Mudanças de pixels, como um anúncio em movimento, não comprovam sucesso. Para treinar o aluno, o observador procura nos últimos 60 segundos uma passagem sem clique com estado estável, mesmo alvo e cena local semelhante. Se a mesma mudança ocorrer sem clique em um desses controles, a atribuição fica incerta. Isso reduz confusão e não prova causalidade. A H-MEM pode registrar um protótipo preliminar com efeito específico mesmo antes de existir um exemplo comparável.
@@ -115,3 +115,27 @@ Medições locais em Linux, sem incluir os ícones de terceiros no repositório.
 São variações dos mesmos quatro arquivos. Os dois grupos não medem generalização para novas interfaces. Em 600 recortes dos demais símbolos do painel dos temas, o aluno se absteve em todos. Uma varredura exploratória adicional de 1.319 arquivos a 32 px ajudou a encontrar falsos menus. Sem rótulos funcionais revisados para esses arquivos, ela não mede acurácia.
 
 Em cinco consultas ao mesmo quadro com respostas simuladas de acessibilidade (Menu, Pesquisar, Enviar, Excluir e nenhum controle), pedir explicitamente OmniParser chamou o adaptador cinco vezes. A rota adaptativa chamou uma vez, no caso sem controle. Os quatro nomes apareceram em ambas. A simulação mede a decisão de chamar o detector, sem medir velocidade ou sucesso no desktop.
+
+## Mapa funcional e continuidade do aluno
+
+Na Visão ao vivo, peça “Mapeie a interface”. Também é possível indicar o monitor ou marcar uma região antes da pergunta. A saída mostra contêiner, controle, função provável e centro relativo à área observada. O mapeamento depende de controles acessíveis. Ele usa até 192 elementos, 100 palavras com coordenadas e 16 recortes de botões. Se a estrutura acessível mudar durante o OCR, a leitura é descartada.
+
+O grafo agrupa controles pelo menor contêiner registrado. Caixas com proprietários de mesmo tamanho geram aviso de ambiguidade. A associação de palavras exige registro comum, um único controle envolvente e uma linha de texto sem sobreposição. O mapa expõe funções do vocabulário fechado e sinaliza conflitos. A janela de conversa não recebe uma transcrição integral do OCR por esse comando.
+
+- “Plano visual para pesquisar” dá preferência a um campo disponível. Se houver somente um botão, indica como verificar a abertura da pesquisa.
+- “Plano para abrir o menu” requer um alvo único e habilitado.
+- “Plano para enviar uma mensagem” procura um campo de mensagem com possibilidade de foco, sem indicação de somente leitura, e um botão de envio adjacente no mesmo contêiner. A proposta prevê confirmação humana e verificação da mensagem na conversa. A execução e a verificação automática de envio continuam fora dessa rota.
+
+Esses planos são sugestões de leitura. Não geram tokens de ativação. Se o controle mudar de posição, a previsão pode acompanhar a translação por até 30 segundos com janela, identidade do controle, nome, tamanho e cena compatíveis. A autorização de clique mantém a validação exata. Duas medições consecutivas sem mudança passam a prevalecer na previsão. O histórico sinaliza divergências.
+
+### Persistência local na Conversa principal
+
+| Comando | Efeito |
+| --- | --- |
+| `/mouse persistir` | Salva o aluno atual e suas próximas atualizações revisadas apenas nesta conversa. |
+| `/mouse temporário` | Remove a cópia persistente e continua com o estado em RAM. |
+| `/mouse esquecer` | Remove também exemplos temporários, histórico motor e proposta pendente. |
+
+A tabela ui_student_v1 na H-MEM armazena uma chave derivada do identificador da conversa, até 12 vetores binários por classe e os pesos da rede. Os vetores são derivados de imagens e devem ser protegidos como dados locais. A tabela não armazena imagens originais, textos, títulos, trajetórias ou permissões. O aluno distingue expansão de menu e foco em pesquisa. Ele pode se abster quando exemplos de classes diferentes são semelhantes. Ao reiniciar, o aluno pode sugerir uma função, mas a rota rápida precisa de novas verificações. Um registro inválido é ignorado. A exclusão é lógica no SQLite.
+
+A suíte de testes verifica a restauração em processo Python separado, o isolamento entre conversas, o descarte após exclusão, OCR com coordenadas negativas do desktop e a rejeição de propostas ambíguas. A integração nativa com o Windows, programas reais e o tempo de resposta no Dell ainda precisam de medição.

@@ -346,11 +346,22 @@ def _forecast_text(value):
 
 def _prediction(state,button,action,scene=None):
     """Small sliding transition table. Only compare the same live target and action."""
-    rows=[e for e in state.get('interactions',()) if e['window']==button[0]
-          and e['target']==button[1:] and e.get('action')==action
-          and (scene is None or _similar_scene(scene,e['before']))]
+    rows=[]
+    for e in state.get('interactions',()):
+        if e['window']!=button[0] or e.get('action')!=action:continue
+        if scene is not None and not _similar_scene(scene,e['before']):continue
+        if e['target']!=button[1:]:
+            # Reuse a prediction after translation only. Activation always checks the exact rect.
+            if (scene is None or not button[1] or not button[2] or e['target'][:3]!=button[1:4]
+                    or not 0<=time.monotonic()-e.get('observed',0)<=30):continue
+            x,y,u,v=e['target'][-1]
+            l,t,r,b=button[4]
+            if (u-x,v-y)!=(r-l,b-t):continue
+        rows.append(e)
+    if rows and rows[-1].get('confounded'):return 'unknown'
     outcomes=[e['outcome'] for e in rows if e.get('outcome')
-              and (action=='hover' or e.get('reviewed') or e['outcome']=='unchanged')]
+              and (action=='hover' or e.get('reviewed') or e['outcome']=='unchanged')][-5:]
+    if outcomes[-2:]==['unchanged','unchanged']:return 'unchanged'
     if outcomes:
         from collections import Counter
         best,count=Counter(outcomes).most_common(1)[0]
@@ -386,6 +397,7 @@ def _attribute(state,event,action,start,end,unchanged=False):
     event['confounded']=bool(effect and any(e['outcome']==effect for e in controls))
     if event['confounded']:return
     event['outcome']=effect or ('unchanged' if unchanged else None)
+    event['mispredicted']=bool(event['outcome'] and event['prediction'] not in ('unknown',event['outcome']))
     event['reviewed']=bool(effect and controls and any(e['outcome']=='unchanged' for e in controls))
 
 
@@ -506,15 +518,24 @@ def mouse_command(bridge,text,budget,scope):
                 effect={'menu_expanded':'menu expandido','search_focused':'pesquisa com foco'}.get(e['effect'])
                 detail=effect or ('mudança visual sem efeito confirmado' if e.get('pixels_changed') else 'sem efeito confirmado')
                 if e.get('confounded'):detail+=' · também ocorreu sem clique'
+                if e.get('mispredicted'):detail+=' · previsão divergente, reavaliar alvo'
                 if e.get('student'):detail+=' · aluno atualizado'
                 if e.get('prediction'):detail+=' · previsão '+_forecast_text(e['prediction'])
                 lines.append(f"{who} · {action} · {len(e['path'])} pontos · {detail}"+(' · H-MEM atualizada' if e.get('learned') else ''))
             return reply('OBSERVED','\n'.join(lines) or 'Sem interações nesta conversa.')
+        if cmd.casefold() in ('/mouse persistir','/mouse temporário','/mouse temporario'):
+            if bridge._active_workspace_chat!=scope:return reply('TARGET_CHANGED','Conversa alterada.')
+            memory=bridge._get_kiwix_hmem()
+            if memory is None:return reply('UNAVAILABLE','H-MEM indisponível.')
+            enabled=cmd.casefold()=='/mouse persistir'
+            memory.ui_persist(scope,enabled)
+            return reply('UPDATED','Aluno local persistente nesta conversa. Guardo pesos e vetores revisados.'
+                         if enabled else 'Cópia persistente removida. Aluno temporário nesta conversa.')
         if cmd.casefold()=='/mouse esquecer':
             learner=getattr(bridge,'_visual_mouse',None)
             if learner is not None:
                 with learner.guard:learner.epoch+=1
-            memory=getattr(bridge._kernel,'_kiwix_hmem',None)
+            memory=getattr(bridge,'_get_kiwix_hmem',lambda:None)()
             if memory is not None:memory.forget_ui(scope)
             bridge._mouse_sessions.pop(scope,None)
             return reply('CLEARED','Demonstração e confirmação desta conversa apagadas.')
