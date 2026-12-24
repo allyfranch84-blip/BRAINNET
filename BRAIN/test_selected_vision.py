@@ -896,7 +896,8 @@ class CursorLearning(unittest.TestCase):
         self.manager=NS(allow_capture=True)
         self.scan=Mock(return_value=[self.row])
         self.bridge=NS(_active_workspace_chat='a',_kernel=NS(get_foveal_attention=lambda:self.manager,
-            eye=NS(scan_uia_properties=self.scan)),_move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED'}))
+            eye=NS(scan_uia_properties=self.scan)),_move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED',
+            'own_cursor':dict(after=(-480,120),window_position_verified=True,trajectory=[(-550,100),(-480,120)])}))
         self.budget=Mock()
         for ctx in (patch.dict(sys.modules,{'uiautomation':self.auto}),
                     patch.object(va,'preview_displays',return_value=[self.display]),
@@ -957,6 +958,7 @@ class CursorLearning(unittest.TestCase):
     def test_learned_button(self):
         self.teach()
         self.resize((-700,2,-660,22))
+        self.bridge._move_desktop_cursor.return_value['own_cursor']['after']=(-680,12)
         self.assertEqual(self.send(self.confirm_text('clicar aprendido'))['status'],'INVOKE_SENT')
         self.pattern.Invoke.assert_called_once()
 
@@ -1224,3 +1226,141 @@ class CursorLearning(unittest.TestCase):
         self.sample(-480)
         self.assertEqual(self.learning.snapshot()['status'],'FULL')
         self.assertEqual(self.send('repetir 1')['status'],'EFFECT_VERIFIED')
+
+    def menu(self):
+        self.node.Name=self.row['name']='Menu'
+        self.expansion=NS(ExpandCollapseState=0)
+        self.node.GetExpandCollapsePattern=lambda:self.expansion
+
+    def test_verified_menu_marker(self):
+        from unittest.mock import Mock
+        self.menu()
+        marker=self.bridge._desktop_own_cursor=Mock()
+        marker._invoke.side_effect=lambda cb:cb(None)
+        def invoke(waitTime):
+            marker.stop_idle.assert_called_once()
+            marker.schedule_idle.assert_not_called()
+            self.expansion.ExpandCollapseState=1
+            return True
+        self.pattern.Invoke.side_effect=invoke
+        r=self.send(self.confirm_text('clicar monitor 1 botão Menu'))
+        self.assertEqual(r['effect'],'menu_expanded')
+        self.assertTrue(r['goal_verified'])
+        marker.schedule_idle.assert_called_once()
+        self.assertIn('BrainNet · ativação',self.send('histórico')['reply'])
+
+    def test_already_open_is_not_an_effect(self):
+        self.menu()
+        self.expansion.ExpandCollapseState=1
+        r=self.send(self.confirm_text('clicar monitor 1 botão Menu'))
+        self.assertFalse(r['goal_verified'])
+        self.pattern.Invoke.assert_called_once()
+
+    def test_search_must_have_new_focus(self):
+        self.node.Name=self.row['name']='Pesquisar'
+        self.auto.GetFocusedControl=lambda:self.node
+        edit=NS(GetRuntimeId=lambda:(2,42),NativeWindowHandle=101,ProcessId=63,
+                ControlTypeName='EditControl',HasKeyboardFocus=True,IsPassword=False,
+                IsOffscreen=False,Name='Pesquisar')
+        def invoke(waitTime):
+            self.auto.GetFocusedControl=lambda:edit
+            return True
+        self.pattern.Invoke.side_effect=invoke
+        r=self.send(self.confirm_text('clicar monitor 1 botão Pesquisar'))
+        self.assertEqual(r['effect'],'search_focused')
+        self.pattern.Invoke.reset_mock()
+        r=self.send(self.confirm_text('clicar monitor 1 botão Pesquisar'))
+        self.assertFalse(r['goal_verified'])
+
+    def test_cancel_before_invoke_on_cursor_miss(self):
+        self.bridge._move_desktop_cursor.return_value={'status':'GOAL_UNVERIFIED'}
+        self.assertFalse(self.send(self.confirm_text())['dispatched'])
+        self.pattern.Invoke.assert_not_called()
+
+    def test_hover_is_not_press(self):
+        self.learner()
+        for x in (-550,-480,-480,-480,-540):self.sample(x)
+        events=self.bridge._mouse_sessions['a']['interactions']
+        self.assertEqual([e['event'] for e in events],['hover'])
+        self.assertFalse(events[0]['effect'])
+        self.assertIsNone(self.learning.snapshot()['index'])
+
+    def hmem(self):
+        from hmem_engine import HMemEngine
+        import tempfile
+        folder=tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        memory=HMemEngine(None,str(Path(folder.name)/'ui.db'))
+        self.addCleanup(memory._conn.close)
+        self.bridge._kernel._kiwix_hmem=memory
+        self.bridge._get_kiwix_hmem=lambda:memory
+        return memory
+
+    def test_visual_effect_teaches_one_prototype(self):
+        from PIL import ImageDraw
+        self.menu()
+        self.learner()
+        memory=self.hmem()
+        im=Image.new('RGB',(853,480),'white')
+        for y in (108,117,126):ImageDraw.Draw(im).rectangle((360,y,385,y+3),fill='black')
+        stream=io.BytesIO()
+        im.save(stream,'JPEG')
+        p=self.manager.preview
+        p.latest={'seq':3}
+        p._images[3]=base64.b64encode(stream.getvalue())
+        for x in (-550,-480,-480,-480):self.sample(x)
+        self.sample(-480,1)
+        self.expansion.ExpandCollapseState=1
+        self.sample(-480,grid=bytes([92])*576)
+        e=self.bridge._mouse_sessions['a']['interactions'][-1]
+        self.assertEqual((e['actor'],e['event'],e['key'],e['demo']),('human','press',1,1))
+        self.assertNotEqual(e['before'],e['after'])
+        self.assertTrue(e['learned'])
+        self.assertEqual(e['effect'],'menu_expanded')
+        crop=im.crop((353,100,393,140))
+        self.assertEqual(memory.ui_recall('a',crop)[0][0],'menu_expanded')
+        self.bridge._kernel.visual_attention=self.manager
+        self.manager.mouse_learner=self.learning
+        report=va._symbol_report(self.bridge._kernel,im,self.display,(0,0,1,1),self.window,lambda:None)
+        self.assertIn('Semelhança na H-MEM · expansão de menu',report)
+        self.assertFalse(memory.ui_recall('b',crop))
+        self.assertFalse(memory.ui_learn('a',crop,'changed'))
+        self.assertTrue(memory.ui_learn('a',crop,'search_focused'))
+        self.assertEqual(len(memory._ui_memory['a']['confusions']),1)
+        self.send('esquecer')
+        self.assertFalse(memory.ui_recall('a',crop))
+
+    def test_delayed_menu_effect(self):
+        self.menu()
+        self.learner()
+        for x in (-550,-480,-480,-480):self.sample(x)
+        self.sample(-480,1)
+        self.sample(-480)
+        self.assertIsNotNone(self.learning.pending)
+        self.expansion.ExpandCollapseState=1
+        self.sample(-480)
+        self.assertEqual(self.bridge._mouse_sessions['a']['interactions'][-1]['effect'],'menu_expanded')
+
+    def test_pixel_change_alone_cannot_teach(self):
+        self.menu()
+        self.learner()
+        memory=self.hmem()
+        self.approach()
+        self.sample(-480,grid=bytes([50])*576)
+        self.assertFalse(memory._ui_memory)
+        self.assertIn('sem efeito confirmado',self.send('historico')['reply'])
+
+    def test_context_from_crop_and_registered_neighbour(self):
+        from ui_world_model import interpret_ui_world
+        from PIL import ImageDraw
+        im=Image.new('RGB',(200,100),'white')
+        for x in [10,23,36]:ImageDraw.Draw(im).ellipse((x,14,x+6,20),fill='black')
+        def interpret(registration):
+            result=interpret_ui_world(app={'pid':12,'hwnd':22},frame={'window_rect':(0,0,200,100),
+                'registration_id':'x'},image=im,uia=[dict(control_type='ButtonControl',rect=(0,0,50,32))],
+                ocr=[dict(name='Responder',role='text',registration_id=registration,
+                          coordinate_space='screen_physical',bbox=(51,4,105,26))])
+            self.assertFalse(result['action_authorized'])
+            return result['functional_context'][0]['hypotheses']
+        self.assertEqual(interpret('x')[:2],('message_options','window_menu'))
+        self.assertEqual(interpret('old')[0],'window_menu')

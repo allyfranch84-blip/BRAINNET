@@ -41,7 +41,7 @@ class ContinuousVision:
         self._lock = Lock()
         self._stop = Event()
         self._thread = None
-        self.motor_sample = None
+        self.motor_image = self.motor_sample = None
         self.motor_enabled = False
         self._state = {'status': 'IDLE'}
 
@@ -53,7 +53,7 @@ class ContinuousVision:
     def stop(self):
         with self._lock:
             self._stop.set()
-            self.motor_sample=None
+            self.motor_image=self.motor_sample=None
             was_live=self._state.get('status') in ('STARTING','SAMPLING')
             self._state = {'status': 'STOPPED'}
             if was_live:
@@ -89,7 +89,7 @@ class ContinuousVision:
             if self._thread is not None and self._thread.is_alive():
                 return {'status': 'BUSY', 'action_authorized': False}
             self._stop.clear()
-            self.motor_sample=None
+            self.motor_image=self.motor_sample=None
             self._state = {'status': 'STARTING', 'frames': 0, 'requested_fps': fps, 'automatic': automatic is True,'monitor':monitor,'rect':rect}
             self._thread = Thread(target=self._run, args=(rect, capture, valid, seconds, fps, automatic is True, busy, monitor), name='brainnet-genesis', daemon=True)
             self._thread.start()
@@ -175,6 +175,10 @@ class ContinuousVision:
                     except Exception as exc:
                         scene=None
                         analysis_status='UNAVAILABLE_'+type(exc).__name__
+                gray=None
+                if self.motor_enabled and type(monitor) is int:
+                    gray=frame.convert('L')
+                    gray.thumbnail((960,540),Image.Resampling.BOX)
                 del frame
                 if self._stop.is_set() or valid() is not True:
                     status='TARGET_CHANGED';break
@@ -188,11 +192,12 @@ class ContinuousVision:
                 with self._lock:
                     if self._stop.is_set():
                         break
-                    if self.motor_enabled and type(monitor) is int:
+                    if self.motor_enabled and gray is not None:
                         display=dict(number=monitor,left=rect[0],top=rect[1],width=rect[2]-rect[0],height=rect[3]-rect[1])
                         grid=small.convert('L').resize((32,18),Image.Resampling.BOX)
+                        self.motor_image=(tick,gray)
                         self.motor_sample=(start,display,tick,grid.tobytes())
-                    else:self.motor_sample=None
+                    else:self.motor_image=self.motor_sample=None
                     self._state = {'status': 'SAMPLING', 'frames': frames,
                                    'activation':level,'mode':self.mode if automatic else 'manual',
                                    'changed_fraction':fraction,'changed_samples': changed, 'requested_fps': fps,
@@ -230,7 +235,7 @@ class ContinuousVision:
         finally:
             previous = None
             with self._lock:
-                self.motor_sample=None
+                self.motor_image=self.motor_sample=None
                 if not self._stop.is_set():
                     # A terminal stream is not a live sample; invalidate
                     # freshness even if its last frame is only milliseconds old.

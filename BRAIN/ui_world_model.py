@@ -27,8 +27,47 @@ def _ocr_names(ocr) -> tuple:
     return tuple(names)
 
 
+def functional_context(scene,image=None):
+    """Combine only registered regions. Neighbour labels never leave the interpreter."""
+    from control_affordance import function_candidates
+    from ui_ontology import ICON_HINTS
+    rect=scene.frame.get('window_rect')
+    eligible=[e for e in scene.elements if e.bbox and any(
+        v.coordinate_space=='screen_physical' and v.state.get('offscreen') is not True for v in e.evidence)]
+    result=[]
+    crops=0
+    for e in eligible[:256]:
+        symbol=next((v.state.get('symbol') or v.name for v in e.evidence
+                     if v.source=='VISION' and (v.state.get('symbol') or v.name) in ICON_HINTS),None)
+        if not symbol and e.role not in ('button','textbox','hyperlink','menuitem'):continue
+        l,t,r,b=e.bbox
+        if not symbol and image is not None and rect and crops<16 and e.role=='button':
+            crops+=1
+            from visual_shape_candidates import symbol_candidates
+            if rect[0]<=l<r<=rect[2] and rect[1]<=t<b<=rect[3]:
+                sx,sy=image.width/(rect[2]-rect[0]),image.height/(rect[3]-rect[1])
+                roi=image.crop((int((l-rect[0])*sx),int((t-rect[1])*sy),
+                                int((r-rect[0])*sx),int((b-rect[1])*sy)))
+                icons=symbol_candidates(roi) if min(roi.size)>=6 else []
+                if len(icons)==1:symbol=icons[0]['kind']
+        adjacent=[]
+        for other in eligible[:512]:
+            if other is e or not other.name or other.role not in ('text','textbox','label','unknown','button'):continue
+            x,y,u,v=other.bbox
+            gap=max(0,l-u,x-r)
+            if gap<=max(100,3*(b-t)) and min(b,v)>max(t,y):adjacent.append((gap,other.name))
+        nearby=[name for _,name in sorted(adjacent)[:8]]
+        top=bool(rect and t<rect[1]+.15*(rect[3]-rect[1]))
+        names=[a.name for a in e.evidence if a.source in ('UIA','DOM') and a.name]
+        functions=function_candidates(e.role,names[0] if names else '',symbol,nearby,top=top)
+        if functions:
+            result.append(dict(element_id=e.element_id,hypotheses=functions,role=e.role,
+                               symbol=symbol,action_authorized=False))
+    return result
+
+
 def interpret_ui_world(*, app, frame, uia=(), dom=(), ocr=(), visual=(), profiles=None,
-                       memory_dir=None, learn_dir=None, spatial_memory=None) -> dict:
+                       memory_dir=None, learn_dir=None, spatial_memory=None, image=None) -> dict:
     scene = build_scene_graph(app=app, frame=frame, uia=uia, dom=dom, ocr=ocr, visual=visual)
     spatial_updates = spatial_memory.remember_scene(scene) if spatial_memory is not None else 0
     graph = build_knowledge_graph(scene)
@@ -74,6 +113,7 @@ def interpret_ui_world(*, app, frame, uia=(), dom=(), ocr=(), visual=(), profile
         'workflow': classification.get('workflow') or [],
         'kinds': classification.get('kinds') or graph.kinds(),
         'graph': tree,
+        'functional_context':functional_context(scene,image),
         'relations': tree.get('relations') or [],
         'physical_cursor': registry.physical.to_dict(),
         'attention_anchors': anchors,
@@ -112,7 +152,7 @@ def world_chat_reply(result: dict) -> str:
 
 def observe_explicit_window_world(hwnd, pid, *, scanner, provider_available, inspector=None,
                                   process_name=None, ocr=(), visual=(), profiles=None,
-                                  memory_dir=None, learn_dir=None, clock=time.perf_counter):
+                                  memory_dir=None, learn_dir=None, clock=time.perf_counter, image=None):
     from adaptive_resource_controller import current_task_budget
     from uia_chat_readonly import inspect_window
     budget = current_task_budget.get()
@@ -148,7 +188,7 @@ def observe_explicit_window_world(hwnd, pid, *, scanner, provider_available, ins
         frame={'coordinate_space': 'screen_physical', 'window_rect': binding['rect'],
                'registration_id': 'explicit'},
         uia=rows, ocr=ocr, visual=visual, profiles=profiles, memory_dir=memory_dir,
-        learn_dir=None,
+        learn_dir=None, image=image,
     )
     stale = live()
     if stale is not None:return rejected(stale)

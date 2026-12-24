@@ -153,3 +153,36 @@ def interface_hypothesis(probe):
     composers=[f for f in fields if f['concept']=='message_composer']
     return {'status':'OBSERVED','kind':'conversation_interface' if composers else 'interface_unclassified',
             'fields':fields,'action_authorized':False,'function_verified':False}
+
+
+def function_candidates(role,label='',symbol=None,nearby=(),*,top=False):
+    """Rank plausible meanings. Neither rank nor icon similarity grants an action."""
+    from ui_ontology import control_meaning
+    row={'control_type':{'button':'ButtonControl','hyperlink':'HyperlinkControl',
+         'textbox':'EditControl'}.get(role,role),'name':label,'is_password':False,'is_offscreen':False}
+    native=control_meaning(row) or ''
+    options=[]
+    def add(name):
+        if name and name not in options:options.append(name)
+    for term,name in (('mais opções','options'),('pesquisar','search'),('campo de pesquisa','search'),
+                      ('zoom','zoom'),('excluir','delete'),('enviar','send'),('copiar link','copy_link'),
+                      ('inserir link','insert_link'),('link —','link'),('— menu','menu')):
+        if term in native:
+            add(name)
+            break
+    words=set()
+    for text in nearby[:8]:words.update(functional_words(text))
+    if symbol in ('pontos_h','pontos_v') or 'options' in options:
+        message=bool(words & {'mensagem','message','responder','reply','encaminhar','forward'})
+        add('message_options' if message else 'window_menu' if top else 'options')
+        add('window_menu' if message else 'message_options')
+        add('options')
+    elif symbol in ('zoom','lupa'):
+        zoom=symbol=='zoom' or bool(words & {'zoom','ampliar','magnify'})
+        add('zoom' if zoom else 'search')
+        add('search' if zoom else 'zoom')
+    else:
+        for name in {'barras':('menu',),'seta':('send','navigate'),'aviao':('send','share'),
+                     'enviar':('send','share'),'envelope':('mail','send'),'lixeira':('delete','trash'),
+                     'corrente':('link','insert_link'),'elos':('link','insert_link')}.get(symbol,()):add(name)
+    return tuple(options)

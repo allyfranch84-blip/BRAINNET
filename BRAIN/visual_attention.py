@@ -1560,6 +1560,11 @@ def _symbol_report(kernel,frame,display,area,window,check,boxes=()):
         x,y,u,v=box
         return (x+u)/2,(y+v)/2
     controls=[]
+    words=[]
+    learner=getattr(getattr(kernel,'visual_attention',None),'mouse_learner',None)
+    bridge=getattr(learner,'bridge',None)
+    scope=getattr(bridge,'_active_workspace_chat',None)
+    memory=getattr(kernel,'_kiwix_hmem',None)
     if window:
         try:
             rows=kernel.eye.scan_uia_properties(window[0],max_controls=800,max_depth=28,include_sensitive=True)
@@ -1568,6 +1573,8 @@ def _symbol_report(kernel,frame,display,area,window,check,boxes=()):
             if row.get('process_id')!=window[1]:continue
             rect=row.get('rect')
             if not rect or len(rect)!=4 or rect[2]<=rect[0] or rect[3]<=rect[1]:continue
+            if row.get('is_password') is False and row.get('is_offscreen') is False and row.get('control_type')=='TextControl':
+                words.append((rect,str(row.get('name') or '')[:80]))
             label=control_meaning(row)
             if not label:continue
             box=tuple((v-display[origin])/display[size] for v,origin,size in zip(rect,
@@ -1589,10 +1596,29 @@ def _symbol_report(kernel,frame,display,area,window,check,boxes=()):
         if len(nearby)==1 and 'não identificada' not in nearby[0][1] and len(visual)<12:
             paired.add(nearby[0])
             hint=hint.split(' — ')[0]+' · Windows agora indica '+nearby[0][1]
+        if item['kind'] in ('pontos_h','pontos_v'):
+            from control_affordance import function_candidates
+            px=display['left']+x*display['width']
+            py=display['top']+y*display['height']
+            labels=[name for (a,c,u,v),name in words if c<=py<=v and a-120<=px<=u+120]
+            candidates=function_candidates('button','',item['kind'],labels,top=y<.15)
+            if candidates[0]=='message_options':hint+=' · talvez opções da mensagem'
+            elif candidates[0]=='window_menu':hint+=' · talvez menu da janela'
         visual.append(f"{hint} ({position(x,y)})")
     check()
     lines=[]
     if visual:lines.append('Hipóteses visuais\n• '+'\n• '.join(visual[:12]))
+    if memory is not None and scope and hasattr(memory,'ui_recall') and learner.mode!='paused':
+        for box,label in controls[:16]:
+            a,c,u,v=box
+            if not (l<=a<u<=r and t<=c<v<=b):continue
+            patch=frame.crop((int((a-l)*frame.width/(r-l)),int((c-t)*frame.height/(b-t)),
+                              math.ceil((u-l)*frame.width/(r-l)),math.ceil((v-t)*frame.height/(b-t))))
+            votes=memory.ui_recall(scope,patch)
+            if scope!=getattr(bridge,'_active_workspace_chat',None):return None
+            if votes:
+                kinds=' ou '.join('expansão de menu' if k=='menu_expanded' else 'foco em pesquisa' for k,_ in votes)
+                lines.append('Semelhança na H-MEM · '+kinds+' ('+position(*center(box))+')')
     controls=[pair for pair in controls if pair not in paired]
     if controls:
         controls.sort(key=lambda pair:('não identificada' in pair[1],pair[0][1],pair[0][0]))

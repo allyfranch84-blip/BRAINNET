@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import datetime
 import uuid
+from functools import lru_cache
+from threading import RLock
 from collections import OrderedDict
 import json
 from pathlib import Path
@@ -23,6 +25,11 @@ if str(BRAIN_DIR) not in sys.path:
 from hyperdimensional import FHRRHyperdimensionalEngine
 from temporal_evidence import observe_memory
 from wave_scope import attributed
+
+
+@lru_cache(maxsize=1)
+def _ui_projection():
+    return np.random.default_rng(718).standard_normal((1024,256)).astype(np.float32)
 
 
 class HMemEngine:
@@ -64,9 +71,11 @@ class HMemEngine:
     CREATE INDEX IF NOT EXISTS idx_hmem_concept ON hmem_nodes (concept_label);
     """
 
-    __slots__ = ("vsa", "db_path", "_conn", "semantic_codebook", "_conceptual_index")
+    __slots__ = ("vsa", "db_path", "_conn", "semantic_codebook", "_conceptual_index", "_ui_memory", "_ui_lock")
 
     def __init__(self, vsa_engine: FHRRHyperdimensionalEngine, db_path: str = "hmem_memory.db") -> None:
+        self._ui_memory=OrderedDict()
+        self._ui_lock=RLock()
         self.vsa = vsa_engine
         self.db_path = str(BRAIN_DIR / db_path)
         self.semantic_codebook: OrderedDict[str, np.ndarray] = OrderedDict()
@@ -77,6 +86,45 @@ class HMemEngine:
         if "access_count" not in columns:
             with self._conn:
                 self._conn.execute("ALTER TABLE hmem_nodes ADD COLUMN access_count INTEGER DEFAULT 0")
+
+    @staticmethod
+    def ui_vector(crop):
+        """Frozen contrast encoder. No learned weights, OCR strings or raw image storage."""
+        from PIL import Image
+        if crop is None or min(crop.size)<8:return None
+        small=np.asarray(crop.convert('L').resize((16,16),Image.Resampling.BOX),dtype=np.float32)
+        if small.std()<6:return None
+        edges=np.abs(np.diff(small,axis=0,prepend=small[:1]))+np.abs(np.diff(small,axis=1,prepend=small[:,:1]))
+        edges-=edges.mean()
+        if np.linalg.norm(edges)<1:return None
+        return np.where(np.einsum('ij,j->i',_ui_projection(),edges.ravel())>=0,1,-1).astype(np.int8)
+
+    def ui_recall(self,scope,crop):
+        vector=self.ui_vector(crop)
+        if vector is None:return ()
+        with self._ui_lock:
+            scores=[(float(np.dot(v,vector)/(32*max(1.,np.linalg.norm(v)))),label)
+                    for label,v in self._ui_memory.get(scope,{}).get('vectors',{}).items()]
+        return tuple((label,round(score,3)) for score,label in sorted(scores,reverse=True) if score>=.6)
+
+    def ui_learn(self,scope,crop,effect):
+        if not scope or effect not in ('menu_expanded','search_focused'):return False
+        vector=self.ui_vector(crop)
+        if vector is None:return False
+        with self._ui_lock:
+            if scope not in self._ui_memory and len(self._ui_memory)>=8:self._ui_memory.popitem(last=False)
+            bank=self._ui_memory.setdefault(scope,{'vectors':{},'confusions':[]})
+            for label,score in self.ui_recall(scope,crop):
+                if label!=effect:
+                    bank['confusions'].append((label,effect,score,np.packbits(vector>0).tobytes()))
+                    del bank['confusions'][:-16]
+            prior=bank['vectors'].get(effect)
+            bank['vectors'][effect]=vector.astype(np.float32) if prior is None else .9*prior+vector
+            self._ui_memory.move_to_end(scope)
+        return True
+
+    def forget_ui(self,scope):
+        with self._ui_lock:self._ui_memory.pop(scope,None)
 
     @property
     def conceptual_index(self):
