@@ -153,3 +153,21 @@ Em Linux, foram medidos 30 ciclos após aquecimento para cada tamanho de mapa. O
 | 12 | 25,8 | 2,9 | 31,2 | 7,6 |
 | 96 | 72,4 | 12,4 | 88,9 | 19,9 |
 | 192 | 121,9 | 24,4 | 160,7 | 30,7 |
+
+## Acompanhamento da interface e planos com confirmação
+
+Na Conversa principal, com prévia ativa ou WAVES autorizado para observação do mouse, use `/mouse acompanhar`. Aguarde a primeira amostra e consulte `/mouse estado`. O pedido “Mapeie a interface” na prévia inteira também inclui um resumo temporal do mesmo monitor. Encerre com `/mouse parar acompanhamento`. O encerramento não desliga a prévia nem muda o modo de aprendizagem do mouse. Uma mudança de conversa, fonte ou monitor invalida a amostra. Reinicie o acompanhamento na nova sessão.
+
+A observação usa a janela externa no centro do monitor. Um trabalho separado lê até 256 controles acessíveis e compara até 24 recortes de botões por amostra. A rotina espera 800 ms entre consultas e evita leituras repetidas por até 2,5 segundos quando a grade visual permanece igual. A amostra expira em 3,5 segundos ou antes, se a fonte perder validade. A frequência real depende do provedor. Movimentos rápidos podem escapar. Controles sem identidade acessível estável, duplicados, fora da tela ou protegidos são descartados. Acompanhar mudança de posição exige manter a identidade do controle na mesma janela. Alterações do título reiniciam a comparação.
+
+A memória temporária conserva a identidade da janela, resumos visuais, posições e hipóteses. O acompanhamento não grava telas em disco. A previsão por aparência exige concordância entre o aluno e a semelhança com os protótipos hiperdimensionais dos exemplos revisados. Dois exemplos humanos recentes com o mesmo resultado podem informar uma previsão para o mesmo alvo e cena. Uma previsão nunca concede autorização.
+
+### Experimento supervisionado
+
+1. Use `/mouse planejar monitor 1 menu` ou `/mouse planejar monitor 1 pesquisa` com o aplicativo desejado no centro do monitor.
+2. Confira o controle sugerido e a posição. É necessário um único botão acessível com nome compatível e estado verificável. Uma divergência entre função e previsão visual bloqueia a proposta. Se o estado já estiver satisfeito, não haverá proposta.
+3. Só para executar a ativação, use `/mouse confirmar` seguido do código exibido em até 30 segundos. O código vale uma vez. O alvo volta a ser verificado antes da ativação.
+4. Confira `/mouse histórico`. O verificador procura a transição de menu recolhido para expandido ou um novo foco no campo de pesquisa da mesma janela e monitor. Uma resposta positiva do provedor não basta. Se a comunicação cair, a rotina ainda pode verificar o efeito, sem ensinar o aluno com essa amostra.
+5. Se o controle se deslocar ou o efeito permanecer incerto, a releitura pode sugerir nova localização ou revisão da região. Nenhuma segunda ação é disparada automaticamente. Uma mudança de janela pode impedir a releitura.
+
+Essas duas rotas executam no máximo uma ativação confirmada. Não digitam termos nem enviam mensagens. Os testes desta etapa usam UIA e área de trabalho simuladas. Ainda é necessário medir o ciclo em aplicativos Windows reais.

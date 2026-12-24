@@ -1466,6 +1466,217 @@ class CursorLearning(unittest.TestCase):
         self.expansion=NS(ExpandCollapseState=0)
         self.node.GetExpandCollapsePattern=lambda:self.expansion
 
+    def test_focus_in_other_monitor_is_not_success(self):
+        self.node.Name=self.row['name']='Pesquisar'
+        self.auto.GetFocusedControl=lambda:self.node
+        edit=NS(GetRuntimeId=lambda:(2,42),NativeWindowHandle=101,ProcessId=63,
+                ControlTypeName='EditControl',HasKeyboardFocus=True,IsPassword=False,
+                BoundingRectangle=NS(left=20,right=90,top=40,bottom=70),IsOffscreen=False,Name='Pesquisar')
+        def invoke(waitTime):
+            self.auto.GetFocusedControl=lambda:edit
+            return True
+        self.pattern.Invoke.side_effect=invoke
+        confirm=self.confirm_text('planejar monitor 1 pesquisa')
+        with patch.object(self.motor.time,'sleep'):
+            answer=self.send(confirm)
+        self.assertFalse(answer['goal_verified'])
+        self.pattern.Invoke.assert_called_once()
+
+    def test_replan_on_moved_target_needs_new_authorization(self):
+        self.menu()
+        confirm=self.confirm_text('planejar monitor 1 menu')
+        self.resize((-400,100,-360,140))
+        answer=self.send(confirm)
+        self.assertIn('(-380, 120)',answer['replan'])
+        self.assertEqual(self.send(confirm)['status'],'EXPIRED')
+        self.pattern.Invoke.assert_not_called()
+
+    def test_no_cross_monitor_tracking_or_duplicate_identity(self):
+        self.learner()
+        self.sample(-480)
+        worker=self.learning
+        self.scan.return_value.append(dict(self.row,rect=(-400,100,-360,140)))
+        with patch.object(self.motor.time,'monotonic',return_value=self.now):
+            worker.tracking=worker.source(self.now)[0]
+            worker.refresh_scene(worker.tracking)
+            self.assertFalse(worker.scene['tracks'])
+            self.assertIsNone(worker.describe_state('a',dict(self.display,number=2)))
+            self.learning.configure('paused')
+            self.assertIsNone(worker.scene)
+
+    def test_goal_effect_survives_provider_disconnect(self):
+        self.menu()
+        confirm=self.confirm_text('planejar monitor 1 menu')
+        def invoke(waitTime):
+            self.expansion.ExpandCollapseState=1
+            raise OSError('lost acknowledgement')
+        self.pattern.Invoke.side_effect=invoke
+        answer=self.send(confirm)
+        self.assertTrue(answer['goal_verified'])
+        self.assertTrue(self.bridge._mouse_sessions['a']['interactions'][-1]['transport_failed'])
+        self.pattern.Invoke.assert_called_once()
+
+    def test_static_gui_throttled_and_refreshed(self):
+        self.learner()
+        self.sample(-480)
+        worker=self.learning
+        worker.tracking=worker.source(self.now)[0]
+        for jump in (0,.9,.9,.9):
+            self.now+=jump
+            worker.manager.preview.motor_sample=('camera',self.display,self.now,self.base)
+            with patch.object(self.motor.time,'monotonic',return_value=self.now):
+                worker.refresh_scene(worker.tracking)
+        self.assertEqual(self.scan.call_count,2)
+
+    def test_goal_menu_verified_without_transport_ack(self):
+        self.menu()
+        confirm=self.confirm_text('planejar monitor 1 menu')
+        def invoke(waitTime):
+            self.expansion.ExpandCollapseState=1
+            return None
+        self.pattern.Invoke.side_effect=invoke
+        answer=self.send(confirm)
+        self.assertTrue(answer['goal_verified'],answer)
+        self.assertEqual(self.send(confirm)['status'],'EXPIRED')
+        self.pattern.Invoke.assert_called_once()
+
+    def test_goal_menu_not_toggled_if_already_open(self):
+        self.menu()
+        confirm=self.confirm_text('planejar monitor 1 menu')
+        self.expansion.ExpandCollapseState=1
+        self.assertEqual(self.send(confirm)['status'],'ALREADY_SATISFIED')
+        self.assertEqual(self.send('planejar monitor 1 menu')['status'],'ALREADY_SATISFIED')
+        self.pattern.Invoke.assert_not_called()
+
+    def test_goal_fails_closed_on_duplicate_or_movement(self):
+        self.menu()
+        confirm=self.confirm_text('planejar monitor 1 menu')
+        self.scan.return_value.append(dict(self.row,runtime_id=(9,)))
+        self.assertEqual(self.send(confirm)['status'],'TARGET_CHANGED')
+        self.assertEqual(self.send('planejar monitor 1 menu')['status'],'TARGET_REQUIRED')
+        self.scan.return_value.pop()
+        confirm=self.confirm_text('planejar monitor 1 menu')
+        self.resize((-400,100,-360,140))
+        self.assertEqual(self.send(confirm)['status'],'TARGET_CHANGED')
+        self.pattern.Invoke.assert_not_called()
+
+    def test_replan_never_dispatches_again(self):
+        self.menu()
+        confirm=self.confirm_text('planejar monitor 1 menu')
+        with patch.object(self.motor.time,'sleep'):
+            answer=self.send(confirm)
+        self.assertFalse(answer['goal_verified'])
+        self.assertIn('sem efeito',answer['replan'])
+        self.assertEqual(self.send('planejar monitor 1 menu')['status'],'REPLAN_REQUIRED')
+        self.pattern.Invoke.assert_called_once()
+
+    def test_search_plan_requires_focus_transition(self):
+        self.node.Name=self.row['name']='Pesquisar'
+        self.auto.GetFocusedControl=lambda:self.node
+        edit=NS(GetRuntimeId=lambda:(2,42),NativeWindowHandle=101,ProcessId=63,
+                ControlTypeName='EditControl',HasKeyboardFocus=True,IsPassword=False,
+                BoundingRectangle=self.node.BoundingRectangle,IsOffscreen=False,Name='Pesquisar')
+        def invoke(waitTime):
+            self.auto.GetFocusedControl=lambda:edit
+            return True
+        self.pattern.Invoke.side_effect=invoke
+        confirm=self.confirm_text('planejar monitor 1 pesquisa')
+        self.assertEqual(self.send(confirm)['effect'],'search_focused')
+        self.assertEqual(self.send('planejar monitor 1 pesquisa')['status'],'ALREADY_SATISFIED')
+        self.pattern.Invoke.assert_called_once()
+
+    def test_tracking_session_window_and_privacy(self):
+        self.learner()
+        self.sample(-480)
+        worker=self.learning
+        worker.tracking=worker.source(self.now)[0]
+        def refresh():
+            with patch.object(self.motor.time,'monotonic',return_value=self.now):
+                worker.refresh_scene(worker.tracking)
+                return self.send('estado')['reply']
+        self.scan.return_value.append(dict(self.row,is_password=True,runtime_id=(2,),name='secreto'))
+        first=refresh()
+        self.assertIn('1 novos',first)
+        self.assertNotIn('secreto',first)
+        self.assertNotIn('Pincel',first)
+        self.resize((-400,100,-360,140))
+        self.sample(-480,grid=bytes([19])*576)
+        self.assertIn('1 deslocados',refresh())
+        self.window=(101,63,999.,'paint.exe','Documento')
+        self.assertEqual(self.send('estado')['status'],'UNAVAILABLE')
+        self.sample(-480,grid=bytes([20])*576)
+        self.assertIn('1 novos',refresh())
+        self.scan.return_value=[]
+        self.sample(-480,grid=bytes([21])*576)
+        self.assertIn('1 ausentes',refresh())
+        self.bridge._active_workspace_chat='b'
+        self.assertEqual(self.send('estado')['status'],'UNAVAILABLE')
+        self.pattern.Invoke.assert_not_called()
+
+    def test_stopped_tracking_discards_inflight_scan(self):
+        self.learner()
+        self.sample(-480)
+        worker=self.learning
+        worker.tracking=worker.source(self.now)[0]
+        def cancel(*args,**kwargs):
+            worker.stop_tracking()
+            return [self.row]
+        self.scan.side_effect=cancel
+        worker.refresh_scene(worker.tracking)
+        self.assertIsNone(worker.scene)
+
+    def test_tracking_worker_stops_with_command(self):
+        self.learner()
+        self.manager.preview.motor_sample=('camera',self.display,time.monotonic(),self.base)
+        self.assertEqual(self.send('acompanhar')['status'],'STARTED')
+        try:
+            for _ in range(60):
+                if self.learning.scene:break
+                time.sleep(.01)
+            self.assertEqual(self.send('estado')['status'],'OBSERVED')
+        finally:
+            thread=self.learning.observer
+            self.send('parar acompanhamento')
+            if thread:thread.join(2)
+        self.assertIsNone(self.learning.scene)
+        self.assertIsNone(self.learning.observer)
+        self.pattern.Invoke.assert_not_called()
+
+    def test_appearance_and_model_conflict_suspend_plan(self):
+        self.menu()
+        self.learner()
+        memory=self.hmem()
+        a,b=self.icons()
+        for _ in range(5):
+            memory.ui_review('a',a,'menu_expanded',1)
+            memory.ui_review('a',b,'search_focused',2)
+        self.assertEqual(memory.ui_forecast('a',a),'menu_expanded')
+        self.assertIsNone(memory.ui_forecast('b',a))
+        self.sample(-480)
+        worker=self.learning
+        worker.tracking=worker.source(self.now)[0]
+        frame=Image.new('L',(853,480),255)
+        for i,icon in enumerate((a,b)):
+            frame.paste(icon,(353,100))
+            self.sample(-480,grid=bytes([i+1])*576)
+            with patch.object(self.motor,'_motor_frame',return_value=frame),patch.object(self.motor.time,'monotonic',return_value=self.now):
+                worker.refresh_scene(worker.tracking)
+                if i:
+                    self.assertIn('1 mudanças visuais',self.send('estado')['reply'])
+                    self.assertEqual(self.send('planejar monitor 1 menu')['status'],'REPLAN_REQUIRED')
+        self.pattern.Invoke.assert_not_called()
+
+    def test_transfer_needs_two_reviewed_demonstrations(self):
+        button,_=self.motor._button_at(self.auto,self.display,(-480,120))
+        e=dict(action='left',window=self.window,target=button[1:],reviewed=True,observed=time.monotonic(),
+               outcome='menu_expanded',before=bytes(9))
+        state={'interactions':[e]}
+        self.assertEqual(self.motor._prediction(state,button,'invoke',bytes(9)),'unknown')
+        state['interactions'].append(dict(e))
+        self.assertEqual(self.motor._prediction(state,button,'invoke',bytes(9)),'menu_expanded')
+        self.assertEqual(self.motor._prediction(state,button,'invoke',bytes([80])*9),'unknown')
+        self.pattern.Invoke.assert_not_called()
+
     def test_verified_menu_marker(self):
         from unittest.mock import Mock
         self.menu()
@@ -1495,7 +1706,7 @@ class CursorLearning(unittest.TestCase):
         self.auto.GetFocusedControl=lambda:self.node
         edit=NS(GetRuntimeId=lambda:(2,42),NativeWindowHandle=101,ProcessId=63,
                 ControlTypeName='EditControl',HasKeyboardFocus=True,IsPassword=False,
-                IsOffscreen=False,Name='Pesquisar')
+                BoundingRectangle=self.node.BoundingRectangle,IsOffscreen=False,Name='Pesquisar')
         def invoke(waitTime):
             self.auto.GetFocusedControl=lambda:edit
             return True

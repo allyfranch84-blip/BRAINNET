@@ -248,3 +248,61 @@ def observe_explicit_window_world(hwnd, pid, *, scanner, provider_available, ins
 
 def load_fixture(path: Path) -> dict:
     return json.loads(Path(path).read_text(encoding='utf-8'))
+
+
+def track_key(role,runtime,aid,name):
+    import hashlib
+    tag=hashlib.blake2s(repr((aid,' '.join(name.split()))).encode(),digest_size=12).digest()
+    return role,tuple(runtime),tag
+
+
+def track_controls(window,display,rows,image,previous,memory,scope):
+    """Frame-local UIA tracks. Keep closed labels and fingerprints, never text or pixels."""
+    from collections import Counter
+    from control_affordance import function_candidates
+    from PIL import Image
+    roles={'ButtonControl':'button','EditControl':'textbox','MenuItemControl':'menuitem',
+           'HyperlinkControl':'hyperlink','PaneControl':'pane','ToolBarControl':'toolbar',
+           'DocumentControl':'document','MenuControl':'menu'}
+    entries=[]
+    left,top=display['left'],display['top']
+    width,height=display['width'],display['height']
+    for row in rows:
+        role=roles.get(row.get('control_type'))
+        if (not role or row.get('process_id')!=window[1] or row.get('is_password') is not False
+                or row.get('is_offscreen') is not False or not row.get('runtime_id')):continue
+        box=row.get('rect')
+        if not box or len(box)!=4:continue
+        l,t,r,b=box
+        if not (left<=l<r<=left+width and top<=t<b<=top+height):continue
+        entries.append((role,tuple(row['runtime_id']),tuple(box),row))
+    counts=Counter(entry[1] for entry in entries)
+    tracks={}
+    crops=0
+    for role,runtime,box,row in entries:
+        if counts[runtime]!=1:continue
+        name=str(row.get('name') or '')
+        key=track_key(role,runtime,row.get('automation_id'),name)
+        native=function_candidates(role,name) if role in ('button','textbox','menuitem','hyperlink') else ()
+        effect=None
+        fingerprint=None
+        if image is not None and role=='button' and crops<24:
+            crops+=1
+            l,t,r,b=box
+            coords=(int((l-left)*image.width/width),int((t-top)*image.height/height),
+                    int((r-left)*image.width/width),int((b-top)*image.height/height))
+            if coords[2]>coords[0] and coords[3]>coords[1]:
+                crop=image.crop(coords)
+                gray=crop.resize((8,8),Image.Resampling.BOX).convert('L').tobytes()
+                mean=sum(gray)//64
+                fingerprint=(mean,sum(1<<i for i,pixel in enumerate(gray) if pixel>mean))
+                if memory is not None:
+                    effect=memory.ui_forecast(scope,crop)
+        old=previous.get(key)
+        changed=bool(old and fingerprint and old['signature'] and
+                     (abs(fingerprint[0]-old['signature'][0])>18 or
+                      (fingerprint[1]^old['signature'][1]).bit_count()>12))
+        tracks[key]=dict(box=box,functions=native,enabled=row.get('is_enabled') is True,
+                         effect=effect,signature=fingerprint,appearance_changed=changed,
+                         moved=bool(old and old['box']!=box),new=not old)
+    return tracks

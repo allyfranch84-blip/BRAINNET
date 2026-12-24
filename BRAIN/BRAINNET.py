@@ -941,7 +941,7 @@ class BrainnetBridge:
                 elif not surface and text.strip().casefold().split(maxsplit=1)[:1]==['/aios']:
                     from visual_attention import aios_command
                     result=aios_command(self,text,task_budget)
-                elif not surface and re.match(r'^/mouse (?:ensinar|repetir|esquecer|persistir|tempor[áa]rio|localizar|clicar|confirmar|hist[oó]rico)\b',text.strip(),re.I):
+                elif not surface and re.match(r'^/mouse (?:acompanhar|parar acompanhamento|estado|planejar|ensinar|repetir|esquecer|persistir|tempor[áa]rio|localizar|clicar|confirmar|hist[oó]rico)\b',text.strip(),re.I):
                     from desktop_own_cursor import mouse_command
                     result=mouse_command(self,text,task_budget,command_chat_scope)
                 elif not surface and (motion_intent:=direct_motion(text)):

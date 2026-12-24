@@ -1940,6 +1940,9 @@ def observe_requested(kernel,request,*,preview=None,context=None,data=None):
                 description=describe_interface(before,rect,routing.get('rows',()),locations,frame,goal)
                 if description:parts.append(description)
                 else:missing.append('Não confirmei controles acessíveis na área.')
+                if not routing['regional'] and getattr(observer,'tracking',None):
+                    summary=observer.describe_state(original[1],display)
+                    if summary:parts.append('Acompanhamento recente · '+summary.splitlines()[0])
             if report:parts.append(report)
             elif not parts and not (adaptive and routing['resolved']):missing.append('Nenhum símbolo ou controle reconhecido. Marque uma região menor ou aumente a resolução.')
         if 'shapes' in wants:

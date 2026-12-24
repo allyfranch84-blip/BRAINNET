@@ -273,6 +273,21 @@ class HMemEngine:
         vector=self._student_input(crop)
         with self._ui_lock:return self._student_vote(self._ui_bank(scope),vector)
 
+    def ui_forecast(self,scope,crop):
+        """Only report agreement between reviewed 1024-bit exemplars and the student."""
+        with self._ui_lock:
+            bank=self._ui_bank(scope)
+            if 'student' not in bank:return None
+            x=self._student_input(crop)
+            vote=self._student_vote(bank,x)
+            if not vote:return None
+            scores={}
+            for label,items in bank['examples'].items():
+                prototype=np.sum(items,axis=0,dtype=np.float32)
+                scores[label]=float(prototype@x)/(32*max(1.,float(np.linalg.norm(prototype))))
+            other=max(v for k,v in scores.items() if k!=vote)
+            return vote if scores[vote]>=.55 and scores[vote]-other>=.15 else None
+
     def ui_policy(self,scope):
         """Require prequential evidence before relying on a compact prediction."""
         with self._ui_lock:

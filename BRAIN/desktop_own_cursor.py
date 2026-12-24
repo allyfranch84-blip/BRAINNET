@@ -291,7 +291,7 @@ def _record_gesture(auto,d,check):
     return None
 
 
-def _focus(auto,window):
+def _focus(auto,window,d):
     """Return the focused control identity, never its value or typed text."""
     try:
         node=auto.GetFocusedControl()
@@ -303,6 +303,11 @@ def _focus(auto,window):
         if node.ProcessId==window[1] and node.ControlTypeName=='EditControl' and node.HasKeyboardFocus and not node.IsOffscreen:
             from control_affordance import function_candidates
             search='search' in function_candidates('textbox',node.Name)
+            if search:
+                rect=node.BoundingRectangle
+                point=(int((rect.left+rect.right)//2),int((rect.top+rect.bottom)//2))
+                if (rect.left>=rect.right or rect.top>=rect.bottom or not contains(_display_rect(d),point)
+                        or _window_at(d,point)!=window):return None
             parent=node
             for _ in range(12):
                 if not parent:break
@@ -312,14 +317,14 @@ def _focus(auto,window):
     except Exception:return None
 
 
-def _baseline(auto,node,button):
+def _baseline(auto,node,button,d):
     from control_affordance import function_candidates
     functions=function_candidates('button',button[3])
     expansion=None
     if set(functions)&{'options','menu'}:
         try:expansion=node.GetExpandCollapsePattern().ExpandCollapseState
         except Exception:pass
-    focus=_focus(auto,button[0]) if 'search' in functions else None
+    focus=_focus(auto,button[0],d) if 'search' in functions else None
     return functions,expansion,focus
 
 
@@ -333,7 +338,7 @@ def _observed_effect(auto,d,point,button,baseline):
             if actual==button and node.GetExpandCollapsePattern().ExpandCollapseState==1:
                 return 'menu_expanded'
         if focus and not focus[1]:
-            after=_focus(auto,button[0])
+            after=_focus(auto,button[0],d)
             if after and after[1] and after[0]!=focus[0]:return 'search_focused'
     except Exception:pass
     return None
@@ -367,6 +372,11 @@ def _prediction(state,button,action,scene=None):
         best,count=Counter(outcomes).most_common(1)[0]
         if count*2>len(outcomes):return best
         return 'unknown'
+    if action=='invoke' and scene is not None and not rows:
+        demos=[e['outcome'] for e in state.get('interactions',()) if e.get('reviewed')
+               and e['window']==button[0] and e['target']==button[1:] and e.get('action')=='left'
+               and _similar_scene(scene,e['before']) and 0<=time.monotonic()-e['observed']<=60]
+        if len(demos)>=2 and demos[-1]==demos[-2]:return demos[-1]
     if action=='hover':return 'unchanged'
     if action not in ('left','invoke'):return 'unknown'
     from control_affordance import function_candidates
@@ -407,7 +417,7 @@ def _unchanged(auto,d,point,button,baseline):
         actual,node=_button_at(auto,d,point)
         if actual!=button:return False
         if baseline[1]==0:return node.GetExpandCollapsePattern().ExpandCollapseState==0
-        if baseline[2] and not baseline[2][1]:return _focus(auto,button[0])==baseline[2]
+        if baseline[2] and not baseline[2][1]:return _focus(auto,button[0],d)==baseline[2]
     except Exception:pass
     return False
 
@@ -425,7 +435,54 @@ def _learn_effect(bridge,scope,event,crop):
     except Exception:event['learned']=False
 
 
-def _invoke_verified(bridge,auto,d,point,expected,scope,state,current,expires,budget,reply,changed):
+def _goal_target(bridge,auto,d,window,goal):
+    """Find an unambiguous named control now. No cached coordinates or visual permission."""
+    if not window:return None
+    aliases={'search_focused':{'pesquisar','buscar','search','find'},
+             'menu_expanded':{'menu','abrir menu','menu principal','open menu','main menu'}}
+    rows=bridge._kernel.eye.scan_uia_properties(window[0],max_controls=800,max_depth=28,include_sensitive=True)
+    if len(rows)>=800:return None
+    candidates=[]
+    for row in rows:
+        if row.get('process_id')!=window[1] or row.get('control_type')!='ButtonControl':continue
+        if row.get('is_password') is not False or row.get('is_offscreen') is not False:continue
+        name=' '.join((row.get('name') or '').split())
+        if name.casefold() not in aliases[goal] or row.get('is_enabled') is not True:continue
+        rect=row.get('rect')
+        if not row.get('runtime_id') or not rect or len(rect)!=4:return None
+        l,t,r,b=rect
+        point=((l+r)//2,(t+b)//2)
+        if contains(_display_rect(d),point):
+            candidates.append(((window,tuple(row['runtime_id']),row.get('automation_id'),name,tuple(rect)),point))
+    if len(candidates)!=1:return None
+    target,point=candidates[0]
+    actual,node=_button_at(auto,d,point)
+    if actual!=target:return None
+    return target,point,_baseline(auto,node,target,d)
+
+
+def _goal_state(goal,baseline):
+    _,expanded,focus=baseline
+    if goal=='menu_expanded':
+        return 'done' if expanded==1 else 'ready' if expanded==0 else 'unknown'
+    if not focus:return 'unknown'
+    return 'done' if focus[1] else 'ready'
+
+
+def _replan(bridge,auto,d,expected,goal):
+    """Read back evidence without generating another activation or another permit."""
+    if goal=='search_focused':
+        focus=_focus(auto,expected[0],d)
+        if focus and focus[1]:return 'Campo de pesquisa com foco na releitura. Confira o conteúdo antes de digitar.'
+    found=_goal_target(bridge,auto,d,expected[0],goal)
+    if not found:return 'Sem alvo único na releitura. Marque a região na prévia.'
+    target,point,baseline=found
+    if _goal_state(goal,baseline)=='done':return 'O estado solicitado apareceu na releitura. Confira a janela.'
+    if target!=expected:return f'O controle mudou. Reavalie o novo alvo em {point} antes de autorizar.'
+    return 'O controle permanece sem efeito confirmado. Revise a região e o estado do aplicativo.'
+
+
+def _invoke_verified(bridge,auto,d,point,expected,scope,state,current,expires,budget,reply,changed,goal=None):
     from execution_authority import require_action_allowed
     actual,node=_button_at(auto,d,point)
     if actual!=expected:return changed
@@ -447,7 +504,17 @@ def _invoke_verified(bridge,auto,d,point,expected,scope,state,current,expires,bu
         if not current():return changed
         actual,node=_button_at(auto,d,point)
         if actual!=expected:return changed
-        baseline=_baseline(auto,node,expected)
+        baseline=_baseline(auto,node,expected,d)
+        if goal:
+            if learner and learner.visual_effect(scope,d,expected) not in (None,goal):return changed
+            found=_goal_target(bridge,auto,d,expected[0],goal)
+            if not found or found[:2]!=(expected,point):return changed
+            actual,node=_button_at(auto,d,point)
+            if actual!=expected:return changed
+            baseline=_baseline(auto,node,actual,d)
+            if _goal_state(goal,baseline)=='done':
+                return reply('ALREADY_SATISFIED','Objetivo já atingido. Nenhuma ativação enviada.',goal_verified=True)
+            if _goal_state(goal,baseline)!='ready':return changed
         pattern=node.GetInvokePattern()
         if not pattern or not getattr(pattern,'pattern',None):return changed
         if not current() or _button_at(auto,d,point)[0]!=expected or time.monotonic()>=expires:return changed
@@ -457,10 +524,17 @@ def _invoke_verified(bridge,auto,d,point,expected,scope,state,current,expires,bu
                        _local_scene(prior[2],d,point) if prior else None,None,functions=baseline[0])
         event['prediction']=_prediction(state,expected,'invoke',event['before'])
         sent=True
-        ok=pattern.Invoke(waitTime=0)
+        transport_failed=False
+        try:ok=pattern.Invoke(waitTime=0)
+        except Exception:
+            # A provider can disconnect after the GUI has committed the effect.
+            # Observe only, and never send a second invocation.
+            ok=False
+            transport_failed=True
         event['invoke_ack']=bool(ok)
+        event['transport_failed']=transport_failed
         effect=None
-        if ok and (baseline[1]==0 or baseline[2]):
+        if baseline[1]==0 or baseline[2]:
             for _ in range(10):
                 if not current():break
                 effect=_observed_effect(auto,d,point,expected,baseline)
@@ -477,12 +551,17 @@ def _invoke_verified(bridge,auto,d,point,expected,scope,state,current,expires,bu
                 return reply('INVOKE_SENT','A mesma mudança ocorreu sem clique. Causa incerta. Não repeti.',
                              dispatched=True,goal_verified=False)
         if effect and event.get('outcome')==effect and current() and _window_at(d,point)==expected[0]:
-            if prior and after and prior[0]==after[0]:_learn_effect(bridge,scope,event,crop)
+            if not transport_failed and prior and after and prior[0]==after[0]:_learn_effect(bridge,scope,event,crop)
             label='O controle do menu foi expandido.' if effect=='menu_expanded' else 'Um campo de pesquisa recebeu foco.'
+            if transport_failed:label+=' A comunicação foi interrompida, mas o estado foi confirmado na janela.'
             return reply('EFFECT_VERIFIED',label,dispatched=True,goal_verified=True,effect=effect)
+        revision=''
+        if goal and current() and _window_at(d,point)==expected[0]:
+            revision=_replan(bridge,auto,d,expected,goal)
+            if not current() or _window_at(d,point)!=expected[0]:revision=''
         return reply('INVOKE_SENT' if ok else 'GOAL_UNVERIFIED',
-                     'Ativação solicitada. Não confirmei o efeito específico. Não repeti.',
-                     dispatched=True,goal_verified=False)
+                     'Ativação solicitada. Não confirmei o efeito específico. Não repeti. '+revision,
+                     dispatched=True,goal_verified=False,replan=revision)
     except Exception:
         if sent:return reply('GOAL_UNVERIFIED','Resultado da ativação incerto. Não repeti.',dispatched=True,goal_verified=False)
         raise
@@ -507,8 +586,21 @@ def mouse_command(bridge,text,budget,scope):
         budget.check_active()
         require_action_allowed('OWN_CURSOR_DEMONSTRATION')
         state=_mouse_state(bridge,scope)
-        pending=state.pop('pending',None)
         cmd=text.strip()
+        if cmd.casefold() in ('/mouse acompanhar','/mouse parar acompanhamento','/mouse estado'):
+            learner=getattr(bridge,'_visual_mouse',None)
+            if scope!=bridge._active_workspace_chat or learner is None:
+                return reply('UNAVAILABLE','Inicie a visão nesta conversa.')
+            if cmd.casefold()=='/mouse parar acompanhamento':
+                learner.stop_tracking()
+                return reply('STOPPED','Acompanhamento semântico encerrado.')
+            if cmd.casefold()=='/mouse acompanhar':
+                if learner.start_tracking():return reply('STARTED','Acompanhando a janela central. Consulte /mouse estado.')
+                return reply('UNAVAILABLE','Ative a prévia ou o WAVES com observação de mouse.')
+            summary=learner.describe_state(scope)
+            if not summary:return reply('UNAVAILABLE','Sem amostra semântica atual nesta conversa.')
+            return reply('OBSERVED',summary)
+        pending=state.pop('pending',None)
         if cmd.casefold() in ('/mouse histórico','/mouse historico'):
             if bridge._active_workspace_chat!=scope:return reply('TARGET_CHANGED','Conversa alterada.')
             lines=[]
@@ -534,7 +626,9 @@ def mouse_command(bridge,text,budget,scope):
         if cmd.casefold()=='/mouse esquecer':
             learner=getattr(bridge,'_visual_mouse',None)
             if learner is not None:
-                with learner.guard:learner.epoch+=1
+                with learner.guard:
+                    learner.epoch+=1
+                    learner.tracking=learner.scene=None
             memory=getattr(bridge,'_get_kiwix_hmem',lambda:None)()
             if memory is not None:memory.forget_ui(scope)
             bridge._mouse_sessions.pop(scope,None)
@@ -544,11 +638,18 @@ def mouse_command(bridge,text,budget,scope):
         confirm=re.fullmatch(r'/mouse confirmar ([a-f0-9]{10})',cmd)
         request=re.fullmatch(r'/mouse (ensinar|localizar|clicar) monitor ([1-9][0-9]?)(?: bot[ãa]o ([^\r\n]{1,96}))?',cmd,re.I)
         recall=re.fullmatch(r'/mouse (repetir|clicar aprendido)(?: ([1-9][0-9]{0,8}))?',cmd.casefold())
+        plan=re.fullmatch(r'/mouse planejar monitor ([1-9][0-9]?) (pesquisa|menu)',cmd.casefold())
+        goal=None
         learned_click=bool(recall and recall[1]=='clicar aprendido')
         if confirm:
             if not pending or pending[0]!=confirm[1] or time.monotonic()>=pending[1]:
                 return reply('EXPIRED','Confirmação ausente, inválida ou vencida.')
-            _,expires,d,expected,point=pending
+            _,expires,d,expected,point,goal=pending
+        elif plan:
+            displays=[x for x in preview_displays() if x['number']==int(plan[1])]
+            if len(displays)!=1:return reply('TARGET_REQUIRED','Monitor indisponível.')
+            d=displays[0]
+            goal='search_focused' if plan[2]=='pesquisa' else 'menu_expanded'
         elif recall:
             demos=state.get('demos',{})
             index=int(recall[2]) if recall[2] else state.get('last')
@@ -586,18 +687,49 @@ def mouse_command(bridge,text,budget,scope):
         def propose(expected,point):
             window,_,aid,label,_=expected
             token=secrets.token_hex(5)
-            state['pending']=(token,time.monotonic()+30,d,expected,point)
+            state['pending']=(token,time.monotonic()+30,d,expected,point,goal)
             identity=(label or aid)[:96]
             prior=visual_sample()
             scene=_local_scene(prior[2],d,point) if prior else None
-            forecast=_forecast_text(_prediction(state,expected,'invoke',scene))
+            prediction=_prediction(state,expected,'invoke',scene)
+            learner=getattr(bridge,'_visual_mouse',None)
+            learned=learner.visual_effect(scope,d,expected) if learner else None
+            if goal and learned and learned!=goal:
+                state.pop('pending',None)
+                return reply('REPLAN_REQUIRED','A previsão visual diverge da função acessível. Revise a região.')
+            if prediction=='unknown' and learned:prediction=learned
+            if goal and prediction=='unchanged':
+                state.pop('pending',None)
+                return reply('REPLAN_REQUIRED','O controle não respondeu antes. Reveja a região sem repetir a ação.')
+            forecast=_forecast_text(prediction)
+            if learned:forecast+=' · hipótese visual disponível'
+            if goal:forecast+=' · verificar '+_forecast_text(goal)
             return reply('AUTHORIZATION_REQUIRED',f'Botão “{identity}” em {window[3]}, monitor {d["number"]}, posição {point}. Previsão de efeito · {forecast}. Para ativar uma vez em até 30 segundos, use /mouse confirmar {token}')
         changed=reply('TARGET_CHANGED','Não confirmei o mesmo botão visível nessa janela e monitor. Nenhuma ativação enviada.')
         if not current():return changed
         import uiautomation as auto
         with auto.UIAutomationInitializerInThread():
             if confirm:
-                return _invoke_verified(bridge,auto,d,point,expected,scope,state,current,expires,budget,reply,changed)
+                answer=_invoke_verified(bridge,auto,d,point,expected,scope,state,current,expires,budget,reply,changed,goal)
+                if goal and answer is changed and current() and _window_at(d,point)==expected[0]:
+                    revision=_replan(bridge,auto,d,expected,goal)
+                    if current() and _window_at(d,point)==expected[0]:
+                        return reply('TARGET_CHANGED',changed['reply']+' '+revision,replan=revision)
+                return answer
+            if plan:
+                center=(d['left']+d['width']//2,d['top']+d['height']//2)
+                window=_window_at(d,center)
+                if window and goal=='search_focused':
+                    focus=_focus(auto,window,d)
+                    if focus and focus[1] and current() and _window_at(d,center)==window:
+                        return reply('ALREADY_SATISFIED','O campo de pesquisa já tem foco.',goal_verified=True)
+                found=_goal_target(bridge,auto,d,window,goal)
+                if not current() or _window_at(d,center)!=window:return changed
+                if not found or _goal_state(goal,found[2])=='unknown':
+                    return reply('TARGET_REQUIRED','Sem controle único com efeito verificável. Marque a região na prévia.')
+                if _goal_state(goal,found[2])=='done':
+                    return reply('ALREADY_SATISFIED','Objetivo já atingido. Nenhuma ativação enviada.',goal_verified=True)
+                return propose(*found[:2])
             if recall:
                 if learned_click and key!=1:
                     return reply('TARGET_REQUIRED','A demonstração não usou o botão esquerdo. Não ativei o controle.')
@@ -668,9 +800,9 @@ def _mouse_state(bridge,scope):
     return states.setdefault(scope,{})
 
 
-def _button_crop(manager,d,button,at):
+def _motor_frame(manager,d,at):
     """Use only the image attached to the exact observation, never recapture."""
-    import base64,io,math
+    import base64,io
     from PIL import Image
     preview=getattr(manager,'preview',None)
     if not preview or not manager.allow_capture:return None
@@ -685,6 +817,13 @@ def _button_crop(manager,d,button,at):
         saved=getattr(getattr(manager,'_continuous_vision',None),'motor_image',None)
         if not saved or saved[0]!=at:return None
         image=saved[1]
+    return image
+
+
+def _button_crop(manager,d,button,at):
+    import math
+    image=_motor_frame(manager,d,at)
+    if image is None:return None
     l,t,r,b=button[4]
     x,y=d['left'],d['top']
     sx,sy=image.width/d['width'],image.height/d['height']
@@ -742,6 +881,7 @@ class VisualMouseLearning:
         self.mode='preview'
         self.epoch=0
         self.thread=None
+        self.observer=self.tracking=self.scene=None
         self.status='WAITING'
         self.reset()
 
@@ -756,10 +896,124 @@ class VisualMouseLearning:
         self.previous_grid=None
         self.next_hover_check=0.
 
+    def stop_tracking(self):
+        with self.guard:
+            self.tracking=None
+            self.scene=None
+
+    def start_tracking(self):
+        source=self.source(time.monotonic())
+        if not source:return False
+        with self.guard:
+            self.scene=None
+            self.tracking=source[0]
+            if not self.observer or not self.observer.is_alive():
+                self.observer=threading.Thread(target=self.observe_loop,name='brainnet-ui-state',daemon=True)
+                self.observer.start()
+        return True
+
+    def observe_loop(self):
+        while True:
+            with self.guard:
+                context=self.tracking
+                if not context:
+                    self.observer=None
+                    return
+            try:self.refresh_scene(context)
+            except Exception:
+                with self.guard:
+                    if self.tracking is context:self.scene=None
+            time.sleep(.8)
+
+    def refresh_scene(self,context):
+        from ui_world_model import track_controls
+        from visual_attention import preview_displays
+        source=self.source(time.monotonic())
+        if not source or source[0]!=context or context[-1] not in preview_displays():
+            with self.guard:
+                if self.tracking is context:self.tracking=self.scene=None
+            return
+        _,scope,_,d=context
+        _,at,grid=source
+        old=self.scene
+        if old and at<=old['at']:return
+        center=(d['left']+d['width']//2,d['top']+d['height']//2)
+        window=_window_at(d,center)
+        if not window:
+            with self.guard:
+                if self.tracking is context:self.scene=None
+            return
+        same=old and old['window']==window and at-old['at']<=4
+        signature=hash(bytes(grid))
+        if same and at-old['at']<2.5 and old['grid']==signature:return
+        image=_motor_frame(self.manager,d,at)
+        rows=self.bridge._kernel.eye.scan_uia_properties(window[0],max_controls=256,max_depth=24,include_sensitive=True)
+        prior=old['tracks'] if same else {}
+        memory=getattr(self.bridge._kernel,'_kiwix_hmem',None)
+        if memory is None:memory=getattr(self.bridge,'_get_kiwix_hmem',lambda:None)()
+        tracks=track_controls(window,d,rows,image,prior,memory,scope)
+        valid=_window_at(d,center)==window
+        with self.guard:
+            if self.tracking is not context:return
+            now=time.monotonic()
+            live=self.source(now)
+            if not live or live[0]!=context or not valid or now-at>3.5:
+                self.scene=None
+                return
+            partial=len(rows)>=256
+            self.scene=dict(window=window,tracks=tracks,at=at,grid=signature,partial=partial,
+                            removed=0 if partial else len(prior.keys()-tracks.keys()))
+
+    def visual_effect(self,scope,d,button):
+        from ui_world_model import track_key
+        now=time.monotonic()
+        live=self.source(now)
+        with self.guard:
+            scene=self.scene
+            context=self.tracking
+        if (not live or not context or not scene or context!=live[0] or context[1]!=scope or
+                context[-1]!=d or not 0<=now-scene['at']<=3.5 or scene['window']!=button[0]):return None
+        key=track_key('button',button[1],button[2],button[3])
+        item=scene['tracks'].get(key)
+        if item and item['enabled'] and item['box']==button[4]:return item['effect']
+        return None
+
+    def describe_state(self,scope,display=None):
+        now=time.monotonic()
+        live=self.source(now)
+        with self.guard:
+            scene=self.scene
+            context=self.tracking
+        if not live or not context or not scene or live[0]!=context or scope!=context[1] or not 0<=now-scene['at']<=3.5:return None
+        d=context[-1]
+        if display is not None and d!=display:return None
+        center=(d['left']+d['width']//2,d['top']+d['height']//2)
+        if _window_at(d,center)!=scene['window']:return None
+        live=self.source(time.monotonic())
+        if not live or live[0]!=context or self.tracking is not context:return None
+        tracks=scene['tracks']
+        names={'button':'botão','textbox':'campo','hyperlink':'link','menuitem':'item',
+               'toolbar':'barra','pane':'painel','document':'documento','menu':'menu'}
+        functions={'search':'pesquisa','menu':'menu','options':'opções','send':'envio','delete':'exclusão',
+                   'save':'salvar','open':'abrir','copy':'copiar','close':'fechar','zoom':'zoom'}
+        def changes(key):return sum(int(v[key]) for v in tracks.values())
+        lines=[f"Monitor {d['number']} · {len(tracks)} elementos · {changes('new')} novos · "
+               f"{changes('moved')} deslocados · {changes('appearance_changed')} mudanças visuais · "
+               f"{scene['removed']} ausentes"+(' · leitura parcial' if scene['partial'] else '')]
+        for (role,_,_),item in sorted(tracks.items(),key=lambda p:not p[1]['moved'])[:12]:
+            text=names[role]
+            if item['functions']:text+=' · '+functions.get(item['functions'][0],'função identificada')
+            if item['effect']:text+=' · previsão visual de '+_forecast_text(item['effect'])
+            if not item['enabled']:text+=' · habilitação incerta'
+            if item['moved']:text+=' · mudou de posição'
+            lines.append(text)
+        return '\n'.join(lines)
+
     def configure(self,mode=None):
         with self.guard:
             if mode is not None:
                 self.mode=mode
+                self.tracking=self.scene=None
                 worker=getattr(self.manager,'_continuous_vision',None)
                 if worker is not None:
                     worker.motor_enabled=mode=='waves'
@@ -889,7 +1143,7 @@ class VisualMouseLearning:
                 target,node=_button_at(auto,d,point)
                 if target:
                     self.next_hover_check=now+.08
-                    self.hover=(target,_local_scene(grid,d,point),_baseline(auto,node,target),now,tuple(self.points),
+                    self.hover=(target,_local_scene(grid,d,point),_baseline(auto,node,target,d),now,tuple(self.points),
                                 grid,_button_crop(self.manager,d,target,at))
             return
         self.armed=False
