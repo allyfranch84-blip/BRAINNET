@@ -287,3 +287,22 @@ def ground_plan(text,plan,*,reference=None):
         if identity and canonical_app(phrase) is None:
             step['target'] = identity
     return validate_plan(bound)
+
+
+def public_teacher_app(text):
+    """Only an isolated, positive, public application-opening command.
+
+    No session/UI/memory content or unknown application names cross the network.
+    This is eligibility for an experimental teacher, not action authority.
+    """
+    if not isinstance(text, str) or len(text) > 120:
+        return None
+    match = re.fullmatch(
+        r"(?:por favor,?\s+|quero que (?:voce )?)?"
+        r"(?:abra|abre|inicie|execute|lance|carregue)\s+"
+        r"(?:(?:o|a)\s+)?(?:(?:app|aplicativo|programa)\s+)?"
+        r"([a-z0-9]+(?:[ .][a-z0-9]+)*?)(?: (?:por favor|agora))?[.!]?",
+        _fold(text).strip())
+    if not match:
+        return None
+    return canonical_app(match.group(1))

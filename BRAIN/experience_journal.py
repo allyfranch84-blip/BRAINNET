@@ -119,15 +119,39 @@ def encode_steps(steps):
         raise ValueError('invalid GHRR')
     return vector.astype('<c8',copy=False).tobytes()
 
+
+def teacher_open_verified(app,plan,result):
+    """Admission for the experimental public application-open goal."""
+    from intent_grounding import canonical_app
+    import math
+    window=result.get('context_window') or {}
+    return bool(app and canonical_app(app)==app
+                and plan=={'status':'execute','steps':[{'action':'open_app','target':app}]}
+                and result.get('status')=='EFFECT_VERIFIED'
+                and result.get('dispatched') is True
+                and canonical_app(window.get('app',''))==app
+                and type(window.get('hwnd')) is int and window['hwnd']>0
+                and type(window.get('pid')) is int and window['pid']>0
+                and type(window.get('started')) in (int,float)
+                and math.isfinite(window['started']) and window['started']>0
+                and experience_projection(plan,result) is not None)
+
+
 class ExperienceJournal:
     def __init__(self,directory):
         self.path=Path(directory)/'experience_journal.db'
 
-    def append(self,task_id,plan,result):
+    def append(self,task_id,plan,result,*,teacher_app=None):
         receipt=verified_receipt(plan,result)
         if receipt is None:
             return None
         label,payload=receipt
+        if teacher_app is not None:
+            if (result.get('motor_source')!='FREE_TEACHER'
+                    or not teacher_open_verified(teacher_app,plan,result)):
+                return None
+            label='teacher-open:v1:'+teacher_app
+            payload={**payload,'lesson_app':teacher_app,'source':'verified_local_teacher_open'}
         data=_json(payload)
         blob=encode_steps(payload['steps'])
         checksum=hashlib.sha256(data.encode('utf-8')+blob).hexdigest()
@@ -138,6 +162,43 @@ class ExperienceJournal:
             conn.execute('INSERT INTO verified_experiences VALUES (?,?,?,?,?,?,?,?,?)',
                 (record_id,str(task_id)[:128],time.time(),label,data,blob,DIM,ENCODING,checksum))
         return record_id
+
+
+    def recall_teacher_open(self,text,*,budget):
+        """Read the existing journal; re-ground a previously verified public skill.
+
+        The stored plan never supplies permission or live window identity.
+        """
+        from intent_grounding import public_teacher_app, ground_plan
+        from memory_recall import read_record
+        app=public_teacher_app(text)
+        if app is None or not self.path.is_file():
+            return None
+        deadline=min(budget.deadline_monotonic,time.monotonic()+.3)
+        try:
+            budget.check_active()
+            with closing(sqlite3.connect(self.path.resolve().as_uri()+'?mode=ro',uri=True,timeout=.1)) as conn:
+                conn.execute('PRAGMA query_only=ON')
+                conn.set_progress_handler(lambda:int(budget.cancellation_event.is_set()
+                                                      or time.monotonic()>=deadline),1000)
+                row=conn.execute('SELECT id FROM verified_experiences WHERE label=? ORDER BY timestamp DESC LIMIT 1',
+                                 ('teacher-open:v1:'+app,)).fetchone()
+            if row is None:
+                return None
+            record=read_record(self.path.parent,'verified_experiences',row[0],budget=budget)
+            if record.get('status')!='OBSERVED' or not record.get('integrity_checked'):
+                return None
+            data=json.loads(record['payload'])
+            expected=[{'action':'open_app','target':app}]
+            if (data.get('lesson_app')!=app or data.get('source')!='verified_local_teacher_open'
+                    or data.get('steps')!=expected or data.get('effect_verified') is not True
+                    or data.get('execution_authorized') is not False
+                    or data.get('context_revalidation_required') is not True):
+                return None
+            budget.check_active()
+            return ground_plan(text,{'status':'execute','steps':expected})
+        except (sqlite3.Error,ValueError,TypeError,KeyError,OSError):
+            return None
 
 
 def describe_experience(directory, record_id, *, budget=None):

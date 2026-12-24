@@ -2643,9 +2643,12 @@ class BrainnetBridge:
         if (semantic_route is None and not physical_lab and not plain_conversation and not prompt_raw.startswith('/')
                 and getattr(self._kernel,'minimal_mode',False)
                 and os.getenv('BRAINNET_MOTOR_SEMANTIC')=='1'):
-            from intent_grounding import direct_app_request
+            from intent_grounding import direct_app_request, public_teacher_app
             try:
-                if direct_app_request(prompt_raw) is not None:
+                # Keep experimental public-only recovery within the same
+                # grounded motor entry point, not the situated private context.
+                if (direct_app_request(prompt_raw) is not None
+                        or (os.getenv('BRAINNET_FREE_TEACHER')=='1' and public_teacher_app(prompt_raw))):
                     semantic_route='MOTOR'
             except ValueError as exc:
                 if str(exc)!='APPLICATION_AMBIGUOUS':
@@ -7706,7 +7709,10 @@ class BrainnetBridge:
         from assistant_prompts import MODELO_PARSER
         from inference_backend import HTTPInferenceBackend, InferenceRequest, BackendUnavailable, ModelUnavailable, InferenceTimeout
         from motor_intent import SYSTEM_PROMPT, parse_semantic_response, resolve_move, MAX_DISTANCE
-        from intent_grounding import direct_app_request, ground_plan, mentioned_apps
+        from intent_grounding import direct_app_request, ground_plan, mentioned_apps, public_teacher_app
+        from inference_backend import free_motor_teacher
+        from experience_journal import ExperienceJournal
+        from pathlib import Path
         from capability_lab import observe_physical_monitor, observe_cursor_monitors
         from execution_authority import PhysicalMoveProposal, PhysicalMoveApproval, authorization_scope
 
@@ -7726,6 +7732,14 @@ class BrainnetBridge:
                 return clarify_application()
             raise
         key = ' '.join(text.casefold().split())
+        teacher_app = (public_teacher_app(text) if not physical_lab
+                       and os.getenv('BRAINNET_FREE_TEACHER')=='1' else None)
+        journal = ExperienceJournal(Path(__file__).resolve().parent) if teacher_app else None
+        def recover():
+            if teacher_app is None:
+                return None
+            budget.check_active()
+            return free_motor_teacher(text,budget)
         initial = observe_physical_monitor()
         with self._p4_lock:
             ui_window = self._ui_motor_window
@@ -7751,6 +7765,10 @@ class BrainnetBridge:
             with self._p4_lock:
                 plan = self._motor_plan_cache.get(key)
             source = 'VERIFIED_SESSION_CACHE' if plan else 'SEMANTIC_MODEL'
+            if plan is None and journal is not None:
+                plan=journal.recall_teacher_open(text,budget=budget)
+                if plan is not None:
+                    source='VERIFIED_TEACHER_MEMORY'
         if plan is None:
             model = os.getenv('BRAINNET_MOTOR_MODEL', MODELO_PARSER)
             operation = budget.begin_inference(estimated_tokens=512)
@@ -7784,15 +7802,25 @@ class BrainnetBridge:
                     plan = {'status':'execute','steps':[{'action':'move','direction':'any','distance':MAX_DISTANCE}]}
                     source = 'BUILTIN_VERIFIED_CAPABILITY'
                 else:
-                    return {'status':'UNAVAILABLE','reply':f'Interpretação motora indisponível ({type(exc).__name__}: {str(exc)[:180]}). Endpoint {OLLAMA_GENERATE_URL}. Nenhuma ação executada.',
-                            'logs':[], 'dispatched':False}
+                    plan=recover()
+                    if plan is None:
+                        return {'status':'UNAVAILABLE','reply':f'Interpretação motora indisponível ({type(exc).__name__}: {str(exc)[:180]}). Endpoint {OLLAMA_GENERATE_URL}. Nenhuma ação executada.',
+                                'logs':[], 'dispatched':False}
+                    source='FREE_TEACHER'
             else:
                 budget.finish_inference(operation, reported_tokens=result.output_tokens,
                                         reported_input_tokens=getattr(result,'input_tokens',None))
                 budget.check_active()
                 budget.record_inference(supervisor.kind if supervisor is not None else 'ollama', model, 'INFERENCE_FINISHED')
-        source_label = {'SEMANTIC_MODEL':'modelo semântico', 'VERIFIED_SESSION_CACHE':'memória da sessão',
-                        'BUILTIN_VERIFIED_CAPABILITY':'capacidade básica local'}[source]
+        if source=='SEMANTIC_MODEL' and plan['status']!='execute':
+            proposed=recover()
+            if proposed is not None:
+                plan,source=proposed,'FREE_TEACHER'
+        source_labels = {'SEMANTIC_MODEL':'modelo semântico', 'VERIFIED_SESSION_CACHE':'memória da sessão',
+                         'BUILTIN_VERIFIED_CAPABILITY':'capacidade básica local',
+                         'VERIFIED_TEACHER_MEMORY':'procedimento local aprendido',
+                         'FREE_TEACHER':'professor gratuito experimental'}
+        source_label=source_labels[source]
         logger.info('[MOTOR_PLAN] task_id=%s source=%s steps=%s', budget.task_id, source, plan['steps'])
         if plan['status'] != 'execute':
             reply = ('Ainda não consigo localizar esse alvo ou executar todas as ações pedidas.' if plan['status']=='unsupported'
@@ -7804,7 +7832,12 @@ class BrainnetBridge:
             logger.warning('[MOTOR_GROUNDING] task_id=%s reason=%s',budget.task_id,exc)
             if str(exc) == 'APPLICATION_AMBIGUOUS':
                 return clarify_application()
-            return {'status':'ACTION_BLOCKED','code':str(exc),'reply':f'Ainda não encontrei um plano fundamentado: {exc}. Nenhuma ação executada. A falha será registrada para revisão.','logs':[],'dispatched':False}
+            proposed=recover() if source=='SEMANTIC_MODEL' else None
+            if proposed is None:
+                return {'status':'ACTION_BLOCKED','code':str(exc),'reply':f'Ainda não encontrei um plano fundamentado: {exc}. Nenhuma ação executada. A falha será registrada para revisão.','logs':[],'dispatched':False}
+            plan=ground_plan(text,proposed,reference=reference)
+            source='FREE_TEACHER'
+            source_label=source_labels[source]
         # Never let a semantic plan silently select the user's physical mouse.
         # The explicit P4 laboratory route is separate from ordinary agency.
         pointer_steps={'move','click','scroll','move_to','click_target'}
@@ -7827,6 +7860,8 @@ class BrainnetBridge:
             outcome=self._execute_motor_sequence(plan,budget,initial,ui_window,ui_foreground,present,source,source_label)
         else:
             outcome=self._run_remembered_plan(plan,budget,initial,ui_window,ui_foreground,present,source,source_label,key=key)
+        if source in ('FREE_TEACHER','VERIFIED_TEACHER_MEMORY'):
+            outcome['motor_source']=source
         # Observe only already enabled sensor metadata after an uncertain attempt.
         # This does not retry, verify the original effect or resume dependent steps.
         from motor_sequence import reobserve_uncertain_effect
@@ -7846,13 +7881,29 @@ class BrainnetBridge:
         # Share the existing journal's admission contract with MOAC, even
         # when optional disk persistence is disabled. Never expose steps,
         # coordinates or historical execution authority in this projection.
-        from experience_journal import experience_projection
-        experience=experience_projection(plan,outcome)
+        from experience_journal import experience_projection, teacher_open_verified
+        is_teacher_route=source in ('FREE_TEACHER','VERIFIED_TEACHER_MEMORY')
+        experience=(experience_projection(plan,outcome)
+                    if not is_teacher_route or teacher_open_verified(teacher_app,plan,outcome)
+                    else None)
         if experience is not None:
             outcome['motor_experience']=experience
         # Journal only the complete top-level outcome, not individual subplans.
         # Opt-in; no changes to existing databases or native-action authority.
-        if experience is not None and os.getenv('BRAINNET_PERSIST_EXPERIENCES','0')=='1':
+        if source=='FREE_TEACHER':
+            # Only a complete, real local window-opening receipt can teach.
+            # No second execution after dispatch, even when effect is unknown.
+            outcome['motor_source']=source
+            try:
+                budget.check_active()
+                if experience is not None and journal is not None:
+                    receipt=journal.append(budget.task_id,plan,outcome,teacher_app=teacher_app)
+                    if receipt:
+                        outcome['experience_id']=receipt
+                        outcome['reply']+='\nProcedimento verificado e aprendido localmente.'
+            except Exception as exc:
+                logger.warning('[FREE_TEACHER_LEARNING] error=%s',type(exc).__name__)
+        elif experience is not None and os.getenv('BRAINNET_PERSIST_EXPERIENCES','0')=='1':
             try:
                 from pathlib import Path
                 from experience_journal import ExperienceJournal
@@ -7869,7 +7920,10 @@ class BrainnetBridge:
         result=self._execute_motor_plan(plan,budget,initial,ui_window,ui_foreground,present,source,source_label,key=key)
         try:
             window=result.get('context_window')
-            self._cognitive_context.record(budget.task_id,plan['steps'],result,window)
+            from experience_journal import teacher_open_verified
+            teacher_route=source in ('FREE_TEACHER','VERIFIED_TEACHER_MEMORY')
+            if not teacher_route or teacher_open_verified(plan['steps'][0].get('target'),plan,result):
+                self._cognitive_context.record(budget.task_id,plan['steps'],result,window)
         except Exception as exc:
             logger.warning('[CONTEXT_MEMORY] task=%s error=%s',budget.task_id,type(exc).__name__)
         return result

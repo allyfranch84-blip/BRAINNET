@@ -859,3 +859,101 @@ def report_conversation_failure(supervisor,exc,budget):
     except Exception:
         # Keep the original inference error and completed budget receipt.
         pass
+
+
+# A separate, tightly scoped experimental egress path. Never relax _local_endpoint.
+FREE_MOTOR_MODELS = (
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+)
+
+
+def free_motor_teacher_enabled():
+    return os.getenv("BRAINNET_FREE_TEACHER", "0") == "1" and bool(
+        os.getenv("OPENROUTER_API_KEY", "").strip())
+
+
+def free_motor_teacher(text, budget, *, opener=None):
+    """Ask at most two explicit zero-priced endpoints for a public open-app plan.
+
+    No screen, private prompt, context, credentials in payload, or arbitrary
+    provider response is returned. A response is only a candidate, never a receipt.
+    """
+    from intent_grounding import public_teacher_app, ground_plan, canonical_app
+    from motor_intent import parse_semantic_response
+    app = public_teacher_app(text)
+    if not app or not free_motor_teacher_enabled():
+        return None
+    transport = local_http_opener() if opener is None else opener
+    prompt = 'Abra o aplicativo público ' + app + '.'
+    system = ('Proponha apenas uma abertura de aplicativo Windows em português. '
+              'Não execute nada. Responda apenas JSON: '
+              '{"intent_type":"atomic","step":{"action":"open_app","target":"nome"}} '
+              'ou {"intent_type":"unsupported"}.')
+    for model in FREE_MOTOR_MODELS:
+        budget.check_active()
+        left = budget.deadline_monotonic - time.monotonic()
+        # Reserve time for the local verifier; do not renew the task deadline.
+        if left <= 13:
+            return None
+        operation = budget.begin_inference(estimated_tokens=256)
+        budget.record_inference("openrouter_free_trial", model, "INFERENCE_RUNNING")
+        payload = {"model": model, "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": prompt}],
+            "max_tokens": 256, "stream": False,
+            "provider": {"allow_fallbacks": False,
+                         "max_price": {"prompt": 0, "completion": 0, "request": 0}}}
+        req = Request("https://openrouter.ai/api/v1/chat/completions",
+                      data=json.dumps(payload).encode("utf-8"),
+                      headers={"Content-Type": "application/json",
+                               "Authorization": "Bearer " + os.environ["OPENROUTER_API_KEY"].strip()},
+                      method="POST")
+        try:
+            budget.check_active()
+            remaining = min(12, budget.deadline_monotonic - time.monotonic() - 12)
+            if remaining <= 0:
+                budget.finish_inference(operation, confirmed=False)
+                return None
+            with transport(req, timeout=remaining) as response:
+                raw = response.read(32769)
+            if len(raw)>32768:
+                raise ValueError("oversized response")
+            data = json.loads(raw)
+            budget.check_active()
+            if not isinstance(data, dict):
+                raise ValueError("invalid response")
+            reported = data.get("model")
+            usage = data.get("usage") or {}
+            budget.finish_inference(operation, reported_tokens=usage.get("completion_tokens"),
+                                    reported_input_tokens=usage.get("prompt_tokens"))
+            if reported not in (model, model.removesuffix(":free")):
+                raise ValueError("unexpected model")
+            if usage.get("cost", 0) != 0:
+                return None
+            choice = data["choices"][0]
+            if choice.get("finish_reason") != "stop":
+                raise ValueError("unfinished plan")
+            candidate = parse_semantic_response(choice["message"]["content"])
+            steps = candidate["steps"]
+            if (candidate["status"] != "execute" or len(steps) != 1
+                    or steps[0]["action"] != "open_app"
+                    or canonical_app(steps[0]["target"]) != app):
+                raise ValueError("not the requested goal")
+            # Use only the independently established public identity; never
+            # persist or execute provider-supplied paths, text, or reasoning.
+            plan = ground_plan(text, {"status": "execute", "steps": [
+                {"action": "open_app", "target": app}]})
+            budget.record_inference("openrouter_free_trial", model, "INFERENCE_FINISHED")
+            return plan
+        except HTTPError as exc:
+            budget.finish_inference(operation, confirmed=False)
+            budget.record_inference("openrouter_free_trial", model, "INFERENCE_FAILED")
+            budget.check_active()
+            if exc.code in (401, 402, 403, 429):
+                return None
+        except Exception:
+            budget.finish_inference(operation, confirmed=False)
+            budget.record_inference("openrouter_free_trial", model, "INFERENCE_FAILED")
+            budget.check_active()
+    return None
