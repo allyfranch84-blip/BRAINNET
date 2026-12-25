@@ -181,34 +181,84 @@ def resolve_visible_link(host,context,rank,*,results_only,rank_scope='all',budge
     return {'status':'OBSERVED','target':target,'visible_ordinal':ordinal,'rank_scope':rank_scope,'action_authorized':False}
 
 
-def resolve_named_link(host,context,label,*,budget=None,operation=run_local_operation):
-    """Exact normalized label, unique in fresh DOM, then revalidated.
+def source_link_reference(label):
+    """Extract a literal source from an already selected link argument."""
+    from situated_web_intent import normalized_words,EFFECT_CUES
+    if not isinstance(label,str):return None
+    tokens=normalized_words(label)
+    if len(tokens)<3 or tokens[0] not in ('link','resultado') or tokens[1] not in ('de','da','do'):
+        return None
+    entity=tokens[2:]
+    if not 1<=len(entity)<=4 or set(entity)&(set(EFFECT_CUES)|{'nao','nunca','nem','e','ou','depois','tambem','patrocinado','patrocinada'}):
+        return None
+    return {'entity':''.join(entity),'results_only':tokens[0]=='resultado'}
 
-    No fuzzy destination identity, no bypass of sponsored/URL policy.
+
+def observed_source_label(url):
+    """Conservative registrable label from an observed HTTPS URL.
+
+    Subdomains and query values do not establish identity. Unknown suffixes
+    are not guessed; equality is not proof of an official website.
+    """
+    from urllib.parse import urlsplit
+    from situated_web_intent import normalized_words
+    try:host=urlsplit(public_initial_url(url)).hostname
+    except (ValueError,TypeError):return None
+    if not host:return None
+    parts=host.casefold().split('.')
+    if len(parts)<2:return None
+    if len(parts)>=3 and '.'.join(parts[-2:]) in ('com.br','org.br','net.br','gov.br','edu.br','co.uk','org.uk','com.au','com.pt'):
+        root=parts[-3]
+    elif parts[-1] in ('com','org','net','gov','edu','io','info','br','pt','uk','de','fr','es','it','ca'):
+        root=parts[-2]
+    else:return None
+    return ''.join(normalized_words(root)) or None
+
+
+def resolve_named_link(host,context,label,*,budget=None,operation=run_local_operation):
+    """Exact visible label or explicit literal source, uniquely reobserved.
+
+    Domain labels are observed anchor evidence, not an invented destination.
     """
     import unicodedata
+    from internal_browser import search_engine_for_url
     def key(value):
         return ' '.join(unicodedata.normalize('NFKC',value).casefold().split())
+    source=source_link_reference(label)
+    results_only=bool(source and (source['results_only'] or search_engine_for_url(context.get('url',''))))
     def select(probe):
         if not isinstance(probe,dict) or probe.get('ok') is not True or probe.get('status')!='OBSERVED':
-            return 'NOT_OBSERVED',None
+            return 'NOT_OBSERVED',None,None
         rows=probe.get('links')
-        if not isinstance(rows,list) or len(rows)>80:return 'NOT_OBSERVED',None
+        if not isinstance(rows,list) or len(rows)>80:return 'NOT_OBSERVED',None,None
         matches=[r for r in rows if isinstance(r,dict) and isinstance(r.get('label'),str) and key(r['label'])==key(label)]
-        if len(matches)>1:return 'AMBIGUOUS',None
-        if not matches:return 'NOT_OBSERVED',None
+        mode='EXACT_DOM_LABEL'
+        if not matches and source is not None:
+            mode='OBSERVED_SOURCE_DOMAIN'
+            matches=[r for r in rows if isinstance(r,dict) and
+                     (not results_only or r.get('structural_role')=='heading_link') and
+                     observed_source_label(r.get('url'))==source['entity']]
+        if len(matches)>1:return 'AMBIGUOUS',None,mode
+        if not matches:return 'NOT_OBSERVED',None,mode
         target=select_link({**probe,'links':matches},1)
-        return ('OBSERVED',target) if target else ('NOT_OBSERVED',None)
+        return ('OBSERVED',target,mode) if target else ('NOT_OBSERVED',None,mode)
     if host is None or context.get('kind')!='NATIVE_TAB' or context.get('status')!='LOADED':
         return {'status':'NOT_OBSERVED','reply':'Página não confirmada.'}
-    first=operation(host,context,'link_probe',budget=budget,data={'results_only':False})
-    status,target=select(first)
+    first=operation(host,context,'link_probe',budget=budget,data={'results_only':results_only})
+    status,target,mode=select(first)
     if status!='OBSERVED':
-        return {'status':status,'reply':'Não confirmei um link único com esse texto na área visível.'}
-    second=operation(host,context,'link_probe',budget=budget,data={'results_only':False})
-    if select(second)!=('OBSERVED',target) or first.get('scroll')!=second.get('scroll'):
+        if status=='AMBIGUOUS':
+            return {'status':status,'reply':'Mais de um link visível corresponde ao alvo. Indique o título exato ou a posição; não cliquei.'}
+        return {'status':status,'reply':'Não confirmei um link único da fonte indicada na região visível. Peça para rolar a página ou listar os resultados; não inventei um endereço.',
+                'source_reference':bool(source),'can_scroll_down':first.get('can_scroll_down') is True if isinstance(first,dict) else False}
+    second=operation(host,context,'link_probe',budget=budget,data={'results_only':results_only})
+    if select(second)!=('OBSERVED',target,mode) or first.get('scroll')!=second.get('scroll'):
         return {'status':'TARGET_CHANGED','reply':'O link ou a região mudou; não cliquei.'}
-    return {'status':'OBSERVED','target':target,'action_authorized':False}
+    url,reason=observed_link_policy(target['href'],sponsored=target['sponsored'])
+    if reason or url!=target['url']:
+        return {'status':'TARGET_REQUIRED','reply':'O link identificado não está elegível ('+str(reason or 'target_mismatch')+'). Não o substituí.',
+                'link_rejection':reason,'action_authorized':False}
+    return {'status':'OBSERVED','target':target,'reference_mode':mode,'action_authorized':False}
 
 
 def inspect_visible_links(host,context,*,results_only,rank=None,budget=None,operation=run_local_operation):

@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from browser_goal_planner import WebGoal
 from internal_browser import navigation_target, public_initial_url, search_url
 
-ACTIONS=frozenset(('navigate','search','open_browser','read','conversation','no_action','ambiguous','other_action','desktop_action','navigate_search','follow_link','follow_result','describe_link','describe_result','inspect_links','inspect_results','activate_control','compose_text'))
+ACTIONS=frozenset(('navigate','search','open_browser','read','conversation','no_action','ambiguous','other_action','desktop_action','navigate_search','follow_link','follow_result','follow_named_link','describe_link','describe_result','inspect_links','inspect_results','activate_control','compose_text'))
 
 def normalized_words(value):
     text=unicodedata.normalize('NFKD',value.casefold())
@@ -84,6 +84,7 @@ _EFFECTS={
     'search':SEARCH_CUES, 'navigate_search':SEARCH_CUES,
     'follow_link':CLICK_CUES | frozenset(('click',)),
     'follow_result':CLICK_CUES | frozenset(('click',)),
+    'follow_named_link':CLICK_CUES | NAVIGATION_CUES | frozenset(('click',)),
     'activate_control':CONTROL_CUES, 'compose_text':TEXT_CUES,
     'focus_field':CONTROL_CUES, 'move_to_control':CONTROL_CUES,
     'interact_control':CONTROL_CUES,
@@ -365,6 +366,15 @@ def still_matches(expected,shell,native):
     return (native.get('ok') is True and native.get('scope')=='INTERNAL_BROWSER'
         and all(native.get(k)==expected.get(k) for k in ('tab_id','generation','url','status')))
 
+def situated_intent_schema():
+    return {'type':'object','additionalProperties':False,
+            'required':['action','target','domain','engine','rank'],
+            'properties':{'action':{'type':'string','enum':sorted(ACTIONS)},
+                          'target':{'type':'string','maxLength':300},'domain':{'type':'string','maxLength':253},
+                          'engine':{'type':'string','maxLength':80},
+                          'rank':{'type':'string','enum':['']+[str(n) for n in range(1,11)]}}}
+
+
 def intent_prompt(request,context,history):
     recent=[]
     for row in history[-8:]:
@@ -396,6 +406,7 @@ def intent_prompt(request,context,history):
         'Para identificar ou descrever um resultado ou link ordinal sem clicar, use describe_result ou describe_link. '
         'Para contar, listar ou comparar objetos observados, use inspect_results ou inspect_links, sem rank. '
         'Para ações ordinais de leitura ou navegação, target é a expressão ordinal literal e rank sua ordem como string de 1 a 10. '
+        'Para abrir um link pelo título ou pela fonte nomeada, use follow_named_link sem rank, domain ou engine; target copia a referência completa e literal, incluindo link/resultado da fonte quando houver. Nunca invente o endereço nem substitua pelo ordinal. '
         'Um relato sobre algo que já ocorreu ou uma explicação sobre uma ordem anterior não é autorização nova. '
         'Para pedido explícito de clicar ou focar um controle da página, use activate_control e target como referência literal ao objeto, por rótulo ou função. '
         'Para pedido de escrever texto em um campo, use compose_text e target como trecho literal da mensagem que representa o texto solicitado; não autoriza envio. '
@@ -404,7 +415,7 @@ def intent_prompt(request,context,history):
         'Se houver ação web não suportada ou pedido composto use other_action; se objetivo incerto use ambiguous. '
         'Para perguntas informativas use conversation; para ordem negada ou apenas citada use no_action. '
         'Responda exclusivamente JSON, exatamente as chaves action,target,domain,engine,rank. '
-        'action: navigate|search|navigate_search|follow_link|follow_result|describe_link|describe_result|inspect_links|inspect_results|activate_control|compose_text|open_browser|read|conversation|no_action|ambiguous|other_action|desktop_action. '
+        'action: navigate|search|navigate_search|follow_link|follow_result|follow_named_link|describe_link|describe_result|inspect_links|inspect_results|activate_control|compose_text|open_browser|read|conversation|no_action|ambiguous|other_action|desktop_action. '
         'target: trecho literal do pedido atual com nome do site público, consulta, referência ordinal, objeto de ativação ou texto a compor; vazio nas demais ações. '
         'rank: string de 1 a 10 somente para follow_link/follow_result/describe_link/describe_result, vazio nos demais casos. '
         'domain: para navigate apenas, domínio público raiz que você conhece para esse nome; vazio se incerto. '
@@ -414,7 +425,13 @@ def intent_prompt(request,context,history):
 
 def parse_intent(raw,request):
     if not isinstance(raw,str) or len(raw)>4000:return None
-    try:value=json.loads(raw)
+    def unique(pairs):
+        value={}
+        for key,item in pairs:
+            if key in value:raise ValueError('duplicate field')
+            value[key]=item
+        return value
+    try:value=json.loads(raw,object_pairs_hook=unique)
     except (TypeError,ValueError):return None
     if not isinstance(value,dict) or set(value) not in ({'action','target','domain','engine'},{'action','target','domain','engine','rank'}):return None
     if any(not isinstance(v,str) for v in value.values()):return None
@@ -434,6 +451,9 @@ def parse_intent(raw,request):
         if matches!={n}:return None
         return constrain_authority({'action':action,'target':target,'domain':'','engine':'','rank':n},request)
     if rank:return None
+    if action=='follow_named_link':
+        if domain or engine or not literal_target(target,request):return None
+        return constrain_authority({'action':action,'target':target,'domain':'','engine':''},request)
     if action in ('activate_control','compose_text'):
         if domain or engine or not literal_target(target,request):return None
         if action=='compose_text' and target not in request:return None

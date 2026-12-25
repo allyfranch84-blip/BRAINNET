@@ -2559,6 +2559,11 @@ class BrainnetBridge:
                          '; supervisor de inferência: '+integration['supervisor']['state']+
                          '; MOAC: '+integration['moac']['status']+
                          '; evidência perceptual: '+integration['perception']['status']+'.')
+            desk=getattr(k,'deskforge_supervisor',None)
+            desk_state=desk.deskforge_snapshot() if desk is not None else {}
+            lines.append('DeskForge manual: disponível nesta revisão. Último estado do servidor: '+str(desk_state.get('state','NOT_INITIALIZED'))+
+                         ' · '+str(desk_state.get('endpoint') or 'endpoint não confirmado')+
+                         ' · '+str(desk_state.get('reason') or 'sem erro registrado')+' (estado, não prova de inferência).')
             lines.append('Catálogo de pacotes WAVES: '+integration['wave_catalog']+' (configuração, não integridade).')
             lines.append('Manutenção pública: '+integration['maintenance']['status']+
                          '; P-DAG: '+integration['legacy']['pdag']+
@@ -4278,7 +4283,7 @@ class BrainnetBridge:
         return result
 
     def _situated_web_request(self,text,*,typed=None):
-        from situated_web_intent import situation,intent_prompt,parse_intent,resolve_web_goal,still_matches,observation_fallback,observation_only,direct_relation_intent,explicit_click_reference,explicit_composition,contextual_composition
+        from situated_web_intent import situation,intent_prompt,parse_intent,resolve_web_goal,still_matches,observation_fallback,observation_only,direct_relation_intent,explicit_click_reference,explicit_composition,contextual_composition,situated_intent_schema
         from inference_backend import InferenceError
         from adaptive_resource_controller import current_task_budget,BudgetExhausted
         shell=_shell_browser_for_command.get()
@@ -4404,7 +4409,8 @@ class BrainnetBridge:
         if literal:
             from browser_composer_goal import exact_field_reference,focus_referenced_field
             from browser_local_motor import run_local_operation
-            probe=run_local_operation(host,context,'field_probe',budget=budget)
+            from browser_link_grounding import source_link_reference
+            probe={} if source_link_reference(literal) else run_local_operation(host,context,'field_probe',budget=budget)
             if probe.get('ok') and probe.get('status')=='OBSERVED' and exact_field_reference(literal,probe.get('fields')):
                 result=focus_referenced_field(host,context,literal,budget=budget,infer=None,on_verified=remember_focus)
                 result['situated_intent']={'action':'activate_control','source':'OBSERVED_LITERAL_REFERENCE','surface':context['kind']}
@@ -4413,14 +4419,14 @@ class BrainnetBridge:
             observed=resolve_named_link(host,context,literal,budget=budget)
             if observed['status']=='OBSERVED':
                 result=click_observed_link(host,context,observed['target'],budget=budget)
-                result['situated_intent']={'action':'follow_link','source':'REVALIDATED_LITERAL_DOM_LABEL','surface':context['kind']}
+                result['situated_intent']={'action':'follow_named_link','source':observed.get('reference_mode','REVALIDATED_LITERAL_DOM_LABEL'),'surface':context['kind']}
                 return result
-            if observed['status'] in ('AMBIGUOUS','TARGET_CHANGED'):
-                return reply('TARGET_REQUIRED',observed['reply'])
+            if observed['status'] in ('AMBIGUOUS','TARGET_CHANGED','TARGET_REQUIRED') or observed.get('source_reference'):
+                return reply('TARGET_REQUIRED',observed['reply'],code='NAMED_LINK_UNCONFIRMED')
         if intent is None:
             try:
                 output=self._budgeted_conversation(intent_prompt(text,context,getattr(self,'_chat_history',[])),
-                                                   return_result=True,structured_intent=True)
+                                                   return_result=True,structured_intent=True,vehicle_stage='situated_intent',intent_schema=situated_intent_schema())
                 if getattr(output,'finish_reason',None) in ('length','max_tokens','timeout_partial'):
                     interpretation_status='TRUNCATED'
                 else:
@@ -4466,7 +4472,7 @@ class BrainnetBridge:
             return {'route':'CONVERSATION'}
         if action=='ambiguous':return reply('TARGET_REQUIRED','Ainda não identifiquei de forma suficiente o objetivo dessa solicitação.')
         from situated_web_intent import effect_evidence
-        if relation_source=='SEMANTIC_MODEL' and action in ('open_browser','navigate','search','navigate_search','follow_link','follow_result','activate_control','compose_text') and not effect_evidence(text,action):
+        if relation_source=='SEMANTIC_MODEL' and action in ('open_browser','navigate','search','navigate_search','follow_link','follow_result','follow_named_link','activate_control','compose_text') and not effect_evidence(text,action):
             return reply('CLARIFICATION_REQUIRED','A interpretação sugeriu uma operação no navegador, mas não confirmei essa intenção na sua mensagem. Não executei a operação. Você deseja conversar ou usar o navegador?',code='INTENT_EFFECT_UNCONFIRMED',proposed_action=action)
         if action=='open_browser':
             try:native=host.call('active_context') if context['kind']=='NATIVE_TAB' and host is not None else {}
@@ -4476,7 +4482,13 @@ class BrainnetBridge:
             return reply('OBSERVED','O navegador interno já está selecionado.',situated_intent={'action':action,'source':'SEMANTIC_MODEL'})
         if context['kind']=='SELECTED_TAB_UNCONFIRMED':
             return reply('A aba interna está selecionada, mas a observação nativa ainda não foi confirmada. Não transferi o pedido para outra janela.','TARGET_REQUIRED',code='BROWSER_CONTEXT_UNCONFIRMED')
-        if action in ('follow_link','follow_result'):
+        if action=='follow_named_link':
+            from browser_link_grounding import resolve_named_link,click_observed_link
+            observed=resolve_named_link(host,context,intent['target'],budget=budget)
+            if observed['status']!='OBSERVED':return reply('TARGET_REQUIRED',observed['reply'],code='NAMED_LINK_UNCONFIRMED')
+            result=click_observed_link(host,context,observed['target'],budget=budget)
+            relation_source=observed.get('reference_mode','REVALIDATED_LITERAL_DOM_LABEL')
+        elif action in ('follow_link','follow_result'):
             from browser_link_grounding import resolve_visible_link
             observed=resolve_visible_link(host,context,intent['rank'],results_only=action=='follow_result',budget=budget,**({'rank_scope':intent['rank_scope']} if 'rank_scope' in intent else {}))
             if observed['status']!='OBSERVED':
@@ -6647,9 +6659,9 @@ class BrainnetBridge:
         limits = {**_EFFORT_LIMITS[budget.reasoning_mode], **(extended or {})}
         if structured_intent:
             limits={**limits,'num_predict':min(256,limits['num_predict']),'num_ctx':max(4096,limits['num_ctx'])}
-        intent_route=vehicle_stage in ('intent_route','intent_recovery')
+        intent_route=vehicle_stage in ('intent_route','intent_recovery','situated_intent')
         if intent_route:
-            limits={**limits,'num_predict':128,'num_ctx':4096,'timeout':30}
+            limits={**limits,'num_predict':192 if vehicle_stage=='situated_intent' else 128,'num_ctx':4096,'timeout':30}
         if vehicle_stage in ('plan','baseline','chat_plan'):
             from moac_vehicle import PLAN_LIMIT, BASE_LIMIT, PLAN_CTX, BASE_CTX, PLAN_TIMEOUT, BASE_TIMEOUT
             limits={**limits,'num_predict':PLAN_LIMIT if vehicle_stage in ('plan','chat_plan') else BASE_LIMIT,

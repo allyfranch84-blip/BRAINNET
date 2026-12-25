@@ -521,3 +521,87 @@ def test_web_plan_monitor_conflict_never_executes_if_reconsideration_fails():
     r=planner.deliberate(b,'descreva o que está no monitor 1',budget)
     assert r['status']=='CLARIFICATION_REQUIRED' and not r['dispatched'] and len(b.calls)==2
     assert r['intent_translation']['code']=='READ_ONLY_EFFECT_REJECTED'
+
+
+def named_link_fixture():
+    from unittest.mock import Mock
+    ctx={'kind':'NATIVE_TAB','status':'LOADED','tab_id':'t','generation':3,'url':'https://www.google.com/search?q=ma%C3%A7%C3%A3'}
+    row={'url':'https://pt.wikipedia.org/wiki/Ma%C3%A7%C3%A3','label':'Maçã – Wikipédia, a enciclopédia livre',
+         'box':[10,30,400,60],'point':[200,45],'same_tab':True,'sponsored':False,'structural_role':'heading_link'}
+    probe={'ok':True,'status':'OBSERVED','links':[row],'scroll':[0,0],'can_scroll_down':True}
+    return ctx,row,probe,Mock(return_value=probe)
+
+
+def test_named_source_resolves_literal_entity_with_real_observed_href():
+    from browser_link_grounding import resolve_named_link
+    from situated_web_intent import explicit_click_reference
+    ctx,row,probe,op=named_link_fixture()
+    literal=explicit_click_reference('clique no link da wikipédia~')
+    assert literal=='link da wikipédia~'
+    result=resolve_named_link(object(),ctx,literal,operation=op)
+    assert result['status']=='OBSERVED' and result['target']['href']==row['url']
+    assert result['reference_mode']=='OBSERVED_SOURCE_DOMAIN'
+    assert op.call_count==2 and all(c.kwargs['data']=={'results_only':True} for c in op.call_args_list)
+    assert not result['action_authorized']
+
+
+def test_named_source_refuses_spoof_subdomain_and_ambiguous_or_sponsored():
+    from browser_link_grounding import resolve_named_link
+    ctx,row,probe,op=named_link_fixture()
+    op.return_value={**probe,'links':[{**row,'url':'https://wikipedia.evil.org/wiki/Ma%C3%A7%C3%A3'}]}
+    r=resolve_named_link(object(),ctx,'link da Wikipédia',operation=op)
+    assert r['status']=='NOT_OBSERVED' and 'target' not in r
+    op.return_value={**probe,'links':[row,{**row,'url':'https://en.wikipedia.org/wiki/Apple','box':[10,80,400,110]}]}
+    assert resolve_named_link(object(),ctx,'link da Wikipédia',operation=op)['status']=='AMBIGUOUS'
+    op.return_value={**probe,'links':[{**row,'sponsored':True}]}
+    r=resolve_named_link(object(),ctx,'link da Wikipédia',operation=op)
+    assert r['status']=='TARGET_REQUIRED' and r['link_rejection']=='sponsored'
+    assert 'target' not in r
+
+
+def test_named_source_revalidates_same_href_and_scroll():
+    from browser_link_grounding import resolve_named_link
+    ctx,row,probe,op=named_link_fixture()
+    op.return_value=None
+    op.side_effect=[probe,{**probe,'links':[{**row,'url':'https://pt.wikipedia.org/wiki/Outra'}]}]
+    assert resolve_named_link(object(),ctx,'link da Wikipédia',operation=op)['status']=='TARGET_CHANGED'
+
+
+def test_named_link_semantic_proposal_cannot_invent_url_or_act_on_question():
+    from situated_web_intent import parse_intent,situated_intent_schema,effect_evidence
+    raw=json.dumps({'action':'follow_named_link','target':'resultado da Wikipédia','domain':'','engine':'','rank':''})
+    text='abra o resultado da Wikipédia'
+    assert parse_intent(raw,text)['action']=='follow_named_link'
+    assert effect_evidence(text,'follow_named_link')
+    assert parse_intent(raw,'abra o resultado de outro site') is None
+    assert parse_intent(raw,'qual o resultado da Wikipédia?')['action']!='follow_named_link'
+    assert not effect_evidence('não abra o resultado da Wikipédia','follow_named_link')
+    assert 'follow_named_link' in situated_intent_schema()['properties']['action']['enum']
+
+
+def test_exact_named_link_bridge_bypasses_semantic_transport(monkeypatch):
+    import ast
+    from pathlib import Path
+    from contextvars import ContextVar
+    from unittest.mock import Mock
+    import situated_web_intent,browser_local_motor,browser_link_grounding
+    from adaptive_resource_controller import current_task_budget
+    ctx,row,probe,op=named_link_fixture()
+    tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8'))
+    fn=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=='_situated_web_request')
+    ns={'_shell_browser_for_command':ContextVar('test_shell',default=None)}
+    exec(compile(ast.Module(body=[fn],type_ignores=[]),'BRAINNET.py','exec'),ns)
+    monkeypatch.setattr(situated_web_intent,'situation',lambda *_:ctx)
+    monkeypatch.setattr(browser_local_motor,'run_local_operation',Mock(side_effect=AssertionError('no field probe for source')))
+    original_resolve=browser_link_grounding.resolve_named_link
+    monkeypatch.setattr(browser_link_grounding,'resolve_named_link',lambda host,context,label,budget:
+        original_resolve(host,context,label,budget=budget,operation=op))
+    clicked=Mock(return_value={'status':'BROWSER_REQUESTED','dispatched':False})
+    monkeypatch.setattr(browser_link_grounding,'click_observed_link',clicked)
+    bridge=SimpleNamespace(_embedded_browser=object(),_active_workspace_chat='chat',_budgeted_conversation=Mock(side_effect=AssertionError('no model')))
+    token=current_task_budget.set(Budget())
+    try:r=ns['_situated_web_request'](bridge,'clique no link da wikipédia~')
+    finally:current_task_budget.reset(token)
+    assert r['status']=='BROWSER_REQUESTED' and r['situated_intent']['source']=='OBSERVED_SOURCE_DOMAIN'
+    assert clicked.call_args.args[2]['href']==row['url']
+    bridge._budgeted_conversation.assert_not_called()
