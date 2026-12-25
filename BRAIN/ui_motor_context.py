@@ -601,6 +601,15 @@ def live_search_reference(target):
 
 _APP_CATEGORY=frozenset(('app','aplicativo','aplicacao','application','apps','aplicativos','aplicacoes','applications',
     'desktop app','aplicativo de area de trabalho','aplicativo da microsoft store','microsoft store app'))
+# Windows 11 can classify built-in native programs as Sistema/System
+# rather than App. It is item-level evidence, not a generic ancestor category.
+_SYSTEM_CATEGORY=frozenset(('sistema','system','aplicativo do sistema','system app','system application'))
+_LOCAL_ITEM_CATEGORY=_APP_CATEGORY|_SYSTEM_CATEGORY
+_SEARCH_DETAIL_ACTIONS=frozenset(('abrir','open','executar como administrador','run as administrator',
+    'abrir local do arquivo','open file location','fixar em iniciar','pin to start',
+    'fixar na barra de tarefas','pin to taskbar','desafixar de iniciar','unpin from start',
+    'desafixar da barra de tarefas','unpin from taskbar'))
+_OPEN_ACTION_TYPES=frozenset(('ButtonControl','ListItemControl','MenuItemControl','DataItemControl','CustomControl','HyperlinkControl'))
 _WEB_CATEGORY=frozenset(('web','site','website','pesquisar na web','search the web','resultado da web','web result','resultados da web'))
 _SEARCH_ROW_TYPES=frozenset(('ButtonControl','ListItemControl','MenuItemControl','DataItemControl','CustomControl','GroupControl','PaneControl'))
 
@@ -614,10 +623,10 @@ def search_result_match(label,name,app_marker):
     from intent_grounding import canonical_app
     parts=_search_parts(name)
     if not parts or any(p in _WEB_CATEGORY for p in parts):return False
-    category=app_marker or any(p in _APP_CATEGORY for p in parts[1:])
+    category=app_marker or any(p in _LOCAL_ITEM_CATEGORY for p in parts[1:])
     native_name=normalize(label)
     candidate=parts[0]
-    for marker in sorted(_APP_CATEGORY,key=len,reverse=True):
+    for marker in sorted(_LOCAL_ITEM_CATEGORY,key=len,reverse=True):
         if candidate.endswith(' '+marker):
             candidate=candidate[:-(len(marker)+1)];category=True;break
     if candidate!=native_name:
@@ -649,16 +658,18 @@ def select_search_targets(label,rows):
         return result
     def visible(i):return bool(rows[i].get('eligible'))
     def label_at(i):return visible(i) and search_result_match(label,rows[i].get('name'),True)
-    def category_at(i):return visible(i) and normalize(rows[i].get('name')) in _APP_CATEGORY
+    def category_at(i):return visible(i) and normalize(rows[i].get('name')) in _LOCAL_ITEM_CATEGORY
+    def app_group_at(i):return visible(i) and normalize(rows[i].get('name')) in _APP_CATEGORY
     def web_at(i):return visible(i) and any(p in _WEB_CATEGORY for p in _search_parts(rows[i].get('name')))
     def has_app(i,region):
         return (any(label_at(j) for j in region) and not any(web_at(j) for j in region)
                 and (any(search_result_match(label,rows[j].get('name'),False) for j in region if visible(j))
                      or any(category_at(j) for j in region)
-                     or any(category_at(j) for j in parents(i,3))))
-    def other_row(i,region):
+                     or any(app_group_at(j) for j in parents(i,3))))
+    def other_row(i,region,detail=False):
         return any(j!=i and visible(j) and rows[j].get('type') in ('ListItemControl','MenuItemControl','DataItemControl')
                    and rows[j].get('name') and not any(label_at(k) for k in subtree(j,2))
+                   and not (detail and normalize(rows[j].get('name')) in _SEARCH_DETAIL_ACTIONS)
                    for j in region)
     row_candidates=[]
     for i,row in enumerate(rows):
@@ -667,6 +678,9 @@ def select_search_targets(label,rows):
         if row.get('type') in ('CustomControl','GroupControl','PaneControl') and not (row.get('focusable') or row.get('focused') or row.get('selected')):continue
         region=subtree(i,3)
         if len(region)>32 or other_row(i,region):continue
+        if row.get('type') in ('CustomControl','GroupControl','PaneControl') and any(
+                visible(j) and rows[j].get('type') in _OPEN_ACTION_TYPES and normalize(rows[j].get('name')) in ('abrir','open')
+                for j in region[1:]):continue  # detail pane, not another result
         if not (label_at(i) or any(label_at(j) for j in region[1:])):continue
         if has_app(i,region):row_candidates.append(i)
     # A nested button and its matching list item are one logical row; use the most specific control.
@@ -674,11 +688,11 @@ def select_search_targets(label,rows):
     if len(row_candidates)>1:return [],'LOCAL_APP_RESULT_AMBIGUOUS'
     detail=[]
     for i,row in enumerate(rows):
-        if not visible(i) or row.get('type')!='ButtonControl' or normalize(row.get('name')) not in ('abrir','open'):continue
+        if not visible(i) or row.get('type') not in _OPEN_ACTION_TYPES or normalize(row.get('name')) not in ('abrir','open'):continue
         for p in parents(i,4):
             if rows[p].get('parent') is None:break  # never bind a button to the entire search window
             region=subtree(p,4)
-            if len(region)>32 or other_row(p,region):continue
+            if len(region)>48 or other_row(p,region,detail=True):continue
             if has_app(p,region):
                 detail.append(i);break
     if len(detail)==1:return [(detail[0],'OPEN_BUTTON')],'LOCAL_APP_OPEN_BUTTON'
@@ -706,7 +720,7 @@ def visual_best_match(label,rows,width,height):
                     and head[0]-30<=box[0]<=head[0]+max(160,int(width*.32))):continue
             nearby=[(n,r) for n,r in accepted if box[1]-8<=r[1]<=box[3]+50 and abs(r[0]-box[0])<=max(80,int(width*.12))]
             if any(n in _WEB_CATEGORY for n,_ in nearby):continue
-            categories=[r for n,r in nearby if n in _APP_CATEGORY]
+            categories=[r for n,r in nearby if n in _LOCAL_ITEM_CATEGORY]
             if not search_result_match(label,name,False) and not categories:continue
             cat=categories[0] if categories else box
             queries=[r for n,r in accepted if r[3]<=head[1] and search_result_match(label,n,True)]
@@ -1043,7 +1057,7 @@ class _StartAppAdapter:
         """Local OCR fallback, after query settling; no unobserved Enter."""
         from ui_ocr_grounding import _capture,_eye,_owner
         from PIL import ImageChops
-        proofs=[]
+        proofs=[];reason='OCR_ROI_UNAVAILABLE'
         try:
             for hwnd in self._search_surfaces()[:2]:
                 self.budget.check_active()
@@ -1051,17 +1065,20 @@ class _StartAppAdapter:
                 if not rect:continue
                 image=_capture(rect)
                 evidence=visual_best_match(self.app['name'],_eye().extrair_texto_e_coordenadas(image),*image.size)
-                if not evidence:continue
+                if not evidence:
+                    reason='OCR_LABEL_CATEGORY_UNCONFIRMED';continue
                 query_ok=self._query_has_focus(auto)
                 if not query_ok and not (evidence['query_visible'] and self._query_keyboard_state
-                        and self._keyboard_state()==self._query_keyboard_state):continue
+                        and self._keyboard_state()==self._query_keyboard_state):
+                    reason='OCR_KEYBOARD_UNCONFIRMED';continue
                 def owned(box):
                     x,y,r,b=box
                     return _owner((rect[0]+(x+r)//2,rect[1]+(y+b)//2),{'hwnd':hwnd})
-                if not all(owned(box) for box in evidence['boxes']):continue
+                if not all(owned(box) for box in evidence['boxes']):
+                    reason='OCR_OWNER_UNCONFIRMED';continue
                 proofs.append((hwnd,rect,image,evidence))
             if len(proofs)!=1:
-                self._search_diagnostics['visual_code']='OCR_BEST_MATCH_AMBIGUOUS' if proofs else 'OCR_BEST_MATCH_UNCONFIRMED'
+                self._search_diagnostics['visual_code']='OCR_BEST_MATCH_AMBIGUOUS' if proofs else reason
                 return None
             hwnd,rect,image,evidence=proofs[0]
             self._pace(.45)

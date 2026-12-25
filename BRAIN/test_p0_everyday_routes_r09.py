@@ -894,3 +894,49 @@ def test_visual_fallback_checks_ownership_fresh_pixels_and_keyboard(monkeypatch,
     else:
         assert result is None
         adapter.effector.send_hotkey.assert_not_called()
+
+
+def test_observed_windows_system_calculator_result_and_normal_open():
+    from ui_motor_context import select_search_targets,search_result_match
+    def row(parent,name,kind,**kw):
+        return {'parent':parent,'name':name,'type':kind,'eligible':True,**kw}
+    # Derived only from observable labels in the 25/12 screenshot. No
+    # private document names are stored; exact Windows accessibility tree
+    # remains unknown, so model both common row and action-pane structures.
+    rows=[row(None,'Pesquisa','WindowControl'),row(0,'Melhor correspondência','GroupControl'),
+          row(1,'','ListItemControl',selected=True),row(2,'Calculator','TextControl'),
+          row(2,'Sistema','TextControl'),row(0,'Documentos','GroupControl'),
+          row(5,'other.txt','ListItemControl'),row(0,'','PaneControl',focusable=True),
+          row(7,'Calculator','TextControl'),row(7,'Sistema','TextControl'),
+          row(7,'Abrir','ListItemControl'),row(7,'Executar como administrador','ListItemControl'),
+          row(7,'Abrir local do arquivo','ListItemControl'),row(7,'Fixar em Iniciar','ListItemControl')]
+    assert search_result_match('calculadora','Calculator, Sistema',False)
+    assert search_result_match('calculadora','Calculator System',False)
+    assert select_search_targets('calculadora',rows)==([(10,'OPEN_BUTTON')],'LOCAL_APP_OPEN_BUTTON')
+    assert select_search_targets('calculadora',rows[:5])==([(2,'APP_ROW')],'LOCAL_APP_ROW')
+    rows[10]['name']='Executar como administrador'
+    assert select_search_targets('calculadora',rows)[0]==[(2,'APP_ROW')]
+    rows[4]['name']='Resultado da Web'
+    rows[9]['name']='Resultado da Web'
+    assert select_search_targets('calculadora',rows)[0]==[]
+    # Merely being under a generic System heading does not bind a result.
+    assert select_search_targets('calculadora',[row(None,'Pesquisa','WindowControl'),
+        row(0,'Sistema','GroupControl'),row(1,'Calculator','ListItemControl')])[0]==[]
+
+
+def test_observed_windows_system_calculator_visual_regression():
+    from ui_motor_context import visual_best_match
+    def row(text,x,y,w,h=18):
+        return {'texto':text,'x':x,'y':y,'w':w,'h':h,'confianca':.97}
+    # Approximate boxes relative to the actual 831x865 search pane.
+    rows=[row('calculadora',77,28,80),row('Melhor correspondência',34,125,160),
+          row('Calculator',70,168,65),row('Sistema',70,190,48),
+          row('Documentos',37,233,85),row('Calculator',551,228,85),
+          row('Sistema',569,255,48),row('Abrir',438,320,30),
+          row('Executar como administrador',438,351,180)]
+    evidence=visual_best_match('calculadora',rows,831,865)
+    assert evidence and evidence['query_visible']
+    assert evidence['boxes'][1]==(70,168,135,186)
+    assert evidence['boxes'][2]==(70,190,118,208)
+    rows[3]['texto']='Site'
+    assert visual_best_match('calculadora',rows,831,865) is None
