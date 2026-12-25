@@ -55,7 +55,7 @@ def test_real_specialist_description_transport_and_dispatch_receipt():
     assert r.call_args_list[1].kwargs['model']==ACTUAL
     assert r.call_args_list[-1].kwargs['duration_ms']>=0
     payload=t.call_args_list[-1].args[2]
-    assert payload['cache_prompt'] is False and payload['max_tokens']==128 and len(payload['messages'])==2
+    assert payload['cache_prompt'] is False and payload['max_tokens']==96 and len(payload['messages'])==2
     assert payload['response_format']=={'type':'json_object'}
     assert 'data:image/png;base64,' in payload['messages'][1]['content'][0]['image_url']['url']
 

@@ -438,6 +438,9 @@ class BrainnetKernel:
         self.loop = asyncio.get_running_loop()
         watchdog = None
         genesis_task = None
+        specialist_preload_task=None
+        preload_attempted=False
+        preload_after=time.monotonic()
         self._genesis_cancel.clear()
         try:
             await self.bridge.start()
@@ -467,6 +470,19 @@ class BrainnetKernel:
                 tick=getattr(self,'_genisis_idle_tick',None)
                 now=time.monotonic()
                 specialist_owner=getattr(self,'deskforge_supervisor',None)
+                if specialist_owner is not None and now>=preload_after and not preload_attempted:
+                    with self._runtime_task_lock:idle=not self._runtime_tasks
+                    if idle:
+                        preload_attempted=True
+                        def preload_idle():
+                            with self._runtime_task_lock:return self.is_running and not self._runtime_tasks
+                        specialist_preload_task=asyncio.create_task(asyncio.to_thread(specialist_owner.deskforge_preload,idle=preload_idle))
+                if specialist_preload_task is not None and specialist_preload_task.done():
+                    try:
+                        if specialist_preload_task.result()=='DEFERRED':
+                            preload_attempted=False;preload_after=now+5
+                    except Exception as exc:logger.warning('[DESKFORGE] pré-carga: %s',type(exc).__name__)
+                    specialist_preload_task=None
                 if specialist_owner is not None and specialist_owner.deskforge_manager is not None and now-last_specialist>=5:
                     last_specialist=now
                     from desktop_visual_grounding import deskforge_maintenance
@@ -480,6 +496,11 @@ class BrainnetKernel:
                 await asyncio.sleep(1.0)
         finally:
             self.is_running = False
+            specialist_owner=getattr(self,'deskforge_supervisor',None)
+            if specialist_owner is not None:specialist_owner.deskforge_preload_cancel.set()
+            if specialist_preload_task is not None:
+                specialist_preload_task.cancel()
+                await asyncio.gather(specialist_preload_task,return_exceptions=True)
             self._genesis_cancel.set()
             if genesis_task is not None:
                 genesis_task.cancel()
@@ -6552,6 +6573,15 @@ class BrainnetBridge:
         cognitive_stage,cognitive_purpose=purpose(vehicle_stage,structured_intent,visual_generation)
         from inference_backend import supervised_conversation_backend
         supervisor=getattr(self._kernel,'inference_supervisor',None)
+        desktop_specialist=getattr(self._kernel,'deskforge_supervisor',None)
+        prepare_text=getattr(desktop_specialist,'deskforge_prepare_text',None)
+        admission=None
+        if callable(prepare_text):
+            admission=prepare_text(model,limits['num_ctx'],budget)
+            if admission=='VISUAL_BUSY':
+                raise ConfigurationError('DeskForge está ocupado; não carreguei outro modelo sem margem confirmada. Tente novamente após a consulta visual.',budget.task_id)
+            if admission in ('RELEASED_FOR_TEXT','TEXT_ALREADY_RESIDENT','TINY_TEXT_ADMITTED'):
+                logger.info('[DESKFORGE] texto admission=%s',admission)
         inference_started = time.perf_counter()
         message_id = None
         sequence = 0
@@ -6568,8 +6598,11 @@ class BrainnetBridge:
                              'timestamp': time.time(), 'state': 'INFERENCE_RUNNING', 'kind': 'model_selected',
                              'model': model, 'backend': 'ollama', 'native_thinking': 'UNKNOWN',
                              'specialist_role':specialist_role,'residency_before':residency_before,
-                             'residency_policy':residency_policy,
-                             'stage':cognitive_stage,'summary':cognitive_purpose+' Modelo selecionado: '+model+'. Ollama carrega sob demanda.'})
+                             'residency_policy':residency_policy,'deskforge_admission':admission,
+                             'stage':cognitive_stage,'summary':cognitive_purpose+' Modelo selecionado: '+model+'. Ollama carrega sob demanda.'+
+                             {'RELEASED_FOR_TEXT':' DeskForge próprio liberado para texto.',
+                              'TEXT_ALREADY_RESIDENT':' DeskForge e modelo textual residente podem coexistir.',
+                              'TINY_TEXT_ADMITTED':' Modelo pequeno admitido com margem medida de VRAM/RAM.'}.get(admission,'')})
             from conversation_policy import conversation_seconds
             timeout=limits['timeout'] if plain_prose else (extended['timeout'] if extended else (conversation_seconds(budget.reasoning_mode) if getattr(self._kernel,'minimal_mode',False) else limits['timeout']))
             remaining=budget.deadline_monotonic-time.monotonic()
@@ -8990,6 +9023,8 @@ class BrainnetBridge:
         worker=getattr(manager,'_continuous_vision',None)
         row=worker.snapshot() if worker else {'status':getattr(self._kernel,'_genesis_startup_status','IDLE')}
         status={k:row[k] for k in ('status','monitor','frames','sample_fps','automatic','mode','activation','target_fps','focal') if k in row}
+        specialist=getattr(self._kernel,'deskforge_supervisor',None)
+        if specialist is not None:status['deskforge']=specialist.deskforge_snapshot()
         learner=getattr(self,'_visual_mouse',None)
         if learner:status['mouse']=learner.snapshot()
         return status

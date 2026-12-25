@@ -2616,7 +2616,7 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
     No raw OCR dump, model actions, screenshot persistence or external egress.
     """
     from adaptive_resource_controller import current_task_budget,BudgetExhausted
-    from desktop_visual_grounding import deskforge_enabled,_DESKFORGE_FLIGHT,DESKFORGE_MODEL
+    from desktop_visual_grounding import deskforge_enabled,_DESKFORGE_FLIGHT,DESKFORGE_MODEL,acquire_deskforge_for_request
     from visual_frame_description import describe_deskforge_frame,describe_frame
     from perceptual_present import read_foreground_display
     budget=current_task_budget.get()
@@ -2695,7 +2695,10 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
         short=model.replace('\\','/').rsplit('/',1)[-1]
         info=f"Fonte: {short}"
         if visual.get('endpoint') in ('http://127.0.0.1:8080','http://127.0.0.1:18080'):info+=' · porta '+visual['endpoint'].rsplit(':',1)[-1]
-        if type(visual.get('duration_ms')) is int:info+=f" · {visual['duration_ms']/1000:.1f} s"
+        if type(visual.get('duration_ms')) is int:info+=f" · {visual['duration_ms']/1000:.1f} s de inferência"
+        if type(visual.get('readiness_ms')) is int:info+=f" · preparação {visual['readiness_ms']/1000:.1f} s"
+        if visual.get('ready_source') in ('OWNED_RESIDENT','EXTERNAL_RESIDENT','STARTUP_PRELOAD','COLD_START'):
+            info+=' · '+{'OWNED_RESIDENT':'servidor residente','EXTERNAL_RESIDENT':'servidor externo residente','STARTUP_PRELOAD':'pré-carregado','COLD_START':'partida fria'}[visual['ready_source']]
         if all(type(visual.get(k)) is int for k in ('input_tokens','output_tokens')):
             info+=f" · {visual['input_tokens']} entrada/{visual['output_tokens']} saída tokens"
         if type(visual.get('cached_tokens_reported')) is int:
@@ -2746,7 +2749,8 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
             label+': '+summary+(f'\n\nRota visual: {reason}.' if reason else '')+
             (' Fonte: acessibilidade atual, não descrição neural dos pixels.' if is_chat else
              ' Peça uma região específica ou consulte /visao monitor '+str(number)+' para OCR diagnóstico.'))
-    if not _DESKFORGE_FLIGHT.acquire(blocking=False):
+    readiness_started=time.monotonic()
+    if not acquire_deskforge_for_request(budget,supervisor):
         routes.append({'model':DESKFORGE_MODEL,'status':'VISUAL_BUSY','reason':'Especialista ocupado; nenhuma imagem enviada.'})
         return fallback_native()
     try:
@@ -2758,6 +2762,8 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
                 return fallback_native()
             ready=supervisor.ensure_deskforge(budget,report=stage('DESKFORGE_START')) if supervisor is not None else 'READY'
             if ready=='READY':
+                readiness_ms=round((time.monotonic()-readiness_started)*1000)
+                source=getattr(supervisor,'deskforge_ready_source',None)
                 # Make the existing visual attention consumer available even
                 # if the user opens live preview while the POST is in flight.
                 if manager is None and callable(getattr(kernel,'get_foveal_attention',None)):
@@ -2770,6 +2776,8 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
                 visual=(deskforge_describe or describe_deskforge_frame)(image(),budget,valid=valid,report=stage('DESKFORGE_SCENE'),
                     attention=manager,region=roi,preview_ref=ref,
                     **({'transport':supervisor.deskforge_transport} if deskforge_describe is None and supervisor is not None else {}))
+                visual['readiness_ms']=readiness_ms
+                if isinstance(source,str):visual['ready_source']=source
                 endpoint=getattr(supervisor,'deskforge_endpoint',None)
                 if endpoint in ('http://127.0.0.1:8080','http://127.0.0.1:18080'):visual['endpoint']=endpoint
                 routes.append(visual)

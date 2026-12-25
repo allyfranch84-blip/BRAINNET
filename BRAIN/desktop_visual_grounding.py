@@ -208,11 +208,23 @@ def deskforge_query(image,plan,timeout,*,transport=None,steps=(),check_active=No
     return deskforge_request(image,deskforge_task(plan,steps=steps),timeout,
         transport=transport,check_active=check_active,on_dispatch=on_dispatch)
 
+def acquire_deskforge_for_request(budget,supervisor=None):
+    """Only startup can be joined; never queue behind background inference."""
+    if _DESKFORGE_FLIGHT.acquire(blocking=False):return True
+    event=getattr(supervisor,'deskforge_preloading',None)
+    if not isinstance(event,threading.Event) or not event.is_set():return False
+    until=min(time.monotonic()+35,budget.deadline_monotonic-10)
+    while event.is_set() and time.monotonic()<until:
+        budget.check_active()
+        if _DESKFORGE_FLIGHT.acquire(timeout=min(.15,max(.001,until-time.monotonic()))):return True
+    budget.check_active()
+    return _DESKFORGE_FLIGHT.acquire(blocking=False)
+
 def locate_deskforge(window,monitors,plan,budget,*,capture=None,owner=None,valid=None,
                      query=None,memory_check=None,report=lambda *a:None,supervisor=None,memory=None,verify_hotspot=None,attention=None):
     """One visual inference at a time; no queued captures or authority."""
     budget.check_active()
-    if not _DESKFORGE_FLIGHT.acquire(blocking=False):
+    if not acquire_deskforge_for_request(budget,supervisor):
         return {'status':'VISUAL_BUSY','source':'LOCAL_DESKFORGE_POINT'}
     try:
         return _locate_deskforge(window,monitors,plan,budget,capture=capture,owner=owner,
@@ -576,7 +588,7 @@ def preview_deskforge(kernel,preview,context,data,target,budget,*,query=None,mem
     supervisor=getattr(kernel,'deskforge_supervisor',None)
     if not deskforge_enabled(supervisor=supervisor):
         return reply('UNAVAILABLE','DeskForge local indisponível; verifique a instalação.')
-    if not _DESKFORGE_FLIGHT.acquire(blocking=False):
+    if not acquire_deskforge_for_request(budget,supervisor):
         return reply('VISUAL_BUSY','DeskForge já está analisando outro ponto.')
     try:
         budget.check_active()

@@ -45,6 +45,12 @@ class InferenceSupervisor:
         self.deskforge_failures=0
         self.deskforge_state='STOPPED'
         self.deskforge_reason=None
+        self.deskforge_ready_source=None
+        self.deskforge_preloading=threading.Event()
+        self.deskforge_preload_cancel=threading.Event()
+        self.deskforge_preload_state='PENDING'
+        self.deskforge_preload_ms=None
+        self.deskforge_preload_lock=threading.Lock()
 
     @staticmethod
     def deskforge_assets():
@@ -62,6 +68,115 @@ class InferenceSupervisor:
                     all(p.is_file() for p in self.deskforge_assets()))
         except OSError:
             return False
+
+    def deskforge_preload(self,*,idle=lambda:True):
+        """One startup attempt, no screenshot or generation. GUI never waits."""
+        from adaptive_resource_controller import SharedTaskBudget,ExecutionLimits,BudgetExhausted
+        from desktop_visual_grounding import _DESKFORGE_FLIGHT
+        if not self.deskforge_preload_lock.acquire(blocking=False):return 'BUSY'
+        try:
+            if self.deskforge_preload_state not in ('PENDING','DEFERRED'):return self.deskforge_preload_state
+            if (self.stop_event.is_set() or os.getenv('BRAINNET_DESKFORGE_PRELOAD','1')!='1'
+                    or os.getenv('BRAINNET_DESKFORGE','auto').strip().casefold() not in ('auto','1')
+                    or not self.deskforge_configured()):
+                self.deskforge_preload_state='DISABLED_OR_UNCONFIGURED';return self.deskforge_preload_state
+            if not idle():self.deskforge_preload_state='DEFERRED';return 'DEFERRED'
+            self.deskforge_preloading.set()
+            if not _DESKFORGE_FLIGHT.acquire(blocking=False):
+                self.deskforge_preloading.clear()
+                self.deskforge_preload_state='DEFERRED';return 'DEFERRED'
+            started=time.monotonic()
+            self.deskforge_preload_state='STARTING'
+            try:
+                if not idle():self.deskforge_preload_state='DEFERRED';return 'DEFERRED'
+                if self.deskforge_preload_cancel.is_set() or self.stop_event.is_set():
+                    self.deskforge_preload_state='CANCELLED';return 'CANCELLED'
+                budget=SharedTaskBudget('deskforge-startup','FAST',started+70,
+                    self.deskforge_preload_cancel,ExecutionLimits(1,1,1,128))
+                self.deskforge_preload_state=self.ensure_deskforge(budget,
+                    report=lambda state,message:LOG.info('[DESKFORGE_PRELOAD] %s %s',state,message))
+                return self.deskforge_preload_state
+            except BudgetExhausted:
+                self.deskforge_preload_state='CANCELLED';return 'CANCELLED'
+            except Exception as exc:
+                self.deskforge_preload_state='UNAVAILABLE';LOG.warning('DeskForge preload: %s',type(exc).__name__)
+                return self.deskforge_preload_state
+            finally:
+                self.deskforge_preload_ms=round((time.monotonic()-started)*1000)
+                LOG.info('DeskForge preload complete state=%s elapsed_ms=%s',self.deskforge_preload_state,self.deskforge_preload_ms)
+                _DESKFORGE_FLIGHT.release()
+                self.deskforge_preloading.clear()
+        finally:self.deskforge_preload_lock.release()
+
+    def deskforge_snapshot(self):
+        """Lifecycle receipt only; no network probes on the GUI polling path."""
+        return {'state':self.deskforge_state,'reason':self.deskforge_reason,
+                'endpoint':self.deskforge_endpoint,'preload':self.deskforge_preload_state,
+                'preload_ms':self.deskforge_preload_ms,'ready_source':self.deskforge_ready_source,
+                'ownership':'owned' if self.deskforge_manager is not None else
+                    'external' if self.deskforge_state=='READY' else 'none',
+                'resident_policy':'adaptive' if self.deskforge_resident_enabled() else 'idle_90s'}
+
+    @staticmethod
+    def deskforge_resident_enabled():
+        return os.getenv('BRAINNET_DESKFORGE_RESIDENT','1')=='1'
+
+    def deskforge_prepare_text(self,model,context_tokens,budget):
+        """Do not stack an unconfirmed cold text allocation on our specialist.
+        A resident Ollama model with sufficient known context may coexist.
+        No other process or external server is stopped.
+        """
+        from desktop_visual_grounding import _DESKFORGE_FLIGHT
+        budget.check_active()
+        if self.deskforge_preloading.is_set():
+            self.deskforge_preload_cancel.set()
+            until=min(time.monotonic()+5,budget.deadline_monotonic)
+            while self.deskforge_preloading.is_set() and time.monotonic()<until:
+                budget.check_active();time.sleep(.05)
+            if self.deskforge_preloading.is_set():return 'VISUAL_BUSY'
+        if self.deskforge_manager is None:return 'NOT_OWNED'
+        def canonical(name):
+            return name if ':' in name.rsplit('/',1)[-1] else name+':latest'
+        try:
+            rows=self._json('/api/ps',timeout=min(.5,max(.05,budget.deadline_monotonic-time.monotonic()))).get('models',[])
+            resident=any(isinstance(row,dict) and isinstance(row.get('name'),str)
+                         and canonical(row['name'])==canonical(model)
+                         and type(row.get('size_vram')) is int and row['size_vram']>0
+                         and type(row.get('context_length')) is int and row['context_length']>=context_tokens
+                         for row in rows)
+            if resident and psutil.virtual_memory().available>=3072*1024**2:return 'TEXT_ALREADY_RESIDENT'
+        except Exception:pass
+        # Only a catalog-confirmed tiny model with bounded context is allowed
+        # to allocate beside DeskForge. Physical free VRAM is remeasured;
+        # the margin is conservative admission, not a guarantee of GPU fit.
+        try:
+            free_ram=psutil.virtual_memory().available
+            if type(context_tokens) is int and 0<context_tokens<=16384 and free_ram>=5632*1024**2:
+                rows=self._json('/api/tags',timeout=min(.5,max(.05,budget.deadline_monotonic-time.monotonic()))).get('models',[])
+                for row in rows:
+                    if not isinstance(row,dict) or not isinstance(row.get('name'),str) or canonical(row['name'])!=canonical(model):continue
+                    size=row.get('size')
+                    detail=row.get('details')
+                    param=str(detail.get('parameter_size','')) if isinstance(detail,dict) else ''
+                    count=re.fullmatch(r'\s*(\d+(?:\.\d+)?)\s*([MB])\s*',param,re.I)
+                    if not count or type(size) is not int or not 0<size<=1280*1024**2:break
+                    millions=float(count[1])*(1000 if count[2].upper()=='B' else 1)
+                    if not 0<millions<=1000:break
+                    if budget.deadline_monotonic-time.monotonic()<7:break
+                    vram=self._deskforge_free_vram(self.deskforge_assets()[0])
+                    required=max(2560,(size+1024**2-1)//1024**2+1536)
+                    budget.check_active()
+                    if vram is not None and vram>=required and psutil.virtual_memory().available>=5632*1024**2:
+                        LOG.info('DeskForge coexistence tiny model free_vram_mib=%s required_mib=%s context=%s',vram,required,context_tokens)
+                        return 'TINY_TEXT_ADMITTED'
+                    break
+        except Exception:pass
+        budget.check_active()
+        if not _DESKFORGE_FLIGHT.acquire(blocking=False):return 'VISUAL_BUSY'
+        try:
+            if self.deskforge_manager is None:return 'NOT_OWNED'
+            return 'RELEASED_FOR_TEXT' if self.deskforge_idle(force=True,reason='TEXT_MODEL_COLD_OR_UNCONFIRMED') else 'VISUAL_BUSY'
+        finally:_DESKFORGE_FLIGHT.release()
 
     @staticmethod
     def _deskforge_free_vram(executable):
@@ -190,6 +305,7 @@ class InferenceSupervisor:
                 if state not in ('crashed','degraded','stopped','start_failed'):
                     if probe(self.deskforge_port):
                         self.deskforge_last_use=time.monotonic()
+                        self.deskforge_ready_source='OWNED_RESIDENT'
                         return self._deskforge_result('READY')
                     return self._deskforge_result('VISUAL_BUSY','OWNED_SERVER_NOT_READY')
                 self._stop_deskforge_owned()
@@ -199,6 +315,7 @@ class InferenceSupervisor:
             def reuse(port):
                 self.deskforge_port=port
                 self.deskforge_last_use=time.monotonic()
+                self.deskforge_ready_source='EXTERNAL_RESIDENT'
                 report('OBSERVED','DeskForge: servidor compatível externo em '+self.deskforge_endpoint+'.')
                 return self._deskforge_result('READY')
 
@@ -256,7 +373,7 @@ class InferenceSupervisor:
             self.deskforge_manager=LlamaProcessManager(str(exe),str(model),endpoint=self.deskforge_endpoint,
                 projector=str(projector),device='vulkan',device_name='Vulkan0',
                 context_size=2048,gpu_layers=99,concurrency=1,max_starts=1)
-            report('PROCESSING','DeskForge: iniciando o servidor local sob demanda em '+self.deskforge_endpoint+'.')
+            report('PROCESSING','DeskForge: '+('pré-carregando na inicialização' if self.deskforge_preloading.is_set() else 'iniciando sob demanda')+' em '+self.deskforge_endpoint+'.')
             startup=self.deskforge_manager.start()
             if startup!='started':
                 self.deskforge_manager=None
@@ -286,6 +403,7 @@ class InferenceSupervisor:
                     budget.check_active()
                     self.deskforge_last_use=time.monotonic()
                     self.deskforge_failures=0
+                    self.deskforge_ready_source='STARTUP_PRELOAD' if self.deskforge_preloading.is_set() else 'COLD_START'
                     return self._deskforge_result('READY')
                 except (OSError,ValueError,TypeError,http.client.HTTPException):
                     self.stop_event.wait(.25)
@@ -307,7 +425,7 @@ class InferenceSupervisor:
     def deskforge_touch(self):
         self.deskforge_last_use=time.monotonic()
 
-    def deskforge_idle(self,*,force=False):
+    def deskforge_idle(self,*,force=False,reason=None):
         """Periodic kernel maintenance, under the visual single-flight guard."""
         with self.deskforge_lock:
             manager=self.deskforge_manager
@@ -319,8 +437,9 @@ class InferenceSupervisor:
                 self._deskforge_result('STOPPED','PROCESS_EXIT')
                 return True
             pressured=psutil.virtual_memory().available<3072*1024**2
-            if not force and time.monotonic()-self.deskforge_last_use<90 and not pressured:
-                return False
+            if not force and not pressured:
+                if self.deskforge_resident_enabled() and self.deskforge_state=='READY':return False
+                if time.monotonic()-self.deskforge_last_use<90:return False
             try:
                 slots=self.deskforge_transport('GET','/slots',None,1.)
                 if isinstance(slots,dict):slots=slots.get('value')
@@ -330,7 +449,7 @@ class InferenceSupervisor:
                 return False
             self._stop_deskforge_owned()
             if pressured:self.deskforge_retry_at=time.monotonic()+60
-            self._deskforge_result('STOPPED','RAM_PRESSURE' if pressured else 'VISUAL_FALLBACK' if force else 'IDLE')
+            self._deskforge_result('STOPPED','RAM_PRESSURE' if pressured else (reason or 'VISUAL_FALLBACK') if force else 'IDLE')
             return True
 
     def _json(self,path,data=None,timeout=3):
@@ -630,6 +749,7 @@ class InferenceSupervisor:
                 'error':self.error,'restarts':self.attempts}
 
     def shutdown_specialist(self):
+        self.deskforge_preload_cancel.set()
         self.stop_event.set()
         with self.deskforge_lock:
             try:

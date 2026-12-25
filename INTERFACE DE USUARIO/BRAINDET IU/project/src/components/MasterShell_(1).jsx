@@ -3441,6 +3441,13 @@ function VisionPreview({draftRef,messages=[],pending=false,onSend}={}){
             {["deskforge","deskforge_recent","hotspot_recent"].includes(focus.reason)?<small>Ponto candidato de uma observação recente, sem clique.</small>:<div className="row"><span style={{background:focus.color,width:16,height:16,borderRadius:4,border:"1px solid #738da3"}}/>Cor média {focus.color} <small>Contraste {focus.contrast}</small></div>}</>:<small>Sem foco detectado</small>}
         </div>
         <div className="block"><h3 style={{color:"#bda7ff"}}>Interpretação semântica · DeskForge</h3>
+          {wave?.deskforge&&<small style={{display:"block",marginBottom:6}}>
+            Servidor: {{READY:"Pronto",STARTING:"Iniciando",STOPPED:"Desligado",VISUAL_RESOURCE_PRESSURE:"Aguardando memória",VISUAL_UNAVAILABLE:"Indisponível",VISUAL_BUSY:"Ocupado"}[wave.deskforge.state]||wave.deskforge.state}
+            {" · "+(wave.deskforge.ownership==="owned"?"Próprio":wave.deskforge.ownership==="external"?"Externo":"Sem instância")}
+            {wave.deskforge.preload==="STARTING"?" · pré-carga em andamento":wave.deskforge.preload_ms!=null?" · pré-carga "+(wave.deskforge.preload_ms/1000).toFixed(1)+" s":""}
+            {wave.deskforge.reason?" · "+wave.deskforge.reason:""}
+          </small>}
+
           <select value={sceneMode} disabled={!run} aria-label="Cadência do DeskForge" onChange={e=>changeSceneMode(e.target.value)}>
             <option value="off">Sob demanda (sem fundo)</option>
             <option value="economy">Adaptativo · alvo 1% do tempo</option>
