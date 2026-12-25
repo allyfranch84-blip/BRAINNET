@@ -1340,12 +1340,9 @@ class CausalTrajectoryEngine:
             hwnd = await asyncio.to_thread(self.resolver.foreground_app_hwnd, target)
             if hwnd:
                 return {"target_hwnd": hwnd, "app": target}
-            process = await asyncio.to_thread(find_app_process, target)
-            if process:
-                hwnd = await asyncio.to_thread(self.verifier._find_top_level_hwnd, process["pid"])
-                if hwnd:
-                    await asyncio.to_thread(self.resolver.focus_window_handle, hwnd)
-                return {"target_hwnd": hwnd or 0, "app": target, "pid": process["pid"]}
+            # A matching PID can predate this search. Never steal focus or
+            # report success without observing the target in the foreground.
+            require_action_allowed("START_MENU_SEARCH")
             await asyncio.sleep(0.1)
         raise RuntimeError(f"Janela alvo '{target}' nao confirmada apos a busca nativa")
 

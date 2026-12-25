@@ -9,6 +9,7 @@ import pytest
 from BRAINNET import BrainnetBridge
 from causal_trajectory import CausalTrajectoryEngine, DynamicAppInventory
 from concept_cortex import ConceptCortex
+from execution_authority import command_authority
 from system_intent import application_matches, system_launch_target
 from theory_of_mind import MentalizingJudgment, MotorGateState
 
@@ -79,6 +80,7 @@ def search_engine(monkeypatch):
     return engine
 
 
+@command_authority
 def test_native_search_is_win_type_enter_then_readonly_target_check(search_engine):
     from actuator_bridge import CommandPriority
     with patch("causal_trajectory.asyncio.sleep", new_callable=AsyncMock):
@@ -89,6 +91,7 @@ def test_native_search_is_win_type_enter_then_readonly_target_check(search_engin
     search_engine.resolver.foreground_app_hwnd.assert_called_once_with("gridcraft")
 
 
+@command_authority
 def test_failed_start_menu_never_types_into_whatsapp(search_engine):
     search_engine.resolver._open_via_start_menu.side_effect = RuntimeError("Menu Iniciar sem foco; nenhuma digitacao foi enviada")
     search_engine.ctx_engine.capture_foreground_context.side_effect = None
@@ -99,6 +102,7 @@ def test_failed_start_menu_never_types_into_whatsapp(search_engine):
     search_engine.bridge.dispatch.assert_not_awaited()
 
 
+@command_authority
 def test_focus_theft_blocks_enter(search_engine):
     search_engine.resolver._open_via_start_menu.side_effect = RuntimeError("Foco saiu da busca; Enter bloqueado")
     search_engine.ctx_engine.capture_foreground_context.side_effect = [
@@ -110,6 +114,7 @@ def test_focus_theft_blocks_enter(search_engine):
     search_engine.bridge.dispatch.assert_not_awaited()
 
 
+@command_authority
 def test_absent_target_window_is_not_reported_as_open(search_engine):
     search_engine.resolver.foreground_app_hwnd.return_value = None
     with patch("causal_trajectory.asyncio.sleep", new_callable=AsyncMock):
@@ -126,6 +131,7 @@ def test_hwnd_identity_does_not_accept_chat_or_search_results(process, title, ex
     assert application_matches("gridcraft", process, title) is expected
 
 
+@command_authority
 def test_unknown_ensure_app_uses_native_search_not_fuzzy_launcher(search_engine):
     search_engine.resolver._inventory_engine.refresh_inventory.return_value = {}
     with patch.object(CausalTrajectoryEngine, "_start_menu_search", new_callable=AsyncMock, return_value={"target_hwnd": 77}) as search:
@@ -134,10 +140,13 @@ def test_unknown_ensure_app_uses_native_search_not_fuzzy_launcher(search_engine)
     search_engine.resolver.launch_app.assert_not_called()
 
 
+@command_authority
 def test_unknown_literal_app_bypasses_clarification_without_bypassing_rejection():
     bridge = object.__new__(BrainnetBridge)
+    bridge._contextual_grounder = MagicMock()
     bridge._kernel, bridge._tom = MagicMock(), MagicMock()
     bridge._kernel.loop = None
+    bridge._kernel.router.evaluate_route.return_value.mode = "DETERMINISTIC_ACTION"
     bridge._kernel.metacognition.registrar_resultado.return_value = 0.0
     bridge._kernel.trajectory_engine.executar_trajetoria_completa = AsyncMock(return_value={"status": "CONCLUIDO", "sucesso_real": True})
     bridge._modo_coder_ativo = False
@@ -147,6 +156,11 @@ def test_unknown_literal_app_bypasses_clarification_without_bypassing_rejection(
     result = bridge._executar_comando_interno("abra o gridcraft", "abra o gridcraft", "abra o gridcraft")
     assert "Esclarecimento Necessário" not in result["reply"]
     bridge._kernel.trajectory_engine.executar_trajetoria_completa.assert_awaited_once()
+    bridge._kernel.router.evaluate_route.return_value.mode = "UNRESOLVED"
+    bridge._kernel.trajectory_engine.executar_trajetoria_completa.reset_mock()
+    blocked = bridge._executar_comando_interno("abra o gridcraft", "abra o gridcraft", "abra o gridcraft")
+    assert "Esclarecimento" in blocked["reply"]
+    bridge._kernel.trajectory_engine.executar_trajetoria_completa.assert_not_called()
     bridge._tom.evaluate_intent.return_value = MentalizingJudgment(MotorGateState.PRAGMATIC_REJECT,
         "abra a geladeira", "physical", True, False, 1.0, "Rejeitado")
     bridge._kernel.trajectory_engine.executar_trajetoria_completa.reset_mock()
@@ -159,6 +173,7 @@ def test_unknown_literal_app_bypasses_clarification_without_bypassing_rejection(
     [{"acao": "TYPE", "text": "old feedback"}],
     [{"acao": "ENSURE_APP", "app": "gridcraft"}, {"acao": "TYPE", "text": "old feedback"}],
 ])
+@command_authority
 def test_poisoned_cached_route_is_not_replayed(cached):
     engine = object.__new__(CausalTrajectoryEngine)
     engine.pdag, engine.vsa = MagicMock(), MagicMock()
@@ -167,4 +182,19 @@ def test_poisoned_cached_route_is_not_replayed(cached):
          patch.object(CausalTrajectoryEngine, "decompor_trajetoria_cognitiva", return_value={"passos": []}) as plan:
         asyncio.run(engine.executar_trajetoria_completa("abra o gridcraft"))
     execute.assert_not_awaited()
-    plan.assert_called_once_with("abra o gridcraft")
+    plan.assert_called_once_with("abra o gridcraft", None)
+
+
+def test_search_without_authority_is_blocked(search_engine):
+    with pytest.raises(PermissionError):
+        asyncio.run(search_engine._start_menu_search("paint"))
+    search_engine.resolver._open_via_start_menu.assert_not_called()
+
+
+@command_authority
+def test_existing_process_does_not_prove_start_menu_success(search_engine):
+    search_engine.resolver.foreground_app_hwnd.return_value = None
+    with patch("causal_trajectory.find_app_process", return_value={"pid":123}), \
+         patch("causal_trajectory.asyncio.sleep", new_callable=AsyncMock):
+        with pytest.raises(RuntimeError, match="Janela alvo"):
+            asyncio.run(search_engine._start_menu_search("paint"))
