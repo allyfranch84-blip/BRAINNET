@@ -244,3 +244,85 @@ def test_compound_native_system_plan_requires_each_effect():
     assert r['goal_verified'] and run.call_count==2
     for text in ('não abra o menu iniciar e clique em configurações','abra o menu iniciar e clique em configurações e apague arquivos','abra o menu iniciar e digite Paint'):
         assert system_sequence(text) is None
+
+
+@pytest.fixture
+def start_sensor(monkeypatch):
+    """Run the real observation code against simulated Windows API receipts."""
+    import ctypes
+    from ctypes import wintypes
+    import runpy
+    user=Mock();kernel=Mock();dwm=Mock()
+    rows={}
+    foreground=[20]
+    hits=[0]
+    user.GetForegroundWindow.side_effect=lambda:foreground[0]
+    user.EnumWindows.side_effect=lambda cb,_:all(cb(h,0) for h in rows)
+    user.GetAncestor.side_effect=lambda h,_:100 if h==101 else h
+    user.IsWindowVisible.side_effect=lambda h:rows[h].get('visible',True)
+    user.IsIconic.side_effect=lambda h:rows[h].get('iconic',False)
+    user.GetWindowThreadProcessId.side_effect=lambda h,p:setattr(p._obj,'value',h) or 1
+    kernel.OpenProcess.side_effect=lambda *a:a[-1]
+    def process_name(h,_flags,buf,size):
+        buf.value=rows[h]['name'];return True
+    kernel.QueryFullProcessImageNameW.side_effect=process_name
+    def window_class(h,buf,_n):
+        buf.value=rows[h].get('class','UnknownModernShellClass');return len(buf.value)
+    user.GetClassNameW.side_effect=window_class
+    def rect(h,p):
+        p._obj.left,p._obj.top,p._obj.right,p._obj.bottom=rows[h].get('rect',(-1400,40,-700,700))
+        return True
+    user.GetWindowRect.side_effect=rect
+    def compositor(h,_attr,p,_size):
+        p._obj.value=rows[h].get('cloaked',0);return rows[h].get('hr',0)
+    dwm.DwmGetWindowAttribute.side_effect=compositor
+    user.MonitorFromPoint.return_value=1
+    user.WindowFromPoint.side_effect=lambda point: hits[0]
+    monkeypatch.setattr(ctypes,'WinDLL',lambda name,**k: {'user32':user,'kernel32':kernel,'dwmapi':dwm}[name],raising=False)
+    monkeypatch.setattr(ctypes,'WINFUNCTYPE',lambda *a:lambda cb:cb,raising=False)
+    ctx=runpy.run_path(str(Path(__file__).with_name('context_capture.py')))['ContextCapture']()
+    rows[20]={'name':'other.exe'}
+    return ctx,rows,foreground,hits
+
+def test_start_real_sensor_accepts_modern_class_and_child_hit_on_other_monitor(start_sensor):
+    ctx,rows,fg,hits=start_sensor
+    assert ctx.is_start_menu_open() is False
+    rows[100]={'name':'startmenuexperiencehost.exe'}
+    fg[0]=101;hits[0]=101
+    result=ctx.observe_start_menu()
+    assert result['state']=='OPEN' and result['hwnd']==100 and result['reason']=='HOST_DWM_HIT_TEST'
+    assert result['candidates'][0]['hits']==5
+    assert ctx.start_menu_window()==100
+    # Not actual foreground: independent hit-test still confirms visible surface.
+    fg[0]=20
+    assert ctx.is_start_menu_open() is True
+
+def test_start_sensor_rejects_hidden_cloaked_and_occluded_candidates(start_sensor):
+    ctx,rows,fg,hits=start_sensor
+    rows[100]={'name':'startmenuexperiencehost.exe','cloaked':1}
+    hits[0]=101
+    assert ctx.is_start_menu_open() is False
+    rows[100]['cloaked']=0;hits[0]=20
+    assert ctx.is_start_menu_open() is None
+    rows[100]['hr']=-1
+    assert ctx.is_start_menu_open() is None
+    rows[100]['visible']=False
+    assert ctx.is_start_menu_open() is False
+
+def test_sequence_real_sensor_waits_for_visible_host_without_duplicate_input(start_sensor):
+    from system_intent import system_sequence,execute_system_sequence
+    ctx,rows,fg,hits=start_sensor
+    marker=Mock()
+    def press():
+        marker()
+        rows[100]={'name':'startmenuexperiencehost.exe'}
+        fg[0]=101;hits[0]=101
+    def run(step):
+        if step['capability']=='open_start_menu':
+            return execute_start_menu(is_open=ctx.is_start_menu_open,press_start=press,
+                check_active=lambda:None,authorize=lambda _:None,suspend_focus=lambda _:None)
+        assert ctx.start_menu_window()==100
+        return {'status':'EFFECT_VERIFIED','goal_verified':True,'dispatched':True,'reply':'fixture Settings effect'}
+    result=execute_system_sequence(system_sequence('abra o menu iniciar e clique em configurações'),run,lambda:None)
+    assert result['goal_verified'] and len(result['sequence_results'])==2
+    marker.assert_called_once()

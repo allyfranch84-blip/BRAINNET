@@ -4879,17 +4879,33 @@ class BrainnetBridge:
             if not lock.acquire(blocking=False):
                 return {'status':'BUSY','reply':'Outra operação do menu Iniciar está em andamento. Não repeti a tecla Windows.','logs':[],'dispatched':False}
             try:
+                observation={}
                 def is_open():
-                    try:return context.is_start_menu_open()
-                    except Exception:return None
+                    nonlocal observation
+                    try:
+                        observation=context.observe_start_menu()
+                        state=observation.get('state')
+                        return True if state=='OPEN' else False if state=='CLOSED' else None
+                    except Exception as exc:
+                        observation={'state':'UNKNOWN','reason':type(exc).__name__,'candidates':[]}
+                        return None
                 def press_start():
                     user32=ctypes.windll.user32
                     try:user32.keybd_event(0x5B,0,0,0)
                     finally:user32.keybd_event(0x5B,0,2,0)
                 action=(lambda:invoke_start_button(self,budget,is_open,suspend_master_shell_focus)) if activation=='invoke' else press_start
-                return execute_start_menu(is_open=is_open,press_start=action,
+                result=execute_start_menu(is_open=is_open,press_start=action,
                     check_active=budget.check_active,authorize=require_action_allowed,
                     suspend_focus=suspend_master_shell_focus,activation=activation)
+                # The last actual sensor observation, not a new or inferred state.
+                details=[{k:r.get(k) for k in ('class','foreground','size_ok','dwm_hr','cloaked','hits')}
+                         for r in observation.get('candidates',[])][:8]
+                result['start_observation']={'state':observation.get('state','UNKNOWN'),
+                    'reason':observation.get('reason','NO_SAMPLE'),'foreground_shell':observation.get('foreground_shell','UNKNOWN'),'candidates':details}
+                result['reply']+='\nSensor Iniciar: '+str(result['start_observation']['state'])+' · '+str(result['start_observation']['reason'])+f' · {len(details)} janelas candidatas · foco {result["start_observation"]["foreground_shell"]}.'
+                if not result.get('goal_verified') and details:
+                    result['reply']+='\n'+ '; '.join(f"{r['class']}: DWM={r['dwm_hr']}, cloak={r['cloaked']}, foco={r['foreground']}, pontos={r['hits']}" for r in details)
+                return result
             finally:lock.release()
         except PermissionError:
             return {'status':'ACTION_BLOCKED','reply':'A autorização para abrir o menu Iniciar não está ativa.','logs':[],'dispatched':False}

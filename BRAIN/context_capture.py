@@ -10,6 +10,7 @@ import ctypes
 from ctypes import wintypes
 import os
 import time
+import psutil
 from typing import Any, Dict, List, Tuple
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -64,6 +65,38 @@ user32.IsIconic.argtypes = [wintypes.HWND]
 user32.IsZoomed.restype = wintypes.BOOL
 user32.IsZoomed.argtypes = [wintypes.HWND]
 
+# HWND and HRESULT must not use ctypes' implicit C-int ABI on Windows x64.
+WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+user32.EnumWindows.argtypes = [WNDENUMPROC, wintypes.LPARAM]
+user32.EnumWindows.restype = wintypes.BOOL
+user32.IsWindowVisible.argtypes = [wintypes.HWND]
+user32.IsWindowVisible.restype = wintypes.BOOL
+user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.GetClassNameW.restype = ctypes.c_int
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetAncestor.restype = wintypes.HWND
+user32.WindowFromPoint.argtypes = [wintypes.POINT]
+user32.WindowFromPoint.restype = wintypes.HWND
+user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+user32.MonitorFromPoint.restype = wintypes.HANDLE
+dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
+
+
+def _start_surface_state(rows, enum_ok):
+    """Use independent ownership, compositor and on-screen evidence, not a class-name guess."""
+    plausible = [r for r in rows if r["visible"] and not r["iconic"] and r["size_ok"]]
+    confirmed = [r for r in plausible if r["dwm_hr"] == 0 and r["cloaked"] == 0
+                 and r["hits"] >= (1 if r["foreground"] else 2)]
+    if enum_ok and len(confirmed) == 1:
+        return {"state": "OPEN", "hwnd": confirmed[0]["hwnd"], "reason": "HOST_DWM_HIT_TEST"}
+    if not enum_ok or len(confirmed) > 1:
+        return {"state": "UNKNOWN", "hwnd": None, "reason": "ENUM_OR_MULTIPLE"}
+    if any(r["dwm_hr"] != 0 or r["cloaked"] == 0 for r in plausible):
+        return {"state": "UNKNOWN", "hwnd": None, "reason": "HOST_NOT_EXPOSED_OR_DWM_UNKNOWN"}
+    return {"state": "CLOSED", "hwnd": None, "reason": "NO_EXPOSED_START_HOST"}
+
+
 
 class ContextCapture:
     """Extrator de contexto com sensor nativo DWM do Menu Iniciar."""
@@ -74,53 +107,100 @@ class ContextCapture:
         self._path_buf = ctypes.create_unicode_buffer(1024)
         self._path_size = wintypes.DWORD(1024)
 
-    def start_menu_window(self):
-        menu_hwnd = None
+    def observe_start_menu(self):
+        """One fresh bounded Win32 observation. No input, screenshot or LLM."""
+        rows = []
+        process_cache = {}
+        foreground = user32.GetForegroundWindow()
+        foreground_root = user32.GetAncestor(foreground, 2) if foreground else None
+        failed = False
+        foreground_shell = 'UNKNOWN'
 
-        def enum_janelas(hwnd: int, _: int) -> bool:
-            nonlocal menu_hwnd
-            if not user32.IsWindowVisible(hwnd):
-                return True
-
-            pid = wintypes.DWORD()
-            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-            if pid.value == 0:
-                return True
-
-            h_proc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
-            if not h_proc:
-                return True
-
+        def read_window(hwnd, _):
+            nonlocal failed, foreground_shell
             try:
-                buf = ctypes.create_unicode_buffer(512)
-                size = wintypes.DWORD(512)
-                if kernel32.QueryFullProcessImageNameW(h_proc, 0, buf, ctypes.byref(size)):
-                    nome = os.path.basename(buf.value).lower()
-                    if nome == "startmenuexperiencehost.exe":
-                        cls_buf = ctypes.create_unicode_buffer(256)
-                        user32.GetClassNameW(hwnd, cls_buf, 256)
-                        if (cls_buf.value in ("Windows.UI.Core.CoreWindow", "TopLevelWindowForOverflow")
-                                or hwnd == user32.GetForegroundWindow()):
-                            rect = RECT()
-                            if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-                                largura = rect.right - rect.left
-                                altura = rect.bottom - rect.top
-                                if largura > 150 and altura > 200:
-                                    cloaked = ctypes.c_int(0)
-                                    hr=dwmapi.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
-                                    if hr == 0 and cloaked.value == 0:
-                                        menu_hwnd = hwnd
-                                        return False
-            finally:
-                kernel32.CloseHandle(h_proc)
+                if not user32.IsWindowVisible(hwnd):
+                    return True
+                pid = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if not pid.value:
+                    return True
+                if pid.value not in process_cache:
+                    # QueryFullProcessImageNameW normally works; the existing
+                    # Windows resolver uses psutil when identifying a shell host.
+                    name = ""
+                    proc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+                    if proc:
+                        try:
+                            buf = ctypes.create_unicode_buffer(1024)
+                            size = wintypes.DWORD(1024)
+                            if kernel32.QueryFullProcessImageNameW(proc, 0, buf, ctypes.byref(size)):
+                                name = os.path.basename(buf.value).casefold()
+                        finally:
+                            kernel32.CloseHandle(proc)
+                    if not name:
+                        try:
+                            name = psutil.Process(pid.value).name().casefold()
+                        except (psutil.Error, OSError):
+                            pass
+                    process_cache[pid.value] = name
+                name = process_cache[pid.value]
+                if hwnd == foreground_root:
+                    foreground_shell = ("START" if name == "startmenuexperiencehost.exe" else
+                                        "SEARCH" if name in ("searchhost.exe", "searchapp.exe") else
+                                        "OTHER" if name else "UNKNOWN")
+                if name != "startmenuexperiencehost.exe":
+                    # An unidentified focused window is not proof of a closed menu.
+                    if not name and hwnd == foreground_root:
+                        failed = True
+                    return True
+                if len(rows) >= 16:
+                    failed = True
+                    return True
+                cls = ctypes.create_unicode_buffer(256)
+                user32.GetClassNameW(hwnd, cls, 256)
+                rect = RECT()
+                rect_ok = bool(user32.GetWindowRect(hwnd, ctypes.byref(rect)))
+                w, h = rect.right - rect.left, rect.bottom - rect.top
+                size_ok = rect_ok and w > 150 and h > 200
+                iconic = bool(user32.IsIconic(hwnd))
+                cloaked = wintypes.DWORD()
+                hr = int(dwmapi.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked)))
+                hits = 0
+                # Sample the interior, independently of the menu's visual style,
+                # monitor origin, DPI and actual class. Never move the mouse.
+                if size_ok and not iconic and hr == 0 and cloaked.value == 0:
+                    for fx, fy in ((.5,.5),(.25,.25),(.75,.25),(.25,.75),(.75,.75)):
+                        point = wintypes.POINT(rect.left + int(w*fx), rect.top + int(h*fy))
+                        if not user32.MonitorFromPoint(point, 0):
+                            continue
+                        hit = user32.WindowFromPoint(point)
+                        if hit and (hit == hwnd or user32.GetAncestor(hit, 2) == hwnd):
+                            hits += 1
+                if not rect_ok:
+                    failed = True
+                rows.append({"hwnd": int(hwnd), "class": cls.value, "visible": True,
+                             "iconic": iconic, "foreground": hwnd == foreground_root,
+                             "size_ok": size_ok, "dwm_hr": hr,
+                             "cloaked": int(cloaked.value) if hr == 0 else None, "hits": hits})
+            except Exception:
+                failed = True
             return True
 
-        WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-        user32.EnumWindows(WNDENUMPROC(enum_janelas), 0)
-        return menu_hwnd
+        callback = WNDENUMPROC(read_window)
+        enum_ok = bool(user32.EnumWindows(callback, 0)) and not failed
+        result = _start_surface_state(rows, enum_ok)
+        # Keep only shell-class data, no titles, app paths, or UI text.
+        result["candidates"] = rows
+        result["foreground_shell"] = foreground_shell
+        return result
 
-    def is_start_menu_open(self) -> bool:
-        return self.start_menu_window() is not None
+    def start_menu_window(self):
+        return self.observe_start_menu()["hwnd"]
+
+    def is_start_menu_open(self):
+        state = self.observe_start_menu()["state"]
+        return True if state == "OPEN" else False if state == "CLOSED" else None
 
     def capture_foreground_context(self) -> Dict[str, Any]:
         t0 = time.perf_counter_ns()
@@ -224,6 +304,5 @@ class ContextCapture:
                         })
             return True
 
-        WNDENUM = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-        user32.EnumWindows(WNDENUM(enum_cb), 0)
+        user32.EnumWindows(WNDENUMPROC(enum_cb), 0)
         return janelas

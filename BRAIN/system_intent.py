@@ -215,7 +215,7 @@ def execute_start_menu(*,is_open,press_start,check_active,authorize,suspend_focu
     initial=is_open()
     if initial is True:return reply('EFFECT_VERIFIED','O menu Iniciar do Windows já está aberto.',verified=True)
     if initial is not False:return reply('TARGET_REQUIRED','Não confirmei o estado do menu Iniciar. Não enviei entrada.')
-    suspend_focus(5.)
+    suspend_focus(8.)
     check_active();authorize(authority)
     # Recheck immediately before the one toggle. Opening an already-open
     # menu would close it; never repeat the key to chase uncertain state.
@@ -226,7 +226,7 @@ def execute_start_menu(*,is_open,press_start,check_active,authorize,suspend_focu
     if activation=='invoke':
         if dispatch=='already_open':return reply('EFFECT_VERIFIED','O menu Iniciar do Windows já está aberto.',verified=True)
         if dispatch!='invoked':return reply('TARGET_REQUIRED','Não confirmei um botão Iniciar acessível e único na barra de tarefas. Nenhuma ativação enviada; não substituí por teclado.')
-    deadline=clock()+4.0
+    deadline=clock()+6.0
     while clock()<deadline:
         check_active()
         if is_open() is True:return reply('EFFECT_VERIFIED',('Ativei o botão Iniciar por acessibilidade (UIA)' if activation=='invoke' else 'Abri o menu Iniciar pela tecla Windows')+' e confirmei que está visível.',True,True)
@@ -344,6 +344,7 @@ def invoke_settings_from_start(bridge,budget):
         proc=psutil.Process(pid)
         if proc.name().casefold()!='startmenuexperiencehost.exe':return reply('TARGET_CHANGED','Identidade do menu não confirmada.')
         started=proc.create_time()
+        suspend_master_shell_focus(10.)
         rows=bridge._kernel.eye.scan_uia_properties(hwnd,max_controls=500,max_depth=24,include_sensitive=True)
         import unicodedata
         def label(v):return ' '.join(unicodedata.normalize('NFKD',str(v or '')).encode('ascii','ignore').decode().casefold().split())
@@ -352,14 +353,14 @@ def invoke_settings_from_start(bridge,budget):
         found=[]
         for row in rows:
             box=row.get('rect')
-            if (row.get('process_id')!=pid or row.get('control_type') not in ('ButtonControl','ListItemControl')
+            if (row.get('process_id')!=pid or row.get('control_type') not in ('ButtonControl','ListItemControl','MenuItemControl')
                     or row.get('is_enabled') is not True or row.get('is_offscreen') is not False
                     or row.get('is_password') is not False or not row.get('runtime_id')
                     or label(row.get('name')) not in ('configuracoes','settings')
                     or not isinstance(box,(tuple,list)) or len(box)!=4):continue
             if not all(type(x) is int for x in box) or not(l<=box[0]<box[2]<=r and t<=box[1]<box[3]<=b):continue
             found.append((tuple(row['runtime_id']),row.get('control_type'),label(row.get('name')),tuple(box)))
-        if len(found)!=1:return reply('TARGET_REQUIRED','Não encontrei um controle Configurações único e visível no menu Iniciar. Nenhum clique enviado.')
+        if len(found)!=1:return reply('TARGET_REQUIRED',f'Configurações: {len(found)} alvos válidos em {len(rows)} controles UIA do menu Iniciar. Nenhum clique enviado.')
         rid,typ,name,box=found[0]
         point=((box[0]+box[2])//2,(box[1]+box[3])//2)
         with auto.UIAutomationInitializerInThread():

@@ -77,7 +77,7 @@ def suspend_master_shell_focus(seconds=3.0):
         _timer.start()
         # Suppress DOM autoFocus as well; no layout or global CSS is changed.
         _window.evaluate_js("""(() => {
-          window.__brainnetNoFocusUntil = Date.now() + 3000;
+          window.__brainnetNoFocusUntil = Date.now() + __BN_FOCUS_DURATION__;
           if (!window.__brainnetOriginalFocus) {
             window.__brainnetOriginalFocus = HTMLElement.prototype.focus;
             HTMLElement.prototype.focus = function(...args) {
@@ -86,5 +86,5 @@ def suspend_master_shell_focus(seconds=3.0):
             };
           }
           if (document.activeElement) document.activeElement.blur();
-        })()""")
+        })()""".replace("__BN_FOCUS_DURATION__", str(max(3000, int((_until - time.monotonic()) * 1000)))))
         return True
