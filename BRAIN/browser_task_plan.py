@@ -418,8 +418,8 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,con
     # read-only semantic recovery when there is real remaining task budget.
     remaining=getattr(budget,'deadline_monotonic',0)-time.monotonic()
     failed_route=(decision is None and receipt.get('code') in (
-        'INFERENCE_INVALIDRESPONSE','INFERENCE_REASONINGLOOP','EMPTY_OUTPUT',
-        'INVALID_JSON','INVALID_FIELDS','TRUNCATED_OUTPUT','INVALID_SCREEN_SCOPE','INVALID_OBSERVATION_GOAL') and remaining>=25)
+        'INFERENCE_INVALIDRESPONSE','INFERENCE_REASONINGLOOP','INFERENCE_INFERENCETIMEOUT','EMPTY_OUTPUT',
+        'INVALID_JSON','INVALID_FIELDS','INCONSISTENT_EMPTY_GOAL','INVALID_CAPABILITY','TRUNCATED_OUTPUT','INVALID_SCREEN_SCOPE','INVALID_OBSERVATION_GOAL') and remaining>=25)
     # A web-plan proposal cannot discard a grounded physical monitor. This
     # is a typed scope conflict, not an interpretation of the sentence. Ask
     # another small model for the informational objective before any web plan.
@@ -494,6 +494,19 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,con
         # It is not permission and cannot authorize an operation by itself.
         budget.check_active()
         return attach(specialist(decision)) if callable(specialist) else None
+    if effect in ('follow_visible_link','follow_visible_result','follow_named_link'):
+        from situated_web_intent import effect_evidence
+        action={'follow_visible_link':'follow_link','follow_visible_result':'follow_result','follow_named_link':'follow_named_link'}[effect]
+        reader=getattr(bridge,'_situated_web_request',None)
+        if (not context or context.get('kind')!='NATIVE_TAB' or context.get('status')!='LOADED'
+                or not callable(reader)):
+            return reply('TARGET_REQUIRED','O objetivo é selecionar um link, mas a aba carregada não foi confirmada.')
+        if not effect_evidence(text,action):
+            return reply('CLARIFICATION_REQUIRED','Reconheci uma referência a link, mas não confirmei pedido explícito de clique.')
+        budget.check_active()
+        step=({'op':'follow_named_link','value':target} if effect=='follow_named_link' else
+              {'op':'follow_result','value':decision['rank'],'results_only':effect=='follow_visible_result','rank_scope':'all'})
+        return attach(reader(text,typed={**step,'expected_context':context}))
     if effect=='web_plan':
         return attach(propose(bridge,text,budget,context))
     if effect=='uncertain':

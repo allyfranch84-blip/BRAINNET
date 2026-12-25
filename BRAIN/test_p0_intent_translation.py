@@ -605,3 +605,73 @@ def test_exact_named_link_bridge_bypasses_semantic_transport(monkeypatch):
     assert r['status']=='BROWSER_REQUESTED' and r['situated_intent']['source']=='OBSERVED_SOURCE_DOMAIN'
     assert clicked.call_args.args[2]['href']==row['url']
     bridge._budgeted_conversation.assert_not_called()
+
+
+def capability(cap,target=''):
+    return json.dumps({'capability':cap,'target':target},ensure_ascii=False)
+
+
+def test_semantic_capability_schema_removes_redundant_type():
+    assert set(intent.schema()['required'])=={'capability','target'}
+    assert 'follow_visible_link' in intent.schema()['properties']['capability']['enum']
+    assert 'follow_visible_link' not in intent.schema(read_only=True)['properties']['capability']['enum']
+    goal,code=intent.parse(capability('observe_screen'),'descreva o que está no monitor 1?')
+    assert code=='TRANSLATED' and goal=={'effect':'observe_screen','kind':'digital','target':'monitor 1'}
+
+
+@pytest.mark.parametrize('utterance',[
+    'clique no primeiro link a','novamente clique no primeiro link',
+    'clique no primeiro link novamente','por favor clique no primeiro link',
+])
+def test_semantic_link_capability_consumes_literal_rank_without_web_planner(utterance):
+    b=Bridge(capability('follow_visible_link'))
+    ctx={'kind':'NATIVE_TAB','status':'LOADED','generation':3,'tab_id':'t','url':'https://www.google.com/search?q=ma%C3%A7%C3%A3'}
+    seen=[]
+    b._situated_web_request=lambda text,typed:(seen.append(typed) or {'status':'BROWSER_REQUESTED','dispatched':False})
+    r=planner.deliberate(b,utterance,Budget(),ctx)
+    assert r['status']=='BROWSER_REQUESTED' and len(b.calls)==1
+    assert seen==[{'op':'follow_result','value':1,'results_only':False,'rank_scope':'all','expected_context':ctx}]
+
+
+@pytest.mark.parametrize('text',[
+    'não clique no primeiro link','qual é o primeiro link?',
+    'clique no primeiro link e pesquise outra coisa',
+    'clique no primeiro link ou no segundo link',
+])
+def test_semantic_link_capability_does_not_authorize_negation_question_or_compound(text):
+    b=Bridge(capability('follow_visible_link'))
+    b._situated_web_request=lambda *a,**k:pytest.fail('no ambiguous click')
+    ctx={'kind':'NATIVE_TAB','status':'LOADED','generation':3,'tab_id':'t','url':'https://www.google.com'}
+    r=planner.deliberate(b,text,Budget(),ctx)
+    assert not r['dispatched'] and r['status'] in ('CLARIFICATION_REQUIRED','TARGET_REQUIRED')
+
+
+def test_semantic_screen_conflict_recovery_with_two_field_contract():
+    import time
+    b=Bridge('')
+    calls=[]
+    def infer(prompt,**kwargs):
+        calls.append(kwargs)
+        raw=capability('web_plan') if len(calls)==1 else capability('observe_screen','monitor 1')
+        return SimpleNamespace(text=raw,model='local',finish_reason='stop',output_tokens=9)
+    b._budgeted_conversation=infer
+    b._read_semantic_screen_scene=lambda scope,budget:{'status':'VISUAL_HYPOTHESIS','scope':scope,'dispatched':False}
+    budget=Budget();budget.deadline_monotonic=time.monotonic()+90
+    r=planner.deliberate(b,'descreva o que está no monitor 1?',budget)
+    assert r['status']=='VISUAL_HYPOTHESIS' and r['scope']=={'number':1}
+    assert calls[1]['vehicle_stage']=='intent_recovery' and calls[1]['intent_schema']==intent.schema(read_only=True)
+
+
+def test_navigation_keeps_click_receipt_not_success_and_rejects_wrong_scope():
+    from browser_pointer_gesture import navigation_dispatch_receipt,read_navigation_dispatch_receipt
+    job=SimpleNamespace(mode='pointer_event',expected_link='https://pt.wikipedia.org/wiki/Apple',
+                        dispatched=2,url='https://www.google.com/search?q=apple',generation=3)
+    record=navigation_dispatch_receipt({'id':'id','job':job},clock=lambda:0.)
+    args={'request_id':'id','expected_url':job.url,'expected_generation':3}
+    result=read_navigation_dispatch_receipt(record,args,clock=lambda:2.)
+    assert result=={'ok':False,'status':'NAVIGATION_AFTER_DISPATCH','events_dispatched':2,'trajectory':[]}
+    assert read_navigation_dispatch_receipt(record,{**args,'expected_generation':4},clock=lambda:2.) is None
+    assert read_navigation_dispatch_receipt(record,{**args,'request_id':'other'},clock=lambda:2.) is None
+    assert read_navigation_dispatch_receipt(record,args,clock=lambda:11.) is None
+    job.dispatched=1
+    assert navigation_dispatch_receipt({'id':'id','job':job}) is None

@@ -216,3 +216,24 @@ class PointerJob:
             self.tasks.append(self.core.ExecuteScriptAsync(script_for('marker',self.url,
                 {'x':x,'y':y,'width':self.width,'height':self.height})))
         except Exception:self.finish('UNAVAILABLE')
+
+
+def navigation_dispatch_receipt(pointer,clock=time.monotonic):
+    """Retain evidence of two queued click transitions across navigation.
+
+    No success assumed, no second click authorized. The destination still
+    must be observed separately by the caller.
+    """
+    if not isinstance(pointer,dict) or not isinstance(pointer.get('id'),str):return None
+    job=pointer.get('job')
+    if (job is None or getattr(job,'mode',None)!='pointer_event' or not getattr(job,'expected_link',None)
+            or getattr(job,'dispatched',None)!=2):return None
+    return {'id':pointer['id'],'url':job.url,'generation':job.generation,'expires':clock()+10,
+            'result':{'ok':False,'status':'NAVIGATION_AFTER_DISPATCH','events_dispatched':2,'trajectory':[]}}
+
+
+def read_navigation_dispatch_receipt(receipt,args,clock=time.monotonic):
+    if (not isinstance(receipt,dict) or not isinstance(args,dict) or clock()>=receipt.get('expires',0)
+            or receipt.get('id')!=args.get('request_id') or receipt.get('url')!=args.get('expected_url')
+            or receipt.get('generation')!=args.get('expected_generation')):return None
+    return dict(receipt['result'])

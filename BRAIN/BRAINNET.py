@@ -4400,7 +4400,7 @@ class BrainnetBridge:
             if result.get('status')!='EFFECT_VERIFIED':
                 result['reply']='Entendi que o campo solicitado é “'+field_label+'”. '+result['reply']
             return result
-        intent=({'action':'follow_result' if typed.get('results_only') is True else 'follow_link','rank':typed['value'],'rank_scope':typed.get('rank_scope','all'),'target':'','domain':'','engine':''} if typed and typed['op']=='follow_result' else direct_relation_intent(text) if context['kind']=='NATIVE_TAB' else None)
+        intent=({'action':'follow_named_link','target':typed['value'],'domain':'','engine':''} if typed and typed['op']=='follow_named_link' else {'action':'follow_result' if typed.get('results_only') is True else 'follow_link','rank':typed['value'],'rank_scope':typed.get('rank_scope','all'),'target':'','domain':'','engine':''} if typed and typed['op']=='follow_result' else direct_relation_intent(text) if context['kind']=='NATIVE_TAB' else None)
         relation_source='TYPED_PLAN' if typed and intent else 'GROUNDED_RELATION' if intent else 'SEMANTIC_MODEL'
         interpretation_status='DIRECT_RELATION' if intent else 'NOT_EVALUATED'
         # The literal reference path is a grounded operation, not a site rule.
@@ -4423,6 +4423,19 @@ class BrainnetBridge:
                 return result
             if observed['status'] in ('AMBIGUOUS','TARGET_CHANGED','TARGET_REQUIRED') or observed.get('source_reference'):
                 return reply('TARGET_REQUIRED',observed['reply'],code='NAMED_LINK_UNCONFIRMED')
+        if intent is None and literal and budget is not None:
+            from situated_web_intent import ordinal_values,normalized_words
+            # Unresolved literal references with an ordinal argument go to
+            # the shared semantic capability selector, not a second web planner.
+            if ordinal_values(normalized_words(literal)):
+                from intent_translation import translate,diagnostic
+                goal,receipt=translate(self,text,budget,context)
+                if goal and goal['effect'] in ('follow_visible_link','follow_visible_result','follow_named_link'):
+                    action={'follow_visible_link':'follow_link','follow_visible_result':'follow_result','follow_named_link':'follow_named_link'}[goal['effect']]
+                    intent={'action':action,'target':goal['target'],'domain':'','engine':'',**({'rank':goal['rank']} if 'rank' in goal else {})}
+                    interpretation_status='SEMANTIC_CAPABILITY'
+                else:
+                    return reply('TARGET_REQUIRED','Não confirmei a capacidade de seleção solicitada. '+diagnostic(receipt),intent_translation=receipt)
         if intent is None:
             try:
                 output=self._budgeted_conversation(intent_prompt(text,context,getattr(self,'_chat_history',[])),
@@ -6661,7 +6674,8 @@ class BrainnetBridge:
             limits={**limits,'num_predict':min(256,limits['num_predict']),'num_ctx':max(4096,limits['num_ctx'])}
         intent_route=vehicle_stage in ('intent_route','intent_recovery','situated_intent')
         if intent_route:
-            limits={**limits,'num_predict':192 if vehicle_stage=='situated_intent' else 128,'num_ctx':4096,'timeout':30}
+            deeper=(vehicle_stage=='intent_recovery' or budget.reasoning_mode=='DEEP')
+            limits={**limits,'num_predict':min(768,512 if deeper else 192),'num_ctx':4096,'timeout':55 if deeper else 30}
         if vehicle_stage in ('plan','baseline','chat_plan'):
             from moac_vehicle import PLAN_LIMIT, BASE_LIMIT, PLAN_CTX, BASE_CTX, PLAN_TIMEOUT, BASE_TIMEOUT
             limits={**limits,'num_predict':PLAN_LIMIT if vehicle_stage in ('plan','chat_plan') else BASE_LIMIT,
@@ -6852,10 +6866,10 @@ class BrainnetBridge:
                 timeout=min(timeout,visual_limits['timeout'])
             budget.check_active()
             remaining=budget.deadline_monotonic-time.monotonic()
-            if intent_route:timeout=min(timeout,limits['timeout'])
+            if intent_route:timeout=min(limits['timeout'],max(.001,remaining-(10 if vehicle_stage=='intent_recovery' else 0)))
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 messages=[{'role':'user','content':prompt}] if intent_route else None,
-                think=False if intent_route and (model.casefold().startswith(('qwen3.5:', 'qwen3.5-', 'brainnet-qwen35:')) or model.casefold() in ('qwen3:0.6b','brainnet-qwen3:0.6b-q8')) else None,
+                think=deeper if intent_route and (model.casefold().startswith(('qwen3.5:', 'qwen3.5-', 'brainnet-qwen35:')) or model.casefold() in ('qwen3:0.6b','brainnet-qwen3:0.6b-q8')) else None,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
                 context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse','editor_project','cog01_extract','ac01_extract','research_plan','research_explain','research_audit'),json_schema=schema,
                 cancellation_event=budget.cancellation_event,

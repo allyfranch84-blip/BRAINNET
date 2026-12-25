@@ -453,7 +453,15 @@ class EmbeddedBrowser:
                         row['generation']+=1
                         row.pop('local_motor_job',None)
                         pointer=row.pop('pointer_job',None)
-                        if pointer:pointer['job'].finish('TARGET_CHANGED')
+                        # A navigation can begin synchronously with the queued
+                        # mouse events, before the caller's next poll. Preserve
+                        # that job's bounded receipt instead of inventing a failure.
+                        if pointer:
+                            from browser_pointer_gesture import navigation_dispatch_receipt
+                            receipt=navigation_dispatch_receipt(pointer)
+                            if receipt is not None:row['pointer_navigation_receipt']=receipt
+                            else:row.pop('pointer_navigation_receipt',None)
+                            pointer['job'].finish('TARGET_CHANGED')
                         row['virtual_cursor']=None
                         row['observation']=None
                         timer=row.get('observation_timer')
@@ -586,6 +594,12 @@ class EmbeddedBrowser:
             from browser_pointer_gesture import PointerJob
             row=self.tabs.get(self.active)
             args=payload if isinstance(payload,dict) else {}
+            if action=='pointer_job_poll':
+                from browser_pointer_gesture import read_navigation_dispatch_receipt
+                origin=self.tabs.get(key)
+                if origin is not None:
+                    receipt=read_navigation_dispatch_receipt(origin.get('pointer_navigation_receipt'),args)
+                    if receipt is not None:return receipt
             if (row is None or key!=self.active or not row.get('ready') or
                     row.get('status')!='LOADED' or not row['control'].Visible):
                 return {'ok':False,'status':'TARGET_CHANGED'}
@@ -599,6 +613,7 @@ class EmbeddedBrowser:
                 if not native_authority_live(command_authority):return {'ok':False,'status':'AUTHORIZATION_REQUIRED'}
                 job=PointerJob(self,key,row,core,url,generation,args,command_authority=command_authority)
                 request_id=uuid4().hex
+                row.pop('pointer_navigation_receipt',None)
                 row['pointer_job']={'id':request_id,'job':job}
                 return {'ok':True,'status':'PENDING','request_id':request_id}
             if not old or old['id']!=args.get('request_id'):return {'ok':False,'status':'TARGET_CHANGED'}

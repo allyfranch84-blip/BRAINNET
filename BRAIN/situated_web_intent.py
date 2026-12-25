@@ -101,7 +101,14 @@ def effect_evidence(request, action):
         tokens=tokens[2:]
     if tokens[:3]==['quero','que','voce']:tokens=tokens[3:]
     elif tokens[:2]==['quero','que']:tokens=tokens[2:]
+    # Discourse adverbs do not themselves classify a request. They may
+    # precede an explicit imperative already selected by the model.
+    while tokens and tokens[0] in ('novamente','agora','entao'):tokens=tokens[1:]
     if not tokens:return False
+    if action in ('follow_link','follow_result') and set(tokens)&(EFFECT_CUES-allowed):
+        # A typed ordinal is one operation, not a license to discard a
+        # subsequent navigation, search, typing, or other action.
+        return False
     if tokens[0] in allowed:return True
     # An explicit scope may precede the verb ("no Paint ... clique").
     # No ordinary utterance with an unrelated verb is authorized this way.
