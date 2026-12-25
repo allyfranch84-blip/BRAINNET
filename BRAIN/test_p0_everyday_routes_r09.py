@@ -681,6 +681,7 @@ def test_decider_quota_header_and_status_counter_are_not_inference(monkeypatch):
 def test_catalog_fallback_reads_shell_apps_folder_without_input(monkeypatch):
     import ui_motor_context as mc
     monkeypatch.setattr(mc,'_START_APPS_CACHE',(0.,()))
+    monkeypatch.setattr(mc,'_START_FOLDER_CACHE',(0.,()))
     run=Mock(side_effect=[SimpleNamespace(returncode=1,stdout=b''),
         SimpleNamespace(returncode=0,stdout=b'{"Name":"Calculadora","AppID":"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"}')])
     monkeypatch.setattr(mc.subprocess,'run',run)
@@ -717,3 +718,57 @@ def test_missing_catalog_does_not_hand_small_model_unrelated_start_tools(monkeyp
     result=ns['_run_native_semantic_plan'](bridge,'não abra a calculadora',task())
     assert result['dispatched'] is False
     bridge._open_semantic_application.assert_not_called()
+
+
+def test_partial_start_catalog_checks_apps_folder_only_on_true_miss(monkeypatch):
+    import ui_motor_context as mc
+    primary=[{'name':f'Outro {i}','id':f'local.{i}'} for i in range(8)]
+    calc={'name':'Calculadora','id':'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App'}
+    monkeypatch.setattr(mc,'start_app_catalog',lambda:primary)
+    extra=Mock(return_value=[calc])
+    monkeypatch.setattr(mc,'apps_folder_catalog',extra)
+    result,receipt=mc.resolve_start_application('calculadora',lambda:None)
+    assert result==calc and receipt=={'primary_count':8,'secondary_count':1,'binding':'BOUND','source':'APPS_FOLDER'}
+    extra.assert_called_once()
+    extra.reset_mock()
+    primary.extend([calc,{'name':'Calculadora','id':'different.app'}])
+    result,receipt=mc.resolve_start_application('calculadora',lambda:None)
+    assert result is None and receipt['binding']=='AMBIGUOUS'
+    extra.assert_not_called()
+    primary.pop()
+    result,receipt=mc.resolve_start_application('calculadora',lambda:None)
+    assert result==calc and receipt['source']=='START_CATALOG'
+    extra.assert_not_called()
+
+
+def test_partial_catalog_live_search_requires_verified_result_and_window(monkeypatch):
+    import ui_motor_context as mc
+    import threading
+    monkeypatch.setattr(mc,'start_app_catalog',lambda:[{'name':'Outro','id':'local.other'}])
+    monkeypatch.setattr(mc,'apps_folder_catalog',lambda:[])
+    monkeypatch.setitem(sys.modules,'causal_trajectory',SimpleNamespace(WindowsAppResolver=SimpleNamespace(_start_menu_lock=threading.RLock())))
+    monkeypatch.setitem(sys.modules,'execution_authority',SimpleNamespace(require_action_allowed=Mock()))
+    adapter=SimpleNamespace(observe_app=Mock(return_value=None),
+        open_start=Mock(return_value={'status':'VERIFIED','code':'START_SEARCH_FOCUS','dispatched':True}),
+        type_query=Mock(return_value={'status':'DISPATCHED','code':'QUERY_SENT_TO_SHELL','dispatched':True}),
+        select_app=Mock(return_value={'status':'UNCONFIRMED','code':'LOCAL_APP_RESULT_NOT_UNIQUE'}),
+        wait_app=Mock())
+    make=Mock(return_value=adapter)
+    monkeypatch.setattr(mc,'_StartAppAdapter',make)
+    receipt=mc.open_application_via_start('calculadora',None,None,task())
+    assert receipt['app_catalog']['source']=='LIVE_SEARCH_REFERENCE'
+    assert make.call_args.args[0]['identity_kind']=='LIVE_SEARCH_REFERENCE'
+    assert receipt['code']=='LOCAL_APP_RESULT_NOT_UNIQUE' and not receipt['goal_verified']
+    adapter.wait_app.assert_not_called()
+    adapter.select_app.return_value={'status':'DISPATCHED','code':'LOCAL_APP_RESULT_ACTIVATED_ONCE','dispatched':True}
+    adapter.wait_app.return_value={'pid':12,'hwnd':5}
+    receipt=mc.open_application_via_start('calculadora',None,None,task())
+    assert receipt['goal_verified'] and receipt['code']=='APP_WINDOW_VERIFIED'
+    assert [r['step'] for r in receipt['app_search_steps']]==['open_start','type_query','select_app','confirm_app']
+    assert mc.live_search_reference('calc & cmd') is None
+
+
+def test_live_search_never_treats_reference_or_empty_aumid_as_process_identity():
+    source=Path(__file__).with_name('ui_motor_context.py').read_text(encoding='utf-8')
+    assert "if not same and self.app.get('identity_kind')!='LIVE_SEARCH_REFERENCE':" in source
+    assert "same=bool(self.app.get('id'))" in source

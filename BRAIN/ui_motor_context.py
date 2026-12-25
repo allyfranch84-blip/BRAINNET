@@ -497,49 +497,105 @@ _START_APPS_CACHE=(0.,())
 _START_SHELLS=frozenset(('startmenuexperiencehost.exe','searchhost.exe','searchapp.exe','shellexperiencehost.exe'))
 
 
+_START_FOLDER_CACHE=(0.,())
+_START_APP_QUERY='Get-StartApps -ErrorAction Stop | Select-Object Name,AppID | ConvertTo-Json -Compress'
+_START_FOLDER_QUERY="$folder=(New-Object -ComObject Shell.Application).NameSpace('shell:AppsFolder'); if($null -eq $folder){exit 1}; @($folder.Items() | ForEach-Object { [PSCustomObject]@{Name=$_.Name;AppID=$_.Path} }) | ConvertTo-Json -Compress"
+
+
+def _read_start_catalog(script):
+    import json
+    prefix='[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); '
+    try:
+        proc=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',prefix+script],
+            capture_output=True,timeout=6,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        if proc.returncode or len(proc.stdout)>1024*1024:return ()
+        rows=json.loads(proc.stdout.decode('utf-8-sig'))
+        if isinstance(rows,dict):rows=[rows]
+        if not isinstance(rows,list):return ()
+        return tuple({'name':r['Name'],'id':r['AppID']} for r in rows if isinstance(r,dict)
+                     and isinstance(r.get('Name'),str) and 0<len(r['Name'])<=160
+                     and isinstance(r.get('AppID'),str) and 0<len(r['AppID'])<=512)
+    except (OSError,ValueError,subprocess.SubprocessError):return ()
+
+
+def apps_folder_catalog():
+    global _START_FOLDER_CACHE
+    now=time.monotonic()
+    if now-_START_FOLDER_CACHE[0]<120 and _START_FOLDER_CACHE[1]:return _START_FOLDER_CACHE[1]
+    out=_read_start_catalog(_START_FOLDER_QUERY)
+    if out:_START_FOLDER_CACHE=(now,out)
+    return out
+
+
 def start_app_catalog():
     global _START_APPS_CACHE
     now=time.monotonic()
     if now-_START_APPS_CACHE[0]<120 and _START_APPS_CACHE[1]:return _START_APPS_CACHE[1]
-    import json
-    prefix='[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); '
-    # AppsFolder is the Windows Shell's read-only application inventory.
-    # Some installations expose it even when Get-StartApps is missing or fails.
-    scripts=(
-        'Get-StartApps -ErrorAction Stop | Select-Object Name,AppID | ConvertTo-Json -Compress',
-        "$folder=(New-Object -ComObject Shell.Application).NameSpace('shell:AppsFolder'); if($null -eq $folder){exit 1}; @($folder.Items() | ForEach-Object { [PSCustomObject]@{Name=$_.Name;AppID=$_.Path} }) | ConvertTo-Json -Compress",
-    )
-    for script in scripts:
-        try:
-            proc=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',prefix+script],
-                capture_output=True,timeout=6,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-            if proc.returncode or len(proc.stdout)>1024*1024:continue
-            rows=json.loads(proc.stdout.decode('utf-8-sig'))
-            if isinstance(rows,dict):rows=[rows]
-            if not isinstance(rows,list):continue
-            out=tuple({'name':r['Name'],'id':r['AppID']} for r in rows if isinstance(r,dict)
-                      and isinstance(r.get('Name'),str) and 0<len(r['Name'])<=160
-                      and isinstance(r.get('AppID'),str) and 0<len(r['AppID'])<=512)
-            if out:
-                _START_APPS_CACHE=(now,out)
-                return out
-        except (OSError,ValueError,subprocess.SubprocessError):continue
-    return ()
+    out=_read_start_catalog(_START_APP_QUERY) or apps_folder_catalog()
+    if out:_START_APPS_CACHE=(now,out)
+    return out
+
+
+def _valid_app_label(target):
+    return (isinstance(target,str) and 1<=len(target.strip())<=120
+            and not any(ord(c)<32 or c in '<>|&;/\\:"' for c in target))
+
+
+def _bind_start_app_status(target,rows):
+    """Distinguish absence from ambiguity; never resolve an ambiguous exact name."""
+    from intent_grounding import canonical_app
+    if not _valid_app_label(target):return None,'INVALID_LABEL'
+    key=normalize(target)
+    canonical=canonical_app(target)
+    exact={r['id'].casefold():r for r in rows if normalize(r['name'])==key}
+    if len(exact)==1:return next(iter(exact.values())),'BOUND'
+    if exact:return None,'AMBIGUOUS'
+    if canonical:
+        aliases={r['id'].casefold():r for r in rows if canonical_app(r['name'])==canonical}
+        if len(aliases)==1:return next(iter(aliases.values())),'BOUND'
+        if aliases:return None,'AMBIGUOUS'
+    return None,'MISSING'
 
 
 def bind_start_app(target,rows):
     """Resolve only an actual listed app, with no web or shell-command fallback."""
+    return _bind_start_app_status(target,rows)[0]
+
+
+def resolve_start_application(target,check_active):
+    """Use the secondary inventory only on an actual miss, never on ambiguity."""
+    check_active()
+    rows=start_app_catalog()
+    app,code=_bind_start_app_status(target,rows)
+    receipt={'primary_count':len(rows),'secondary_count':None,'binding':code,
+             'source':'START_CATALOG' if app else 'NONE'}
+    if code=='MISSING':
+        check_active()
+        more=apps_folder_catalog()
+        check_active()
+        app,code=_bind_start_app_status(target,more)
+        receipt.update(secondary_count=len(more),binding=code,source='APPS_FOLDER' if app else 'NONE')
+    return app,receipt
+
+
+def live_search_reference(target):
+    """Permit search, not installation claims, from a validated app objective.
+
+    An independent verification identity is required; selecting the exact
+    uniquely observed local UIA app result is still mandatory before activation.
+    """
     from intent_grounding import canonical_app
-    if not isinstance(target,str) or not 1<=len(target.strip())<=120 or any(c in target for c in ('\n','\r','<','>','|','&',';','/','\\',':','"')):
-        return None
-    key=normalize(target)
+    if not _valid_app_label(target):return None
     canonical=canonical_app(target)
-    exact={r['id']:r for r in rows if normalize(r['name'])==key}
-    if len(exact)==1:return next(iter(exact.values()))
-    if exact:return None
     if canonical:
-        aliases={r['id']:r for r in rows if canonical_app(r['name'])==canonical}
-        if len(aliases)==1:return next(iter(aliases.values()))
+        return {'name':target,'id':'live-search:'+canonical,'identity_kind':'LIVE_SEARCH_REFERENCE'}
+    try:
+        from causal_trajectory import DynamicAppInventory
+        path,code=dynamic_launch_path(DynamicAppInventory().resolve_exact(target))
+        if not code:
+            return {'name':target,'id':'live-search:'+os.path.normcase(os.path.realpath(path)),
+                    'identity_kind':'LIVE_SEARCH_REFERENCE'}
+    except Exception:pass
     return None
 
 
@@ -648,7 +704,7 @@ class _StartAppAdapter:
             if not same and canonical:
                 same=(name in app_process_names(canonical) or canonical_app(name)==canonical
                       or (name=='applicationframehost.exe' and bool(hosted_app_window(canonical,hwnd))))
-            if not same:
+            if not same and self.app.get('identity_kind')!='LIVE_SEARCH_REFERENCE':
                 # AppUserModelID is identity rather than a caption. A packaged
                 # app may have a child process under ApplicationFrameHost.
                 candidates=[pid]
@@ -656,7 +712,7 @@ class _StartAppAdapter:
                     def child(ch,_):
                         candidates.append(win32process.GetWindowThreadProcessId(ch)[1]);return True
                     win32gui.EnumChildWindows(hwnd,child,None)
-                same=any(_process_aumid(p).casefold()==self.app['id'].casefold() for p in set(candidates))
+                same=bool(self.app.get('id')) and any(_process_aumid(p).casefold()==self.app['id'].casefold() for p in set(candidates))
             if not same:return None
             identity=inspect_window(hwnd)
             if identity and identity['pid']==pid and identity['started']==process.create_time():
@@ -818,17 +874,29 @@ def _process_aumid(pid):
 
 
 def open_application_via_start(app,eye,effector,budget,on_step=None):
-    """Single reusable skill for any unique, enumerated Start application."""
+    """Reusable Start search; a catalog is not required to locate a live result."""
     from causal_trajectory import WindowsAppResolver
     from execution_authority import require_action_allowed
     require_action_allowed('OPEN_APP');budget.check_active()
-    rows=start_app_catalog()
-    if not rows:return {'status':'TARGET_REQUIRED','code':'START_CATALOG_UNAVAILABLE','reply':'Catálogo de aplicativos do Windows indisponível (Get-StartApps e AppsFolder). Nenhuma entrada enviada.','dispatched':False,'goal_verified':False}
-    target=bind_start_app(app,rows)
-    if target is None:return {'status':'TARGET_REQUIRED','code':'START_APP_NOT_UNIQUE','reply':f'Aplicativo não identificado unicamente entre {len(rows)} entradas do catálogo Iniciar.','dispatched':False,'goal_verified':False}
+    target,receipt=resolve_start_application(app,budget.check_active)
+    if target is None and receipt['binding']=='MISSING':
+        budget.check_active()
+        target=live_search_reference(app)
+        if target:receipt['source']='LIVE_SEARCH_REFERENCE'
+    summary=f"Catálogo: {receipt['primary_count']} entradas iniciais"
+    if receipt['secondary_count'] is not None:summary+=f", {receipt['secondary_count']} complementares"
+    summary+=f" · {receipt['binding']} · {receipt['source']}."
+    if target is None:
+        code={'AMBIGUOUS':'START_APP_AMBIGUOUS','INVALID_LABEL':'START_APP_INVALID_LABEL'}.get(receipt['binding'],'START_APP_MISSING')
+        return {'status':'TARGET_REQUIRED','code':code,'reply':summary+' Nenhum alvo verificável; nenhuma entrada enviada.',
+                'dispatched':False,'goal_verified':False,'app_catalog':receipt}
     lock=WindowsAppResolver._start_menu_lock
     if not lock.acquire(blocking=False):return {'status':'BUSY','code':'START_BUSY','reply':'Outra busca está em curso.','dispatched':False,'goal_verified':False}
-    try:return execute_start_app_skill(target,_StartAppAdapter(target,eye,effector,budget),budget.check_active,on_step)
+    try:
+        result=execute_start_app_skill(target,_StartAppAdapter(target,eye,effector,budget),budget.check_active,on_step)
+        result['app_catalog']=receipt
+        result['reply']=summary+'\n'+result['reply']
+        return result
     finally:lock.release()
 
 
