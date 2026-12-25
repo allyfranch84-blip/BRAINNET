@@ -1553,7 +1553,10 @@ def execute_scoped_button_plan(plan,initial,observe,invoke,check_active,emit=Non
         outcome=invoke(matches[0])
         sent=outcome.get('status') not in ('ACTION_BLOCKED',)
         dispatched=dispatched or sent
-        if not sent:return finish('UI_INVOKE_BLOCKED')
+        if not sent:
+            result=finish('UI_INVOKE_BLOCKED')
+            result['blocked_reason']=str(outcome.get('reason') or 'UNKNOWN')[:160]
+            return result
         after=observe(wait=True,before=fresh)
         changed=_display_delta(fresh,after) if after is not None else []
         different=after is not None and fresh!=after

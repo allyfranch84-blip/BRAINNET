@@ -1,0 +1,9 @@
+# R42 — atividade do usuário entre planejamento e execução
+
+Evidência real R41: abertura verificada novamente, e dois pedidos internos retornaram USER_INPUT_CHANGED antes de qualquer entrada. A implementação antiga comparava toda a tarefa com um contador global de input capturado antes da inferência. Uma liberação tardia da tecla usada para enviar a mensagem ou movimento de mouse durante a espera podia invalidar um plano mesmo com a janela e os controles intactos. Não há evidência de qual evento específico mudou o contador no PC.
+
+A nova fronteira distingue observação/planejamento (sem entrada) de atuação. Antes de transferir foco, após confirmar a janela, após a amostra DeskForge e entre etapas concluídas, a rota pode obter outro recibo de input, quando o usuário estiver inativo por 750 ms, a janela autorizada e todos os controles/estados observados permanecerem idênticos, e o contador não mudar durante a nova inspeção. Espera limitada a 4 s por fronteira, sem repetir inferência nem enviar cliques. Troca de janela não autorizada, mudança de interface e atividade contínua continuam sendo bloqueios.
+
+No atuador serializado e na observação posterior a cada ação, o tick permanece estritamente vinculado à entrada individual: alteração durante despacho/observação impede confirmar o efeito e continuar. Nunca se reancora uma operação de efeito incerto. Diagnóstico de bloqueio preserva a razão do atuador. DeskForge continua ensinando pontos com verificações independentes, sem mover o mouse físico.
+
+Teste real pendente: comando com a Calculadora aberta, confirmação UI_INPUT_REANCHORED, execução de cada etapa, verificação do texto final e memória DeskForge. Testes simulados verificam reancoragem após atividade, recusa diante de foco/estado alterado e parada após despacho incerto.

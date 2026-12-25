@@ -1111,3 +1111,47 @@ def test_r41_deskforge_coordinates_persist_only_after_native_agreement(tmp_path)
     assert hint['point']==(230,330) and hint['requires_native_revalidation'] and not hint['action_authorized']
     assert restored.button_hotspot(moved,[{**shifted[0],'rect':(201,301,215,315)},shifted[1]],shifted[0]) is None
     assert restored.button_hotspot({**moved,'app':'another.exe'},shifted,shifted[0]) is None
+
+
+def test_r42_reanchor_after_read_only_inference_allows_old_input_tick_to_change():
+    from uia_control_executor import reanchor_ui_input
+    t=[0.]
+    snapshots=iter([{'tick':20,'idle_ms':0},{'tick':21,'idle_ms':120},{'tick':21,'idle_ms':850},{'tick':21,'idle_ms':870}])
+    r=reanchor_ui_input({'buttons':['observed']},(101,202),observe=lambda:{'buttons':['observed']},
+        foreground=lambda:202,snapshot=lambda:next(snapshots),check_active=lambda:None,deadline=5.,
+        clock=lambda:t[0],sleep=lambda seconds:t.__setitem__(0,t[0]+seconds))
+    assert r['code']=='UI_INPUT_REANCHORED' and r['baseline']['tick']==21 and r['focus']==202
+    assert t[0]>0
+
+
+@pytest.mark.parametrize('scene,focus,expected',[({'buttons':['changed']},101,'UI_SCENE_CHANGED'),
+    ({'buttons':['observed']},999,'FOCUS_CHANGED')])
+def test_r42_reanchor_never_admits_changed_scene_or_unrelated_focus(scene,focus,expected):
+    from uia_control_executor import reanchor_ui_input
+    r=reanchor_ui_input({'buttons':['observed']},(101,202),observe=lambda:scene,
+        foreground=lambda:focus,snapshot=lambda:{'tick':45,'idle_ms':1000},
+        check_active=lambda:None,deadline=time.monotonic()+4)
+    assert r['code']==expected and 'baseline' not in r
+
+
+def test_r42_input_that_never_becomes_idle_times_out_without_dispatch():
+    from uia_control_executor import reanchor_ui_input
+    now=[0.]
+    scan=Mock()
+    r=reanchor_ui_input({'buttons':['observed']},(101,),observe=scan,
+        foreground=lambda:101,snapshot=lambda:{'tick':int(now[0]*1000),'idle_ms':0},
+        check_active=lambda:None,deadline=5,wait_seconds=.35,clock=lambda:now[0],
+        sleep=lambda s:now.__setitem__(0,now[0]+s))
+    assert r['code']=='USER_INPUT_BUSY';scan.assert_not_called()
+
+
+def test_r42_change_during_dispatch_is_not_rebased_or_claimed():
+    from ui_motor_context import execute_scoped_button_plan,scoped_button_snapshot
+    snap=scoped_button_snapshot({'pid':5},[_r39_row(1,'2'),_r39_row(4,'0','TextControl')])
+    invoke=Mock(return_value={'status':'GOAL_UNVERIFIED'})
+    result=execute_scoped_button_plan({'steps':[0,0],'expected':'22'},snap,
+        lambda wait=False,before=None:None if wait else snap,invoke,lambda:None)
+    assert result['code']=='UI_EFFECT_UNCONFIRMED';invoke.assert_called_once()
+    result=execute_scoped_button_plan({'steps':[0],'expected':'2'},snap,lambda **kw:snap,
+        Mock(return_value={'status':'ACTION_BLOCKED','reason':'FOCUS_CHANGED'}),lambda:None)
+    assert result['blocked_reason']=='FOCUS_CHANGED' and not result['dispatched']

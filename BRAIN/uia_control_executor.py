@@ -16,6 +16,41 @@ def last_input_snapshot():
     except (OSError,AttributeError):return None
 
 
+def reanchor_ui_input(expected_scene,allowed_focuses,*,observe,foreground,snapshot,check_active,deadline,
+                      clock=None,sleep=None,wait_seconds=4.):
+    """Read-only execution boundary: fresh idle receipt plus unchanged UI.
+    A pre-planning keyboard release or pointer movement is not itself a veto.
+    Never use this to certify a change after a dispatched operation.
+    """
+    import time
+    clock=clock or time.monotonic;sleep=sleep or time.sleep
+    end=min(deadline,clock()+wait_seconds)
+    allowed=set(allowed_focuses)-{None,0}
+    if not allowed:return {'code':'FOCUS_UNKNOWN'}
+    last_code='USER_INPUT_BUSY'
+    while clock()<end:
+        check_active()
+        before_focus=foreground()
+        if before_focus and before_focus not in allowed:return {'code':'FOCUS_CHANGED'}
+        first=snapshot()
+        if not first or type(first.get('tick')) is not int or type(first.get('idle_ms')) is not int:
+            last_code='UI_INPUT_UNKNOWN'
+        elif before_focus in allowed and first['idle_ms']>=750:
+            scene=observe()
+            check_active()
+            second=snapshot()
+            after_focus=foreground()
+            if after_focus and after_focus not in allowed:return {'code':'FOCUS_CHANGED'}
+            if after_focus==before_focus and second and second.get('tick')==first['tick'] and second.get('idle_ms',0)>=750:
+                if scene is None or scene!=expected_scene:return {'code':'UI_SCENE_CHANGED'}
+                return {'code':'UI_INPUT_REANCHORED','baseline':second,'focus':after_focus}
+            last_code='USER_INPUT_BUSY'
+        else:
+            last_code='FOCUS_UNKNOWN' if not before_focus else 'USER_INPUT_BUSY'
+        sleep(min(.10,max(0.,end-clock())))
+    return {'code':last_code}
+
+
 def activate_ui_control(descriptor, action, *, value=None, baseline_input=None):
     """Called inside the actuator lock, in one dedicated COM-initialized thread."""
     require_action_allowed('ACTIVATE_UI_CONTROL')

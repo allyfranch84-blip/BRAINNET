@@ -4911,7 +4911,7 @@ class BrainnetBridge:
         from ui_motor_context import (_app_windows,same_window,scoped_button_snapshot,
             scoped_button_plan_prompt,scoped_button_plan_schema,diagnose_scoped_button_plan,scoped_button_refs,
             execute_scoped_button_plan,activate_selected_window,stable_foreground,hit_target)
-        from uia_control_executor import last_input_snapshot
+        from uia_control_executor import last_input_snapshot,reanchor_ui_input
         from execution_authority import authorization_scope
         from adaptive_resource_controller import BudgetExhausted
         from focus_isolation import suspend_master_shell_focus
@@ -4931,21 +4931,30 @@ class BrainnetBridge:
                 return None
             scope=getattr(self,'_active_workspace_chat',None)
             memory=getattr(self,'_cognitive_context',None)
-            baseline=last_input_snapshot()
+            baseline=None
             initial_focus=win32gui.GetForegroundWindow()
-            if not baseline:return fail('UI_INPUT_UNKNOWN')
+            if not initial_focus:return fail('FOCUS_UNKNOWN')
             def active():
                 budget.check_active()
                 if (getattr(self,'_active_workspace_chat',None)!=scope or
                         getattr(self,'_cognitive_context',None) is not memory):raise ValueError('DELIBERATION_SCOPE_CHANGED')
-            def scan(foreground=False):
+            def scan(foreground=False,guard_input=False):
                 active()
                 if not same_window(window,foreground=foreground):return None
-                current=last_input_snapshot()
-                if not current or current['tick']!=baseline['tick']:return None
+                def input_stable():
+                    current=last_input_snapshot()
+                    return bool(baseline and current and current['tick']==baseline['tick'])
+                if guard_input and not input_stable():return None
                 rows=self._kernel.eye.scan_uia_properties(window['hwnd'],max_controls=1200,max_depth=24)
-                if not same_window(window,foreground=foreground):return None
+                if not same_window(window,foreground=foreground) or (guard_input and not input_stable()):return None
                 return scoped_button_snapshot(window,rows)
+            def reanchor(scene,allowed,*,foreground=False):
+                nonlocal baseline
+                receipt=reanchor_ui_input(scene,allowed,observe=lambda:scan(foreground),
+                    foreground=win32gui.GetForegroundWindow,snapshot=last_input_snapshot,
+                    check_active=active,deadline=budget.deadline_monotonic)
+                if receipt['code']=='UI_INPUT_REANCHORED':baseline=receipt['baseline']
+                return receipt
             initial=scan()
             if not initial or not initial['buttons']:return fail('UI_BUTTONS_UNAVAILABLE')
             refs=scoped_button_refs(initial)
@@ -4984,25 +4993,36 @@ class BrainnetBridge:
             self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'scoped_button_plan','kind':'intent_decision',
                 'state':'OBSERVED','timestamp':time.time(),'stage':'scoped_button_plan','model':inference.model,
                 'summary':'Plano do LLM: '+' → '.join(initial['buttons'][j]['name'] for j in plan['steps'])})
-            suspend_master_shell_focus(65.)
-            current=last_input_snapshot()
-            if not current or current['tick']!=baseline['tick']:return fail('USER_INPUT_CHANGED')
-            if stable_foreground(deadline=budget.deadline_monotonic)!=initial_focus:return fail('FOCUS_CHANGED')
-            focus=activate_selected_window(window,initial_focus,deadline=budget.deadline_monotonic)
+            # Read-only deliberation can outlast the user's Send key release.
+            # Establish fresh authority only after current focus/UI and idle
+            # input are confirmed. Never rebase a partially executed action.
+            lease=reanchor(initial,(initial_focus,window['hwnd']))
+            if lease['code']!='UI_INPUT_REANCHORED':return fail(lease['code'])
+            focus=activate_selected_window(window,lease['focus'],deadline=budget.deadline_monotonic)
             if focus['status']!='READY':return fail(focus['code'])
+            suspend_master_shell_focus(65.)
+            lease=reanchor(initial,(window['hwnd'],),foreground=True)
+            if lease['code']!='UI_INPUT_REANCHORED':return fail(lease['code'])
+            last_scene=initial
             # The input stream belongs to the user. Do not inject a physical click or keyboard shortcut.
             def observe(wait=False,before=None):
-                if not wait:return scan(True)
+                nonlocal last_scene
+                if not wait:
+                    last_scene=scan(True)
+                    return last_scene
                 end=min(budget.deadline_monotonic,time.monotonic()+2.)
                 last=None
                 while time.monotonic()<end:
                     active();time.sleep(.18)
-                    last=scan(True)
+                    # Input is locked to the dispatched step for causal observation.
+                    last=scan(True,guard_input=True)
                     if last is None:return None
                     if last!=before:
                         time.sleep(.15);active()
-                        settled=scan(True)
-                        if settled==last:return last
+                        settled=scan(True,guard_input=True)
+                        if settled==last:
+                            last_scene=last
+                            return last
                 return last if last==before else None
             anchored=observe()
             if anchored!=initial:return fail('UI_SCENE_CHANGED')
@@ -5058,9 +5078,18 @@ class BrainnetBridge:
                     'summary':str(receipt.get('button') or '')+' · '+receipt['code']})
             active()
             suspend_master_shell_focus(25.)
-            if observe()!=anchored:return fail('UI_SCENE_CHANGED_AFTER_VISUAL_TEACHING')
+            lease=reanchor(anchored,(window['hwnd'],),foreground=True)
+            if lease['code']!='UI_INPUT_REANCHORED':
+                result=fail(lease['code'],'Plano de interface após observação visual: '+lease['code']+'. Nenhuma entrada enviada.')
+                result['deskforge_button_receipts']=visual_receipts
+                return result
+            self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'scoped_button_plan','kind':'operation_receipt',
+                'state':'OBSERVED','timestamp':time.time(),'stage':'scoped_button_plan','summary':'UI_INPUT_REANCHORED · janela e controles revalidados; entrada física inativa.'})
             def invoke(button):
                 active()
+                # Only between fully observed steps, never after an uncertain dispatch.
+                lease=reanchor(last_scene,(window['hwnd'],),foreground=True)
+                if lease['code']!='UI_INPUT_REANCHORED':return {'status':'ACTION_BLOCKED','reason':lease['code']}
                 if not getattr(self._kernel,'loop',None) or not self._kernel.loop.is_running():return {'status':'ACTION_BLOCKED'}
                 descriptor={**button,'hwnd':window['hwnd'],'pid':window['pid'],'process_started':window['started'],
                             'control_started':window.get('app_started',window['started'])}
@@ -5087,6 +5116,7 @@ class BrainnetBridge:
             result['reply']='Plano do LLM ('+inference.model+'): '+' → '.join(initial['buttons'][j]['name'] for j in plan['steps'])
             result['reply']+='\n'+str(len(steps))+'/'+str(len(plan['steps']))+' etapas tentadas · '+result['code']+'.'
             if steps:result['reply']+='\n'+'\n'.join(str(x['ordinal'])+'. '+x['button']+' · '+x['code'] for x in steps)
+            if result.get('blocked_reason'):result['reply']+='\nBloqueio antes de entrada: '+str(result['blocked_reason'])+'.'
             if result['observed_result']:result['reply']+='\nTexto de resultado observado: '+'; '.join(result['observed_result'])
             if visual_receipts:result['reply']+='\nDeskForge: '+'; '.join(str(x.get('button') or '')+' · '+x['code']+(' '+str(x['point']) if x.get('point') else '') for x in visual_receipts)
             result['reply']+='\nSem mouse físico; não repeti entradas incertas.'
