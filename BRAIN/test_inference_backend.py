@@ -650,3 +650,15 @@ def test_compact_intent_uses_complete_chat_response_without_native_thinking():
     assert payload['stream'] is False and payload['think'] is False
     assert payload['format']==schema() and payload['options']['num_predict']==128
     assert json.loads(result.text)['effect']=='observe_screen'
+
+
+def test_router_encoder_cpu_only_option_preserves_local_embed_transport():
+    from inference_backend import EmbeddingRequest
+    model='all-minilm:latest'
+    payload={'model':model,'embeddings':[[1.,0.],[0.,1.]],'prompt_eval_count':4}
+    opener=Mock(return_value=Response(json.dumps(payload).encode()))
+    backend=HTTPInferenceBackend('http://127.0.0.1:11435',model,'ollama',opener=opener)
+    r=backend.embed(EmbeddingRequest(inputs=('teste','perfil'),model=model,cpu_only=True))
+    body=json.loads(opener.call_args.args[0].data)
+    assert body['options']=={'num_gpu':0} and body['truncate'] is False
+    assert r.vectors==((1.,0.),(0.,1.))

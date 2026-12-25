@@ -140,6 +140,7 @@ class EmbeddingRequest:
     timeout: float = 60.0
     request_id: Optional[str] = None
     cancellation_event: Optional[threading.Event] = None
+    cpu_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -561,7 +562,8 @@ class HTTPInferenceBackend(InferenceBackend):
         try:
             self._check(rid,event,deadline)
             body={"model":model,"input":list(request.inputs),"truncate":False}
-            if model.casefold().rsplit("/",1)[-1].split(":",1)[0] == "qwen3-embedding":
+            if type(request.cpu_only) is not bool:raise ConfigurationError("Politica CPU invalida",rid)
+            if request.cpu_only or model.casefold().rsplit("/",1)[-1].split(":",1)[0] == "qwen3-embedding":
                 body["options"]={"num_gpu":0}
             req=Request(self.endpoint+"/api/embed",data=json.dumps(body).encode("utf-8"),
                         headers={"Content-Type":"application/json"})

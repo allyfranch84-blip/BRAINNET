@@ -15,6 +15,7 @@ def operational_state(bridge,model=None):
         'browser_cursor':cap('_move_browser_cursor',browser,'Mover, clicar e rolar no navegador interno, com aba/alvo observados'),
         'browser_navigation':cap('_internal_browser_command',shell,'Abrir aba, navegar e pesquisar com verificação'),
         'screen_observation':cap('_read_visible_content',sensor('perceptual_present') and vision,'Observar monitor autorizado por OCR, cor, contraste, contornos e frequências espaciais; inicialização sob demanda'),
+        'screen_scene':cap('_read_semantic_screen_scene',sensor('perceptual_present'),'Descrever o quadro atual de um monitor autorizado usando o observador visual local e DeskForge, sem executar ações'),
         'interface_observation':cap('_read_contextual_browser',browser,'Observar DOM e controles da aba carregada'),
         'visual_diagram':cap('_generate_explanatory_visual',True,'Produzir diagramas e ilustrações vetoriais declarativas'),
         'observed_drawing':cap('_draw_situated_browser',browser or (sensor('perceptual_present') and vision),'Reconstruir estrutura observada da página ou amostra geométrica do monitor'),

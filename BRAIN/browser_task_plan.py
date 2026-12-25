@@ -419,7 +419,7 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,con
     remaining=getattr(budget,'deadline_monotonic',0)-time.monotonic()
     failed_route=(decision is None and receipt.get('code') in (
         'INFERENCE_INVALIDRESPONSE','INFERENCE_REASONINGLOOP','EMPTY_OUTPUT',
-        'INVALID_JSON','INVALID_FIELDS','TRUNCATED_OUTPUT','INVALID_SCREEN_SCOPE') and remaining>=25)
+        'INVALID_JSON','INVALID_FIELDS','TRUNCATED_OUTPUT','INVALID_SCREEN_SCOPE','INVALID_OBSERVATION_GOAL') and remaining>=25)
     if (receipt.get('code')!='DELIBERATION_SCOPE_CHANGED'
             and not diagnostic_only and not recovery and (invalid_observation or situated_question or failed_route)):
         # A failed classification is not an instruction. One bounded second

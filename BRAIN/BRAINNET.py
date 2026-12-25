@@ -6550,6 +6550,64 @@ class BrainnetBridge:
             return reply('EDITOR_PROJECT_DRAFT',summary,editor_draft_id=draft['id'],editor_model=draft['model'],editor_generation=attempts,project_plan=plan)
         finally:store.end(scope)
 
+    def _intent_embedding_candidates(self,text,budget):
+        """Local-only semantic shortlist. The encoder never selects authority,
+        targets or operations. It is skipped when unavailable or under pressure.
+        """
+        from adaptive_resource_controller import BudgetExhausted
+        from intent_translation import INTENT_PROFILES,choose_route_encoder,ranked_intent_candidates
+        from inference_backend import EmbeddingRequest,supervised_conversation_backend,_local_endpoint,local_http_opener
+        import psutil
+        if not isinstance(text,str) or not 0<len(text.strip())<=1800:return {'status':'SKIPPED'}
+        budget.check_active()
+        if budget.deadline_monotonic-time.monotonic()<18 or budget.limits.inference_calls-budget.inference_calls_used<3:
+            return {'status':'SKIPPED_BUDGET'}
+        model=None;operation_id=None
+        try:
+            endpoint=_local_endpoint(OLLAMA_GENERATE_URL.removesuffix('/api/generate'))
+            with local_http_opener()(endpoint+'/api/tags',timeout=min(1.5,budget.deadline_monotonic-time.monotonic())) as response:
+                catalog=json.loads(response.read(1024*1024))
+            budget.check_active()
+            selected=choose_route_encoder(catalog.get('models',[]),psutil.virtual_memory().available)
+            if selected is None:return {'status':'UNAVAILABLE_OR_PRESSURE'}
+            model,digest=selected
+            # Only cache static capability vectors, never the user's text or vector.
+            cached=getattr(self,'_intent_profile_vectors',None)
+            key=(model,digest,INTENT_PROFILES)
+            profiles=cached[1] if isinstance(cached,tuple) and len(cached)==2 and cached[0]==key else None
+            inputs=(text,) if profiles is not None else (text,*(v for _,v in INTENT_PROFILES))
+            operation_id=budget.begin_inference(estimated_tokens=0)
+            budget.record_inference('ollama',model,'INFERENCE_RUNNING')
+            self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'intent_embedding','kind':'model_selected',
+                'state':'INFERENCE_RUNNING','backend':'ollama','model':model,'stage':'intent_embedding',
+                'timestamp':time.time(),'summary':'Comparando a intenção com capacidades conhecidas por embeddings locais (CPU).'})
+            backend=supervised_conversation_backend(getattr(self._kernel,'inference_supervisor',None),endpoint,model)
+            r=backend.embed(EmbeddingRequest(inputs=inputs,model=model,timeout=min(5,budget.deadline_monotonic-time.monotonic()),
+                request_id=budget.task_id+'-intent-embedding',cancellation_event=budget.cancellation_event,cpu_only=True))
+            budget.check_active()
+            vectors=r.vectors if profiles is None else (r.vectors[0],*profiles)
+            rank=ranked_intent_candidates(vectors)
+            if not rank:
+                self._intent_profile_vectors=None
+                return {'status':'INVALID_VECTORS','model':model}
+            if profiles is None:self._intent_profile_vectors=(key,tuple(r.vectors[1:]))
+            budget.finish_inference(operation_id,reported_tokens=0,reported_input_tokens=r.input_tokens)
+            operation_id=None
+            budget.record_inference('ollama',model,'INFERENCE_FINISHED')
+            self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'intent_embedding','kind':'route_decision',
+                'state':'OBSERVED','model':model,'stage':'intent_embedding','timestamp':time.time(),
+                'summary':'Hipóteses semânticas: '+', '.join(x['effect'] for x in rank)+'. Não são autorização nem decisão final.'})
+            return {'status':'RANKED','model':model,'candidates':rank}
+        except BudgetExhausted:
+            raise
+        except Exception:
+            budget.check_active()
+            return {'status':'UNAVAILABLE','model':model}
+        finally:
+            if operation_id is not None:
+                budget.finish_inference(operation_id,confirmed=False)
+                budget.record_inference('ollama',model,'INFERENCE_FAILED')
+
     def _read_semantic_screen_scene(self,scope,budget):
         # Typed observation goal, not a synthetic textual command. Reuse the
         # same memory/monitor checks and DeskForge-first consumer as fast paths.

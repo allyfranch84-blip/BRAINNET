@@ -373,3 +373,124 @@ def test_bridge_semantic_consumer_calls_existing_visual_observer(monkeypatch):
     kernel=object();b=SimpleNamespace(_kernel=kernel)
     r=ns['_read_semantic_screen_scene'](b,{'number':1},Budget())
     assert r['status']=='VISUAL_HYPOTHESIS' and observed==[(kernel,{'number':1})]
+
+
+@pytest.mark.parametrize('effect,kind,target',[
+    ('observe','digital','monitor 1'),('observe','physical','monitor 1'),
+    ('observe','physical',''),('observe','digital',''),
+    ('observe','digital','monitor'),('observe_screen','physical','monitor 1'),
+])
+def test_observation_contract_accepts_grounded_physical_and_digital(effect,kind,target):
+    b=Bridge(encoded(effect,kind,target))
+    calls=[]
+    b._read_semantic_screen_scene=lambda scope,budget:(
+        calls.append(scope) or {'status':'VISUAL_HYPOTHESIS','dispatched':False})
+    r=planner.deliberate(b,'descreva o que está no monitor 1',Budget())
+    assert r['status']=='VISUAL_HYPOTHESIS'
+    assert calls==[{'number':1}] and len(b.calls)==1
+    assert r['intent_translation']['effect']=='observe_screen'
+    assert r['intent_translation']['proposal_effect']==effect
+    assert r['intent_translation']['proposal_kind']==kind
+
+@pytest.mark.parametrize('text,kind,target',[
+    ('descreva o monitor 1','digital','monitor 2'),
+    ('descreva o monitor 1 e monitor 2','digital',''),
+    ('descreva o monitor 1 ou 2','physical','monitor'),
+    ('não descreva o monitor 1','physical','monitor 1'),
+    ('descreva o monitor principal','digital',''),
+    ('descreva o monitor 123','digital',''),
+    ('descreva o monitor 1','abstract','monitor 1'),
+])
+def test_observe_alias_rejects_ambiguous_or_unsafe_sensor(text,kind,target):
+    goal,code=intent.parse(encoded('observe',kind,target),text)
+    assert goal is None and code=='INVALID_OBSERVATION_GOAL'
+
+def test_browser_observation_unmodified_without_screen_entity():
+    goal,code=intent.parse(encoded('observe','digital'),'qual conteúdo está nessa página?')
+    assert code=='TRANSLATED' and goal=={'effect':'observe','kind':'digital','target':''}
+
+def test_bad_observation_recovery_changes_transport_stage_once():
+    import time
+    b=Bridge('')
+    calls=[]
+    def infer(prompt,**kwargs):
+        calls.append(kwargs)
+        raw=encoded('observe','abstract','monitor 1') if len(calls)==1 else encoded('observe','physical','monitor 1')
+        return SimpleNamespace(text=raw,finish_reason='stop',model='brainnet-qwen3:0.6b-q8',output_tokens=21)
+    b._budgeted_conversation=infer
+    b._read_semantic_screen_scene=lambda scope,budget:{'status':'VISUAL_HYPOTHESIS','dispatched':False,'scope':scope}
+    budget=Budget();budget.deadline_monotonic=time.monotonic()+90
+    r=planner.deliberate(b,'descreva o que está no monitor 1',budget)
+    assert r['status']=='VISUAL_HYPOTHESIS' and r['scope']=={'number':1}
+    assert len(calls)==2 and calls[1]['vehicle_stage']=='intent_recovery'
+    assert calls[1]['intent_retry_from']=='brainnet-qwen3:0.6b-q8'
+    assert r['intent_translation']['first_pass']['code']=='INVALID_OBSERVATION_GOAL'
+
+def test_embedding_prototypes_rank_by_cosine_and_reject_bad_vectors():
+    vectors=[(1.,0.)]+[(.9,.1) if label=='observe_screen' else (0.,1.) for label,_ in intent.INTENT_PROFILES]
+    rank=intent.ranked_intent_candidates(vectors)
+    assert rank[0]['effect']=='observe_screen' and rank[0]['cosine']>.99 and len(rank)==3
+    vectors[0]=(0.,0.)
+    assert intent.ranked_intent_candidates(vectors)==[]
+
+def test_encoder_catalog_priority_and_pressure():
+    entries=[{'name':'all-minilm:latest','digest':'a','size':50*1024**2},
+        {'name':'qwen3-embedding:0.6b-q8','digest':'q','size':650*1024**2}]
+    assert intent.choose_route_encoder(entries,6*1024**3)==('qwen3-embedding:0.6b-q8','q')
+    assert intent.choose_route_encoder(entries,4*1024**3)==('all-minilm:latest','a')
+    assert intent.choose_route_encoder(entries,2*1024**3) is None
+    assert intent.choose_route_encoder([entries[0],entries[0]],6*1024**3) is None
+    assert intent.choose_route_encoder([dict(entries[1],remote_host='remote')],6*1024**3) is None
+
+def test_embedding_shortlist_is_consumed_but_cannot_override_model_decision():
+    b=Bridge(encoded('answer','abstract'))
+    b._intent_embedding_candidates=lambda text,budget:{'status':'RANKED','model':'qwen3-embedding:0.6b-q8',
+        'candidates':[{'effect':'observe_screen','cosine':.95}]}
+    def infer(prompt,**kwargs):
+        assert '"semantic_candidates"' in prompt and '"cosine": 0.95' in prompt
+        return SimpleNamespace(text=b.raw,finish_reason='stop',model='local',output_tokens=10)
+    b._budgeted_conversation=infer
+    b._read_semantic_screen_scene=lambda *_:pytest.fail('similarity cannot capture')
+    r=planner.deliberate(b,'Explique o funcionamento de um monitor',Budget(),answer=lambda:{'status':'CONVERSATION','dispatched':False})
+    assert r['status']=='CONVERSATION'
+    assert r['intent_translation']['embedding_model']=='qwen3-embedding:0.6b-q8'
+
+def test_missing_encoder_does_not_block_model():
+    b=Bridge(encoded('observe','physical','monitor 1'))
+    b._intent_embedding_candidates=lambda text,budget:{'status':'UNAVAILABLE_OR_PRESSURE'}
+    b._read_semantic_screen_scene=lambda scope,budget:{'status':'VISUAL_HYPOTHESIS','dispatched':False,'scope':scope}
+    r=planner.deliberate(b,'descreva o que está no monitor 1',Budget())
+    assert r['status']=='VISUAL_HYPOTHESIS' and r['intent_translation']['embedding_status']=='UNAVAILABLE_OR_PRESSURE'
+
+
+def test_bridge_embedding_uses_installed_encoder_on_cpu_and_caches_only_capabilities(monkeypatch):
+    import ast,time
+    from pathlib import Path
+    import psutil,inference_backend
+    from adaptive_resource_controller import SharedTaskBudget,ExecutionLimits
+    tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8'))
+    fn=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=='_intent_embedding_candidates')
+    ns={'time':time,'json':json,'OLLAMA_GENERATE_URL':'http://127.0.0.1:11435/api/generate'}
+    exec(compile(ast.Module(body=[fn],type_ignores=[]),'BRAINNET.py','exec'),ns)
+    class Response:
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def read(self,*args):
+            return json.dumps({'models':[{'name':'qwen3-embedding:0.6b-q8','digest':'local','size':600*1024**2}]}).encode()
+    monkeypatch.setattr(inference_backend,'local_http_opener',lambda:lambda *a,**k:Response())
+    monkeypatch.setattr(psutil,'virtual_memory',lambda:SimpleNamespace(available=6*1024**3))
+    requests=[]
+    def embed(req):
+        requests.append(req)
+        return SimpleNamespace(vectors=tuple((1.,0.) for _ in req.inputs),input_tokens=10)
+    monkeypatch.setattr(inference_backend,'supervised_conversation_backend',lambda *a:SimpleNamespace(embed=embed))
+    bridge=SimpleNamespace(_kernel=SimpleNamespace(),_push_event=lambda *a:None)
+    budget=SharedTaskBudget('test','FAST',time.monotonic()+90,Event(),ExecutionLimits(8,8,3,4096))
+    a=ns['_intent_embedding_candidates'](bridge,'mensagem privada de teste',budget)
+    b=ns['_intent_embedding_candidates'](bridge,'outra mensagem',budget)
+    assert a['status']==b['status']=='RANKED'
+    assert requests[0].cpu_only is True and requests[0].model=='qwen3-embedding:0.6b-q8'
+    assert len(requests[0].inputs)==len(intent.INTENT_PROFILES)+1 and requests[1].inputs==('outra mensagem',)
+    assert len(bridge._intent_profile_vectors[1])==len(intent.INTENT_PROFILES)
+    assert 'mensagem privada' not in repr(bridge._intent_profile_vectors)
+    assert budget.snapshot()['inference_calls_used']==2 and budget.snapshot()['inflight']==0
