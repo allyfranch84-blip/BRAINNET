@@ -593,3 +593,20 @@ def test_decider_native_application_is_grounded_and_routes_without_second_model(
     result=deliberate(bridge,text,task(),pretranslated=(decision,{'code':'TRANSLATED'}))
     assert result['status']=='EFFECT_VERIFIED'
     bridge._open_semantic_application.assert_called_once()
+
+
+def test_compact_model_evidence_binds_original_clause_without_repeating_tokens():
+    import json
+    from system_intent import validate_native_plan
+    text='abra o menu iniciar e clique em configurações'
+    model={'status':'execute','steps':[{'op':'open_start_menu','evidence':'menu iniciar'},
+                                       {'op':'open_settings_from_start','evidence':'configurações'}]}
+    plan,code=validate_native_plan(json.dumps(model),text)
+    assert code=='NATIVE_PLAN_VALIDATED' and len(plan['steps'])==2
+    model['steps'][1]['evidence']='configuraçõe'
+    assert validate_native_plan(json.dumps(model),'abra o menu iniciar e clique em configuraçõe')[0]
+    model['steps'][1]['evidence']='configurações'
+    assert validate_native_plan(json.dumps(model),'abra o menu iniciar e não clique em configurações')[0] is None
+    assert validate_native_plan(json.dumps(model),'abra o menu iniciar e apague arquivos e clique em configurações')[0] is None
+    app={'status':'execute','steps':[{'op':'open_application','evidence':'calculadora'}]}
+    assert validate_native_plan(json.dumps(app),'abra a calculadora')[0]['steps'][0]['capability']=='open_application'

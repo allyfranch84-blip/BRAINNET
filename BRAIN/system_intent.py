@@ -593,9 +593,9 @@ def native_plan_prompt(text):
     return ('Planeje o pedido atual em português, pelo significado, mesmo com erro de digitação. '
             'Ferramentas: open_start_menu = abrir/mostrar menu Iniciar; click_start_menu = clicar no botão Iniciar; '
             'open_settings_from_start = selecionar Configurações dentro do Iniciar após abri-lo; open_application = abrir qualquer aplicativo local instalado usando busca do Iniciar, informe target literal (nome do aplicativo). Não use open_application para sites ou entidades web. '
-            'Para pedido composto, gere cada etapa na ordem necessária. evidence: copie a cláusula original inteira, sem corrigir a ortografia. '
+            'Para pedido composto, gere cada etapa na ordem necessária. evidence: copie somente o nome literal do alvo (pode copiar a cláusula completa), sem corrigir a ortografia. '
             'Não transforme perguntas, negações, hipóteses ou pedidos fora das ferramentas em ações. Nesses casos use other ou uncertain e steps vazio. '
-            'Responda apenas JSON status e steps. Exemplo de estrutura: {"status":"execute","steps":[{"op":"open_start_menu","evidence":"abra o menu iniciar"}]}. '
+            'Responda apenas JSON status e steps. Exemplo de estrutura: {"status":"execute","steps":[{"op":"open_start_menu","evidence":"menu iniciar"}]}. '
             'Pedido: '+json.dumps(text,ensure_ascii=False))
 
 
@@ -648,17 +648,21 @@ def validate_native_plan(raw,text):
         pos=text.casefold().find(anchor.casefold(),offset)
         if pos<offset:return None,'NATIVE_EVIDENCE_ORDER'
         gap=normalize(text[offset:pos]).strip(' ,;.!').split()
-        if any(word not in allowed_gap for word in gap):return None,'NATIVE_EVIDENCE_INCOMPLETE'
+        # The planner can emit a compact target span rather than repeat all
+        # words. Bind its action to the original intervening positive clause;
+        # this validation never selects the operation or invents a target.
+        while gap and gap[0] in allowed_gap:gap.pop(0)
+        clause=' '.join(gap+[anchor])
         if op=='open_application':
             from intent_grounding import ground_plan
-            target=item.get('target')
+            target=item.get('target') or anchor
             if len(row['steps'])!=1 or not isinstance(target,str) or not literal_span(anchor,target):return None,'NATIVE_TARGET_UNBOUND'
             try:grounded=ground_plan(text,{'status':'execute','steps':[{'action':'open_app','target':target}]})
             except (ValueError,TypeError):return None,'NATIVE_TARGET_UNBOUND'
             compiled.append({'capability':'open_application','activation':'start_search','target':grounded['steps'][0]['target']})
             bindings.append({'op':op,'label_match':'LITERAL_APP'})
         else:
-            match=_bind_native_evidence(op,anchor)
+            match=_bind_native_evidence(op,clause)
             if match is None:return None,'NATIVE_TARGET_UNBOUND'
             compiled.append({'capability':'open_start_menu' if op=='click_start_menu' else op,
                              'activation':NATIVE_PLAN_OPS[op][0]})

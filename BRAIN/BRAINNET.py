@@ -4901,14 +4901,21 @@ class BrainnetBridge:
             if attempt and budget.deadline_monotonic-time.monotonic()<30:break
             try:
                 prompt=native_plan_prompt(text)
-                if attempt:prompt='Reconsidere somente as ferramentas declaradas e copie as cláusulas literais completas. '+prompt
+                if attempt:prompt='Reconsidere somente as ferramentas declaradas e copie os nomes literais dos alvos. '+prompt
                 inference=self._budgeted_conversation(prompt,return_result=True,structured_intent=True,
                     vehicle_stage='native_plan_recovery' if attempt else 'native_plan',
                     intent_schema=native_plan_schema(),intent_retry_from=attempts[-1].get('model') if attempts else None)
                 if getattr(inference,'finish_reason',None) in ('length','max_tokens','timeout_partial'):
                     plan,code=None,'TRUNCATED_OUTPUT'
                 else:plan,code=validate_native_plan(inference.text,text)
-                attempts.append({'model':inference.model,'code':code,
+                ops=[]
+                try:
+                    raw=json.loads(inference.text)
+                    from system_intent import NATIVE_PLAN_OPS
+                    if isinstance(raw,dict) and isinstance(raw.get('steps'),list):
+                        ops=[r.get('op') for r in raw['steps'][:2] if isinstance(r,dict) and isinstance(r.get('op'),str) and r['op'] in NATIVE_PLAN_OPS]
+                except (TypeError,ValueError):pass
+                attempts.append({'model':inference.model,'code':code,'proposal_ops':ops,
                                  'tokens':inference.output_tokens,'finish_reason':inference.finish_reason})
             except BudgetExhausted:raise
             except Exception as exc:
@@ -4929,7 +4936,7 @@ class BrainnetBridge:
         if not plan or plan.get('status')!='READY':
             if plan and plan.get('status')=='OTHER':
                 return None  # permit the existing separate conversational/web route
-            diagnostic='; '.join((a.get('model') or 'modelo não confirmado')+' / '+a['code'] for a in attempts)
+            diagnostic='; '.join((a.get('model') or 'modelo não confirmado')+' / '+a['code']+(' / '+','.join(a['proposal_ops']) if a.get('proposal_ops') else '') for a in attempts)
             return {'status':'CLARIFICATION_REQUIRED','reply':'O LLM não confirmou um plano nativo completo. Nenhuma entrada enviada. '+diagnostic,
                     'logs':[],'dispatched':False,'goal_verified':False,'native_plan':proposal,'semantic_learning_blocked':True}
         budget.check_active()
