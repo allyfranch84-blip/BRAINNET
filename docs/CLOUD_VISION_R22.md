@@ -5,3 +5,5 @@ Teste real R21: Henrique relatou ações de abertura e cursor funcionando; visã
 - Imagem publicamente compartilhável e sem dados pessoais/confidenciais, apenas na autorização explícita. Não é visão contínua nem comando físico. A resposta não é verificação factual do conteúdo.
 - Testes isolam quadro válido, quadro inválido, HTTP 503, zero fallback e uma solicitação multimodal. Testes de rede/atuador são simulados; nova confirmação em Windows ainda necessária.
 - Referências: https://openrouter.ai/blog/tutorials/send-image-to-llm/ e https://learn.openrouter.ai/courses/first-request/when-a-request-fails .
+
+- Controle negativo da hipótese de falha do sensor: `teste-visao` gera JPEG sintético 1024×576, duas cores escolhidas localmente e ordem oculta ao modelo. Sem captura do desktop. Compara a resposta estruturada ao gabarito. Acerto comprova somente percepção do quadro sintético; 503 em ambos os casos aponta para rota multimodal, mesmo sem captura real.

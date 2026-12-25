@@ -4722,6 +4722,23 @@ class BrainnetBridge:
             confirmed=(result.get('status')=='EFFECT_VERIFIED' and result.get('goal_verified') is True
                        and own.get('physical_input_dispatched') is False)
             return {**result,'goal_verified':confirmed}
+        if name=='observe_visual_fixture' and args=={} and scope=='teste-visao':
+            # Diagnostic control: generate pixels locally without reading the desktop.
+            import base64,io,random
+            from PIL import Image
+            palette={'red':(220,35,35),'green':(35,180,35),'blue':(35,65,220),'yellow':(235,215,35)}
+            left,right=random.SystemRandom().sample(list(palette),2)
+            frame=Image.new('RGB',(1024,576),palette[left])
+            output=io.BytesIO()
+            try:
+                frame.paste(palette[right],(512,0,1024,576))
+                frame.save(output,format='JPEG',quality=82)
+                raw=output.getvalue()
+                return {'status':'OBSERVED','code':'SYNTHETIC_FRAME_CREATED','dispatched':False,
+                        'image':'data:image/jpeg;base64,'+base64.b64encode(raw).decode('ascii'),
+                        'expected':{'left':left,'right':right},
+                        'frame_metadata':{'sent_width':1024,'sent_height':576,'jpeg_bytes':len(raw)}}
+            finally:output.close();frame.close()
         if name=='observe_monitor' and args=={} and scope in ('monitor1','monitor2'):
             # Explicitly public monitor scope, one capture only. Never include
             # other screens, titles, OCR, chat memory, or the native desktop path.

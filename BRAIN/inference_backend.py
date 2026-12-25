@@ -1472,6 +1472,7 @@ _CLOUD_OPERATION_SCOPES={
     'cursor':('move_own_cursor',),
     'monitor1':('observe_monitor',),
     'monitor2':('observe_monitor',),
+    'teste-visao':('observe_visual_fixture',),
 }
 _CLOUD_TOOL_DESCRIPTIONS={
     'inspect_start_menu':'Observe se o menu Iniciar esta aberto.',
@@ -1479,6 +1480,7 @@ _CLOUD_TOOL_DESCRIPTIONS={
     'open_application':'Abra somente o aplicativo explicitamente autorizado no escopo; confirme a janela.',
     'move_own_cursor':'Mova apenas o cursor virtual da BrainNet, nao o mouse humano.',
     'observe_monitor':'Capture uma unica imagem do monitor explicitamente autorizado como publico.',
+    'observe_visual_fixture':'Gere um quadro geometrico sintetico sem acessar a tela real.',
 }
 _CLOUD_DIRECTION=('left','right','up','down','any')
 
@@ -1579,7 +1581,7 @@ def cloud_operational_command(text,budget,execute,*,opener=None):
     head,sep,goal=text.strip().partition('::')
     words=head.split()
     if not sep or len(words)!=4 or words[0].casefold()!='/modelo' or words[1].casefold() not in ('operar-publico','operar-publico-coleta'):
-        return done('CLOUD_SCOPE_REQUIRED','Use /modelo operar-publico <id> <iniciar|paint|notepad|calculator|cursor|monitor1|monitor2> :: <objetivo público>. A escolha do escopo autoriza somente essa capacidade; monitor envia uma captura pública à nuvem.')
+        return done('CLOUD_SCOPE_REQUIRED','Use /modelo operar-publico <id> <iniciar|paint|notepad|calculator|cursor|monitor1|monitor2|teste-visao> :: <objetivo público>. A escolha do escopo autoriza somente essa capacidade; monitor envia uma captura pública à nuvem.')
     _,mode,model,scope=words;goal=goal.strip()
     collection=mode.casefold()=='operar-publico-coleta'
     if scope not in _CLOUD_OPERATION_SCOPES or not _cloud_public_text(goal,4000) or not goal:
@@ -1605,45 +1607,57 @@ def cloud_operational_command(text,budget,execute,*,opener=None):
         pricing=data.get('pricing')
         if not isinstance(pricing,dict) or not {'prompt','completion'}<=pricing.keys() or not all(_free_zero(v) for v in pricing.values()):
             return done('CLOUD_PRICE_UNCONFIRMED','Preço zero não confirmado; nenhuma inferência enviada.')
-        if scope.startswith('monitor') and 'image' not in ((data.get('architecture') or {}).get('input_modalities') or []):
+        if (scope.startswith('monitor') or scope=='teste-visao') and 'image' not in ((data.get('architecture') or {}).get('input_modalities') or []):
             return done('CLOUD_MODALITY_REJECTED','Modelo não anuncia entrada de imagem.')
-        if scope in ('monitor1','monitor2'):
+        if scope in ('monitor1','monitor2','teste-visao'):
+            synthetic=scope=='teste-visao'
+            sensor='observe_visual_fixture' if synthetic else 'observe_monitor'
             # A user-selected public monitor is an explicit, read-only sensor
             # operation, not an action plan. Capture once, then use the documented
             # text+image Chat Completions envelope in one inference.
             protocol='DIRECT_MULTIMODAL'
             phase='LOCAL_CAPTURE'
             budget.check_active()
-            try:observed=execute(scope,'observe_monitor',{},budget)
+            try:observed=execute(scope,sensor,{},budget)
             except Exception:observed={}
             if not isinstance(observed,dict):observed={}
             if observed.get('status')!='OBSERVED':
                 code=observed.get('code')
                 if not isinstance(code,str) or not code.isascii() or not code.replace('_','').isalnum() or len(code)>64:code='CAPTURE_UNCONFIRMED'
-                receipts.append({'tool':'observe_monitor','status':'UNAVAILABLE','code':code,'dispatched':False,'effect_verified':False})
+                receipts.append({'tool':sensor,'status':'UNAVAILABLE','code':code,'dispatched':False,'effect_verified':False})
                 return done('CLOUD_CAPTURE_FAILED','A captura local não foi confirmada; nenhuma imagem enviada.')
             try:image=_cloud_image(observed.get('image'))
             except Exception:image=None
             if not image:return done('CLOUD_CAPTURE_INVALID','O sensor não produziu uma imagem válida; nenhuma imagem enviada.')
             meta=observed.get('frame_metadata')
-            receipt={'tool':'observe_monitor','status':'OBSERVED','code':'MONITOR_FRAME_CAPTURED','dispatched':False,'effect_verified':False}
+            receipt={'tool':sensor,'status':'OBSERVED' if not synthetic else 'SYNTHETIC','code':'SYNTHETIC_FRAME_CREATED' if synthetic else 'MONITOR_FRAME_CAPTURED','dispatched':False,'effect_verified':False}
             if isinstance(meta,dict):
                 safe={k:meta[k] for k in ('source_width','source_height','sent_width','sent_height','jpeg_bytes','luma_range')
                       if type(meta.get(k)) is int and 0<=meta[k]<=10000000}
                 if safe:receipt['frame_metadata']=safe
             receipts.append(receipt)
             phase='IMAGE_INFERENCE'
-            row=_cloud_job({**profile,'role':'vision'},goal,
-                           'Interprete o quadro atual do monitor; descreva elementos e funções observáveis. Não invente detalhes.',
+            expected=observed.get('expected') if synthetic else None
+            if synthetic and (not isinstance(expected,dict) or set(expected)!={'left','right'} or expected['left'] not in ('red','green','blue','yellow') or expected['right'] not in ('red','green','blue','yellow') or expected['left']==expected['right']):
+                return done('CLOUD_CAPTURE_INVALID','Gabarito do quadro sintético inválido.')
+            row=_cloud_job({**profile,'role':'vision',**({'instructions':''} if synthetic else {})},
+                           'Teste público de percepção visual.' if synthetic else goal,
+                           'Identifique as duas cores dominantes à esquerda e à direita da imagem. Responda apenas JSON com as chaves left e right e valores em inglês entre red, green, blue, yellow.' if synthetic else 'Interprete o quadro atual do monitor; descreva elementos e funções observáveis. Não invente detalhes.',
                            image,key,budget,transport,secrets,collection,catalog_confirmed=True)
             if row.get('cost_usd_reported')==0:costs.append(0)
             image=None
             status=row.get('status','UNAVAILABLE')
             dimensions=receipt.get('frame_metadata',{})
-            detail='Captura local confirmada.'
+            detail='Quadro sintético criado; não acessei o monitor.' if synthetic else 'Captura local confirmada.'
             if dimensions.get('sent_width') and dimensions.get('sent_height'):
                 detail+=' Quadro preparado para envio: '+str(dimensions['sent_width'])+' × '+str(dimensions['sent_height'])+' px, '+str(dimensions.get('jpeg_bytes',0))+' bytes JPEG.'
             if status in ('RESPONSE','PARTIAL') and row.get('text'):
+                if synthetic:
+                    try:answer=json.loads(row['text']);match=status=='RESPONSE' and answer==expected
+                    except Exception:match=False
+                    return {**done('CLOUD_VISUAL_FIXTURE_VERIFIED' if match else 'CLOUD_VISUAL_FIXTURE_UNCONFIRMED',
+                                  detail+' Gabarito local: '+json.dumps(expected)+'. '+('Acertou ambas as cores.' if match else 'Não confirmou ambas as cores no formato pedido.'),row['text']),
+                            'synthetic_fixture_match':match}
                 return done('OBSERVED' if status=='RESPONSE' else 'CLOUD_VISUAL_PARTIAL',
                             detail+' Resposta multimodal recebida; conteúdo ainda não verificado independentemente.',row['text'])
             http=row.get('http_status')

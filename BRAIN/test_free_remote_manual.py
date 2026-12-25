@@ -509,3 +509,19 @@ def test_invalid_visual_frame_never_sent(cloud_vault):
     r=backend.cloud_operational_command(op_command('monitor1'),budget(),execute,opener=transport)
     assert r['status']=='CLOUD_CAPTURE_INVALID'
     assert transport.call_count==1
+
+
+def test_synthetic_vision_control_verifies_known_colors_without_desktop(cloud_vault):
+    import base64
+    assert backend._store_api_key('openrouter_super','fixture-super-key')['ok']
+    image='data:image/jpeg;base64,'+base64.b64encode(b'\xff\xd8\xfffixture').decode()
+    transport=Mock(side_effect=[op_catalog(vision=True),op_response({'content':'{"left":"blue","right":"green"}'})])
+    execute=Mock(return_value={'status':'OBSERVED','image':image,'dispatched':False,
+                              'expected':{'left':'blue','right':'green'}})
+    cmd=op_command('teste-visao','Teste a percepção.').replace('operar-publico','operar-publico-coleta')
+    r=backend.cloud_operational_command(cmd,budget(),execute,opener=transport)
+    assert r['status']=='CLOUD_VISUAL_FIXTURE_VERIFIED' and r['synthetic_fixture_match'] is True
+    assert r['goal_verified'] is False and r['cloud_tool_receipts'][0]['status']=='SYNTHETIC'
+    assert execute.call_args.args[1]=='observe_visual_fixture' and transport.call_count==2
+    payload=json.loads(transport.call_args.args[0].data)
+    assert '"left": "blue"' not in str(payload) and 'expected' not in str(payload)
