@@ -909,6 +909,11 @@ class BrainnetBridge:
         if isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision':
             from desktop_visual_grounding import preview_deskforge_target
             if preview_deskforge_target(text):task_deadline=max(task_deadline,90)
+        from visual_attention import screen_scene_request
+        scene_query=screen_scene_request(text)
+        if scene_query and (not surface or isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision'):
+            task_deadline=max(task_deadline,100)
+            chat_extra=max(chat_extra,300)
         from conversation_policy import task_token_limit
         task_budget = SharedTaskBudget(uuid.uuid4().hex, effective, time.monotonic() + task_deadline,
                                        current_authorization(), ExecutionLimits(8, MAX_CHUNKS+1 if long_reading_request else 8, limits['visual_steps'],
@@ -974,6 +979,11 @@ class BrainnetBridge:
                     result=mouse_command(self,text,task_budget,command_chat_scope)
                 elif not surface and (motion_intent:=direct_motion(text)):
                     result=self._route_own_cursor(motion_intent)
+                elif not surface and scene_query is not None:
+                    from visual_attention import observe_screen_scene
+                    from perception_route import report as scene_report
+                    result=observe_screen_scene(self._kernel,scene_query,
+                        report=lambda stage,status,message,**fields:scene_report(self,task_budget,stage,status,message,**fields))
                 elif not surface and (read_request:=observation_request(text)):
                     result=observe_requested(self._kernel,read_request)
                 elif text.strip().casefold()=='/identidade historico':
@@ -2234,6 +2244,14 @@ class BrainnetBridge:
         if search_intent is not None:
             contextual=self._contextual_browser_search(*search_intent)
             if contextual is not None:return contextual
+        from visual_attention import screen_scene_request,observe_screen_scene
+        scene_request=screen_scene_request(prompt_raw)
+        if not physical_lab and scene_request is not None:
+            from adaptive_resource_controller import current_task_budget
+            from perception_route import report as scene_report
+            budget=current_task_budget.get()
+            return observe_screen_scene(self._kernel,scene_request,
+                report=lambda stage,status,message,**fields:scene_report(self,budget,stage,status,message,**fields))
         from browser_context_read import read_surface_request
         if not physical_lab and read_surface_request(prompt_raw) is not None:
             return self._read_situated_interface(prompt_raw, quick=focus_query in ('o que esta na tela','oque esta na tela'))
@@ -3796,8 +3814,16 @@ class BrainnetBridge:
                 info=reobserve_native_function(self,target,field,concept,budget)
                 return bool(info and info.get('concept')==concept and not functional_conflict(info,concept)
                             and native_control(target,field).get('status')=='TARGET_OBSERVED')
+            def specialist_report(status,message):
+                actual=getattr(budget,'selected_model',None) if status in ('INFERENCE_RUNNING','INFERENCE_FINISHED','INFERENCE_FAILED') else None
+                route_report(self,budget,'DESKFORGE_GROUND',status,message,actual if isinstance(actual,str) else model,backend='llama.cpp-local')
             observation=locate_deskforge(target,monitors,plan,budget,supervisor=specialist_supervisor,
-                memory=memory,verify_hotspot=verify_hotspot,attention=getattr(self._kernel,'visual_attention',None),report=lambda status,message:route_report(self,budget,'DESKFORGE_GROUND',status,message,model))
+                memory=memory,verify_hotspot=verify_hotspot,attention=getattr(self._kernel,'visual_attention',None),report=specialist_report)
+            if observation.get('actual_model'):
+                receipt['visual_model_actual']=observation['actual_model']
+                receipt['verified_context_steps']=observation.get('verified_context_steps')
+                receipt['cache_prompt_requested']=observation.get('cache_prompt_requested')
+                receipt['cache_tokens_reported']=observation.get('cache_tokens_reported')
             if observation.get('source')=='LOCAL_HOTSPOT_REOBSERVED':
                 model='hotspot-FHRR+UIA'
                 receipt['visual_model']=model
@@ -7939,6 +7965,9 @@ class BrainnetBridge:
 
     def _run_remembered_plan(self, plan, budget, initial, ui_window, ui_foreground, present, source, source_label, *, key):
         result=self._execute_motor_plan(plan,budget,initial,ui_window,ui_foreground,present,source,source_label,key=key)
+        # Compact DeskForge context derives only from the current real motor receipt.
+        recorder=getattr(budget,'record_verified_desktop_step',None)
+        if callable(recorder):recorder(plan,result)
         try:
             window=result.get('context_window')
             self._cognitive_context.record(budget.task_id,plan['steps'],result,window)
@@ -8047,7 +8076,7 @@ class BrainnetBridge:
                 window=outcome['window']
                 with self._p4_lock:
                     self._ui_motor_window=window
-                return {'status':'EFFECT_VERIFIED','reply':f"{window['app']} aberto e verificado; contexto definido automaticamente (HWND {window['hwnd']}, PID {window['pid']}). Use /ui controls.",'logs':[],'dispatched':outcome['dispatched'],'context_window':window}
+                return {'status':'EFFECT_VERIFIED','code':outcome.get('code'),'reply':f"{window['app']} aberto e verificado; contexto definido automaticamente (HWND {window['hwnd']}, PID {window['pid']}). Use /ui controls.",'logs':[],'dispatched':outcome['dispatched'],'context_window':window}
             return {'status':outcome['status'],'code':outcome['code'],'reply':f"Abertura de {app}: {outcome['code']}.",'logs':[],'dispatched':outcome['dispatched']}
         if plan['steps'][0]['action'] in ('move_to','click_target'):
             step = plan['steps'][0]
@@ -8831,11 +8860,23 @@ class BrainnetBridge:
             from adaptive_resource_controller import current_task_budget
             from perception_route import report as route_report
             budget=current_task_budget.get()
-            return preview_deskforge(self._kernel,manager.preview,context,data,focus_target,budget,
-                report=lambda status,message:route_report(self,budget,'DESKFORGE_PREVIEW',status,message,'DeskForge-Qwen3.5-4B'))
+            def specialist_report(status,message):
+                actual=getattr(budget,'selected_model',None) if status in ('INFERENCE_RUNNING','INFERENCE_FINISHED','INFERENCE_FAILED') else None
+                route_report(self,budget,'DESKFORGE_PREVIEW',status,message,
+                    actual if isinstance(actual,str) else 'DeskForge-Qwen3.5-4B',backend='llama.cpp-local')
+            return preview_deskforge(self._kernel,manager.preview,context,data,focus_target,budget,report=specialist_report)
         if not (data and data.get('regiao')) and re.search(r'\b(regi[ãa]o|[áa]rea)\s+(marcada|selecionada|demarcada)\b',text,re.I):
             return {**result,'status':'TARGET_REQUIRED','reply':'Marque a região na prévia com um clique ou arraste. Os contornos numerados são automáticos.'}
-        from visual_attention import asks_motion,numbered_shape,observation_request,observe_requested
+        from visual_attention import asks_motion,numbered_shape,observation_request,observe_requested,screen_scene_request,observe_screen_scene
+        scene=screen_scene_request(text)
+        if scene is not None:
+            from adaptive_resource_controller import current_task_budget
+            from perception_route import report as scene_report
+            budget=current_task_budget.get()
+            receipt=lambda stage,status,message,**fields:scene_report(self,budget,stage,status,message,**fields)
+            if data:return observe_screen_scene(self._kernel,scene,preview=manager.preview,context=context,data=data,report=receipt)
+            if scene['number'] is not None:return observe_screen_scene(self._kernel,scene,report=receipt)
+            return {**result,'status':'TARGET_REQUIRED','reply':'Inicie a prévia ou indique o monitor a observar.'}
         request=observation_request(text,live=True)
         if request:
             if data:

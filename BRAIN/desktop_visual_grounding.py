@@ -66,7 +66,22 @@ def deskforge_enabled(*,transport=None,supervisor=None):
     except (OSError,ValueError,TypeError,http.client.HTTPException):
         return supervisor is not None and supervisor.deskforge_configured()
 
-def deskforge_task(plan):
+# Fixed semantic step codes only: no stored prompts/screens, labels or coordinates.
+_DESKFORGE_STEPS={
+    'APP_OPEN_VERIFIED':'Opened the current application (verified).',
+    'CURSOR_TARGET_VERIFIED':'Moved cursor to a target (position verified).',
+}
+
+def deskforge_context_steps(budget,window=None):
+    """Bounded current-task, current-window evidence from the real motor."""
+    if budget is None or window is None:return ()
+    budget.check_active()
+    getter=getattr(budget,'verified_desktop_steps',None)
+    steps=getter(window) if callable(getter) else ()
+    if not isinstance(steps,(tuple,list)):return ()
+    return tuple(step for step in steps[-3:] if isinstance(step,str) and step in _DESKFORGE_STEPS)
+
+def deskforge_task(plan,*,steps=()):
     role=plan.get('target_role')
     target=plan.get('target')
     if role not in TARGET_ROLES or not isinstance(target,str) or not 1<=len(target)<=180:
@@ -74,10 +89,12 @@ def deskforge_task(plan):
     concept=concept_for(role,plan.get('target_concept'))
     # Literal user reference plus abstract affordance, not a raw chat or a
     # command to type text. Only locate the already planned target.
+    evidence='; '.join(_DESKFORGE_STEPS[step] for step in steps[-3:] if isinstance(step,str) and step in _DESKFORGE_STEPS) if isinstance(steps,(list,tuple)) else ''
     return ("Task: Locate the "+FUNCTIONS.get(concept,ROLES[role])+
             " described by the user as "+json.dumps(target,ensure_ascii=False)+
             ". Predict its location as one click coordinate; do not perform an action."
-            "\n\nActions already taken:\n(none -- this is the first step)\nNext action:")
+            "\n\nActions already taken (same task and window, verified):\n"+
+            (evidence or "No verified prior action for this task and window.")+"\nNext action:")
 
 def deskforge_point(raw,region):
     """Accept decimal fractions only; never guess pixels or a 0..1000 scale."""
@@ -107,25 +124,34 @@ def _deskforge_http(method,path,payload,timeout):
         return json.loads(data)
     finally:conn.close()
 
-def deskforge_query(image,plan,timeout,*,transport=None):
+def deskforge_request(image,prompt,timeout,*,system=DESKFORGE_SYSTEM,max_tokens=64,
+                      response_format=None,transport=None,check_active=None,on_dispatch=None):
+    """One independent, local multimodal request; never execute the response."""
+    if (not isinstance(prompt,str) or not prompt or len(prompt)>1400
+            or not isinstance(system,str) or not system or len(system)>1800
+            or type(max_tokens) is not int or not 1<=max_tokens<=256):
+        raise ValueError('DESKFORGE_PROMPT_BUDGET')
+    if response_format is not None:
+        if not isinstance(response_format,dict) or len(json.dumps(response_format))>2048:
+            raise ValueError('DESKFORGE_RESPONSE_SCHEMA_BUDGET')
     transport=transport or _deskforge_http
+    check_active=check_active or (lambda:None)
     started=time.monotonic()
     def remaining():
+        check_active()
         left=timeout-(time.monotonic()-started)
         if left<=0:raise TimeoutError('DESKFORGE_DEADLINE')
         return left
     catalog=transport('GET','/v1/models',None,min(3,remaining()))
     model=_deskforge_model_id(catalog)
-    # A native llama.cpp slot is a measured admission signal. Never pile
-    # screenshots on a busy external UI session or a previous timed-out call.
+    # Confirm an unused single slot before preparing the only current image.
     slots=transport('GET','/slots',None,min(2,remaining()))
     if isinstance(slots,dict):slots=slots.get('value')
     if not isinstance(slots,list) or len(slots)!=1 or not isinstance(slots[0],dict):
         raise ValueError('DESKFORGE_SLOT_UNCONFIRMED')
     if slots[0].get('is_processing') is not False:
         raise ValueError('DESKFORGE_SLOT_BUSY')
-    # An independent request per action: one current image and compact task.
-    # No conversation, screenshots from earlier actions or image persistence.
+    remaining()
     reduced=image.copy()
     if reduced.width*reduced.height>2_097_152:
         factor=math.sqrt(2_097_152/(reduced.width*reduced.height))
@@ -135,15 +161,37 @@ def deskforge_query(image,plan,timeout,*,transport=None):
         if data.tell()>8*1024*1024:raise ValueError('DESKFORGE_IMAGE_BUDGET')
         url='data:image/png;base64,'+base64.b64encode(data.getvalue()).decode('ascii')
     payload={'model':model,'messages':[
-        {'role':'system','content':DESKFORGE_SYSTEM},
+        {'role':'system','content':system},
         {'role':'user','content':[{'type':'image_url','image_url':{'url':url}},
-                                  {'type':'text','text':deskforge_task(plan)}]}],
-        'temperature':0,'max_tokens':64,'stream':False,
+                                  {'type':'text','text':prompt}]}],
+        'temperature':0,'max_tokens':max_tokens,'stream':False,
+        # llama.cpp's native completion option; no cache erase or second POST
+        # if the external build doesn't support it. Logical context is already
+        # independent. Actual reuse remains unknown without a usage receipt.
+        'cache_prompt':False,
         'chat_template_kwargs':{'enable_thinking':False}}
-    value=transport('POST','/v1/chat/completions',payload,remaining())
+    if response_format is not None:payload['response_format']=response_format
+    post_timeout=remaining()
+    if on_dispatch is not None:on_dispatch(model)
+    value=transport('POST','/v1/chat/completions',payload,post_timeout)
+    remaining()
     choice=value['choices'][0]
     if choice.get('finish_reason')!='stop':raise ValueError('DESKFORGE_INCOMPLETE')
-    return choice['message']['content'],value.get('usage',{})
+    usage=value.get('usage',{})
+    if not isinstance(usage,dict):usage={}
+    usage=dict(usage)
+    usage['deskforge_actual_model']=model
+    usage['deskforge_cache_prompt_requested']=False
+    timings=value.get('timings')
+    cache_n=timings.get('cache_n') if isinstance(timings,dict) else None
+    if cache_n is None and isinstance(usage.get('prompt_tokens_details'),dict):
+        cache_n=usage['prompt_tokens_details'].get('cached_tokens')
+    usage['deskforge_cache_tokens_reported']=cache_n if type(cache_n) is int and cache_n>=0 else None
+    return choice['message']['content'],usage
+
+def deskforge_query(image,plan,timeout,*,transport=None,steps=(),check_active=None,on_dispatch=None):
+    return deskforge_request(image,deskforge_task(plan,steps=steps),timeout,
+        transport=transport,check_active=check_active,on_dispatch=on_dispatch)
 
 def locate_deskforge(window,monitors,plan,budget,*,capture=None,owner=None,valid=None,
                      query=None,memory_check=None,report=lambda *a:None,supervisor=None,memory=None,verify_hotspot=None,attention=None):
@@ -172,7 +220,6 @@ def _locate_deskforge(window,monitors,plan,budget,*,capture=None,owner=None,vali
         from ui_ocr_grounding import _capture,_owner
         capture=capture or _capture;owner=owner or _owner
     valid=valid or same_geometry
-    query=query or deskforge_query
     def result(status,**extra):return {'status':status,'source':'LOCAL_DESKFORGE_POINT',**extra}
     region=region_for(window,monitors,plan.get('monitor'))
     if not region:return result('VISUAL_SCOPE_UNCONFIRMED')
@@ -235,18 +282,35 @@ def _locate_deskforge(window,monitors,plan,budget,*,capture=None,owner=None,vali
         if memory_check()<3*1024**3:return result('VISUAL_RESOURCE_PRESSURE')
         stage='INFERENCE'
         budget.reserve('visual')
-        op=budget.begin_inference(estimated_tokens=64)
-        budget.record_inference('llama.cpp-local',DESKFORGE_MODEL,'INFERENCE_RUNNING')
+        op=None;actual_model=None
+        def dispatch(model):
+            nonlocal op,actual_model
+            budget.check_active()
+            op=budget.begin_inference(estimated_tokens=64);actual_model=model
+            budget.record_inference('llama.cpp-local',model,'INFERENCE_RUNNING')
+            report('INFERENCE_RUNNING','DeskForge POST: uma imagem atual; modelo '+model+'.')
         try:
-            report('INFERENCE_RUNNING','DeskForge: uma imagem atual e uma lacuna funcional.')
-            raw,usage=query(image,plan,min(45,remaining-6))
+            report('PROCESSING','DeskForge: verificando catálogo, slot e imagem atual.')
+            steps=deskforge_context_steps(budget,window)
+            if query is None:
+                raw,usage=deskforge_query(image,plan,min(45,remaining-6),steps=steps,
+                    check_active=budget.check_active,on_dispatch=dispatch)
+            else:
+                # Injection remains compatible with deterministic existing tests.
+                dispatch(DESKFORGE_MODEL)
+                raw,usage=query(image,plan,min(45,remaining-6))
         except Exception:
-            budget.finish_inference(op,confirmed=False)
-            budget.record_inference('llama.cpp-local',DESKFORGE_MODEL,'INFERENCE_FAILED')
+            if op is not None:
+                budget.finish_inference(op,confirmed=False)
+                budget.record_inference('llama.cpp-local',actual_model,'INFERENCE_FAILED')
+                report('INFERENCE_FAILED','DeskForge: retorno do POST não confirmado.')
+            else:
+                report('INCOMPLETE','DeskForge: preflight não confirmou a chamada; nenhuma inferência enviada.')
             raise
         budget.finish_inference(op,reported_tokens=usage.get('completion_tokens'),
                                 reported_input_tokens=usage.get('prompt_tokens'))
-        budget.record_inference('llama.cpp-local',DESKFORGE_MODEL,'INFERENCE_FINISHED')
+        budget.record_inference('llama.cpp-local',actual_model,'INFERENCE_FINISHED')
+        report('INFERENCE_FINISHED','DeskForge: resposta do modelo recebida; localização será revalidada.')
         budget.check_active()
         stage='VALIDATION'
         candidate=deskforge_point(raw,region)
@@ -264,7 +328,9 @@ def _locate_deskforge(window,monitors,plan,budget,*,capture=None,owner=None,vali
         return result('VISUAL_CANDIDATE',**candidate,roi=region,role=plan['target_role'],
             concept=concept,features=signature(image) if memory is not None and concept!='other' else None,
             digest=digest(fresh),pixel_stability_verified=True,ownership_sampled=True,
-            semantic_verified=False,attention_mode='DESKFORGE_EXPLORATION')
+            semantic_verified=False,attention_mode='DESKFORGE_EXPLORATION',verified_context_steps=len(steps),
+            cache_prompt_requested=usage.get('deskforge_cache_prompt_requested'),cache_tokens_reported=usage.get('deskforge_cache_tokens_reported'),
+            actual_model=actual_model)
     except BudgetExhausted:raise
     except Exception as exc:
         if isinstance(exc,ValueError) and str(exc)=='DESKFORGE_SLOT_BUSY':
@@ -531,17 +597,35 @@ def preview_deskforge(kernel,preview,context,data,target,budget,*,query=None,mem
         remaining=budget.deadline_monotonic-time.monotonic()
         if remaining<8:return reply('VISUAL_BUDGET_INSUFFICIENT','Tempo insuficiente para uma inferência.')
         budget.reserve('visual')
-        op=budget.begin_inference(estimated_tokens=64)
-        budget.record_inference('llama.cpp-local',DESKFORGE_MODEL,'INFERENCE_RUNNING')
+        op=None;actual_model=None
+        def dispatch(model):
+            nonlocal op,actual_model
+            budget.check_active()
+            op=budget.begin_inference(estimated_tokens=64);actual_model=model
+            budget.record_inference('llama.cpp-local',model,'INFERENCE_RUNNING')
+            report('INFERENCE_RUNNING','DeskForge POST: quadro focal; modelo '+model+'.')
         try:
-            report('INFERENCE_RUNNING','DeskForge: analisando um quadro focal registrado, sem ações.')
-            raw,usage=(query or deskforge_query)(frame,{'target_role':'other','target':target},min(45,remaining-2))
+            report('PROCESSING','DeskForge: verificando catálogo, slot e quadro focal.')
+            # A preview monitor is not an independently bound window.
+            # Do not reuse any task motor context without its exact identity.
+            plan={'target_role':'other','target':target}
+            if query is None:
+                raw,usage=deskforge_query(frame,plan,min(45,remaining-2),
+                    check_active=budget.check_active,on_dispatch=dispatch)
+            else:
+                dispatch(DESKFORGE_MODEL)
+                raw,usage=query(frame,plan,min(45,remaining-2))
         except Exception:
-            budget.finish_inference(op,confirmed=False)
-            budget.record_inference('llama.cpp-local',DESKFORGE_MODEL,'INFERENCE_FAILED')
+            if op is not None:
+                budget.finish_inference(op,confirmed=False)
+                budget.record_inference('llama.cpp-local',actual_model,'INFERENCE_FAILED')
+                report('INFERENCE_FAILED','DeskForge: retorno do POST não confirmado.')
+            else:
+                report('INCOMPLETE','DeskForge: preflight não confirmou a chamada; nenhuma inferência enviada.')
             raise
         budget.finish_inference(op,reported_tokens=usage.get('completion_tokens'),reported_input_tokens=usage.get('prompt_tokens'))
-        budget.record_inference('llama.cpp-local',DESKFORGE_MODEL,'INFERENCE_FINISHED')
+        budget.record_inference('llama.cpp-local',actual_model,'INFERENCE_FINISHED')
+        report('INFERENCE_FINISHED','DeskForge: resposta do modelo recebida; quadro será revalidado.')
         budget.check_active()
         if not preview.current(key,revision) or preview.describe(key,seq,revision) is None:
             return reply('STALE_FRAME','O quadro ou seleção mudou durante a consulta.')
@@ -553,7 +637,8 @@ def preview_deskforge(kernel,preview,context,data,target,budget,*,query=None,mem
         return reply('VISUAL_CANDIDATE',f'DeskForge localizou um ponto candidato em {point}, no quadro {seq}. '
             +('Destaque na visão ao vivo enquanto o quadro da prévia permanece igual. ' if annotated else 'A tela mudou; a posição refere-se apenas ao quadro analisado. ')
             +'Nenhuma ação executada.',point=point,frame_seq=seq,semantic_verified=False,
-            attention_mode=attention_mode,specialist_focus=annotated)
+            attention_mode=attention_mode,specialist_focus=annotated,actual_model=actual_model,verified_context_steps=0,
+            cache_prompt_requested=usage.get('deskforge_cache_prompt_requested'),cache_tokens_reported=usage.get('deskforge_cache_tokens_reported'))
     except BudgetExhausted:raise
     except Exception as exc:
         if isinstance(exc,ValueError) and str(exc)=='DESKFORGE_SLOT_BUSY':

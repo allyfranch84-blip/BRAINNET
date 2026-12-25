@@ -150,3 +150,15 @@ test("lite orb preserves breathing and reduced motion while removing rotating la
  assert.match(css,/prefers-reduced-motion:reduce\)\{\.bn-cognitive-orb \*\{animation:none!important/);
  assert.match(css,/\[data-state="blocked"\] \.bn-cognitive-membrane\{animation:none\}/);
 });
+
+test("perception route shows chosen specialist only on actual dispatch",()=>{
+ const event=(kind,state,timestamp=1,task_id="a",extra={})=>({kind,state,timestamp,task_id,...extra});
+ const run=events=>describeActivity({pending:true,taskId:"a",events});
+ const start=event("perception_route","PROCESSING",1,"a",{stage:"DESKFORGE_START",model:"DeskForge"});
+ const dispatched=event("perception_route","INFERENCE_RUNNING",2,"a",{stage:"DESKFORGE_SCENE",model:"DeskForge-Q4_K_M.gguf",summary:"POST local"});
+ const done=event("perception_route","INFERENCE_FINISHED",3,"a",{stage:"DESKFORGE_SCENE",model:"DeskForge-Q4_K_M.gguf"});
+ assert.equal(run([start]).id,"working");
+ assert.equal(run([start,dispatched]).id,"inference");
+ assert.match(run([start,dispatched]).detail,/DeskForge-Q4_K_M\.gguf/);
+ assert.equal(run([start,dispatched,done]).id,"returning");
+});

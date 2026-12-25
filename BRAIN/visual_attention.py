@@ -2358,3 +2358,201 @@ def describe_preview(kernel,preview,context,data,text,*,scope=None,scope_current
         detail='tempo de espera esgotado' if reason=='TimeoutError' else reason
         return 'VISUAL_UNAVAILABLE',f'Objeto {index} · quadro {seq}: contorno {shape}, centro {color}. Não confirmei a identidade no recorte ({model}, {detail}).'+suffix
     return 'VISUAL_UNAVAILABLE',f"Não identifiquei a cena com segurança. Os contornos são insuficientes e o modelo visual local {model} não concluiu a leitura ({reason})."+suffix
+
+
+def screen_scene_request(text):
+    """Everyday visual questions, distinct from explicit OCR or diagnostic commands."""
+    import re
+    if not isinstance(text,str) or len(text)>180:return None
+    q=' '.join(unicodedata.normalize('NFD',text.casefold()).encode('ascii','ignore').decode().split()).rstrip('?.!').strip()
+    if not q or q.startswith('/'):return None
+    # No implicit action, text extraction, browser or document scope.
+    where=r'(?:na tela(?: do monitor\s*([0-9]{1,2}))?|(?:no monitor|no display|na tela)\s*([0-9]{1,2}))'
+    match=re.fullmatch(r'(?:o que|oque) (?:esta|tem|ha|aparece|estou vendo|voce esta vendo|voce ve) '+where,q)
+    if not match:
+        match=re.fullmatch(r'(?:descreva|explique|me diga o que (?:esta|tem)) (?:a tela(?: do monitor\s*([0-9]{1,2}))?|(?:o monitor|o display|a tela)\s*([0-9]{1,2}))',q)
+    if not match:return None
+    number=next((int(v) for v in match.groups() if v is not None),None)
+    return {'number':number}
+
+
+def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,report=lambda *a,**k:None,
+                         capture=None,displays=None,foreground=None,deskforge_describe=None,local_describe=None,
+                         memory_check=None,native_summary=None):
+    """One current visual frame, one specialist first, one safe fallback at most.
+
+    No raw OCR dump, model actions, screenshot persistence or external egress.
+    """
+    from adaptive_resource_controller import current_task_budget,BudgetExhausted
+    from desktop_visual_grounding import deskforge_enabled,_DESKFORGE_FLIGHT,DESKFORGE_MODEL
+    from visual_frame_description import describe_deskforge_frame,describe_frame
+    from perceptual_present import read_foreground_display
+    budget=current_task_budget.get()
+    number=request.get('number')
+    routes=[]
+    def result(status,reply,**extra):
+        return {'status':status,'reply':reply,'logs':[],'dispatched':False,
+                'semantic_learning_blocked':True,'observation_surface':'WINDOWS_MONITOR',
+                'observed_monitor':number,'visual_routes':[{k:v for k,v in route.items() if k!='description'} for route in routes],
+                'semantic_verified':False,'action_authorized':False,**extra}
+    if budget is None:return result('UNAVAILABLE','Tarefa visual indisponível.')
+    displays=displays or preview_displays
+    foreground=foreground or read_foreground_display
+    manager=getattr(kernel,'visual_attention',None)
+    if manager is not None and getattr(manager,'allow_capture',True) is False:
+        return result('DENIED','Captura visual desativada.')
+    binding=None
+    try:
+        budget.check_active()
+        if preview is not None:
+            if number is not None and number!=data.get('monitor'):
+                return result('SCOPE_MISMATCH',f"A prévia mostra o monitor {data.get('monitor')}. Selecione o monitor {number}.")
+            number=data.get('monitor');display=data.get('display')
+            if not display or not context:return result('STALE_FRAME','O quadro da prévia não está disponível.')
+        else:
+            if number is None:
+                binding=foreground()
+                if not binding:return result('TARGET_REQUIRED','Não confirmei o monitor em foco. Pergunte “o que está no monitor 1?” ou indique outro monitor.')
+                number=binding['number']
+            matches=[d for d in displays() if d['number']==number]
+            if len(matches)!=1:return result('TARGET_REQUIRED',f'Monitor {number} indisponível.')
+            display=matches[0]
+        label=f'Monitor {number}'+(' · região selecionada' if preview is not None and data.get('regiao') else '')
+        def valid():
+            if manager is not None and getattr(manager,'allow_capture',True) is False:return False
+            if preview is not None and (not preview.current(context['key'],context['revision'])
+                    or preview.describe(context['key'],context['seq'],context['revision']) is None):return False
+            if binding and foreground()!=binding:return False
+            return display in displays()
+        if not valid():return result('TARGET_CHANGED','O monitor ou a seleção mudou; não capturei outra superfície.')
+    except BudgetExhausted:raise
+    except Exception:return result('UNAVAILABLE','Geometria do monitor indisponível.')
+    supervisor=getattr(kernel,'deskforge_supervisor',None)
+    if memory_check is None:
+        import psutil
+        memory_check=lambda:psutil.virtual_memory().available
+    frame=None
+    def image():
+        nonlocal frame
+        if frame is not None:return frame
+        budget.check_active()
+        if not valid():raise ValueError('SCREEN_SCOPE_CHANGED')
+        report('CAPTURE','PROCESSING','Capturando um quadro da superfície escolhida.')
+        if preview is not None:
+            frame=preview.pixels(context['key'],context['seq'],context['revision'])
+        else:
+            x,y=display['left'],display['top']
+            rect=(x,y,x+display['width'],y+display['height'])
+            if capture is not None:frame=capture(rect)
+            elif _capture_backend()=='deskdive':
+                with _DeskDiveCamera(display,lambda:valid() and not budget.cancellation_event.is_set()) as camera:
+                    frame=camera.image()
+            else:
+                from ui_ocr_grounding import _capture
+                frame=_capture(rect)
+            if frame is not None and frame.size!=(display['width'],display['height']):
+                raise ValueError('SCREEN_GEOMETRY_CHANGED')
+        if frame is None or not valid():raise ValueError('SCREEN_SCOPE_CHANGED')
+        report('CAPTURE','OBSERVED','Um quadro registrado de '+label+'.')
+        return frame
+    def stage(stage_name):
+        return lambda status,message,**fields:report(stage_name,status,message,**fields)
+    def render(visual):
+        why=visual.get('description')
+        model=visual.get('model','modelo não confirmado')
+        short=model.replace('\\','/').rsplit('/',1)[-1]
+        info=f"Fonte: {short}"
+        if type(visual.get('duration_ms')) is int:info+=f" · {visual['duration_ms']/1000:.1f} s"
+        if all(type(visual.get(k)) is int for k in ('input_tokens','output_tokens')):
+            info+=f" · {visual['input_tokens']} entrada/{visual['output_tokens']} saída tokens"
+        if type(visual.get('cached_tokens_reported')) is int:
+            info+=f" · cache {visual['cached_tokens_reported']}"
+        # Snapshot, not a claim about an arbitrarily newer frame.
+        return result('VISUAL_HYPOTHESIS',f'{label}: {why}\n\n{info}. Leitura do quadro capturado; sem ações.',
+            visual_description=visual)
+    def fallback_native():
+        if not valid():return result('CONTEXT_CHANGED','O monitor, foco ou seleção mudou durante a análise.')
+        report('UIA_SCENE','PROCESSING','Consultando metadados atuais; sem transcrição de OCR.')
+        is_chat=False
+        try:
+            if native_summary is not None:summary=native_summary(display,binding,data)
+            else:
+                ref=data if preview is not None else {'display':display,'regiao':None}
+                summary=functional_scene(inspect_chat_region(kernel,ref),bool(ref.get('regiao')))
+                is_chat=bool(summary)
+                if not summary:
+                    # Native window identity is not a caption of pixels.
+                    window=_monitor_window(display,(0,0,1,1))
+                    if window:
+                        app={'mspaint.exe':'Paint','chatgpt.exe':'ChatGPT'}.get(window[3].casefold(),window[3])
+                        summary=f'O Windows identificou {app} no centro do monitor, mas não confirmei o conteúdo visual.'
+                    elif binding:
+                        import os,psutil
+                        pid=binding.get('pid')
+                        app='a própria BrainNet' if pid==os.getpid() else psutil.Process(pid).name()
+                        summary=f'O Windows identificou {app} em foco, mas não confirmei o conteúdo visual.'
+            if not valid():return result('CONTEXT_CHANGED','O monitor ou a janela mudou durante a leitura.')
+        except Exception:summary=None
+        report('UIA_SCENE','OBSERVED' if summary else 'INCOMPLETE', 'Metadados de interface disponíveis.' if summary else 'Conteúdo não confirmado.')
+        reason='; '.join(str(r.get('reason') or r.get('status')) for r in routes[-2:])
+        if not summary:summary='Não consegui identificar o conteúdo visual com segurança.'
+        return result('GUI_HYPOTHESIS' if is_chat else 'PERCEPTION_INCOMPLETE',
+            label+': '+summary+(f'\n\nRota visual: {reason}.' if reason else '')+
+            (' Fonte: acessibilidade atual, não descrição neural dos pixels.' if is_chat else
+             ' Peça uma região específica ou consulte /visao monitor '+str(number)+' para OCR diagnóstico.'))
+    if not _DESKFORGE_FLIGHT.acquire(blocking=False):
+        routes.append({'model':DESKFORGE_MODEL,'status':'VISUAL_BUSY','reason':'Especialista ocupado; nenhuma imagem enviada.'})
+        return fallback_native()
+    try:
+        enable=deskforge_enabled(supervisor=supervisor)
+        if enable:
+            report('DESKFORGE_SCENE','PROCESSING','DeskForge foi selecionado para tentar uma descrição do quadro.',model=DESKFORGE_MODEL,backend='llama.cpp-local')
+            if memory_check()<3*1024**3:
+                routes.append({'model':DESKFORGE_MODEL,'status':'VISUAL_RESOURCE_PRESSURE','reason':'RAM_LOW'})
+                return fallback_native()
+            ready=supervisor.ensure_deskforge(budget,report=stage('DESKFORGE_START')) if supervisor is not None else 'READY'
+            if ready=='READY':
+                visual=(deskforge_describe or describe_deskforge_frame)(image(),budget,valid=valid,report=stage('DESKFORGE_SCENE'))
+                routes.append(visual)
+                if visual['status']=='VISUAL_HYPOTHESIS':return render(visual)
+                if visual['status']=='CONTEXT_CHANGED':return result('CONTEXT_CHANGED','O monitor ou seleção mudou durante a análise.')
+                # Do not stack another heavy model onto an occupied or externally
+                # managed llama.cpp server. Only yield a confirmed idle owned child.
+                if supervisor is None or not supervisor.deskforge_idle(force=True):
+                    return fallback_native()
+            else:
+                routes.append({'model':DESKFORGE_MODEL,'status':ready,'reason':getattr(supervisor,'deskforge_reason',None)})
+                report('DESKFORGE_SCENE','INCOMPLETE','DeskForge não iniciou: '+str(routes[-1]['reason'] or ready)+'.',model=DESKFORGE_MODEL)
+                if ready in ('VISUAL_RESOURCE_PRESSURE','VISUAL_BUSY','VISUAL_BUDGET_INSUFFICIENT'):
+                    return fallback_native()
+                # A conflicting external service must not trigger another load.
+                if supervisor is not None and supervisor.deskforge_reason=='PORT_OCCUPIED':return fallback_native()
+        else:
+            routes.append({'model':DESKFORGE_MODEL,'status':'NOT_USED','reason':'DeskForge não disponível ou desabilitado'})
+            report('DESKFORGE_SCENE','INCOMPLETE','DeskForge não disponível; nenhuma chamada ao modelo.')
+        if not valid():return result('CONTEXT_CHANGED','A tela ou seleção mudou.')
+        if memory_check()<5*1024**3 or budget.deadline_monotonic-time.monotonic()<12:return fallback_native()
+        # One existing general-purpose VLM may describe rather than ground
+        # coordinates. It gets the same registered image, not OCR/history.
+        if local_describe is None:
+            from vision_eye import observation_model,OLLAMA_CHAT_URL
+            if manager is None:manager=kernel.get_foveal_attention()
+            model=observation_model('describe')
+            visual=describe_frame(kernel.vision,image(),budget,endpoint=OLLAMA_CHAT_URL,model=model,valid=valid,
+                question='O que está visível nesta tela? Descreva a aplicação e os elementos principais em duas frases naturais.',
+                report=lambda status,message:report('VLM_SCENE',status,message,model=model,backend='ollama'))
+        else:
+            visual=local_describe(image(),budget,valid=valid,report=stage('VLM_SCENE'))
+        routes.append(visual)
+        if visual['status']=='VISUAL_HYPOTHESIS':return render(visual)
+        if visual['status']=='CONTEXT_CHANGED':return result('CONTEXT_CHANGED','A tela ou seleção mudou durante a análise.')
+        return fallback_native()
+    except BudgetExhausted:raise
+    except Exception as exc:
+        if isinstance(exc,ValueError) and str(exc) in ('SCREEN_SCOPE_CHANGED','SCREEN_GEOMETRY_CHANGED'):
+            return result('CONTEXT_CHANGED','O quadro não corresponde mais ao monitor ou seleção.')
+        routes.append({'status':'VISUAL_UNAVAILABLE','reason':type(exc).__name__})
+        return fallback_native()
+    finally:
+        if supervisor is not None:supervisor.deskforge_touch()
+        _DESKFORGE_FLIGHT.release()

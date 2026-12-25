@@ -348,19 +348,28 @@ def test_conceptual_monitor_prompt_uses_controls_without_selection(monkeypatch):
     ns={}
     exec(compile(ast.Module(body=[fn],type_ignores=[]),'vision_chat','exec'),ns)
     preview=Mock()
-    preview.describe.return_value=dict(monitor=1,regiao=None,formas_na_tela=['rectangle'])
+    display=dict(number=1,left=0,top=0,width=100,height=100)
+    preview.describe.return_value=dict(monitor=1,display=display,regiao=None,formas_na_tela=['rectangle'])
     preview.current.return_value=True
     kernel=NS(visual_attention=NS(preview=preview))
     bridge=NS(_kernel=kernel,_budgeted_conversation=Mock(side_effect=AssertionError))
     controls=[dict(role=role,x=x,y=y,selected=False) for role,x,y in [
         ('menu lateral',.1,.5),('campo de escrita',.5,.91),('enviar',.75,.92)]]
     monkeypatch.setattr(va,'inspect_chat_region',lambda k,d:controls)
+    monkeypatch.setattr(va,'preview_displays',lambda:[display])
+    monkeypatch.setattr('desktop_visual_grounding.deskforge_enabled',lambda **_:False)
+    monkeypatch.setattr('psutil.virtual_memory',lambda:NS(available=2*1024**3))
+    from adaptive_resource_controller import current_task_budget,SharedTaskBudget,ExecutionLimits
+    import threading
+    token=current_task_budget.set(SharedTaskBudget('fixture','FAST',time.monotonic()+60,threading.Event(),ExecutionLimits(3,3,2,512)))
     ctx=dict(key='test',seq=2238,revision=0)
-    response=ns['_vision_chat'](bridge,'o que está no monitor 1?',ctx)
-    assert response['status']=='GUI_HYPOTHESIS' and not response['dispatched']
-    assert all(s in response['reply'] for s in ('conversa','Menu lateral','Campo para digitar','Botão de envio'))
-    assert '1850' not in response['reply']
-    assert ns['_vision_chat'](bridge,'monitor 2?',ctx)['status']=='SCOPE_MISMATCH'
+    try:
+        response=ns['_vision_chat'](bridge,'o que está no monitor 1?',ctx)
+        assert response['status']=='GUI_HYPOTHESIS' and not response['dispatched']
+        assert all(s in response['reply'] for s in ('conversa','Menu lateral','Campo para digitar','Botão de envio'))
+        assert '1850' not in response['reply']
+        assert ns['_vision_chat'](bridge,'monitor 2?',ctx)['status']=='SCOPE_MISMATCH'
+    finally:current_task_budget.reset(token)
     assert va.functional_scene(controls[:2]) is None
     assert va.functional_scene(controls,True) is None
 

@@ -1082,8 +1082,8 @@ function ReasoningPanel({ events, stream, trace, receipt="", nativeStages=[], li
   const cost=neuralCostReceipt(last.budget?.neural_cost);
   const summaries=rows.filter(event=>typeof event.summary==='string' && event.summary.trim());
   const native=rows.filter(event=>event.native_thinking==='RECEIVED');
-  const selected=rows.filter(event=>event.kind==='model_selected'&&typeof event.model==='string');
-  const completed=rows.filter(event=>event.kind==='inference_completed'&&typeof event.model==='string');
+  const selected=rows.filter(event=>(event.kind==='model_selected'||event.kind==='perception_route'&&event.state==='INFERENCE_RUNNING')&&typeof event.model==='string');
+  const completed=rows.filter(event=>(event.kind==='inference_completed'||event.kind==='perception_route'&&event.state==='INFERENCE_FINISHED')&&typeof event.model==='string');
   const models=selected.map(e=>e.model).filter((m,i,a)=>i===0||a[i-1]!==m);
   const latest=summaries.at(-1);
   const perception=summaries.filter(e=>e.kind==='perception_route');
@@ -3154,7 +3154,7 @@ function VisionPreview({draftRef,messages=[],pending=false,onSend}={}){
     asking.current=true;
     let timer=null,reserved=false;
     const same=()=>shown.current?.key===snapshot?.key&&hint.current.revision===snapshot?.revision&&!drag.current&&!document.hidden;
-    const specialist=/^(?:\/deskforge\s+localizar|localize|encontre|onde\s+(?:est[áa]|fica))\s+/i.test(text);
+    const specialist=/^(?:\/deskforge\s+localizar|localize|encontre|onde\s+(?:est[áa]|fica)|o\s*que\s+(?:est[áa]|tem|h[áa]|aparece|estou vendo|voc[eê] (?:est[áa] vendo|v[eê]))|descreva|explique)\s+/i.test(text);
     const signal=action=>window.pywebview.api.vision_preview(action,snapshot.key,{revision:snapshot.revision,specialist},null,snapshot.seq);
     try{
       if(run){

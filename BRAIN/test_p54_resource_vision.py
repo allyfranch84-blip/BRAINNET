@@ -54,9 +54,12 @@ def test_natural_visual_route_bypasses_motor_and_model():
     bridge._read_visible_content.assert_called_once_with(number=1)
 
 
-def test_existing_monitor_question_now_requests_visible_content():
+def test_existing_monitor_question_now_requests_visual_scene(monkeypatch):
     from test_v97r22_production import make_bridge
     bridge=make_bridge()
-    bridge._read_visible_content=Mock(return_value={'status':'OBSERVED_SAMPLE','reply':'ok'})
-    assert bridge._send_command_impl('o que está no monitor 1?')['status']=='OBSERVED_SAMPLE'
-    bridge._read_visible_content.assert_called_once_with(number=1)
+    bridge._read_visible_content=Mock(side_effect=AssertionError('no legacy OCR dump'))
+    scene=Mock(return_value={'status':'VISUAL_HYPOTHESIS','reply':'ok'})
+    monkeypatch.setattr('visual_attention.observe_screen_scene',scene)
+    assert bridge._send_command_impl('o que está no monitor 1?')['status']=='VISUAL_HYPOTHESIS'
+    assert scene.call_args.args[1]=={'number':1}
+    bridge._read_visible_content.assert_not_called()

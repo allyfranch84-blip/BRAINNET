@@ -105,6 +105,73 @@ class SharedTaskBudget:
         self._lock = threading.RLock()
         self._operations = {}
         self._reservation_failure = None
+        # Same-task ephemeral evidence, not the conversation or learning journal.
+        self._verified_desktop_scope = None
+        self._verified_desktop_steps = []
+
+    @staticmethod
+    def _desktop_scope(window):
+        """Exact observed window instance; never infer from a label/monitor."""
+        if not isinstance(window,dict):
+            return None
+        hwnd,pid,started=(window.get(k) for k in ('hwnd','pid','started'))
+        if (type(hwnd) is not int or hwnd<=0 or type(pid) is not int or pid<=0
+                or type(started) not in (int,float) or not math.isfinite(started) or started<=0):
+            return None
+        return hwnd,pid,started
+
+    def record_verified_desktop_step(self, plan, receipt):
+        """Project only a completed single-step motor receipt into fixed codes.
+
+        Call this from the real local executor's receipt boundary, never from
+        a model proposal, simulated move, previous task or a persisted journal.
+        No text, coordinates, pixels, application names or handle values leave
+        this task-local state; nothing here grants action authority.
+        """
+        if not isinstance(plan,dict) or plan.get('status')!='execute' or not isinstance(receipt,dict):
+            return False
+        steps=plan.get('steps')
+        if not isinstance(steps,list) or len(steps)!=1 or not isinstance(steps[0],dict):
+            return False
+        if (receipt.get('status')!='EFFECT_VERIFIED' or receipt.get('dispatched') is not True
+                or receipt.get('effect_verified') is False or receipt.get('effect_investigation') is not None
+                or receipt.get('sequence_results') is not None):
+            return False
+        scope=self._desktop_scope(receipt.get('context_window'))
+        if scope is None:
+            return False
+        action=steps[0].get('action')
+        if action=='open_app':
+            if receipt.get('code')!='APP_WINDOW_VERIFIED' or receipt.get('motor_results') is not None:
+                return False
+            code='APP_OPEN_VERIFIED'
+        elif action=='move_to':
+            rows=receipt.get('motor_results')
+            if (not isinstance(rows,list) or len(rows)!=1 or not isinstance(rows[0],dict)
+                    or receipt.get('code')!='TARGET_HIT_VERIFIED'
+                    or rows[0].get('status')!='EFFECT_VERIFIED'
+                    or rows[0].get('code')!='TARGET_HIT_VERIFIED'
+                    or rows[0].get('dispatched') is not True):
+                return False
+            code='CURSOR_TARGET_VERIFIED'
+        else:
+            return False
+        with self._lock:
+            if self.cancellation_event.is_set() or time.monotonic()>=self.deadline_monotonic:
+                return False
+            if scope!=self._verified_desktop_scope:
+                self._verified_desktop_scope=scope
+                self._verified_desktop_steps.clear()
+            self._verified_desktop_steps.append(code)
+            del self._verified_desktop_steps[:-3]
+            return True
+
+    def verified_desktop_steps(self, window):
+        """No step is eligible for an unbound or different/recycled window."""
+        scope=self._desktop_scope(window)
+        with self._lock:
+            self.check_active()
+            return tuple(self._verified_desktop_steps) if scope is not None and scope==self._verified_desktop_scope else ()
 
     def begin_inference(self, *, estimated_tokens=0):
         with self._lock:

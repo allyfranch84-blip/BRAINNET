@@ -38,7 +38,7 @@ jobs:
         run: python -m pytest -q BRAIN/test_p59_situated_desktop_intent.py -k control_resolution
       - name: DeskForge primary visual routing and owned pointer
         if: always()
-        run: python -m pytest -q BRAIN/test_deskforge_integration.py BRAIN/test_adaptive_cursor_motion.py BRAIN/test_efficient_stream_routing.py BRAIN/test_deskforge_lifecycle.py BRAIN/test_deskforge_focal_hotspots.py BRAIN/test_p59_ui_concept_schemas.py BRAIN/test_offline_startup.py BRAIN/test_supervisor_startup.py
+        run: python -m pytest -q BRAIN/test_deskforge_integration.py BRAIN/test_adaptive_cursor_motion.py BRAIN/test_efficient_stream_routing.py BRAIN/test_deskforge_lifecycle.py BRAIN/test_deskforge_focal_hotspots.py BRAIN/test_p59_ui_concept_schemas.py BRAIN/test_offline_startup.py BRAIN/test_supervisor_startup.py BRAIN/test_deskforge_compact_context.py BRAIN/test_deskforge_scene_r05.py
       - name: Free remote manual route (synthetic only)
         if: always()
         run: python -m pytest -q BRAIN/test_free_remote_manual.py

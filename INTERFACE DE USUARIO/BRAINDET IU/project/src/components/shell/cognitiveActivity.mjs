@@ -22,6 +22,15 @@ export function describeActivity({pending,stopping,taskId,events,stream,task}={}
   if(["GOAL_UNVERIFIED","EFFECT_UNVERIFIED","OBSERVATION_UNVERIFIED","PARTIAL_EFFECT_VERIFIED","PARTIAL","PERCEPTION_INCOMPLETE","VISUAL_INCOMPLETE"].includes(result))return state("blocked","Resultado não confirmado","O Kernel retornou "+result+"; a conclusão integral não foi verificada.");
   return state("returning","Recebendo resultado","A tarefa retornou; efeito ou objetivo não necessariamente verificado.");
  }
+ if(last?.kind==="perception_route"){
+  const model=typeof last.model==="string"&&last.model?last.model:null;
+  const detail=[model?"Modelo: "+model:null,last.summary||last.stage].filter(Boolean).join(" · ");
+  if(last.state==="INFERENCE_RUNNING")return state("inference","Inferência visual",detail);
+  if(last.state==="PROCESSING")return state("working","Processamento visual",detail);
+  if(["INFERENCE_FINISHED","OBSERVED","VISUAL_HYPOTHESIS"].includes(last.state))return state("returning","Evidência visual recebida",detail);
+  if(["INFERENCE_FAILED","INCOMPLETE","VISUAL_UNAVAILABLE","VISUAL_BUSY","VISUAL_RESOURCE_PRESSURE","BUDGET_INSUFFICIENT","INVALID_VISUAL_DESCRIPTION"].includes(last.state))return state("working","Rota visual incompleta",detail);
+  return state("working","Etapa visual",detail);
+ }
  if(last?.kind==="inference_error"&&last.state==="INFERENCE_FAILED")return state("blocked","Falha de inferência","O modelo registrou um erro; resultado da tarefa ainda não confirmado.");
  if(last?.kind==="inference_completed"&&last.state==="INFERENCE_FINISHED")return state("returning","Inferência concluída","Aguardando resultado da tarefa.");
  // stream is the existing reducer's accepted stream keyed by taskId at the caller.

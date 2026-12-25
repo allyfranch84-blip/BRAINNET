@@ -201,7 +201,7 @@ class InferenceSupervisor:
     def deskforge_touch(self):
         self.deskforge_last_use=time.monotonic()
 
-    def deskforge_idle(self):
+    def deskforge_idle(self,*,force=False):
         """Periodic kernel maintenance, under the visual single-flight guard."""
         from desktop_visual_grounding import _deskforge_http
         with self.deskforge_lock:
@@ -214,7 +214,7 @@ class InferenceSupervisor:
                 self._deskforge_result('STOPPED','PROCESS_EXIT')
                 return True
             pressured=psutil.virtual_memory().available<3072*1024**2
-            if time.monotonic()-self.deskforge_last_use<90 and not pressured:
+            if not force and time.monotonic()-self.deskforge_last_use<90 and not pressured:
                 return False
             try:
                 slots=_deskforge_http('GET','/slots',None,1.)
@@ -225,7 +225,7 @@ class InferenceSupervisor:
                 return False
             self._stop_deskforge_owned()
             if pressured:self.deskforge_retry_at=time.monotonic()+60
-            self._deskforge_result('STOPPED','RAM_PRESSURE' if pressured else 'IDLE')
+            self._deskforge_result('STOPPED','RAM_PRESSURE' if pressured else 'VISUAL_FALLBACK' if force else 'IDLE')
             return True
 
     def _json(self,path,data=None,timeout=3):
