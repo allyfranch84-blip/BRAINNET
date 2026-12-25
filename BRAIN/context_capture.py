@@ -99,15 +99,16 @@ class ContextCapture:
                     if nome == "startmenuexperiencehost.exe":
                         cls_buf = ctypes.create_unicode_buffer(256)
                         user32.GetClassNameW(hwnd, cls_buf, 256)
-                        if cls_buf.value in ("Windows.UI.Core.CoreWindow", "TopLevelWindowForOverflow"):
+                        if (cls_buf.value in ("Windows.UI.Core.CoreWindow", "TopLevelWindowForOverflow")
+                                or hwnd == user32.GetForegroundWindow()):
                             rect = RECT()
                             if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
                                 largura = rect.right - rect.left
                                 altura = rect.bottom - rect.top
                                 if largura > 150 and altura > 200:
                                     cloaked = ctypes.c_int(0)
-                                    dwmapi.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
-                                    if cloaked.value == 0:
+                                    hr=dwmapi.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+                                    if hr == 0 and cloaked.value == 0:
                                         menu_aberto = True
                                         return False
             finally:

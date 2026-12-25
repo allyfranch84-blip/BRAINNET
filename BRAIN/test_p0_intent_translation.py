@@ -675,3 +675,24 @@ def test_navigation_keeps_click_receipt_not_success_and_rejects_wrong_scope():
     assert read_navigation_dispatch_receipt(record,args,clock=lambda:11.) is None
     job.dispatched=1
     assert navigation_dispatch_receipt({'id':'id','job':job}) is None
+
+
+def test_system_surface_semantic_capability_consumes_native_method_not_web():
+    from unittest.mock import Mock
+    text='clique no botão para abrir o menu iniciar'
+    b=Bridge(json.dumps({'capability':'open_start_menu','target':'menu iniciar'}))
+    b._open_native_start_menu=Mock(return_value={'status':'EFFECT_VERIFIED','dispatched':True,'reply':'fixture'})
+    budget=Budget()
+    result=planner.deliberate(b,text,budget)
+    assert result['status']=='EFFECT_VERIFIED'
+    b._open_native_start_menu.assert_called_once_with(budget,activation='invoke')
+    assert b._browser_task_plan is None
+    b._open_native_start_menu.reset_mock()
+    assert planner.deliberate(b,text,budget,diagnostic_only=True)['status']=='OBSERVED'
+    b._open_native_start_menu.assert_not_called()
+
+
+@pytest.mark.parametrize('text',['não clique no menu iniciar','como abrir o menu iniciar?','abra o menu iniciar e pesquise Paint'])
+def test_system_surface_semantic_proposal_never_grants_extra_authority(text):
+    decision,reason=intent.parse(json.dumps({'capability':'open_start_menu','target':'menu iniciar'}),text)
+    assert decision is None and reason=='INVALID_SYSTEM_SURFACE_GOAL'

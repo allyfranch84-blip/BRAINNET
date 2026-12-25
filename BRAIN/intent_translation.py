@@ -7,7 +7,7 @@ import json
 import time
 import unicodedata
 
-EFFECTS=('access','search','answer','explain','observe','observe_screen','observe_change','material','specialist','web_plan','follow_visible_link','follow_visible_result','follow_named_link','no_action','uncertain')
+EFFECTS=('access','search','answer','explain','observe','observe_screen','observe_change','open_start_menu','material','specialist','web_plan','follow_visible_link','follow_visible_result','follow_named_link','no_action','uncertain')
 KINDS=('digital','physical','abstract','unknown','none')
 EMPTY_EFFECTS=('material','specialist','web_plan','no_action','uncertain')
 
@@ -17,6 +17,7 @@ INTENT_PROFILES=(
     ('observe_screen','Percepção visual do estado presente: conteúdo, cena e elementos exibidos por um monitor físico.'),
     ('observe','Inspeção do conteúdo e controles de uma página web atual, leitura do documento sem navegar.'),
     ('observe_change','Comparação temporal da imagem observada, mudança de posição ou aparência ao longo do tempo.'),
+    ('open_start_menu','Abrir a superfície nativa do menu Iniciar do Windows, inclusive ativando seu botão quando solicitado.'),
     ('specialist','Execução de operação no computador, controle do cursor, teclado, foco, abertura de aplicações, geração de artefato.'),
     ('access','Disponibilizar uma entidade, aplicação, interface ou serviço identificado.'),
     ('search','Encontrar informação, investigar e buscar fontes de informação.'),
@@ -88,6 +89,7 @@ CAPABILITIES={
     'access_unknown':('access','unknown','Disponibilizar entidade de tipo incerto.'),
     'access_abstract':('access','abstract','Expressão figurada, sem ação.'),
     'search':('search','digital','Investigar informação por consulta.'),
+    'open_start_menu':('open_start_menu','digital','Abrir o menu Iniciar do Windows, não tratar como site nem aplicativo; target literal do menu.'),
     'specialist':('specialist','none','Outro objetivo operacional: aplicativo, controle, código, desenho ou artefato.'),
     'answer':('answer','abstract','Conversa, explicação ampla, questão conceitual, comparação ou criação textual.'),
     'explain':('explain','abstract','Definição de um único conceito duradouro.'),
@@ -250,7 +252,11 @@ def parse(raw,text):
     if not isinstance(effect,str) or effect not in EFFECTS:return None,'INVALID_EFFECT'
     if not isinstance(kind,str) or kind not in KINDS:return None,'INVALID_KIND'
     if not isinstance(target,str):return None,'INVALID_TARGET_TYPE'
-    if effect in EMPTY_EFFECTS:
+    if effect=='open_start_menu':
+        from system_intent import start_menu_goal
+        if kind!='digital' or not start_menu_goal(text) or not literal_span(text,target):return None,'INVALID_SYSTEM_SURFACE_GOAL'
+        target=literal_span(text,target)
+    elif effect in EMPTY_EFFECTS:
         if kind!='none' or target:return None,'INCONSISTENT_EMPTY_GOAL'
     elif effect=='observe_screen':
         if kind not in ('digital','physical') or screen_scope(text,target) is None:return None,'INVALID_SCREEN_SCOPE'

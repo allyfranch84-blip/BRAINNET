@@ -38,11 +38,11 @@ def grounded_fast_path(text):
     from operational_self import capability_query
     from cognitive_artifact_intent import artifact_intent
     from own_cursor import own_cursor_intent
-    from system_intent import start_menu_open_request
+    from system_intent import start_menu_goal
     from visual_attention import screen_scene_request
     from owned_command_sequence import compile_sequence
     from editor_agent import project_kind,project_resume_request
-    if start_menu_open_request(text) or screen_scene_request(text) is not None or compile_sequence(text) is not None or project_kind(text) is not None or project_resume_request(text):return True
+    if start_menu_goal(text) or screen_scene_request(text) is not None or compile_sequence(text) is not None or project_kind(text) is not None or project_resume_request(text):return True
     from monitor_navigation import monitor_move_intent
     from situated_web_intent import explicit_click_reference
     if capability_query(text) or artifact_intent(text) is not None or own_cursor_intent(text) is not None or monitor_move_intent(text) is not None or explicit_click_reference(text) is not None:return True
@@ -454,6 +454,13 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,con
         return None
     if effect=='no_action':
         return reply('CONVERSATION','Entendido. Não executarei essa ação.')
+    if effect=='open_start_menu':
+        from system_intent import start_menu_goal
+        mode=start_menu_goal(text)
+        reader=getattr(bridge,'_open_native_start_menu',None)
+        if mode is None or not callable(reader):return reply('TARGET_REQUIRED','Não confirmei uma operação nativa delimitada do menu Iniciar.')
+        budget.check_active()
+        return attach(reader(budget,activation=mode))
     if effect=='observe_change':
         reader=getattr(bridge,'_read_genesis_changes',None)
         if context and context.get('kind') in ('NATIVE_TAB','SELECTED_TAB_UNCONFIRMED'):

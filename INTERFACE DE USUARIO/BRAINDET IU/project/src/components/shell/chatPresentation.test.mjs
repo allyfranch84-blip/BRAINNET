@@ -28,3 +28,15 @@ test("consumer wiring: no forced global scroll, reasoning before reply and branc
  assert.match(actions,/aria-label="Ramificar daqui"/);
  assert.doesNotMatch(actions,/🔊|📋|🔍/);
 });
+
+
+test("send stays a disabled submit and stop is a distinct explicit control",()=>{
+ const component=readFileSync(new URL("../SendStopButton.jsx",import.meta.url),"utf8");
+ const shell=readFileSync(new URL("../MasterShell_(1).jsx",import.meta.url),"utf8");
+ assert.match(component,/key="stop" type="button"/);
+ assert.match(component,/key="send" type="submit" aria-label="Enviar"/);
+ assert.match(component,/disabled=\{processing\|\|stopping\}/);
+ assert.doesNotMatch(component,/type=\{processing/);
+ assert.match(shell,/if\(!executionRef.current.processing\)return;/);
+ assert.equal((shell.match(/<SendStopButton processing=\{pending\} canStop=\{canStop\}/g)||[]).length,2);
+});

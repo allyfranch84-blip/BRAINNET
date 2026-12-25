@@ -137,3 +137,84 @@ def test_intent_recovery_prefers_distinct_small_model_not_4b_or_same_alias():
     assert choose_intent_recovery_model(models,'qwen3.5:0.8b','qwen3.5:0.8b')=='qwen3:0.6b'
     del models['qwen3:0.6b']
     assert choose_intent_recovery_model(models,'qwen3.5:0.8b','qwen3.5:0.8b')=='qwen3.5:0.8b'
+
+
+@pytest.mark.parametrize('text',[
+    'clique no botão para abrir o menu iniciar','clique para abrir o menu iniciar',
+    'Por favor, clicar no botão do menu Iniciar do Windows!','clique no botão Iniciar do Windows',
+    'clica em menu iniciar','clique no start menu'])
+def test_start_click_goal_resolves_method_and_target(text):
+    from system_intent import start_menu_goal
+    from browser_task_plan import grounded_fast_path
+    assert start_menu_goal(text)=='invoke'
+    assert grounded_fast_path(text)
+
+
+@pytest.mark.parametrize('text',[
+    'não clique no botão para abrir o menu iniciar','clique no botão iniciar',
+    'como clicar no botão iniciar?','clique para abrir o menu iniciar e pesquise Paint',
+    'clique no botão para fechar o menu iniciar','clique no botão de um aplicativo e abra o menu iniciar'])
+def test_start_click_does_not_substitute_ambiguous_or_other_goals(text):
+    from system_intent import start_menu_goal
+    assert start_menu_goal(text) is None
+
+
+def test_start_button_identity_must_be_unique_visible_and_owned():
+    from system_intent import start_button_candidate
+    row={'process_id':42,'control_type':'ButtonControl','is_enabled':True,'is_offscreen':False,
+         'is_password':False,'runtime_id':[1,2],'automation_id':'id','name':'Iniciar','rect':[450,1050,490,1080]}
+    rect=(0,1040,1920,1080)
+    assert start_button_candidate([row],42,rect)==((1,2),'id','iniciar',(450,1050,490,1080))
+    for change in ({'process_id':43},{'name':'Pesquisar'},{'is_offscreen':True},{'is_enabled':False},{'rect':[0,0,30,30]}):
+        assert start_button_candidate([{**row,**change}],42,rect) is None
+    assert start_button_candidate([row,{**row,'runtime_id':[9]}],42,rect) is None
+
+
+def test_click_dispatch_once_and_no_keyboard_fallback():
+    activate=Mock(return_value='invoked');auth=Mock()
+    kwargs=dict(press_start=activate,check_active=lambda:None,authorize=auth,suspend_focus=Mock(),activation='invoke')
+    r=execute_start_menu(is_open=Mock(side_effect=[False,False,True]),**kwargs)
+    assert r['goal_verified'] and r['dispatched'] and 'UIA' in r['reply']
+    activate.assert_called_once()
+    assert all(c.args==('UIA_BUTTON_INVOKE',) for c in auth.call_args_list)
+    activate.reset_mock();activate.return_value=None
+    r=execute_start_menu(is_open=lambda:False,**kwargs)
+    assert r['status']=='TARGET_REQUIRED' and not r['dispatched']
+    activate.assert_called_once()
+    activate.reset_mock()
+    r=execute_start_menu(is_open=lambda:True,**kwargs)
+    assert r['goal_verified'] and not r['dispatched']
+    activate.assert_not_called()
+
+
+def test_native_start_adapter_uses_current_taskbar_button_only(monkeypatch):
+    import contextlib
+    import system_intent
+    import desktop_own_cursor
+    import visual_attention
+    import psutil
+    from types import SimpleNamespace
+    taskbar=(0,1040,1920,1080)
+    row={'process_id':42,'control_type':'ButtonControl','is_enabled':True,'is_offscreen':False,
+         'is_password':False,'runtime_id':[1,2],'automation_id':'start','name':'Iniciar','rect':[450,1050,490,1080]}
+    pattern=Mock();pattern.pattern=True
+    node=Mock();node.GetInvokePattern.return_value=pattern
+    expected=((99,42,7.,'explorer.exe',''),(1,2),'start','Iniciar',(450,1050,490,1080))
+    win=SimpleNamespace(FindWindow=lambda *_:99,IsWindowVisible=lambda _:True,GetWindowRect=lambda _:taskbar)
+    monkeypatch.setitem(sys.modules,'win32gui',win)
+    monkeypatch.setitem(sys.modules,'win32process',SimpleNamespace(GetWindowThreadProcessId=lambda _:(1,42)))
+    monkeypatch.setitem(sys.modules,'uiautomation',SimpleNamespace(UIAutomationInitializerInThread=contextlib.nullcontext))
+    monkeypatch.setattr(psutil,'Process',lambda _:SimpleNamespace(name=lambda:'explorer.exe',create_time=lambda:7.))
+    monkeypatch.setattr(visual_attention,'preview_displays',lambda:[{'left':0,'top':0,'width':1920,'height':1080}])
+    hit=Mock(return_value=(expected,node))
+    monkeypatch.setattr(desktop_own_cursor,'_button_at',hit)
+    import execution_authority
+    monkeypatch.setattr(execution_authority,'require_action_allowed',lambda _:None)
+    bridge=SimpleNamespace(_kernel=SimpleNamespace(eye=SimpleNamespace(scan_uia_properties=lambda *a,**kw:[row])))
+    assert system_intent.invoke_start_button(bridge,task(),lambda:False,Mock())=='invoked'
+    assert hit.call_count==2
+    pattern.Invoke.assert_called_once_with(waitTime=0)
+    pattern.Invoke.reset_mock()
+    hit.side_effect=[(expected,node),(None,None)]
+    assert system_intent.invoke_start_button(bridge,task(),lambda:False,Mock()) is None
+    pattern.Invoke.assert_not_called()

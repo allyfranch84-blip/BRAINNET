@@ -1003,7 +1003,7 @@ class BrainnetBridge:
                 from genisis_self import identity_query,report_identity,report_history
                 from visual_attention import observation_request,observe_requested
                 from own_cursor import direct_motion
-                from system_intent import start_menu_open_request
+                from system_intent import start_menu_open_request,start_menu_click_request
                 if free_remote_requested:
                     from inference_backend import free_remote_command
                     result=(free_remote_command(text,task_budget) if not surface and not _shell_browser_for_command.get() and not (isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision')
@@ -1039,6 +1039,8 @@ class BrainnetBridge:
                     result=self._route_own_cursor(motion_intent)
                     result['operational_route']='OWN_CURSOR_DIRECT'
                     result['semantic_learning_blocked']=True
+                elif not surface and start_menu_click_request(text):
+                    result=self._open_native_start_menu(task_budget,activation='invoke')
                 elif not surface and start_menu_open_request(text):
                     result=self._open_native_start_menu(task_budget)
                 elif not surface and owned_sequence is not None:
@@ -2191,7 +2193,10 @@ class BrainnetBridge:
         # A motion request mentioning a monitor is not an inventory question.
         if not physical_lab and re.match(r'^(?:mova|mover|movimente|desloque|leve|posicione)\b',focus_query) and re.search(r'\b(?:monitor|tela)\s+(?:\d+|principal)\b',focus_query) and re.search(r'\b(?:mouse|cursor|ponteiro)\b',focus_query):
             return {'status':'TARGET_REQUIRED','reply':'Identifiquei um pedido de movimento entre monitores, mas o destino ou cursor não está claro. Use, por exemplo, mova seu mouse para o monitor 2.','logs':[],'dispatched':False}
-        from system_intent import start_menu_open_request
+        from system_intent import start_menu_open_request,start_menu_click_request
+        if not physical_lab and start_menu_click_request(prompt_raw):
+            from adaptive_resource_controller import current_task_budget
+            return self._open_native_start_menu(current_task_budget.get(),activation='invoke')
         if not physical_lab and start_menu_open_request(prompt_raw):
             from adaptive_resource_controller import current_task_budget
             return self._open_native_start_menu(current_task_budget.get())
@@ -4777,8 +4782,8 @@ class BrainnetBridge:
             return {'status':'OBSERVED','code':'MONITOR_FRAME_CAPTURED','image':value,'frame_metadata':metadata,'dispatched':False}
         return {'status':'ACTION_BLOCKED','code':'TOOL_REJECTED','dispatched':False}
 
-    def _open_native_start_menu(self,budget):
-        from system_intent import execute_start_menu
+    def _open_native_start_menu(self,budget,*,activation='hotkey'):
+        from system_intent import execute_start_menu,invoke_start_button
         from execution_authority import require_action_allowed
         from focus_isolation import suspend_master_shell_focus
         # Share the existing resolver lock with app searches; no new input
@@ -4799,9 +4804,10 @@ class BrainnetBridge:
                     user32=ctypes.windll.user32
                     try:user32.keybd_event(0x5B,0,0,0)
                     finally:user32.keybd_event(0x5B,0,2,0)
-                return execute_start_menu(is_open=is_open,press_start=press_start,
+                action=(lambda:invoke_start_button(self,budget,is_open,suspend_master_shell_focus)) if activation=='invoke' else press_start
+                return execute_start_menu(is_open=is_open,press_start=action,
                     check_active=budget.check_active,authorize=require_action_allowed,
-                    suspend_focus=suspend_master_shell_focus)
+                    suspend_focus=suspend_master_shell_focus,activation=activation)
             finally:lock.release()
         except PermissionError:
             return {'status':'ACTION_BLOCKED','reply':'A autorização para abrir o menu Iniciar não está ativa.','logs':[],'dispatched':False}

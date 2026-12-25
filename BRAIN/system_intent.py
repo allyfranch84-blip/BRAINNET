@@ -99,31 +99,140 @@ def start_menu_open_request(text):
     q=' '.join(text.casefold().split()).rstrip('.!').strip()
     return bool(re.fullmatch(r'(?:abra|abre|abrir|mostre|exiba) (?:o )?(?:menu iniciar|menu início|menu inicio|start menu)(?: do windows)?',q))
 
-def execute_start_menu(*,is_open,press_start,check_active,authorize,suspend_focus,clock=None,sleep=None):
+def start_menu_click_request(text):
+    """Bind one explicit click + Start-opening goal, independent of an LLM.
+    This is a restricted OS capability, not a general language parser.
+    """
+    if not isinstance(text,str) or not 1<=len(text)<=120 or '?' in text or '\n' in text or '\r' in text:return False
+    import unicodedata
+    q=unicodedata.normalize('NFD',text.casefold()).encode('ascii','ignore').decode()
+    words=q.strip().rstrip('.!').replace(',',' ').split()
+    if words[:2]==['por','favor']:words=words[2:]
+    if words[-2:]==['por','favor']:words=words[:-2]
+    if not words or words[0] not in ('clique','clicar','clica'):return False
+    words=words[1:]
+    # Method and purpose are separate; don't swallow additional operations.
+    if words[:1] in (['no'],['na'],['em'],['o'],['a']):words=words[1:]
+    if words[:1]==['botao']:words=words[1:]
+    if words[:1] in (['para'],['de']):
+        words=words[1:]
+        if words[:1] not in (['abrir'],['mostrar'],['exibir']):return False
+        words=words[1:]
+    elif words[:2] in (['que','abre'],['que','mostra'],['que','exibe']):words=words[2:]
+    if words[:1] in (['o'],['do']):words=words[1:]
+    explicit_windows=words[-2:]==['do','windows']
+    if explicit_windows:words=words[:-2]
+    return words in (['menu','iniciar'],['menu','inicio'],['start','menu']) or (explicit_windows and words==['iniciar'])
+
+
+def start_menu_goal(text):
+    if start_menu_click_request(text):return 'invoke'
+    if start_menu_open_request(text):return 'hotkey'
+    return None
+
+
+def start_button_candidate(rows,pid,taskbar_rect):
+    """Strict independent Win32/UIA identity; no assumed coordinates."""
+    matches=[]
+    for row in rows:
+        if (row.get('process_id')!=pid or row.get('control_type')!='ButtonControl'
+                or row.get('is_enabled') is not True or row.get('is_offscreen') is not False
+                or row.get('is_password') is not False or not row.get('runtime_id')):continue
+        name=' '.join(str(row.get('name') or '').casefold().split())
+        if name not in ('start','iniciar'):continue
+        r=row.get('rect')
+        if not isinstance(r,(list,tuple)) or len(r)!=4 or any(type(v) is not int for v in r):continue
+        l,t,x,y=r;a,b,c,d=taskbar_rect
+        if not (a<=l<x<=c and b<=t<y<=d):continue
+        matches.append((tuple(row['runtime_id']),row.get('automation_id'),name,tuple(r)))
+    return matches[0] if len(matches)==1 else None
+
+
+def invoke_start_button(bridge,budget,is_open,suspend_focus):
+    """Activate a unique current native Start button, never a guessed pixel.
+    Returns None if not dispatched, 'already_open', or 'invoked' even if the
+    provider disconnected during invocation; the caller verifies the goal.
+    """
+    import win32gui,win32process,psutil
+    import uiautomation as auto
+    from visual_attention import preview_displays
+    from desktop_own_cursor import _button_at
+    from execution_authority import require_action_allowed
+    hwnd=win32gui.FindWindow('Shell_TrayWnd',None)
+    if not hwnd or not win32gui.IsWindowVisible(hwnd):return None
+    pid=win32process.GetWindowThreadProcessId(hwnd)[1]
+    proc=psutil.Process(pid)
+    if proc.name().casefold()!='explorer.exe':return None
+    started=proc.create_time()
+    rect=tuple(win32gui.GetWindowRect(hwnd))
+    with auto.UIAutomationInitializerInThread():
+        budget.check_active()
+        rows=bridge._kernel.eye.scan_uia_properties(hwnd,max_controls=300,max_depth=20,include_sensitive=True)
+        candidate=start_button_candidate(rows,pid,rect)
+        if candidate is None:return None
+        runtime,identity,name,box=candidate
+        point=((box[0]+box[2])//2,(box[1]+box[3])//2)
+        displays=[d for d in preview_displays() if d['left']<=point[0]<d['left']+d['width']
+                  and d['top']<=point[1]<d['top']+d['height']]
+        if len(displays)!=1:return None
+        def valid(actual):
+            return bool(actual and actual[0][:3]==(hwnd,pid,started)
+                        and actual[1]==runtime and actual[2]==identity
+                        and actual[3].casefold()==name and tuple(actual[4])==box)
+        actual,node=_button_at(auto,displays[0],point)
+        if not valid(actual):return None
+        pattern=node.GetInvokePattern()
+        if not pattern or not getattr(pattern,'pattern',None):return None
+        suspend_focus(5.)
+        budget.check_active()
+        require_action_allowed('UIA_BUTTON_INVOKE')
+        state=is_open()
+        if state is True:return 'already_open'
+        if state is not False:return None
+        # Bind again after focus/observation; use the freshly resolved node.
+        actual,node=_button_at(auto,displays[0],point)
+        if not valid(actual):return None
+        pattern=node.GetInvokePattern()
+        if not pattern or not getattr(pattern,'pattern',None):return None
+        budget.check_active()
+        require_action_allowed('UIA_BUTTON_INVOKE')
+        try:pattern.Invoke(waitTime=0)
+        except Exception:pass  # outcome uncertain: observe, never retry
+        return 'invoked'
+
+
+def execute_start_menu(*,is_open,press_start,check_active,authorize,suspend_focus,clock=None,sleep=None,activation='hotkey'):
     """Idempotent bounded native action; no typing, clicking or app launch."""
     import time
     clock=clock or time.monotonic;sleep=sleep or time.sleep
     def reply(status,message,dispatched=False,verified=False):
         return {'status':status,'reply':message,'dispatched':dispatched,'goal_verified':verified,
-                'logs':[],'semantic_learning_blocked':True,'operational_route':'NATIVE_START_MENU'}
-    check_active();authorize('HOTKEY')
+                'logs':[],'semantic_learning_blocked':True,'operational_route':'NATIVE_START_MENU',
+                'activation_method':activation}
+    if activation not in ('hotkey','invoke'):raise ValueError('activation')
+    authority='UIA_BUTTON_INVOKE' if activation=='invoke' else 'HOTKEY'
+    check_active();authorize(authority)
     initial=is_open()
     if initial is True:return reply('EFFECT_VERIFIED','O menu Iniciar do Windows já está aberto.',verified=True)
-    if initial is not False:return reply('TARGET_REQUIRED','Não confirmei o estado do menu Iniciar. Não pressionei a tecla Windows.')
-    suspend_focus(3.)
-    check_active();authorize('HOTKEY')
+    if initial is not False:return reply('TARGET_REQUIRED','Não confirmei o estado do menu Iniciar. Não enviei entrada.')
+    suspend_focus(5.)
+    check_active();authorize(authority)
     # Recheck immediately before the one toggle. Opening an already-open
     # menu would close it; never repeat the key to chase uncertain state.
     before=is_open()
     if before is True:return reply('EFFECT_VERIFIED','O menu Iniciar do Windows já está aberto.',verified=True)
-    if before is not False:return reply('TARGET_REQUIRED','O estado do menu Iniciar mudou. Não pressionei a tecla Windows.')
-    press_start()
-    deadline=clock()+2.5
+    if before is not False:return reply('TARGET_REQUIRED','O estado do menu Iniciar mudou. Não enviei entrada.')
+    dispatch=press_start()
+    if activation=='invoke':
+        if dispatch=='already_open':return reply('EFFECT_VERIFIED','O menu Iniciar do Windows já está aberto.',verified=True)
+        if dispatch!='invoked':return reply('TARGET_REQUIRED','Não confirmei um botão Iniciar acessível e único na barra de tarefas. Nenhuma ativação enviada; não substituí por teclado.')
+    deadline=clock()+4.0
     while clock()<deadline:
         check_active()
-        if is_open() is True:return reply('EFFECT_VERIFIED','Abri o menu Iniciar do Windows e confirmei que está visível.',True,True)
+        if is_open() is True:return reply('EFFECT_VERIFIED',('Ativei o botão Iniciar por acessibilidade (UIA)' if activation=='invoke' else 'Abri o menu Iniciar pela tecla Windows')+' e confirmei que está visível.',True,True)
         sleep(.1)
-    return reply('GOAL_UNVERIFIED','Pressionei a tecla Windows uma vez, mas não consegui confirmar o menu Iniciar aberto. Não repeti a ação.',True)
+    return reply('GOAL_UNVERIFIED',('Solicitei a ativação nativa do botão Iniciar uma vez' if activation=='invoke'
+        else 'Pressionei a tecla Windows uma vez')+', mas não consegui confirmar o menu Iniciar aberto. Não repeti a ação.',True)
 
 def system_launch_target(text):
     text = " ".join(str(text).strip().split())

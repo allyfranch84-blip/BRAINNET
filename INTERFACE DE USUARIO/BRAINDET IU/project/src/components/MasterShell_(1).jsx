@@ -721,7 +721,7 @@ function SectionTitle({ children, count }) {
 
 /* ── 9. Home (tela de blocos) ──────────────────────────────────── */
 function Omnibar({ messages, pending, onSend, voice }) {
-  const { stopExecution, isStopping, openBrowserTab } = useContext(ShellFxCtx);
+  const { stopExecution, isStopping, canStop, openBrowserTab } = useContext(ShellFxCtx);
   const [text, setText] = useState("");
   const inputRef = useChatInputFocus(messages, pending);
   const [toast, setToast] = useState(null);
@@ -752,7 +752,7 @@ function Omnibar({ messages, pending, onSend, voice }) {
           <Icon name="mic" className="h-5 w-5" />
         </motion.button>
         <SearchButton draft={text} openBrowserTab={openBrowserTab} onOpened={()=>setText("")} pending={pending} />
-        <SendStopButton processing={pending} stopping={isStopping} onStop={stopExecution} whileHover={{ scale: 1.1 }} whileTap={{ scaleX: 0.86, scaleY: 0.8 }} transition={JELLY}
+        <SendStopButton processing={pending} canStop={canStop} stopping={isStopping} onStop={stopExecution} whileHover={{ scale: 1.1 }} whileTap={{ scaleX: 0.86, scaleY: 0.8 }} transition={JELLY}
           className="grid h-11 w-11 place-items-center rounded-full text-[#10101a]" style={{ background: IRIS, boxShadow: text ? "0 0 22px var(--glow)" : "none" }}>
           <Icon name="send" className="h-5 w-5" />
         </SendStopButton>
@@ -1160,7 +1160,7 @@ function ChatPanel(props){
 function ChatPanelBody({ paired=false, request, clearRequest, inNotes=false, messages, pending, onSend, kernel, effortMode, changeEffort, effortError, reasoningByTask, streamByTask, nativeByTask, currentTaskId, taskTelemetry, conversationStatus, compact=false, peek=false }) {
   const [isDragging, setIsDragging] = useState(false);
   const [dropNotice, setDropNotice] = useState("");
-  const { lite, stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab, openNoteTab, queueOpen, setQueueOpen, queueRunning, queueState, runMessageQueue } = useContext(ShellFxCtx);
+  const { lite, stopExecution, isStopping, canStop, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab, openNoteTab, queueOpen, setQueueOpen, queueRunning, queueState, runMessageQueue } = useContext(ShellFxCtx);
   const [text, setText] = useState(()=>(paired||archive.area!=="common")?archive.drafts.current.get(archive.id)||"":"");
   const [deskMonitor,setDeskMonitor]=useState("1"),[deskTarget,setDeskTarget]=useState("");
   const handled=useRef(null);
@@ -1376,7 +1376,7 @@ function ChatPanelBody({ paired=false, request, clearRequest, inNotes=false, mes
           <MicControl voiceOn={voiceOn} toggleVoice={toggleVoice} voiceMode={voiceMode} setVoiceMode={setVoiceMode}/>
         </div>
         <SearchButton draft={text} openBrowserTab={openBrowserTab} onOpened={()=>setText("")} pending={pending} />
-        <SendStopButton processing={pending} stopping={isStopping} onStop={stopExecution} whileHover={{ scale: 1.08 }} whileTap={{ scaleX: 0.86, scaleY: 0.8 }} transition={JELLY}
+        <SendStopButton processing={pending} canStop={canStop} stopping={isStopping} onStop={stopExecution} whileHover={{ scale: 1.08 }} whileTap={{ scaleX: 0.86, scaleY: 0.8 }} transition={JELLY}
           className="grid h-10 w-10 place-items-center rounded-full" style={{ color: "var(--violet)", background: "var(--chip)", boxShadow: text ? "0 0 18px var(--glow)" : "none" }}>
           <Icon name="send" className="h-5 w-5" />
         </SendStopButton>
@@ -2642,7 +2642,8 @@ export default function MasterShell() {
     }
     if(queueRun.current)queueRun.current.cancelled=true;
     if (executionRef.current.stopping) return;
-    if(executionRef.current.queue&&!executionRef.current.processing)return;
+    // Pending archive alignment / other chat is not an executing command.
+    if(!executionRef.current.processing)return;
     const stoppedTask=executionRef.current.processing?activeTask.current:null;
     const initialPartial=stoppedTask?streamSnapshot.current[stoppedTask]:null;
     executionRef.current.stopping = true;
@@ -2786,7 +2787,7 @@ export default function MasterShell() {
   }, [dynamicSchema, kernel, pushLog]);
 
   return (
-    <ShellFxCtx.Provider value={{ lite: lite || widgetMode, stopExecution, isStopping, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab, openNoteTab, queueOpen, setQueueOpen, queueRunning, queueState, runMessageQueue }}>
+    <ShellFxCtx.Provider value={{ lite: lite || widgetMode, stopExecution, isStopping, canStop:isProcessing||queueRunning, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab, openNoteTab, queueOpen, setQueueOpen, queueRunning, queueState, runMessageQueue }}>
       <style>{`
         @keyframes aios-iris{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
         @keyframes aios-breathe{0%,100%{opacity:.5}50%{opacity:1}}
