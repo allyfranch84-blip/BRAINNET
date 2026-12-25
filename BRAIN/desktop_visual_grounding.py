@@ -725,7 +725,7 @@ def manual_deskforge_requested(text):
 
 
 def manual_deskforge_command(bridge,text,budget,scope,*,displays=None,capture=None,query=None,memory_check=None,
-                             report=lambda stage,status,message,**fields:None):
+                             report=lambda stage,status,message,**fields:None,point_inspector=None):
     """Explicit local specialist lab, one task, one monitor, no click or typing.
 
     The manual move authorizes only the independent click-through marker to
@@ -744,7 +744,10 @@ def manual_deskforge_command(bridge,text,budget,scope,*,displays=None,capture=No
     if supervisor is None:return reply('UNAVAILABLE','Supervisor local do DeskForge indisponível.')
     if plain=='/deskforge estado':
         state=supervisor.deskforge_snapshot()
-        return reply('OBSERVED','Último estado do DeskForge: '+str(state.get('state'))+' · '+str(state.get('endpoint'))+' · '+str(state.get('reason') or 'sem erro registrado')+'.',deskforge_state=state)
+        detail=''
+        if state.get('ownership')=='owned' and type(state.get('idle_age_s')) is int and type(state.get('idle_limit_s')) is int:
+            detail=f" Ociosidade: {state['idle_age_s']} s; limite adaptativo na última manutenção: {state['idle_limit_s']} s."
+        return reply('OBSERVED','Último estado do DeskForge: '+str(state.get('state'))+' · '+str(state.get('endpoint'))+' · '+str(state.get('reason') or 'sem erro registrado')+'.'+detail,deskforge_state=state)
     if plain=='/deskforge iniciar':
         if not acquire_deskforge_for_request(budget,supervisor):return reply('VISUAL_BUSY','DeskForge está ocupado.')
         try:
@@ -764,6 +767,7 @@ def manual_deskforge_command(bridge,text,budget,scope,*,displays=None,capture=No
         displays=preview_displays
     monitor=int(description[1] if description else location[2])
     moving=bool(location and location[1].casefold()=='mover')
+    native_capture=capture is None
     try:
         budget.check_active()
         manager=getattr(bridge._kernel,'visual_attention',None)
@@ -808,6 +812,25 @@ def manual_deskforge_command(bridge,text,budget,scope,*,displays=None,capture=No
             query=query,memory_check=memory_check,capture=capture,scope_valid=valid,
             report=lambda status,message:report('DESKFORGE_MANUAL',status,message))
         result['operational_route']='DESKFORGE_MANUAL'
+        # Read-only cross-check on the same stable candidate. The teacher
+        # supplies the point; accessibility supplies independent evidence,
+        # not an inferred class from the requested phrase.
+        if (not moving and result['status']=='VISUAL_CANDIDATE' and result.get('pixel_stability_verified')
+                and valid() and budget.deadline_monotonic-time.monotonic()>3
+                and (point_inspector is not None or native_capture)):
+            from visual_attention import deskforge_native_point
+            evidence=(point_inspector or deskforge_native_point)(bridge._kernel,display,tuple(result['point']))
+            budget.check_active()
+            if not valid():return reply('TARGET_CHANGED','Monitor ou conversa mudou durante a leitura nativa.')
+            if isinstance(evidence,dict):
+                result['native_point_evidence']=evidence
+                roles=evidence.get('roles') or []
+                status=evidence.get('status')
+                if status=='NATIVE_ROLE_OBSERVED' and len(roles)==1:
+                    result['reply']+=' Acessibilidade no ponto: '+roles[0]+'. Função efetiva não testada.'
+                elif status=='NATIVE_AMBIGUOUS':
+                    result['reply']+=' Acessibilidade: controles sobrepostos; identidade ambígua.'
+                else:result['reply']+=' Acessibilidade no ponto: não confirmada.'
         if not moving or result['status']!='VISUAL_CANDIDATE':return result
         if not result.get('pixel_stability_verified') or not valid():
             return {**result,'status':'TARGET_CHANGED','reply':result['reply']+' Não movi o cursor: a região não foi revalidada.'}

@@ -48,7 +48,7 @@ def test_preload_opt_out_and_unconfirmed_configuration(supervisor,monkeypatch):
 def test_healthy_owned_stays_resident_and_ram_pressure_releases(supervisor,monkeypatch):
     s=supervisor;s.deskforge_manager=Mock();manager=s.deskforge_manager
     manager.status.return_value={'state':'ready'}
-    s.deskforge_state='READY';s.deskforge_last_use=time.monotonic()-1000
+    s.deskforge_state='READY';s.deskforge_last_use=time.monotonic()-120
     s.deskforge_transport=Mock(return_value=[{'is_processing':False}])
     assert not s.deskforge_idle()
     manager.stop.assert_not_called()
@@ -109,3 +109,15 @@ def test_real_kernel_entry_point_and_text_admission_are_wired():
     assert 'asyncio.create_task(asyncio.to_thread(specialist_owner.deskforge_preload' in ast.unparse(start)
     text=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=='_budgeted_conversation')
     assert "getattr(desktop_specialist, 'deskforge_prepare_text', None)" in ast.unparse(text)
+
+
+@pytest.mark.parametrize('available,elapsed,expected',[(8*GiB,120,False),(8*GiB,181,True),(4*GiB,91,True),(4*GiB,60,False)])
+def test_adaptive_idle_lease(supervisor,monkeypatch,available,elapsed,expected):
+    s=supervisor;s.deskforge_manager=Mock();manager=s.deskforge_manager
+    manager.status.return_value={'state':'ready'}
+    s.deskforge_state='READY';s.deskforge_last_use=time.monotonic()-elapsed
+    monkeypatch.setattr('inference_supervisor.psutil.virtual_memory',lambda:SimpleNamespace(available=available))
+    s.deskforge_transport=Mock(return_value=[{'is_processing':False}])
+    assert s.deskforge_idle() is expected
+    assert manager.stop.called is expected
+    assert s.deskforge_idle_limit_s==(180 if available>=5*GiB else 90)

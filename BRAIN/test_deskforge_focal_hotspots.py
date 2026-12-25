@@ -261,3 +261,26 @@ def test_main_manual_command_before_generic_interpretation():
     method=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=='_send_command_observed')
     src=ast.unparse(method)
     assert src.index('manual_deskforge_command(self, text')<src.index('result = deliberate(self, text,')
+
+
+def test_manual_point_native_evidence_is_independent_and_no_input(monkeypatch):
+    b,s,d,c,q,kw=manual_case(monkeypatch)
+    inspector=Mock(return_value={'status':'NATIVE_ROLE_OBSERVED','roles':['campo de escrita']})
+    r=v.manual_deskforge_command(b,'/deskforge localizar monitor 2 :: botão enviar',budget(),'chat',point_inspector=inspector,**kw)
+    assert r['native_point_evidence']['roles']==['campo de escrita']
+    assert 'campo de escrita' in r['reply'] and 'Função efetiva não testada' in r['reply']
+    assert not r['semantic_verified'] and not r['dispatched'] and r['semantic_learning_blocked']
+    inspector.assert_called_once_with(b._kernel,d,(-800,450))
+    b._move_desktop_cursor.assert_not_called()
+
+
+def test_native_point_checks_bounds_and_not_target_text():
+    from visual_attention import chat_control_map
+    display={'left':-100,'top':0,'width':100,'height':100}
+    rows=[{'rect':(-90,10,-40,50),'control_type':'EditControl','is_offscreen':False,
+           'is_password':False,'keyboard_focusable':True,'is_enabled':True,'name':'Prompt','automation_id':'prompt-textarea'},
+          {'rect':(-35,30,-10,50),'control_type':'ButtonControl','is_offscreen':False,
+           'is_password':False,'is_enabled':True,'name':'Enviar'}]
+    assert [r['role'] for r in chat_control_map(rows,display,(0,0,1,1),physical_point=(-50,45))]==['campo de escrita']
+    assert [r['role'] for r in chat_control_map(rows,display,(0,0,1,1),physical_point=(-20,45))]==['enviar']
+    assert chat_control_map(rows,display,(0,0,1,1),physical_point=(-40,45))==[]

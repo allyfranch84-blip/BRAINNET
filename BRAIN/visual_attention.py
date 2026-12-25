@@ -1529,7 +1529,7 @@ class LivePreview:
                 self.stop(key)
 
 
-def chat_control_map(rows, display, selection):
+def chat_control_map(rows, display, selection, *, physical_point=None):
     """Bounded UIA hypotheses. Never return UI strings or grant input authority."""
     import re
     import unicodedata
@@ -1544,6 +1544,7 @@ def chat_control_map(rows, display, selection):
         x=((a+c)/2-display['left'])/w
         y=((b+d)/2-display['top'])/h
         if c<=a or d<=b or not (0<=x<1 and 0<=y<1):continue
+        if physical_point is not None and not (a<=physical_point[0]<c and b<=physical_point[1]<d):continue
         typ=row.get('control_type')
         name=norm(row.get('name'))[:120]
         ident=norm(row.get('automation_id'))
@@ -1575,13 +1576,16 @@ def chat_control_map(rows, display, selection):
     return found
 
 
-def inspect_chat_region(kernel,data):
+def inspect_chat_region(kernel,data,*,physical_point=None):
     import os
     import win32gui,win32process
     area=(data.get('regiao') or {}).get('box',[0,0,1,1])
     display=data['display']
     x=display['left']+int((area[0]+area[2])*display['width']/2)
     y=display['top']+int((area[1]+area[3])*display['height']/2)
+    if physical_point is not None:
+        x,y=physical_point
+        if not (display['left']<=x<display['left']+display['width'] and display['top']<=y<display['top']+display['height']):return []
     def binding():
         if display not in preview_displays():return None
         hwnd=win32gui.GetAncestor(win32gui.WindowFromPoint((x,y)),2)
@@ -1593,7 +1597,7 @@ def inspect_chat_region(kernel,data):
     if not before:return []
     rows=kernel.eye.scan_uia_properties(before[0],max_controls=800,max_depth=30,include_sensitive=True)
     if before!=binding():return []
-    items=chat_control_map(rows,display,area)
+    items=chat_control_map(rows,display,area,physical_point=physical_point)
     # Only allowlisted identity leaves the native window. Never export its title.
     title=win32gui.GetWindowText(before[0]).strip().casefold()
     if title=='chatgpt' or title.startswith('chatgpt - '):
@@ -1601,6 +1605,21 @@ def inspect_chat_region(kernel,data):
     if not data.get('regiao'):
         for item in items:item['selected']=False
     return items
+
+
+def deskforge_native_point(kernel,display,point):
+    """Independent current accessibility evidence at a teacher's physical point.
+    Not a semantic ground truth or an authorization to execute a control.
+    """
+    try:
+        items=inspect_chat_region(kernel,{'display':display,'regiao':None},physical_point=point)
+    except Exception:
+        return {'status':'NATIVE_UNAVAILABLE','roles':[]}
+    roles=sorted({i['role'] for i in items})
+    # More than one distinct role (e.g. overlapping parent and child) is
+    # ambiguous; absence of UIA never means visual error.
+    return {'status':'NATIVE_ROLE_OBSERVED' if len(roles)==1 else
+            'NATIVE_AMBIGUOUS' if roles else 'NATIVE_UNCONFIRMED','roles':roles}
 
 
 def chat_map_reply(items):

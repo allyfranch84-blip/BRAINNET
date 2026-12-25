@@ -53,6 +53,7 @@ class InferenceSupervisor:
         self.deskforge_preload_lock=threading.Lock()
         self.deskforge_ram_min_mib=7168
         self.deskforge_last_ram_mib=None
+        self.deskforge_idle_limit_s=180
 
     @staticmethod
     def deskforge_assets():
@@ -118,6 +119,8 @@ class InferenceSupervisor:
                 'ownership':'owned' if self.deskforge_manager is not None else
                     'external' if self.deskforge_state=='READY' else 'none',
                 'resident_policy':'adaptive' if self.deskforge_resident_enabled() else 'idle_90s',
+                'idle_limit_s':self.deskforge_idle_limit_s,
+                'idle_age_s':max(0,round(time.monotonic()-self.deskforge_last_use)) if self.deskforge_manager is not None else None,
                 'required_ram_mib':self.deskforge_ram_min_mib,'last_ram_mib':self.deskforge_last_ram_mib}
 
     @staticmethod
@@ -497,10 +500,14 @@ class InferenceSupervisor:
                 self.deskforge_retry_at=time.monotonic()+60
                 self._deskforge_result('STOPPED','PROCESS_EXIT')
                 return True
-            pressured=psutil.virtual_memory().available<3072*1024**2
+            available=psutil.virtual_memory().available
+            pressured=available<3072*1024**2
+            # Warm, not permanent: retain weights briefly between requests,
+            # then release only our idle server. Never claim partial GPU use.
+            self.deskforge_idle_limit_s=180 if (self.deskforge_resident_enabled()
+                and self.deskforge_state=='READY' and available>=5120*1024**2) else 90
             if not force and not pressured:
-                if self.deskforge_resident_enabled() and self.deskforge_state=='READY':return False
-                if time.monotonic()-self.deskforge_last_use<90:return False
+                if time.monotonic()-self.deskforge_last_use<self.deskforge_idle_limit_s:return False
             try:
                 slots=self.deskforge_transport('GET','/slots',None,1.)
                 if isinstance(slots,dict):slots=slots.get('value')
