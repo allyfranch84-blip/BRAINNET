@@ -53,9 +53,10 @@ class ContinuousVision:
                 row.pop('focal',None)
             return {**row,'action_authorized':False,'semantic_verified':False,'llm_calls':0}
 
-    def note_focus(self,roi):
+    def note_focus(self,roi,*,source='DESKFORGE_ATTENTION_HINT'):
         # Only the active monitor's physical geometry. This updates priority,
         # not the last sample. The existing worker crops its next real frame.
+        if source not in ('DESKFORGE_ATTENTION_HINT','HOTSPOT_ATTENTION_HINT'):return False
         if not isinstance(roi,(tuple,list)) or len(roi)!=4 or any(type(x) is not int for x in roi):return False
         with self._lock:
             bounds=self._state.get('rect')
@@ -66,7 +67,7 @@ class ContinuousVision:
             rw=min(192,max(48,(x1-x0+1)//2));rh=min(192,max(48,(y1-y0+1)//2))
             focal=(max(l,x-rw),max(t,y-rh),min(r,x+rw),min(b,y+rh))
             self.attention_until=monotonic()+4
-            self._focus_request=(focal,self.attention_until)
+            self._focus_request=(focal,self.attention_until,source)
             self._state.pop('focal',None)
             return True
 
@@ -212,7 +213,7 @@ class ContinuousVision:
                         marker=hashlib.sha256(patch.resize((32,32),Image.Resampling.BOX).convert('L').tobytes()).digest()
                         focal={'rect':fr,'observed_at':sampled_at,'status':
                                'BASELINE' if focal_hash is None else 'STABLE' if marker==focal_hash else 'CHANGED',
-                               'source':'DESKFORGE_ATTENTION_HINT','action_authorized':False}
+                               'source':focus_request[2],'action_authorized':False}
                         last_focal_sample=sampled_at;focal_hash=marker
                 else:
                     focal_request=None;focal_hash=None;focal=None

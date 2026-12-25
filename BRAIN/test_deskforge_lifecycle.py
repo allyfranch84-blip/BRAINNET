@@ -23,7 +23,7 @@ def setup(tmp_path,monkeypatch):
         monkeypatch.setenv('BRAINNET_DESKFORGE_'+key,str(path))
     monkeypatch.setattr('inference_supervisor.psutil.virtual_memory',lambda:SimpleNamespace(available=7*GiB))
     s=InferenceSupervisor()
-    monkeypatch.setattr(s,'_deskforge_port_open',lambda:False)
+    monkeypatch.setattr(s,'_deskforge_port_open',lambda _port:False)
     monkeypatch.setattr(s,'_deskforge_free_vram',lambda _:6000)
     b=Mock(deadline_monotonic=time.monotonic()+90)
     return s,b
@@ -35,6 +35,7 @@ def test_cold_start_and_reuse_owned_only_after_health(setup,monkeypatch):
     monkeypatch.setattr(visual,'_deskforge_http',http)
     manager=Mock()
     manager.start.return_value='started'
+    manager.status.return_value={'state':'starting'}
     with patch('inference_backend.LlamaProcessManager',return_value=manager) as factory:
         assert s.ensure_deskforge(b)=='READY'
         assert s.ensure_deskforge(b)=='READY'
@@ -73,7 +74,7 @@ def test_ram_before_launch_and_occupied_port_guard(setup,monkeypatch):
     monkeypatch.setattr('inference_supervisor.psutil.virtual_memory',lambda:SimpleNamespace(available=4*GiB))
     with patch('inference_backend.LlamaProcessManager') as factory:
         assert s.ensure_deskforge(b)=='VISUAL_RESOURCE_PRESSURE'
-        monkeypatch.setattr(s,'_deskforge_port_open',lambda:True)
+        monkeypatch.setattr(s,'_deskforge_port_open',lambda _port:True)
         assert s.ensure_deskforge(b)=='VISUAL_UNAVAILABLE'
         assert s.deskforge_reason=='PORT_OCCUPIED'
         factory.assert_not_called()
@@ -81,9 +82,8 @@ def test_ram_before_launch_and_occupied_port_guard(setup,monkeypatch):
 def test_cancel_during_start_cleans_only_own_process(setup,monkeypatch):
     s,b=setup
     monkeypatch.setattr(visual,'_deskforge_http',Mock(side_effect=ConnectionRefusedError()))
-    b.check_active.side_effect=[None,None,BudgetExhausted('cancel')]
     manager=Mock()
-    manager.start.return_value='started'
+    manager.start.side_effect=lambda:(setattr(b.check_active,'side_effect',BudgetExhausted('cancel')) or 'started')
     with patch('inference_backend.LlamaProcessManager',return_value=manager):
         with pytest.raises(BudgetExhausted):s.ensure_deskforge(b)
     manager.stop.assert_called_once_with(timeout=2)

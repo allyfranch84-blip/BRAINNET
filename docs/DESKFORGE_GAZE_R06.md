@@ -1,0 +1,11 @@
+# R06 — área de entrada do especialista na visão ao vivo
+
+A aba Visão mostra um contorno violeta denominado **DESKFORGE · analisando quadro** durante a chamada real de DeskForge. As coordenadas físicas do retângulo correspondem exatamente à região que originou a imagem enviada ao POST: monitor completo, janela externa observada, ou recorte focal da prévia. Para uma pergunta em DISPLAY2, o contorno só aparece na prévia do DISPLAY2; ao analisar a tela inteira, o contorno é da tela inteira, sem inventar um ponto de fixação.
+
+O estado é criado no callback de despacho após validação de catálogo, slot ocioso, imagem e cancelamento. Não é criado por simples seleção do modelo, startup, falha de porta, candidato de memória ou preflight. Ao retorno/erro/acerto, em finally, limpa a marca; limite de validade de 60 segundos e prazo da tarefa. Token local impede uma conclusão antiga de apagar operação posterior. Para consultas da prévia, a revisão e sessão são vinculadas e mudança de seleção ou monitor invalida a sobreposição. Para consulta de chat externo, o monitor fisicamente correspondente mostra a área do quadro enviado, não uma afirmação sobre conteúdo mais recente. O marcador independe do JPEG, usa o estado no gate de streaming e não demanda nova captura, detector ou LLM. O aviso na interface explica que a imagem de inferência é um quadro capturado, não uma visão contínua do modelo nem suas ativações internas.
+
+Hipótese de ponto depois do retorno continua separada: marcador atual da prévia só é fixado nas mesmas condições R04; o último ponto candidato é indicado como recente, e a reutilização de hotspot FHRR recebe rótulo próprio (não DeskForge). Nenhum overlay concede autoridade de movimento/clique.
+
+A porta livre é determinada pelo supervisor usando conexão e bind exclusivo transitório, sem listen, sem encerrar serviços externos; há um único fallback fixo 18080. Veja DESKFORGE_PORTS_R06.md. O endpoint efetivo é mostrado na inicialização e no recibo da descrição.
+
+Testes artificiais exercitam dispatch, falha, encerramento, monitor negativo, revisão, alteração do gate em frame estático, renderização do contorno no canvas e rotas de transporte para ambas portas. Não comprovam partida do servidor, desempenho da RX 580 ou a descrição produzida no Windows real.

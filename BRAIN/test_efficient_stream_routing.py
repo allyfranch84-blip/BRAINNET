@@ -74,8 +74,9 @@ def test_live_preview_producer_skips_idle_encoding_but_publishes_new_capture(mon
             if self.calls>=9:raw[1,1,0]=100
             return raw
     camera=Camera()
-    p=va.LivePreview(NS(allow_capture=True,_last_foveal_sample=None,
-                        _continuous_vision=NS(mode='economy'),clock=time.monotonic))
+    manager=va.VisualAttentionManager(None)
+    manager._continuous_vision=NS(mode='economy')
+    p=manager.preview
     p.session='stream';p.until=time.monotonic()+3;p.show_edges=False
     # Economy mode isolates real preview encode path from object detection.
     # Mock the screenshot source and native CV conversion only.

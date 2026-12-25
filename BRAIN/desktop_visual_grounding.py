@@ -25,6 +25,7 @@ SCHEMA={'type':'object','additionalProperties':False,
 # Optional specialist. The endpoint is fixed to the local, owned or external
 # llama.cpp server. Never forward a screenshot to another host or evaluate code.
 DESKFORGE_MODEL='DeskForge-Qwen3.5-4B'
+DESKFORGE_PORTS=(8080,18080)
 _DESKFORGE_FLIGHT=threading.Lock()
 DESKFORGE_SYSTEM=(
     "You predict one GUI action from an image and a task. "
@@ -47,7 +48,7 @@ def _deskforge_model_id(catalog):
         raise ValueError('DESKFORGE_MODEL_UNCONFIRMED')
     models=[m['id'] for m in catalog['data'] if isinstance(m,dict)
             and isinstance(m.get('id'),str) and 'deskforge' in m['id'].casefold()]
-    if len(models)!=1:raise ValueError('DESKFORGE_MODEL_UNCONFIRMED')
+    if len(models)!=1 or len(catalog['data'])!=1:raise ValueError('DESKFORGE_MODEL_UNCONFIRMED')
     return models[0]
 
 def deskforge_enabled(*,transport=None,supervisor=None):
@@ -59,6 +60,9 @@ def deskforge_enabled(*,transport=None,supervisor=None):
     if mode=='0':return False
     if mode=='1':return True
     if mode!='auto':return False
+    if transport is None and supervisor is not None:
+        available=getattr(supervisor,'deskforge_available',None)
+        if callable(available):return bool(available())
     transport=transport or _deskforge_http
     try:
         _deskforge_model_id(transport('GET','/v1/models',None,1.0))
@@ -112,8 +116,9 @@ def deskforge_point(raw,region):
              min(r,point[0]+5),min(b,point[1]+5))
     return {'point':point,'box':witness,'point_only':True}
 
-def _deskforge_http(method,path,payload,timeout):
-    conn=http.client.HTTPConnection('127.0.0.1',8080,timeout=timeout)
+def _deskforge_http(method,path,payload,timeout,*,port=8080):
+    if type(port) is not int or port not in DESKFORGE_PORTS:raise ValueError('DESKFORGE_PORT_NOT_ALLOWED')
+    conn=http.client.HTTPConnection('127.0.0.1',port,timeout=timeout)
     try:
         body=None if payload is None else json.dumps(payload,ensure_ascii=False).encode()
         conn.request(method,path,body=body,headers={'Content-Type':'application/json'})
@@ -123,6 +128,16 @@ def _deskforge_http(method,path,payload,timeout):
             raise ValueError('DESKFORGE_HTTP_'+str(response.status))
         return json.loads(data)
     finally:conn.close()
+
+def begin_specialist_gaze(attention,region,deadline,model,*,preview_ref=None):
+    if attention is None:return None
+    try:return attention.begin_specialist_view(region,deadline,model=model,preview_ref=preview_ref)
+    except Exception:return None
+
+def end_specialist_gaze(attention,token):
+    if attention is not None and token is not None:
+        try:attention.end_specialist_view(token)
+        except Exception:pass
 
 def deskforge_request(image,prompt,timeout,*,system=DESKFORGE_SYSTEM,max_tokens=64,
                       response_format=None,transport=None,check_active=None,on_dispatch=None):
@@ -256,7 +271,7 @@ def _locate_deskforge(window,monitors,plan,budget,*,capture=None,owner=None,vali
                     if (fresh.size==(witness[2]-witness[0],witness[3]-witness[1])
                             and digest(fresh)==digest(crop(layout,witness,region))
                             and valid(window) and owned(witness,window,owner) and owner((x,y),window)):
-                        if attention is not None:attention.note_specialist_focus(witness)
+                        if attention is not None:attention.note_specialist_focus(witness,source='hotspot')
                         report('OBSERVED','Hotspot aprendido reobservado por UIA; nenhuma inferência DeskForge.')
                         return {**result('VISUAL_CANDIDATE',**candidate,roi=region,digest=digest(fresh),
                             pixel_stability_verified=True,ownership_sampled=True,semantic_verified=False,
@@ -282,19 +297,21 @@ def _locate_deskforge(window,monitors,plan,budget,*,capture=None,owner=None,vali
         if memory_check()<3*1024**3:return result('VISUAL_RESOURCE_PRESSURE')
         stage='INFERENCE'
         budget.reserve('visual')
-        op=None;actual_model=None
+        op=None;actual_model=None;gaze_token=None
         def dispatch(model):
-            nonlocal op,actual_model
+            nonlocal op,actual_model,gaze_token
             budget.check_active()
             op=budget.begin_inference(estimated_tokens=64);actual_model=model
             budget.record_inference('llama.cpp-local',model,'INFERENCE_RUNNING')
+            gaze_token=begin_specialist_gaze(attention,region,min(budget.deadline_monotonic,time.monotonic()+45),model)
             report('INFERENCE_RUNNING','DeskForge POST: uma imagem atual; modelo '+model+'.')
         try:
             report('PROCESSING','DeskForge: verificando catálogo, slot e imagem atual.')
             steps=deskforge_context_steps(budget,window)
             if query is None:
                 raw,usage=deskforge_query(image,plan,min(45,remaining-6),steps=steps,
-                    check_active=budget.check_active,on_dispatch=dispatch)
+                    check_active=budget.check_active,on_dispatch=dispatch,
+                    transport=supervisor.deskforge_transport if supervisor is not None else None)
             else:
                 # Injection remains compatible with deterministic existing tests.
                 dispatch(DESKFORGE_MODEL)
@@ -307,6 +324,8 @@ def _locate_deskforge(window,monitors,plan,budget,*,capture=None,owner=None,vali
             else:
                 report('INCOMPLETE','DeskForge: preflight não confirmou a chamada; nenhuma inferência enviada.')
             raise
+        finally:
+            end_specialist_gaze(attention,gaze_token)
         budget.finish_inference(op,reported_tokens=usage.get('completion_tokens'),
                                 reported_input_tokens=usage.get('prompt_tokens'))
         budget.record_inference('llama.cpp-local',actual_model,'INFERENCE_FINISHED')
@@ -597,12 +616,15 @@ def preview_deskforge(kernel,preview,context,data,target,budget,*,query=None,mem
         remaining=budget.deadline_monotonic-time.monotonic()
         if remaining<8:return reply('VISUAL_BUDGET_INSUFFICIENT','Tempo insuficiente para uma inferência.')
         budget.reserve('visual')
-        op=None;actual_model=None
+        op=None;actual_model=None;gaze_token=None
+        attention=getattr(kernel,'visual_attention',None)
         def dispatch(model):
-            nonlocal op,actual_model
+            nonlocal op,actual_model,gaze_token
             budget.check_active()
             op=budget.begin_inference(estimated_tokens=64);actual_model=model
             budget.record_inference('llama.cpp-local',model,'INFERENCE_RUNNING')
+            gaze_token=begin_specialist_gaze(attention,region,min(budget.deadline_monotonic,time.monotonic()+45),model,
+                preview_ref=(key,revision))
             report('INFERENCE_RUNNING','DeskForge POST: quadro focal; modelo '+model+'.')
         try:
             report('PROCESSING','DeskForge: verificando catálogo, slot e quadro focal.')
@@ -611,7 +633,8 @@ def preview_deskforge(kernel,preview,context,data,target,budget,*,query=None,mem
             plan={'target_role':'other','target':target}
             if query is None:
                 raw,usage=deskforge_query(frame,plan,min(45,remaining-2),
-                    check_active=budget.check_active,on_dispatch=dispatch)
+                    check_active=budget.check_active,on_dispatch=dispatch,
+                    transport=supervisor.deskforge_transport if supervisor is not None else None)
             else:
                 dispatch(DESKFORGE_MODEL)
                 raw,usage=query(frame,plan,min(45,remaining-2))
@@ -623,6 +646,8 @@ def preview_deskforge(kernel,preview,context,data,target,budget,*,query=None,mem
             else:
                 report('INCOMPLETE','DeskForge: preflight não confirmou a chamada; nenhuma inferência enviada.')
             raise
+        finally:
+            end_specialist_gaze(attention,gaze_token)
         budget.finish_inference(op,reported_tokens=usage.get('completion_tokens'),reported_input_tokens=usage.get('prompt_tokens'))
         budget.record_inference('llama.cpp-local',actual_model,'INFERENCE_FINISHED')
         report('INFERENCE_FINISHED','DeskForge: resposta do modelo recebida; quadro será revalidado.')

@@ -2957,7 +2957,7 @@ export default function MasterShell() {
 }
 
 const visionNames={square:"Quadrado",rectangle:"Retângulo",triangle:"Triângulo",round:"Forma circular"};
-const visionReasons={deskforge:"Ponto candidato DeskForge",hint:"Sugestão da seleção",search:"Busca foveal recente",change:"Mudança local",contrast:"Contraste"};
+const visionReasons={deskforge:"Ponto candidato DeskForge",deskforge_recent:"Último ponto DeskForge",hotspot_recent:"Hotspot local reobservado",hint:"Sugestão da seleção",search:"Busca foveal recente",change:"Mudança local",contrast:"Contraste"};
 const visionErrors={TARGET_CHANGED:"O monitor mudou. Atualize a lista.",BUSY:"Uma prévia já está ativa. Aguarde dois segundos.",STOPPED:"A captura foi interrompida.",DENIED:"Captura não autorizada.",INVALID_SIZE:"Resolução indisponível.",CAPTURE_FAILED:"Falha ao capturar o monitor.",UNAVAILABLE:"Abra esta aba na Master Shell com o Kernel atualizado."};
 
 async function previewImage(data,type="jpeg"){
@@ -2990,6 +2990,27 @@ function paintVision(canvas,frame,image,edge,options){
     ctx.fillStyle="#052e33";ctx.fillRect(x,y,23*scale,18*scale);
     ctx.fillStyle="#82fff0";ctx.fillText(String(index+1),x+4*scale,y+13*scale);
   });
+  // Show the exact region in the POST, not a fabricated model attention
+  // heatmap. The underlying live image may have changed since capture.
+  const gaze=frame.deskforge_view;
+  if(options.focus && gaze?.state==="INFERENCE_RUNNING" && Array.isArray(gaze.box) && gaze.box.length===4 &&
+      gaze.box.every(v=>Number.isFinite(v)&&v>=0&&v<=1) && gaze.box[2]>gaze.box[0] && gaze.box[3]>gaze.box[1]){
+    const [l,t,r,b]=gaze.box;
+    const inset=2*scale, x=l*w+inset,y=t*h+inset;
+    const bw=Math.max(2,(r-l)*w-2*inset),bh=Math.max(2,(b-t)*h-2*inset);
+    ctx.save();
+    ctx.fillStyle="rgba(130,110,255,.09)";ctx.fillRect(x,y,bw,bh);
+    ctx.strokeStyle="#bda7ff";ctx.lineWidth=2*scale;ctx.shadowColor="#8d75ff";ctx.shadowBlur=7*scale;
+    ctx.setLineDash([9*scale,4*scale]);ctx.strokeRect(x,y,bw,bh);ctx.setLineDash([]);
+    ctx.shadowBlur=0;
+    const label="DESKFORGE · analisando quadro";
+    ctx.font="bold "+Math.round(12*scale)+"px sans-serif";
+    const lw=Math.min(w-2*inset,ctx.measureText(label).width+12*scale);
+    const lx=Math.min(x,w-lw-inset),ly=Math.min(y+2*scale,h-22*scale);
+    ctx.fillStyle="rgba(24,15,60,.92)";ctx.fillRect(lx,ly,lw,20*scale);
+    ctx.fillStyle="#e3d9ff";ctx.fillText(label,lx+6*scale,ly+14*scale,lw-8*scale);
+    ctx.restore();
+  }
   if(options.focus && frame.focus){
     const x=frame.focus.x*w,y=frame.focus.y*h;
     ctx.shadowColor="#201400";ctx.shadowBlur=4;
@@ -3272,7 +3293,7 @@ function VisionPreview({draftRef,messages=[],pending=false,onSend}={}){
           const now=performance.now();
           if(now-since>=1000){fps=(count*1000/(now-since)).toFixed(1);count=0;since=now;}
           if(now-last>=160){
-            setStats({fps,seq,region:frame.region,revision:frame.revision,w:image.naturalWidth,h:image.naturalHeight,focus:frame.focus,shapes:frame.shapes,objects:frame.objects});
+            setStats({fps,seq,region:frame.region,revision:frame.revision,w:image.naturalWidth,h:image.naturalHeight,focus:frame.focus,shapes:frame.shapes,objects:frame.objects,deskforgeView:frame.deskforge_view});
             last=now;
           }
         }
@@ -3338,7 +3359,7 @@ function VisionPreview({draftRef,messages=[],pending=false,onSend}={}){
     </header>
     {wave&&<div className="controls" style={{marginTop:10}}>
       <strong>WAVES · Fundo</strong>
-      <span>{wave.status==="SAMPLING"?"Monitor "+wave.monitor+" · "+Number(wave.target_fps||0).toFixed(1)+" fps alvo":wave.status}{wave.focal?" · Foco DeskForge: "+wave.focal.status:""}</span>
+      <span>{wave.status==="SAMPLING"?"Monitor "+wave.monitor+" · "+Number(wave.target_fps||0).toFixed(1)+" fps alvo":wave.status}{wave.focal?" · "+(wave.focal.source==="HOTSPOT_ATTENTION_HINT"?"Foco hotspot local: ":"Foco DeskForge: ")+wave.focal.status:""}</span>
       {wave.automatic&&<><select aria-label="Custo da visão" value={wave.mode||"wave"} onChange={async e=>{
         try{await window.pywebview.api.set_genesis_mode(e.target.value);}catch{setError("Modo indisponível.");}
       }}><option value="wave">Onda adaptativa</option><option value="economy">Econômico</option></select>
@@ -3412,8 +3433,9 @@ function VisionPreview({draftRef,messages=[],pending=false,onSend}={}){
             {!!region.caixas_parciais?.length&&<p className="caption">Caixas parcialmente incluídas · {region.caixas_parciais.map(k=>visionNames[k]||k).join(", ")}</p>}</>}
         </div>}
         <div className="block"><h3 style={{color:"#ffca61"}}>Foco de atenção</h3>
+          {stats?.deskforgeView?.state==="INFERENCE_RUNNING"&&<div style={{color:"#bda7ff",marginBottom:8}} role="status"><strong>DeskForge analisando</strong><br/><small>Área do quadro enviado (contorno violeta). O vídeo pode ter mudado após a captura.</small></div>}
           {focus?<><div>{visionReasons[focus.reason]} · {Math.round(focus.x*100)}%, {Math.round(focus.y*100)}%</div>
-            {focus.reason==="deskforge"?<small>Hipótese de localização no quadro atual, sem clique.</small>:<div className="row"><span style={{background:focus.color,width:16,height:16,borderRadius:4,border:"1px solid #738da3"}}/>Cor média {focus.color} <small>Contraste {focus.contrast}</small></div>}</>:<small>Sem foco detectado</small>}
+            {["deskforge","deskforge_recent","hotspot_recent"].includes(focus.reason)?<small>Ponto candidato de uma observação recente, sem clique.</small>:<div className="row"><span style={{background:focus.color,width:16,height:16,borderRadius:4,border:"1px solid #738da3"}}/>Cor média {focus.color} <small>Contraste {focus.contrast}</small></div>}</>:<small>Sem foco detectado</small>}
         </div>
         <div className="block"><h3 style={{color:"#82fff0"}}>Formas · {stats?.shapes.length??0}</h3>
           <div style={{maxHeight:194,overflowY:"auto"}}>{stats?.shapes.map(({kind,box},i)=><div key={i} className="row"><b>{i+1}</b>{visionNames[kind]||kind}<small>{Math.round((box[2]-box[0])*stats.w)} × {Math.round((box[3]-box[1])*stats.h)} px</small></div>)}</div>

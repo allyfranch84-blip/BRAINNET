@@ -18,6 +18,12 @@ class VisualAttentionManager:
         if refresh_interval<=0 or min_capture_interval<=0 or min_observation_interval<=0: raise ValueError('intervals must be positive')
         self.preview = LivePreview(self)
         self._last_foveal_sample = None
+        # One volatile, authorized specialist view. Separate from the scan
+        # lock so GUI polling never blocks inference or peripheral observation.
+        self._specialist_view_lock=threading.Lock()
+        self._specialist_view=None
+        self._specialist_view_counter=0
+        self._last_specialist_hint=None
         self.kernel=kernel;self.refresh_interval=float(refresh_interval);self.min_capture_interval=float(min_capture_interval)
         self.enable_ocr=enable_ocr;self.include_sensitive=include_sensitive;self.clock=clock
         self.allow_capture=allow_capture
@@ -48,15 +54,61 @@ class VisualAttentionManager:
         self._running=True;self._stop_event.clear();self._thread=threading.Thread(target=self._loop,daemon=True);self._thread.start()
     def stop(self):
         self.preview.stop()
+        with self._specialist_view_lock:self._specialist_view=None
         self._running=False;self._stop_event.set()
         worker=getattr(self,'_continuous_vision',None)
         if worker is not None:worker.stop()
 
-    def note_specialist_focus(self,roi):
-        # Visual attention hint only, never a new evidence sample or a click.
+    def begin_specialist_view(self,roi,deadline,*,model='DeskForge',preview_ref=None):
+        # Actual POST input, not an inferred attention map. No image or private
+        # capability key is exposed in the public projection.
+        if (not self.allow_capture or not isinstance(roi,(list,tuple)) or len(roi)!=4
+                or any(type(x) is not int for x in roi)
+                or roi[0]>=roi[2] or roi[1]>=roi[3]
+                or type(deadline) not in (int,float) or not math.isfinite(deadline)
+                or deadline<=self.clock()):
+            return None
+        if preview_ref is not None and (not isinstance(preview_ref,tuple) or len(preview_ref)!=2
+                or not isinstance(preview_ref[0],str) or type(preview_ref[1]) is not int):
+            return None
+        name=str(model).replace('\\','/').rsplit('/',1)[-1][:120] or 'DeskForge'
+        with self._specialist_view_lock:
+            self._specialist_view_counter+=1
+            token=self._specialist_view_counter
+            self._specialist_view=(token,tuple(roi),min(deadline,self.clock()+60),name,preview_ref)
+            return token
+
+    def end_specialist_view(self,token):
+        if token is None:return
+        with self._specialist_view_lock:
+            if self._specialist_view is not None and self._specialist_view[0]==token:
+                self._specialist_view=None
+
+    def specialist_view(self,display,key,revision):
+        with self._specialist_view_lock:
+            view=self._specialist_view
+            if view is None:return None
+            token,roi,deadline,model,ref=view
+            if not self.allow_capture or self.clock()>=deadline:
+                self._specialist_view=None
+                return None
+            if ref is not None and ref!=(key,revision):return None
+            l,t,w,h=(display.get(k) for k in ('left','top','width','height'))
+            if not all(type(x) is int for x in (l,t,w,h)) or w<=0 or h<=0:return None
+            x0,y0,x1,y1=roi
+            # No overlay on another monitor or an unregistered partial region.
+            if not (l<=x0<x1<=l+w and t<=y0<y1<=t+h):return None
+            return {'view_id':token,'box':[(x0-l)/w,(y0-t)/h,(x1-l)/w,(y1-t)/h],
+                    'model':model,'state':'INFERENCE_RUNNING','source':'POST_INPUT_REGION',
+                    'snapshot_only':True,'action_authorized':False}
+
+    def note_specialist_focus(self,roi,*,source='deskforge'):
+        # Last observed location candidate, not a new frame or authority.
         self._last_foveal_sample=(self.clock(),tuple(roi))
+        self._last_specialist_hint=(self._last_foveal_sample,source)
         worker=getattr(self,'_continuous_vision',None)
-        if worker is not None and callable(getattr(worker,'note_focus',None)):worker.note_focus(roi)
+        if worker is not None and callable(getattr(worker,'note_focus',None)):
+            worker.note_focus(roi,source='HOTSPOT_ATTENTION_HINT' if source=='hotspot' else 'DESKFORGE_ATTENTION_HINT')
 
     def continuous_vision(self):
         from visual_continuity import ContinuousVision
@@ -965,6 +1017,7 @@ class LivePreview:
         self.manager = manager
         self.condition = threading.Condition()
         self.session = None
+        self._display={}
         self.latest = None
         self.motor_sample = None
         self.until = 0.
@@ -997,6 +1050,7 @@ class LivePreview:
                 return {'status':'BUSY'}
             key = self.session = secrets.token_hex(16)
             self.number=display["number"]
+            self._display=dict(display)
             self.revision,self.hint=0,None
             self.examples.clear()
             self.show_edges=True
@@ -1138,7 +1192,10 @@ class LivePreview:
                 row=self.latest
                 if row['status']!='FRAME':
                     self.stop(key)
-                return row
+                    return row
+                # A completed POST may clear while this JPEG is still the latest.
+                # Return current metadata instead of advertising a finished gaze.
+                return {**row,'deskforge_view':self.manager.specialist_view(self._display,key,self.revision)}
             return {'status':'WAITING'}
 
     def _run(self,key,display,height):
@@ -1158,6 +1215,7 @@ class LivePreview:
                     if row['status']=='FRAME':
                         if row['revision']!=self.revision:return
                         self._specialist_overlay(row)
+                        row['deskforge_view']=self.manager.specialist_view(display,key,self.revision)
                         if previous is not None and getattr(previous,'shape',None)==(18,32):
                             self.motor_sample=(key,display,captured_at,previous.tobytes())
                         region=row.get('region')
@@ -1230,8 +1288,10 @@ class LivePreview:
                     # Selection changes and focal tracking always receive the
                     # requested cadence; idle identical frames skip encoding,
                     # CV and publication, with a real-frame heartbeat.
+                    specialist_view=self.manager.specialist_view(display,key,revision)
                     key_state=(revision,show_edges,gaze[0] if search is not None else None,
-                               economy,(sample.get('result') or {}).get('seq'))
+                               economy,(sample.get('result') or {}).get('seq'),
+                               specialist_view.get('view_id') if specialist_view else None)
                     admitted=gate.admit(signature,key_state,captured_at,force=hint is not None)
                     if not admitted:
                         next_tick=max(next_tick+gate.interval(economy=economy,special=use_deskdive,focal=hint is not None),time.monotonic())
@@ -1248,6 +1308,11 @@ class LivePreview:
                         motion_revision,reading,tracker=revision,None,None
                     tiles=[]
                     previous,focus,shapes,edges=_preview_analysis(raw,previous,display,search,hint,weight,region,tiles)
+                    # Label a recent candidate honestly; the active region is
+                    # displayed independently. Never invent a fixation point.
+                    recent=self.manager._last_specialist_hint
+                    if focus and focus.get('reason')=='search' and recent and recent[0]==gaze:
+                        focus['reason']='hotspot_recent' if recent[1]=='hotspot' else 'deskforge_recent'
                     if tiles:
                         try:
                             reading=_advance_motion(history,tiles[0],time.monotonic()) or reading
@@ -2462,6 +2527,7 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
         model=visual.get('model','modelo não confirmado')
         short=model.replace('\\','/').rsplit('/',1)[-1]
         info=f"Fonte: {short}"
+        if visual.get('endpoint') in ('http://127.0.0.1:8080','http://127.0.0.1:18080'):info+=' · porta '+visual['endpoint'].rsplit(':',1)[-1]
         if type(visual.get('duration_ms')) is int:info+=f" · {visual['duration_ms']/1000:.1f} s"
         if all(type(visual.get(k)) is int for k in ('input_tokens','output_tokens')):
             info+=f" · {visual['input_tokens']} entrada/{visual['output_tokens']} saída tokens"
@@ -2512,7 +2578,20 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
                 return fallback_native()
             ready=supervisor.ensure_deskforge(budget,report=stage('DESKFORGE_START')) if supervisor is not None else 'READY'
             if ready=='READY':
-                visual=(deskforge_describe or describe_deskforge_frame)(image(),budget,valid=valid,report=stage('DESKFORGE_SCENE'))
+                # Make the existing visual attention consumer available even
+                # if the user opens live preview while the POST is in flight.
+                if manager is None and callable(getattr(kernel,'get_foveal_attention',None)):
+                    try:manager=kernel.get_foveal_attention()
+                    except Exception:pass
+                x,y,w,h=(display[k] for k in ('left','top','width','height'))
+                box=((data or {}).get('regiao') or {}).get('box',(0,0,1,1))
+                roi=(x+math.floor(w*box[0]),y+math.floor(h*box[1]),x+math.ceil(w*box[2]),y+math.ceil(h*box[3]))
+                ref=(context['key'],context['revision']) if preview is not None else None
+                visual=(deskforge_describe or describe_deskforge_frame)(image(),budget,valid=valid,report=stage('DESKFORGE_SCENE'),
+                    attention=manager,region=roi,preview_ref=ref,
+                    **({'transport':supervisor.deskforge_transport} if deskforge_describe is None and supervisor is not None else {}))
+                endpoint=getattr(supervisor,'deskforge_endpoint',None)
+                if endpoint in ('http://127.0.0.1:8080','http://127.0.0.1:18080'):visual['endpoint']=endpoint
                 routes.append(visual)
                 if visual['status']=='VISUAL_HYPOTHESIS':return render(visual)
                 if visual['status']=='CONTEXT_CHANGED':return result('CONTEXT_CHANGED','O monitor ou seleção mudou durante a análise.')

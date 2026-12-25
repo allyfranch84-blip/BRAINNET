@@ -38,6 +38,7 @@ class InferenceSupervisor:
         # The existing inference owner also manages the optional visual specialist.
         # The minimal kernel uses these methods without launching its text backend.
         self.deskforge_manager=None
+        self.deskforge_port=8080
         self.deskforge_lock=threading.Lock()
         self.deskforge_last_use=0.0
         self.deskforge_retry_at=0.0
@@ -77,22 +78,85 @@ class InferenceSupervisor:
         except (OSError,subprocess.TimeoutExpired,ValueError):
             return None
 
+    @property
+    def deskforge_endpoint(self):
+        return 'http://127.0.0.1:'+str(self.deskforge_port)
+
     @staticmethod
-    def _deskforge_port_open():
-        import socket
+    def _deskforge_at(port,method,path,payload,timeout):
+        from desktop_visual_grounding import _deskforge_http,DESKFORGE_PORTS
+        if type(port) is not int or port not in DESKFORGE_PORTS:
+            raise ValueError('DESKFORGE_PORT_NOT_ALLOWED')
+        # Keep the original transport contract on the primary port.
+        if port==DESKFORGE_PORTS[0]:
+            return _deskforge_http(method,path,payload,timeout)
+        return _deskforge_http(method,path,payload,timeout,port=port)
+
+    def deskforge_transport(self,method,path,payload,timeout):
+        """Same selected loopback endpoint for readiness, slot, inference, idle."""
+        if self.stop_event.is_set():raise ValueError('DESKFORGE_SHUTDOWN')
+        return self._deskforge_at(self.deskforge_port,method,path,payload,timeout)
+
+    def _deskforge_catalog(self,port,timeout=1.):
+        from desktop_visual_grounding import _deskforge_model_id
         try:
-            with socket.create_connection(('127.0.0.1',8080),timeout=.3):
+            return _deskforge_model_id(self._deskforge_at(port,'GET','/v1/models',None,timeout))
+        except (OSError,ValueError,TypeError,http.client.HTTPException):
+            return None
+
+    def deskforge_available(self):
+        # Assets make the route eligible, not a READY receipt.
+        # Without autostart, an external specialist can still be used.
+        if self.deskforge_configured():
+            return True
+        from desktop_visual_grounding import DESKFORGE_PORTS
+        if not self.deskforge_lock.acquire(blocking=False):
+            return self.deskforge_manager is not None or self.deskforge_state=='READY'
+        try:
+            ports=(self.deskforge_port,)+tuple(p for p in DESKFORGE_PORTS if p!=self.deskforge_port)
+            return any(self._deskforge_catalog(p) is not None for p in ports)
+        finally:self.deskforge_lock.release()
+
+    @staticmethod
+    def _deskforge_port_open(port=8080):
+        """True means bind unavailable or unconfirmed, not necessarily listener.
+
+        An empty Get-NetTCPConnection result is not proof of bindability:
+        reserved/excluded ports can fail an actual bind. Conversely Windows
+        connection timeout/generic OSError need not mean a listener exists.
+        """
+        import errno
+        import socket
+        from desktop_visual_grounding import DESKFORGE_PORTS
+        if type(port) is not int or port not in DESKFORGE_PORTS:return True
+        try:
+            with socket.create_connection(('127.0.0.1',port),timeout=.3):
+                LOG.info('DeskForge port=%s tcp=CONNECTED bind=NOT_TESTED',port)
                 return True
-        except ConnectionRefusedError:
+        except OSError as exc:
+            code=getattr(exc,'winerror',None) or getattr(exc,'errno',None)
+            refused=(isinstance(exc,ConnectionRefusedError) or code in (errno.ECONNREFUSED,10061))
+            tcp_reason='CONNECTION_REFUSED' if refused else 'CONNECTION_UNKNOWN'
+            LOG.info('DeskForge port=%s tcp=%s error_code=%s',port,tcp_reason,code)
+        # Confirm loopback bind itself, not merely connection failure. This
+        # transient exclusive socket is not listened on and is always closed.
+        # Do not set SO_REUSEADDR: that could mask an existing owner.
+        try:
+            with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as probe:
+                if hasattr(socket,'SO_EXCLUSIVEADDRUSE'):
+                    probe.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+                probe.bind(('127.0.0.1',port))
+            LOG.info('DeskForge port=%s tcp=%s bind=AVAILABLE',port,tcp_reason)
             return False
-        except OSError:
-            # Unknown service state must not authorize a second owner.
+        except OSError as exc:
+            code=getattr(exc,'winerror',None) or getattr(exc,'errno',None)
+            LOG.info('DeskForge port=%s tcp=%s bind=UNAVAILABLE error_code=%s',port,tcp_reason,code)
             return True
 
     def _deskforge_result(self,status,reason=None):
         self.deskforge_state=status
         self.deskforge_reason=reason
-        LOG.info('DeskForge lifecycle state=%s reason=%s',status,reason)
+        LOG.info('DeskForge lifecycle state=%s endpoint=%s reason=%s',status,self.deskforge_endpoint,reason)
         return status
 
     def _stop_deskforge_owned(self):
@@ -103,7 +167,7 @@ class InferenceSupervisor:
     def ensure_deskforge(self,budget,*,report=lambda *a:None):
         """Called only under the visual single-flight guard, before screenshot capture."""
         from adaptive_resource_controller import BudgetExhausted
-        from desktop_visual_grounding import _deskforge_http,_deskforge_model_id
+        from desktop_visual_grounding import DESKFORGE_PORTS,_deskforge_model_id
         from inference_backend import LlamaProcessManager,validate_model_artifacts
         if not self.deskforge_lock.acquire(blocking=False):
             return 'VISUAL_BUSY'
@@ -113,22 +177,58 @@ class InferenceSupervisor:
             if self.stop_event.is_set():return 'VISUAL_UNAVAILABLE'
             if os.getenv('BRAINNET_DESKFORGE','auto').strip().casefold() not in ('auto','1'):
                 return 'VISUAL_UNAVAILABLE'
-            # Manual/external servers stay external: never terminate or replace them.
-            try:
-                _deskforge_model_id(_deskforge_http('GET','/v1/models',None,1.))
-                self.deskforge_last_use=time.monotonic()
-                return self._deskforge_result('READY')
-            except (OSError,ValueError,TypeError,http.client.HTTPException):
-                pass
+            def probe(port):
+                budget.check_active()
+                model=self._deskforge_catalog(port)
+                budget.check_active()
+                return model
+
+            # Owned servers keep their port. Never start a second model while
+            # our process is alive, even if its catalog is not ready.
             if self.deskforge_manager is not None:
                 state=self.deskforge_manager.status()['state']
                 if state not in ('crashed','degraded','stopped','start_failed'):
+                    if probe(self.deskforge_port):
+                        self.deskforge_last_use=time.monotonic()
+                        return self._deskforge_result('READY')
                     return self._deskforge_result('VISUAL_BUSY','OWNED_SERVER_NOT_READY')
                 self._stop_deskforge_owned()
                 self.deskforge_failures+=1
                 self.deskforge_retry_at=time.monotonic()+60
-            if self._deskforge_port_open():
-                return self._deskforge_result('VISUAL_UNAVAILABLE','PORT_OCCUPIED')
+
+            def reuse(port):
+                self.deskforge_port=port
+                self.deskforge_last_use=time.monotonic()
+                report('OBSERVED','DeskForge: servidor compatível externo em '+self.deskforge_endpoint+'.')
+                return self._deskforge_result('READY')
+
+            # A confirmed external specialist remains on its endpoint.
+            primary,alternative=DESKFORGE_PORTS
+            if self.deskforge_state=='READY' and self.deskforge_port==alternative:
+                if probe(alternative):
+                    return reuse(alternative)
+            if probe(primary):
+                return reuse(primary)
+            primary_busy=self._deskforge_port_open(primary)
+            selected_port=primary
+            if primary_busy:
+                # Only one dedicated loopback fallback. No completion calls
+                # or images ever go to a listener with an invalid catalog.
+                LOG.info('DeskForge port %s occupied by incompatible/unconfirmed service; checking %s',primary,alternative)
+                report('PROCESSING','DeskForge: 8080 indisponível; verificando porta local alternativa 18080.')
+                if probe(alternative):
+                    return reuse(alternative)
+                if self._deskforge_port_open(alternative):
+                    report('INCOMPLETE','DeskForge: portas 8080 e 18080 indisponíveis (bind recusado ou listener incompatível).')
+                    return self._deskforge_result('VISUAL_UNAVAILABLE','PORT_OCCUPIED')
+                selected_port=alternative
+            elif self._deskforge_port_open(alternative):
+                # Reuse a previously external alternative even if primary is
+                # free, instead of allocating a second model unnecessarily.
+                if probe(alternative):
+                    return reuse(alternative)
+            budget.check_active()
+            self.deskforge_port=selected_port
             if not self.deskforge_configured():
                 return self._deskforge_result('VISUAL_UNAVAILABLE','ASSETS_OR_BACKEND_UNAVAILABLE')
             if self.deskforge_failures>=2 or time.monotonic()<self.deskforge_retry_at:
@@ -153,12 +253,17 @@ class InferenceSupervisor:
                 return self._deskforge_result('VISUAL_BUDGET_INSUFFICIENT')
             if psutil.virtual_memory().available<5632*1024**2:
                 return self._deskforge_result('VISUAL_RESOURCE_PRESSURE','RAM_START_MARGIN')
-            self.deskforge_manager=LlamaProcessManager(str(exe),str(model),
+            self.deskforge_manager=LlamaProcessManager(str(exe),str(model),endpoint=self.deskforge_endpoint,
                 projector=str(projector),device='vulkan',device_name='Vulkan0',
                 context_size=2048,gpu_layers=99,concurrency=1,max_starts=1)
-            report('PROCESSING','DeskForge: iniciando o servidor local sob demanda.')
-            if self.deskforge_manager.start()!='started':
+            report('PROCESSING','DeskForge: iniciando o servidor local sob demanda em '+self.deskforge_endpoint+'.')
+            startup=self.deskforge_manager.start()
+            if startup!='started':
                 self.deskforge_manager=None
+                # Another process may have won the race. Verify its model;
+                # never claim ownership of an unrelated external service.
+                if startup=='external' and probe(self.deskforge_port):
+                    return reuse(self.deskforge_port)
                 return self._deskforge_result('VISUAL_UNAVAILABLE','PORT_CHANGED')
             started=True
             self._deskforge_result('STARTING')
@@ -171,13 +276,14 @@ class InferenceSupervisor:
                     return self._deskforge_result('VISUAL_RESOURCE_PRESSURE','RAM_DURING_START')
                 self.deskforge_manager.raise_if_failed()
                 try:
-                    health=_deskforge_http('GET','/health',None,
+                    health=self.deskforge_transport('GET','/health',None,
                         min(1.,max(.05,deadline-time.monotonic())))
                     if not isinstance(health,dict) or health.get('status')!='ok':
                         raise ValueError('DESKFORGE_NOT_READY')
-                    _deskforge_model_id(_deskforge_http('GET','/v1/models',None,
+                    _deskforge_model_id(self.deskforge_transport('GET','/v1/models',None,
                         min(1.,max(.05,deadline-time.monotonic()))))
                     self.deskforge_manager.raise_if_failed()
+                    budget.check_active()
                     self.deskforge_last_use=time.monotonic()
                     self.deskforge_failures=0
                     return self._deskforge_result('READY')
@@ -203,7 +309,6 @@ class InferenceSupervisor:
 
     def deskforge_idle(self,*,force=False):
         """Periodic kernel maintenance, under the visual single-flight guard."""
-        from desktop_visual_grounding import _deskforge_http
         with self.deskforge_lock:
             manager=self.deskforge_manager
             if manager is None:return False
@@ -217,7 +322,7 @@ class InferenceSupervisor:
             if not force and time.monotonic()-self.deskforge_last_use<90 and not pressured:
                 return False
             try:
-                slots=_deskforge_http('GET','/slots',None,1.)
+                slots=self.deskforge_transport('GET','/slots',None,1.)
                 if isinstance(slots,dict):slots=slots.get('value')
                 if not isinstance(slots,list) or len(slots)!=1 or slots[0].get('is_processing') is not False:
                     return False

@@ -3817,8 +3817,12 @@ class BrainnetBridge:
             def specialist_report(status,message):
                 actual=getattr(budget,'selected_model',None) if status in ('INFERENCE_RUNNING','INFERENCE_FINISHED','INFERENCE_FAILED') else None
                 route_report(self,budget,'DESKFORGE_GROUND',status,message,actual if isinstance(actual,str) else model,backend='llama.cpp-local')
+            attention=getattr(self._kernel,'visual_attention',None)
+            if attention is None and callable(getattr(self._kernel,'get_foveal_attention',None)):
+                try:attention=self._kernel.get_foveal_attention()
+                except Exception:pass
             observation=locate_deskforge(target,monitors,plan,budget,supervisor=specialist_supervisor,
-                memory=memory,verify_hotspot=verify_hotspot,attention=getattr(self._kernel,'visual_attention',None),report=specialist_report)
+                memory=memory,verify_hotspot=verify_hotspot,attention=attention,report=specialist_report)
             if observation.get('actual_model'):
                 receipt['visual_model_actual']=observation['actual_model']
                 receipt['verified_context_steps']=observation.get('verified_context_steps')
