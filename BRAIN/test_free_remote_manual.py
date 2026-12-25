@@ -413,14 +413,19 @@ def test_remote_single_public_visual_frame_and_no_other_private_data(cloud_vault
     import base64
     assert backend._store_api_key('openrouter_super','fixture-super-key')['ok']
     image='data:image/jpeg;base64,'+base64.b64encode(b'\xff\xd8\xfffixture').decode()
-    transport=Mock(side_effect=[op_catalog(vision=True),op_tool('observe_monitor'),
-                                op_response({'content':'Vejo uma interface.'})])
-    execute=Mock(return_value={'status':'OBSERVED','code':'MONITOR_FRAME_CAPTURED','image':image,'dispatched':False,'private_title':'secret-title'})
+    transport=Mock(side_effect=[op_catalog(vision=True),op_response({'content':'Vejo uma interface.'})])
+    execute=Mock(return_value={'status':'OBSERVED','code':'MONITOR_FRAME_CAPTURED','image':image,'dispatched':False,
+                              'frame_metadata':{'sent_width':1024,'sent_height':576,'jpeg_bytes':10},
+                              'private_title':'secret-title'})
     r=backend.cloud_operational_command(op_command('monitor1','Descreva o monitor público.'),budget(),execute,opener=transport)
     assert r['status']=='OBSERVED' and not r['goal_verified'] and not r['dispatched']
+    assert r['cloud_protocol']=='DIRECT_MULTIMODAL' and r['cloud_phase']=='IMAGE_INFERENCE'
+    assert transport.call_count==2
     final=json.loads(transport.call_args.args[0].data)
-    assert final['messages'][-1]['content'][1]['image_url']['url']==image
+    assert len(final['messages'])==2 and 'tools' not in final
+    assert final['messages'][1]['content'][1]['image_url']['url']==image
     assert 'secret-title' not in str(final) and image not in str(r)
+    assert r['cloud_tool_receipts'][0]['frame_metadata']['sent_width']==1024
     execute.assert_called_once()
 
 def test_remote_visual_requires_explicit_scope_and_model_modalities(cloud_vault):
@@ -474,3 +479,33 @@ def test_cloud_collection_team_requires_explicit_true(cloud_vault):
         t=Mock(side_effect=[price(model),response(model)])
         assert backend.cloud_specialist_batch('Objetivo',jobs,True,False,consent,opener=t)['ok']
         assert json.loads(t.call_args.args[0].data)['provider']['data_collection']==expected
+
+
+def test_single_visual_http503_preserves_capture_evidence_no_retry(cloud_vault):
+    import base64
+    assert backend._store_api_key('openrouter_super','fixture-super-key')['ok']
+    image='data:image/jpeg;base64,'+base64.b64encode(b'\xff\xd8\xfffixture').decode()
+    error=HTTPError('https://openrouter.ai/api/v1/chat/completions',503,'unavailable',None,
+                    body({'error':{'message':'Provider overloaded: private raw fixture'}}))
+    transport=Mock(side_effect=[op_catalog(vision=True),error])
+    execute=Mock(return_value={'status':'OBSERVED','image':image,'dispatched':False,
+                              'frame_metadata':{'sent_width':1024,'sent_height':576,'jpeg_bytes':10,'luma_range':220}})
+    cmd=op_command('monitor2','Descreva a tela pública.').replace('operar-publico','operar-publico-coleta')
+    r=backend.cloud_operational_command(cmd,budget(),execute,opener=transport)
+    assert r['status']=='CLOUD_VISUAL_REMOTE_UNCONFIRMED'
+    assert r['cloud_tool_receipts'][0]['status']=='OBSERVED' and not r['goal_verified']
+    assert 'HTTP_503_PROVIDER_CAPACITY' in r['reply'] and 'private raw fixture' not in str(r)
+    assert '1024 × 576' in r['reply']
+    execute.assert_called_once();assert transport.call_count==2
+    payload=json.loads(transport.call_args.args[0].data)
+    assert payload['provider']['data_collection']=='allow'
+    assert payload['provider']['max_price']==dict(prompt=0,completion=0,request=0,image=0)
+    assert 'tools' not in payload
+
+def test_invalid_visual_frame_never_sent(cloud_vault):
+    assert backend._store_api_key('openrouter_super','fixture-super-key')['ok']
+    transport=Mock(return_value=op_catalog(vision=True))
+    execute=Mock(return_value={'status':'OBSERVED','image':'not valid','dispatched':False})
+    r=backend.cloud_operational_command(op_command('monitor1'),budget(),execute,opener=transport)
+    assert r['status']=='CLOUD_CAPTURE_INVALID'
+    assert transport.call_count==1

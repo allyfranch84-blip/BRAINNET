@@ -4740,17 +4740,24 @@ class BrainnetBridge:
             frame=_capture(box)
             budget.check_active()
             if frame is None or frame.size!=(display['width'],display['height']) or display not in preview_displays():
+                if frame is not None:frame.close()
                 return {'status':'TARGET_CHANGED','code':'FRAME_UNCONFIRMED','dispatched':False}
             image=frame.convert('RGB')
             image.thumbnail((1024,1024))
             output=io.BytesIO()
             try:
+                sample=image.convert('L')
+                try:lo,hi=sample.getextrema()
+                finally:sample.close()
                 image.save(output,format='JPEG',quality=82)
-                value='data:image/jpeg;base64,'+base64.b64encode(output.getvalue()).decode('ascii')
+                raw=output.getvalue()
+                metadata={'source_width':display['width'],'source_height':display['height'],
+                          'sent_width':image.width,'sent_height':image.height,'jpeg_bytes':len(raw),'luma_range':hi-lo}
+                value='data:image/jpeg;base64,'+base64.b64encode(raw).decode('ascii')
             finally:
                 output.close();image.close();frame.close()
             if len(value)>1400000:return {'status':'UNAVAILABLE','code':'FRAME_TOO_LARGE','dispatched':False}
-            return {'status':'OBSERVED','code':'MONITOR_FRAME_CAPTURED','image':value,'dispatched':False}
+            return {'status':'OBSERVED','code':'MONITOR_FRAME_CAPTURED','image':value,'frame_metadata':metadata,'dispatched':False}
         return {'status':'ACTION_BLOCKED','code':'TOOL_REJECTED','dispatched':False}
 
     def _open_native_start_menu(self,budget):

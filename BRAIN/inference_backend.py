@@ -1363,17 +1363,18 @@ def _cloud_model_matches(model,reported):
     if model==FREE_REMOTE_MODELS[1]:allowed.update(('nvidia/nemotron-3-ultra-550b-a55b-20260604:free','nvidia/nemotron-3-ultra-550b-a55b-20260604'))
     return reported in allowed
 
-def _cloud_job(profile, objective, task, image, key, budget, transport, secrets, collection_confirmed=False):
+def _cloud_job(profile, objective, task, image, key, budget, transport, secrets, collection_confirmed=False, *, catalog_confirmed=False):
     from adaptive_resource_controller import BudgetExhausted
     from decimal import Decimal
     model=profile['model'];role=profile['role'];started=time.monotonic()
     result={'model':model,'role':role,'status':'UNAVAILABLE','verified':False,'dispatched':False}
     operation=None;usage={};confirmed=False
     try:
-        if not _cloud_price(profile,transport,budget,image):
+        if not catalog_confirmed and not _cloud_price(profile,transport,budget,image):
             return {**result,'status':'PRICE_OR_MODALITY_UNCONFIRMED'}
         budget.check_active()
         operation=budget.begin_inference(estimated_tokens=1024)
+        budget.record_inference('openrouter_specialist',model,'INFERENCE_RUNNING')
         content='Objetivo compartilhado:\n'+objective+'\n\nSua subtarefa:\n'+task
         if image:content=[{'type':'text','text':content},{'type':'image_url','image_url':{'url':image}}]
         system='Responda em português. Você é um especialista remoto, sem acesso a ferramentas locais. '+_CLOUD_ROLE_PROMPTS[role]
@@ -1409,12 +1410,13 @@ def _cloud_job(profile, objective, task, image, key, budget, transport, secrets,
                 'reported_model':data['model'],'prompt_tokens':usage.get('prompt_tokens'),
                 'completion_tokens':reported,'elapsed_s':round(time.monotonic()-started,2)}
     except BudgetExhausted:return {**result,'status':'TIMEOUT_UNCONFIRMED'}
-    except HTTPError as exc:return {**result,'status':{401:'KEY_REJECTED',402:'CREDIT_OR_ROUTE_UNAVAILABLE',403:'ACCESS_DENIED',404:_cloud_404_category(exc),429:'QUOTA'}.get(exc.code,'UNAVAILABLE')}
+    except HTTPError as exc:return {**result,'status':_cloud_http_category(exc),'http_status':exc.code}
     except Exception:return result
     finally:
         if operation is not None:
             budget.finish_inference(operation,reported_tokens=usage.get('completion_tokens'),
                 reported_input_tokens=usage.get('prompt_tokens'),confirmed=confirmed)
+            budget.record_inference('openrouter_specialist',model,'INFERENCE_FINISHED' if confirmed else 'INFERENCE_FAILED')
 
 def cloud_specialist_batch(objective, jobs, public_confirmed=False, paid_confirmed=False, collection_confirmed=False, *, opener=None):
     """One bounded parallel group. All jobs are selected by the operator.
@@ -1524,6 +1526,24 @@ def _cloud_decode_call(choice,allowed,native):
     elif args:raise ValueError('unexpected arguments')
     return name,args,cid
 
+def _cloud_http_category(exc):
+    code=getattr(exc,'code',None)
+    if code==404:return _cloud_404_category(exc)
+    if code not in (400,503):
+        return {401:'KEY_REJECTED',402:'CREDIT_OR_ROUTE_UNAVAILABLE',403:'ACCESS_DENIED',429:'QUOTA'}.get(code,'UNAVAILABLE')
+    try:
+        data=json.loads(exc.read(8192))
+        message=str((data.get('error') or {}).get('message') or '').lower()
+    except Exception:message=''
+    if any(x in message for x in ('data policy','data collection','privacy','retention','zdr')):return 'HTTP_'+str(code)+'_DATA_POLICY'
+    if any(x in message for x in ('image input','image_url','invalid image','unsupported image','image format','image_download_failed')):
+        return 'HTTP_'+str(code)+'_IMAGE_ROUTE'
+    if code==503:
+        if any(x in message for x in ('overload','capacity','temporarily unavailable','rate limit')):return 'HTTP_503_PROVIDER_CAPACITY'
+        if any(x in message for x in ('no provider','no endpoint','no available provider')):return 'HTTP_503_NO_ELIGIBLE_ENDPOINT'
+        return 'HTTP_503_PROVIDER_UNAVAILABLE'
+    return 'HTTP_400_REQUEST_REJECTED'
+
 def _cloud_404_category(exc):
     if getattr(exc,'code',None)!=404:return 'UNAVAILABLE'
     try:
@@ -1587,6 +1607,48 @@ def cloud_operational_command(text,budget,execute,*,opener=None):
             return done('CLOUD_PRICE_UNCONFIRMED','Preço zero não confirmado; nenhuma inferência enviada.')
         if scope.startswith('monitor') and 'image' not in ((data.get('architecture') or {}).get('input_modalities') or []):
             return done('CLOUD_MODALITY_REJECTED','Modelo não anuncia entrada de imagem.')
+        if scope in ('monitor1','monitor2'):
+            # A user-selected public monitor is an explicit, read-only sensor
+            # operation, not an action plan. Capture once, then use the documented
+            # text+image Chat Completions envelope in one inference.
+            protocol='DIRECT_MULTIMODAL'
+            phase='LOCAL_CAPTURE'
+            budget.check_active()
+            try:observed=execute(scope,'observe_monitor',{},budget)
+            except Exception:observed={}
+            if not isinstance(observed,dict):observed={}
+            if observed.get('status')!='OBSERVED':
+                code=observed.get('code')
+                if not isinstance(code,str) or not code.isascii() or not code.replace('_','').isalnum() or len(code)>64:code='CAPTURE_UNCONFIRMED'
+                receipts.append({'tool':'observe_monitor','status':'UNAVAILABLE','code':code,'dispatched':False,'effect_verified':False})
+                return done('CLOUD_CAPTURE_FAILED','A captura local não foi confirmada; nenhuma imagem enviada.')
+            try:image=_cloud_image(observed.get('image'))
+            except Exception:image=None
+            if not image:return done('CLOUD_CAPTURE_INVALID','O sensor não produziu uma imagem válida; nenhuma imagem enviada.')
+            meta=observed.get('frame_metadata')
+            receipt={'tool':'observe_monitor','status':'OBSERVED','code':'MONITOR_FRAME_CAPTURED','dispatched':False,'effect_verified':False}
+            if isinstance(meta,dict):
+                safe={k:meta[k] for k in ('source_width','source_height','sent_width','sent_height','jpeg_bytes','luma_range')
+                      if type(meta.get(k)) is int and 0<=meta[k]<=10000000}
+                if safe:receipt['frame_metadata']=safe
+            receipts.append(receipt)
+            phase='IMAGE_INFERENCE'
+            row=_cloud_job({**profile,'role':'vision'},goal,
+                           'Interprete o quadro atual do monitor; descreva elementos e funções observáveis. Não invente detalhes.',
+                           image,key,budget,transport,secrets,collection,catalog_confirmed=True)
+            if row.get('cost_usd_reported')==0:costs.append(0)
+            image=None
+            status=row.get('status','UNAVAILABLE')
+            dimensions=receipt.get('frame_metadata',{})
+            detail='Captura local confirmada.'
+            if dimensions.get('sent_width') and dimensions.get('sent_height'):
+                detail+=' Quadro preparado para envio: '+str(dimensions['sent_width'])+' × '+str(dimensions['sent_height'])+' px, '+str(dimensions.get('jpeg_bytes',0))+' bytes JPEG.'
+            if status in ('RESPONSE','PARTIAL') and row.get('text'):
+                return done('OBSERVED' if status=='RESPONSE' else 'CLOUD_VISUAL_PARTIAL',
+                            detail+' Resposta multimodal recebida; conteúdo ainda não verificado independentemente.',row['text'])
+            http=row.get('http_status')
+            return done('CLOUD_VISUAL_REMOTE_UNCONFIRMED',detail+' A resposta visual remota não chegou ('+status+
+                        (', HTTP '+str(http) if type(http) is int else '')+'). Isso não comprova falha do sensor. Não repeti a captura nem o envio.')
         # This public trial uses the known working chat transport without the
         # native tool-routing requirement; strict JSON is decoded locally.
         native='tools' in (data.get('supported_parameters') or []) and not (collection and model in FREE_REMOTE_MODELS)
