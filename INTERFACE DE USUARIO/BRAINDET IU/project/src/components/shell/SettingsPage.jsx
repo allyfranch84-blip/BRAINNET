@@ -3,6 +3,25 @@ import {GLASS_OPTIONS} from "./useShellSettings";
 import ThemePicker from "./ThemePicker";
 import RemoteChatLauncher from "./RemoteChatLauncher";
 export default function SettingsPage({theme,onToggleTheme,browserPreference,onBrowserPreference,browserPreferenceError,autoMemory,onAutoMemory,lite,onLite,glass,onGlass,showPointers,onShowPointers,onHotbar,kernel,homeLayout,onBack}){
+ const apiSlots=[["openrouter","OpenRouter · padrão opcional"],["openrouter_super","Nemotron 3.5 Super VL · chave individual"],["openrouter_ultra","Nemotron 3 Ultra · chave individual"]];
+ const [apiKeyState,setApiKeyState]=useState({});
+ const [apiKeyBusy,setApiKeyBusy]=useState(false);
+ const [apiKeyNotice,setApiKeyNotice]=useState("");
+ useEffect(()=>{let live=true;Promise.all(["openrouter","openrouter_super","openrouter_ultra"].map(async id=>[id,await kernel.call("api_key_settings","status",id)])).then(rows=>{
+  if(live)setApiKeyState(Object.fromEntries(rows.filter(([,r])=>r?.ok)));
+ }).catch(()=>{});return()=>{live=false;};},[kernel.call]);
+ async function apiKeyAction(action,id){
+  setApiKeyBusy(true);setApiKeyNotice("");
+  try{
+   // Only action/provider cross WebView. Password input stays in the
+   // native Windows dialog, never in React, chat or a bridge argument.
+   const r=await kernel.call("api_key_settings",action,id);
+   if(!r?.ok){setApiKeyNotice("Não confirmei a operação no cofre do Windows ("+(r?.status||"indisponível")+").");return;}
+   setApiKeyState(previous=>({...previous,[id]:r}));
+   setApiKeyNotice(r.status==="SAVED"?"Chave individual salva no Gerenciador de Credenciais. Validade ainda não testada."
+    :r.status==="REMOVED"?"Chave local removida.":r.status==="CANCELLED"?"Operação cancelada.":"Configuração consultada.");
+  }catch{setApiKeyNotice("Cofre local indisponível.");}finally{setApiKeyBusy(false);}
+ }
  const [reviewPrefs,setReviewPrefs]=useState(null);
  const [reviewBusy,setReviewBusy]=useState(false);
  const [reviewResult,setReviewResult]=useState(null);
@@ -71,6 +90,20 @@ export default function SettingsPage({theme,onToggleTheme,browserPreference,onBr
      {p.correspondences.map((m,j)=><p key={j}>{m.predicate} ({m.direction==="out"?"saída":"entrada"}): {m.left} ↔ {m.right}</p>)}
      <small>Hipótese estrutural não verificada; nenhuma conexão permanente gravada.</small></div>)}
    </div>}
+  </section>
+  <section className="bn-settings-card" style={card}>
+   <h2 style={{fontSize:20}}>Chaves API</h2>
+   <p>As chaves são armazenadas no Gerenciador de Credenciais do Windows, na sua conta local. Não entram no chat, no projeto ou no GitHub. Não são exibidas novamente.</p>
+   {apiSlots.map(([id,label])=>{const state=apiKeyState[id];return <div key={id} style={{borderTop:"1px solid var(--edge)",paddingTop:10,display:"grid",gap:8}}>
+    <strong>{label}</strong>
+    <small role="status">{state?.configured?"Configurada · "+(state.source==="windows_credential_manager"?"cofre do Windows":"variável de ambiente")+" · validade não testada":state?"Não configurada":"Estado ainda não confirmado"}</small>
+    <div style={line}>
+     <button className="bn-field" disabled={apiKeyBusy||kernel.bridge!=="pywebview"} onClick={()=>apiKeyAction("edit",id)}>{state?.stored?"Substituir chave":"Salvar chave"}</button>
+     <button className="bn-field" disabled={apiKeyBusy||kernel.bridge!=="pywebview"} onClick={()=>apiKeyAction("status",id)}>Verificar configuração</button>
+     <button className="bn-field" disabled={apiKeyBusy||kernel.bridge!=="pywebview"||!state?.stored} onClick={()=>apiKeyAction("remove",id)}>Remover chave local</button>
+    </div></div>})}
+   {apiKeyNotice&&<small role="status">{apiKeyNotice}</small>}
+   <small>Cada modelo usa sua própria chave, se configurada. Se não houver, usa somente a chave padrão opcional do OpenRouter; nunca a chave do outro modelo. Salvar não envia nada. Variáveis de ambiente anteriores continuam válidas.</small>
   </section>
   <section className="bn-settings-card" style={card}><h2 style={{fontSize:20}}>ChatGPT e colaboração</h2><RemoteChatLauncher kernel={kernel}/></section>
   <section className="bn-settings-card" style={card}><h2 style={{fontSize:20}}>Organização da Home</h2><p>Arraste os blocos para reorganizá-los dentro de Sistema ou Habilidades.</p><button className="bn-field" disabled={!homeLayout.ready} onClick={homeLayout.reset}>Restaurar disposição original</button>{homeLayout.notice&&<small role="status">{homeLayout.notice}</small>}</section>

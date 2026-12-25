@@ -933,6 +933,105 @@ def _free_remote_price_check(model, transport, budget):
             and all(_free_zero(v) for v in pricing.values()))
 
 
+# Local API vault: Windows generic credential, same user/device only.
+# No repository file, clipboard access, environment mutation, or bridge getter.
+API_KEY_PROVIDERS={
+    'openrouter':('BRAINNET/OpenRouter/API-key/v1','OPENROUTER_API_KEY','OpenRouter · padrão opcional'),
+    'openrouter_super':('BRAINNET/OpenRouter/Nemotron-Super-VL/API-key/v1','OPENROUTER_NEMOTRON_SUPER_API_KEY','OpenRouter · Nemotron 3.5 Super VL'),
+    'openrouter_ultra':('BRAINNET/OpenRouter/Nemotron-Ultra/API-key/v1','OPENROUTER_NEMOTRON_ULTRA_API_KEY','OpenRouter · Nemotron 3 Ultra'),
+}
+FREE_REMOTE_KEY_SLOTS={FREE_REMOTE_MODELS[0]:'openrouter_super',FREE_REMOTE_MODELS[1]:'openrouter_ultra'}
+
+
+def _valid_local_api_key(value):
+    return isinstance(value,str) and 8<=len(value)<=512 and all(33<=ord(c)<=126 for c in value)
+
+
+def _windows_vault_adapter():
+    if os.name!='nt':return None
+    try:
+        import win32cred
+        return win32cred
+    except Exception:return None
+
+
+def _credential_missing(exc):
+    return getattr(exc,'winerror',None)==1168 or (bool(exc.args) and exc.args[0]==1168)
+
+
+def _read_api_key_vault(provider,adapter=None):
+    """Internal only. No exceptions, raw provider messages or secrets in receipts."""
+    spec=API_KEY_PROVIDERS.get(provider) if isinstance(provider,str) else None
+    if spec is None:return 'PROVIDER_REJECTED',None
+    cred=adapter if adapter is not None else _windows_vault_adapter()
+    if cred is None:return 'VAULT_UNAVAILABLE',None
+    try:
+        row=cred.CredRead(spec[0],cred.CRED_TYPE_GENERIC,0)
+        blob=row.get('CredentialBlob') if isinstance(row,dict) else None
+        key=blob.decode('utf-16-le') if isinstance(blob,bytes) else None
+        if not _valid_local_api_key(key):return 'VAULT_INVALID',None
+        return 'STORED',key
+    except Exception as exc:
+        return ('MISSING',None) if _credential_missing(exc) else ('VAULT_UNAVAILABLE',None)
+
+
+def _api_key_material(provider,adapter=None):
+    state,key=_read_api_key_vault(provider,adapter)
+    if key:return state,'windows_credential_manager',key
+    spec=API_KEY_PROVIDERS.get(provider) if isinstance(provider,str) else None
+    legacy=os.getenv(spec[1],'').strip() if spec is not None else ''
+    if _valid_local_api_key(legacy):return state,'environment',legacy
+    return state,'none',None
+
+
+def _free_remote_key(model):
+    """Model override -> explicitly shared OpenRouter default. Never another model/provider."""
+    slot=FREE_REMOTE_KEY_SLOTS.get(model)
+    if not slot:return 'none',None
+    _,source,key=_api_key_material(slot)
+    if key:return slot+':'+source,key
+    _,source,key=_api_key_material('openrouter')
+    return 'openrouter:'+source if key else 'none',key
+
+
+def api_key_vault_status(provider,*,adapter=None):
+    state,source,key=_api_key_material(provider,adapter)
+    return {'ok':state not in ('PROVIDER_REJECTED',),'provider':provider,
+            'vault_state':state,'source':source,'configured':bool(key),
+            'stored':state=='STORED','validity':'NOT_TESTED'}
+
+
+def _store_api_key(provider,key,adapter=None):
+    """Called only from native masked dialog, never a public bridge method."""
+    if not isinstance(provider,str) or provider not in API_KEY_PROVIDERS or not _valid_local_api_key(key):
+        return {'ok':False,'status':'INVALID_KEY_OR_PROVIDER'}
+    cred=adapter if adapter is not None else _windows_vault_adapter()
+    if cred is None:return {'ok':False,'status':'VAULT_UNAVAILABLE'}
+    try:
+        cred.CredWrite({'Type':cred.CRED_TYPE_GENERIC,'TargetName':API_KEY_PROVIDERS[provider][0],
+            'CredentialBlob':key,'Persist':cred.CRED_PERSIST_LOCAL_MACHINE,
+            'UserName':'BRAINNET','Comment':'BRAINNET local API credential'},0)
+        state,readback=_read_api_key_vault(provider,cred)
+        import hmac
+        if state!='STORED' or not hmac.compare_digest(readback,key):
+            return {'ok':False,'status':'WRITE_UNCONFIRMED'}
+        return {**api_key_vault_status(provider,adapter=cred),'status':'SAVED'}
+    except Exception:
+        return {'ok':False,'status':'VAULT_WRITE_FAILED'}
+
+
+def _delete_api_key(provider,adapter=None):
+    if not isinstance(provider,str) or provider not in API_KEY_PROVIDERS:return {'ok':False,'status':'PROVIDER_REJECTED'}
+    cred=adapter if adapter is not None else _windows_vault_adapter()
+    if cred is None:return {'ok':False,'status':'VAULT_UNAVAILABLE'}
+    try:cred.CredDelete(API_KEY_PROVIDERS[provider][0],cred.CRED_TYPE_GENERIC,0)
+    except Exception as exc:
+        if not _credential_missing(exc):return {'ok':False,'status':'VAULT_DELETE_FAILED'}
+    result=api_key_vault_status(provider,adapter=cred)
+    if result['vault_state']!='MISSING':return {'ok':False,'status':'DELETE_UNCONFIRMED'}
+    return {**result,'status':'REMOVED'}
+
+
 def free_remote_status(budget, *, opener=None):
     """Public price metadata only. Does not test inference or expose the key."""
     from adaptive_resource_controller import BudgetExhausted
@@ -947,8 +1046,10 @@ def free_remote_status(budget, *, opener=None):
             raise
         except Exception:
             state = "CATALOG_UNAVAILABLE"
-        rows.append({"model": model, "status": state, "inference": "NOT_TESTED"})
-    return {"models": rows, "key_configured": bool(os.getenv("OPENROUTER_API_KEY", "").strip())}
+        key_source,key=_free_remote_key(model)
+        rows.append({"model": model, "status": state, "inference": "NOT_TESTED",
+                     "key_configured":bool(key),"key_source":key_source})
+    return {"models": rows, "key_configured": any(row["key_configured"] for row in rows)}
 
 
 def free_remote_question(model, question, budget, *, opener=None):
@@ -963,7 +1064,7 @@ def free_remote_question(model, question, budget, *, opener=None):
     import re
     if re.search(r"(?i)\b(?:sk-or-v1-[a-z0-9]+|bearer\s+[^\s]+|(?:senha|password|api[_ -]?key)\s*[:=]\s*\S+)", question):
         return {"status": "FREE_REMOTE_INPUT_REJECTED"}
-    key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    _,key = _free_remote_key(model)
     if not key:
         return {"status": "FREE_REMOTE_KEY_MISSING"}
     transport = local_http_opener() if opener is None else opener
@@ -1018,7 +1119,7 @@ def free_remote_question(model, question, budget, *, opener=None):
         message = choice["message"]
         content = message.get("content")
         finish = choice.get("finish_reason")
-        if finish not in ("stop", "length") or message.get("tool_calls") or not isinstance(content, str) or not content.strip():
+        if finish not in ("stop", "length") or message.get("tool_calls") or not isinstance(content, str) or not content.strip() or key in content:
             status = "FREE_REMOTE_RESPONSE_UNCONFIRMED"
             return {"status": status}
         reported = usage.get("completion_tokens")
@@ -1052,12 +1153,12 @@ def free_remote_command(text, budget, *, opener=None):
     stripped = text.strip()
     if stripped.casefold() == "/modelo gratuito listar":
         receipt = free_remote_status(budget, opener=opener)
-        lines = [row["model"] + " — " + row["status"] + "; inferência não testada"
+        lines = [row["model"] + " — " + row["status"] + "; "+("chave configurada" if row["key_configured"] else "chave ausente")+"; inferência não testada"
                  for row in receipt["models"]]
         return {**output, "status": "FREE_REMOTE_CATALOG", "free_remote_catalog": receipt,
                 "reply": "Modelos remotos de avaliação (OpenRouter/NVIDIA):\n" + "\n".join(lines)
-                         + ("\nChave presente no ambiente (validade não testada)." if receipt["key_configured"]
-                            else "\nConfigure OPENROUTER_API_KEY no ambiente local; não cole a chave aqui.")
+                         + ("\nChave local configurada para pelo menos um modelo (validade não testada)." if receipt["key_configured"]
+                            else "\nAbra Configurações → Chaves API → OpenRouter. Não cole a chave no chat.")
                          + "\nCotas e retenção de dados podem se aplicar. Somente perguntas públicas."}
     import re
     match = re.fullmatch(r"/modelo gratuito enviar-publico\s+(\S+)\s*::\s*(.+)", stripped, re.I | re.S)
@@ -1076,7 +1177,7 @@ def free_remote_command(text, budget, *, opener=None):
         return {**output, "status": status, "reply": body + detail,
                 "free_remote_receipt": {k:v for k,v in receipt.items() if k!="text"}}
     messages = {
-        "FREE_REMOTE_KEY_MISSING": "Configure OPENROUTER_API_KEY no ambiente privado antes de iniciar o Kernel (não cole a chave no chat).",
+        "FREE_REMOTE_KEY_MISSING": "Abra Configurações → Chaves API e salve a chave deste modelo ou a chave padrão do OpenRouter na janela nativa. Não cole a chave no chat.",
         "FREE_REMOTE_KEY_REJECTED": "A chave não foi aceita; verifique a configuração local.",
         "FREE_REMOTE_QUOTA": "Cota ou limite temporário atingido. Não repetimos a consulta.",
         "FREE_REMOTE_NO_FREE_ROUTE": "Não existe rota gratuita aceita neste momento.",

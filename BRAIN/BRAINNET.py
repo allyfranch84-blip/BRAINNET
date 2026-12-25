@@ -9086,6 +9086,76 @@ class BrainnetBridge:
     def chat_chat_clear(self):
         return self._chat_chat_outbox.clear()
 
+    def api_key_settings(self,action='status',provider='openrouter'):
+        """Only fixed status/native-dialog operations through trusted local GUI.
+        The secret is entered inside WinForms, never in JS/bridge arguments.
+        """
+        from inference_backend import api_key_vault_status,API_KEY_PROVIDERS
+        try:
+            origin=getattr(self,'_preview_origin',None)
+            if (not origin or self._window.get_current_url().split('?',1)[0].split('#',1)[0].rstrip('/')!=origin
+                    or not isinstance(provider,str) or provider not in API_KEY_PROVIDERS
+                    or action not in ('status','edit','remove')):
+                return {'ok':False,'status':'DENIED'}
+            if action=='status':return api_key_vault_status(provider)
+            if os.name!='nt':return {'ok':False,'status':'VAULT_UNAVAILABLE'}
+            lock=self.__dict__.setdefault('_api_key_dialog_lock',threading.Lock())
+            if not lock.acquire(False):return {'ok':False,'status':'BUSY'}
+            try:
+                form=getattr(self._window,'native',None)
+                if form is None or form.IsDisposed:return {'ok':False,'status':'UNAVAILABLE'}
+                from System import Action
+                result={}
+                def work():
+                    result['value']=self._show_local_api_key_dialog(form,action,provider)
+                if form.InvokeRequired:form.Invoke(Action(work))
+                else:work()
+                return result.get('value',{'ok':False,'status':'UNAVAILABLE'})
+            finally:lock.release()
+        except Exception:
+            # Never return/log exception text from a credential operation.
+            return {'ok':False,'status':'VAULT_UNAVAILABLE'}
+
+    def _show_local_api_key_dialog(self,owner,action,provider):
+        from inference_backend import _store_api_key,_delete_api_key,api_key_vault_status,API_KEY_PROVIDERS
+        from System.Windows.Forms import (Form,Label,TextBox,Button,DialogResult,FormStartPosition,
+            FormBorderStyle,MessageBox,MessageBoxButtons,MessageBoxIcon)
+        from System.Drawing import Point,Size
+        label_name=API_KEY_PROVIDERS[provider][2]
+        if action=='remove':
+            choice=MessageBox.Show(owner,'Remover a chave de '+label_name+' armazenada no Windows? A chave do ambiente, se houver, não será alterada.',
+                'BRAINNET · Chaves API',MessageBoxButtons.YesNo,MessageBoxIcon.Question)
+            if choice!=DialogResult.Yes:return {**api_key_vault_status(provider),'status':'CANCELLED'}
+            return _delete_api_key(provider)
+        dialog=Form()
+        box=TextBox()
+        try:
+            dialog.Text='BRAINNET · '+label_name
+            dialog.ClientSize=Size(480,156);dialog.FormBorderStyle=FormBorderStyle.FixedDialog
+            dialog.StartPosition=FormStartPosition.CenterParent
+            dialog.MinimizeBox=False;dialog.MaximizeBox=False;dialog.ShowInTaskbar=False
+            label=Label();label.Text='Cole a chave de '+label_name+'.\nEla não entra no chat; armazenamento protegido pelo Windows.'
+            label.Location=Point(16,12);label.Size=Size(448,42)
+            box.Location=Point(16,60);box.Size=Size(448,26);box.MaxLength=512;box.UseSystemPasswordChar=True
+            save=Button();save.Text='Salvar no Windows';save.Location=Point(244,109);save.Size=Size(132,33);save.DialogResult=DialogResult.OK
+            cancel=Button();cancel.Text='Cancelar';cancel.Location=Point(384,109);cancel.Size=Size(80,33);cancel.DialogResult=DialogResult.Cancel
+            dialog.Controls.Add(label);dialog.Controls.Add(box);dialog.Controls.Add(save);dialog.Controls.Add(cancel)
+            dialog.AcceptButton=save;dialog.CancelButton=cancel;dialog.ActiveControl=box
+            # Best-effort protection against ordinary Windows screen capture;
+            # the input stays masked even if the API is unsupported.
+            def shield(*_):
+                try:
+                    import ctypes
+                    ctypes.windll.user32.SetWindowDisplayAffinity(ctypes.c_void_p(int(dialog.Handle.ToInt64())),ctypes.c_uint(0x11))
+                except Exception:pass
+            dialog.Shown+=shield
+            if dialog.ShowDialog(owner)!=DialogResult.OK:return {**api_key_vault_status(provider),'status':'CANCELLED'}
+            key=str(box.Text).strip();box.Clear()
+            try:return _store_api_key(provider,key)
+            finally:key=None
+        finally:
+            box.Clear();dialog.Dispose()
+
     def open_chatgpt(self, mode="isolated"):
         """Explicit GUI action; never return website contents or credentials."""
         if mode == "browser":
