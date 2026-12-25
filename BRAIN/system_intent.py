@@ -329,7 +329,7 @@ def system_sequence(text):
     target=words[1:]
     if target[:1] in (['em'],['nas'],['na'],['no'],['as']):target=target[1:]
     if target[:2]==['botao','de']:target=target[2:]
-    if target not in (['configuracoes'],['settings']):return None
+    if native_label_match(' '.join(target),NATIVE_PLAN_OPS['open_settings_from_start'][1]) is None:return None
     return {'status':'READY','steps':[{'capability':'open_start_menu','activation':first},
                                       {'capability':'open_settings_from_start','activation':'invoke'}]}
 
@@ -345,11 +345,12 @@ def execute_system_sequence(plan,run,check_active):
         verified=result.get('status')=='EFFECT_VERIFIED' and result.get('goal_verified') is True
         receipts.append({'step':step,'status':result.get('status','UNCONFIRMED'),'goal_verified':verified,
                          'dispatched':result.get('dispatched'),'reply':result.get('reply',''),
-                         'visual_transition':result.get('visual_transition')})
+                         'visual_transition':result.get('visual_transition'),'planner_feedback':result.get('planner_feedback')})
         # One stable visual change permits a new read-only target search, not
         # an automatic click or the assertion that the Start menu was proven.
         visual_next=(step['capability']=='open_start_menu' and result.get('status')=='VISUAL_TRANSITION_OBSERVED'
                      and (result.get('visual_transition') or {}).get('status')=='ONE_STABLE_CHANGE')
+        if (result.get('planner_feedback') or {}).get('decision')=='stop':break
         if not verified and not visual_next:break
     done=sum(r['goal_verified'] for r in receipts)
     dispatched=None if any(r['dispatched'] is None for r in receipts) else any(r['dispatched'] is True for r in receipts)
@@ -517,3 +518,134 @@ def temporal_feedback_decision(text):
     if type(row) is not dict or set(row)!= {'next'} or row['next'] not in ('inspect_next','reobserve','stop'):
         return None
     return row['next']
+
+
+# Capability catalogue. The model selects operations; the binder accepts
+# only evidence in the original request and never dispatches an action.
+NATIVE_PLAN_OPS={
+    'open_start_menu':('hotkey',('menu iniciar','menu inicio','start menu'),
+                       ('abra','abrir','abre','mostre','mostrar','exiba','exibir','acesse','acessar')),
+    'click_start_menu':('invoke',('menu iniciar','menu inicio','start menu','iniciar do windows'),
+                        ('clique','clicar','clica','selecione','selecionar')),
+    'open_settings_from_start':('invoke',('configuracoes','configuracao','settings','configuracoes do windows'),
+                               ('clique','clicar','clica','selecione','selecionar','abra','abrir','abre','acesse','acessar','entre'))
+}
+
+
+def _one_edit(a,b):
+    """At most one insertion/deletion/substitution or adjacent transposition."""
+    if a==b:return True
+    if min(len(a),len(b))<5 or abs(len(a)-len(b))>1:return False
+    if len(a)==len(b):
+        diff=[i for i,(x,y) in enumerate(zip(a,b)) if x!=y]
+        return len(diff)==1 or (len(diff)==2 and diff[1]==diff[0]+1 and a[diff[0]]==b[diff[1]] and a[diff[1]]==b[diff[0]])
+    if len(a)>len(b):a,b=b,a
+    return any(a==b[:i]+b[i+1:] for i in range(len(b)))
+
+
+def native_label_match(value,aliases):
+    """Bind a literal label to an existing capability; not an intent classifier."""
+    from conversation_router import normalize
+    value=normalize(value).split()
+    for alias in aliases:
+        parts=normalize(alias).split()
+        if value==parts:return 'EXACT_LABEL'
+    matches=[]
+    for alias in aliases:
+        parts=normalize(alias).split()
+        if len(value)!=len(parts):continue
+        diffs=[(a,b) for a,b in zip(value,parts) if a!=b]
+        if len(diffs)==1 and _one_edit(*diffs[0]):matches.append(alias)
+    return 'ONE_EDIT_LABEL' if len(matches)==1 else None
+
+
+def native_surface_candidate(text):
+    """Only retrieve a small specialist catalogue, never authorize execution."""
+    from conversation_router import normalize
+    if not isinstance(text,str) or not 1<=len(text.strip())<=1800 or text.lstrip().startswith('/'):return False
+    tokens=normalize(text).split()
+    labels=tuple(dict.fromkeys(NATIVE_PLAN_OPS['open_start_menu'][1]+NATIVE_PLAN_OPS['click_start_menu'][1]))
+    return any(native_label_match(' '.join(tokens[i:i+n]).strip('.,;!?'),labels) is not None
+               for n in (2,3) for i in range(max(0,len(tokens)-n+1)))
+
+
+def native_plan_schema():
+    return {'type':'object','additionalProperties':False,'required':['status','steps'],
+            'properties':{'status':{'type':'string','enum':['execute','other','uncertain']},
+                          'steps':{'type':'array','maxItems':2,'items':{'type':'object','additionalProperties':False,
+                              'required':['op','evidence'],'properties':{
+                                  'op':{'type':'string','enum':list(NATIVE_PLAN_OPS)},
+                                  'evidence':{'type':'string','maxLength':160}}}}}}
+
+
+def native_plan_prompt(text):
+    import json
+    return ('Planeje o pedido atual em português, pelo significado, mesmo com erro de digitação. '
+            'Ferramentas: open_start_menu = abrir/mostrar menu Iniciar; click_start_menu = clicar no botão Iniciar; '
+            'open_settings_from_start = selecionar Configurações dentro do Iniciar após abri-lo. '
+            'Para pedido composto, gere cada etapa na ordem necessária. evidence: copie a cláusula original inteira, sem corrigir a ortografia. '
+            'Não transforme perguntas, negações, hipóteses ou pedidos fora das ferramentas em ações. Nesses casos use other ou uncertain e steps vazio. '
+            'Responda apenas JSON status e steps. Exemplo de estrutura: {"status":"execute","steps":[{"op":"open_start_menu","evidence":"abra o menu iniciar"}]}. '
+            'Pedido: '+json.dumps(text,ensure_ascii=False))
+
+
+def _bind_native_evidence(op,evidence):
+    """Check selected operation against explicit user evidence, not whole-request regex."""
+    from conversation_router import normalize
+    if op not in NATIVE_PLAN_OPS:return None
+    method,aliases,verbs=NATIVE_PLAN_OPS[op]
+    words=normalize(evidence).strip().rstrip('.!').split()
+    if words[:2]==['por','favor']:words=words[2:]
+    if words[-2:]==['por','favor']:words=words[:-2]
+    if not words or words[0] not in verbs:return None
+    words=words[1:]
+    while words and words[0] in ('o','a','os','as','no','na','nas','nos','em','ao','na','do','da','um','uma'):
+        words=words[1:]
+    if op=='click_start_menu':
+        if words[:1]==['botao']:words=words[1:]
+        if words[:2] in (['para','abrir'],['de','abrir'],['que','abre'],['que','mostra'],['para','mostrar']):
+            words=words[2:]
+        while words and words[0] in ('o','a','do','de'):words=words[1:]
+    if op=='open_settings_from_start' and words[:2]==['botao','de']:words=words[2:]
+    if op in ('open_start_menu','click_start_menu') and words[-2:]==['do','windows'] and len(words)>3:
+        words=words[:-2]
+    match=native_label_match(' '.join(words),aliases)
+    return match if match else None
+
+
+def validate_native_plan(raw,text):
+    """Only a model-proposed, completely source-bound supported plan can execute."""
+    import json
+    from conversation_router import normalize
+    from intent_translation import question_request,literal_span
+    if not isinstance(raw,str) or len(raw)>2048:return None,'NATIVE_PLAN_INVALID'
+    try:row=json.loads(raw)
+    except (TypeError,ValueError):return None,'NATIVE_PLAN_INVALID'
+    if type(row) is not dict or set(row)!={'status','steps'} or type(row['steps']) is not list:return None,'NATIVE_PLAN_INVALID'
+    if row['status'] in ('other','uncertain') and not row['steps']:return {'status':row['status'].upper()},'NATIVE_PLAN_ABSTAINED'
+    if row['status']!='execute' or not 1<=len(row['steps'])<=2:return None,'NATIVE_PLAN_INVALID'
+    if question_request(text) or '?' in text or any(c in text for c in ('\r','\n','"',"'",'“','”')):
+        return None,'NATIVE_PLAN_NON_COMMAND'
+    if set(normalize(text).split()) & {'nao','nunca','jamais','evite','sem','talvez','se','como'}:
+        return None,'NATIVE_PLAN_NON_COMMAND'
+    offset=0;compiled=[];bindings=[]
+    allowed_gap={'e','depois','em','seguida','entao','apos','por','favor'}
+    for item in row['steps']:
+        if type(item) is not dict or set(item)!={'op','evidence'}:return None,'NATIVE_PLAN_INVALID'
+        op,anchor=item['op'],item['evidence']
+        if not isinstance(op,str) or op not in NATIVE_PLAN_OPS or not isinstance(anchor,str) or not anchor.strip():return None,'NATIVE_PLAN_INVALID'
+        if literal_span(text,anchor) is None:return None,'NATIVE_EVIDENCE_NOT_LITERAL'
+        pos=text.casefold().find(anchor.casefold(),offset)
+        if pos<offset:return None,'NATIVE_EVIDENCE_ORDER'
+        gap=normalize(text[offset:pos]).strip(' ,;.!').split()
+        if any(word not in allowed_gap for word in gap):return None,'NATIVE_EVIDENCE_INCOMPLETE'
+        match=_bind_native_evidence(op,anchor)
+        if match is None:return None,'NATIVE_TARGET_UNBOUND'
+        compiled.append({'capability':'open_start_menu' if op=='click_start_menu' else op,
+                         'activation':NATIVE_PLAN_OPS[op][0]})
+        bindings.append({'op':op,'label_match':match})
+        offset=pos+len(anchor)
+    if normalize(text[offset:]).strip(' ,;.!') not in ('','por favor'):return None,'NATIVE_EVIDENCE_INCOMPLETE'
+    if compiled[0]['capability']!='open_start_menu' or (len(compiled)==2 and compiled[1]['capability']!='open_settings_from_start'):
+        return None,'NATIVE_PLAN_DEPENDENCY'
+    return {'status':'READY','steps':compiled,'bindings':bindings,'source':'LLM_NATIVE_PLAN'},'NATIVE_PLAN_VALIDATED'

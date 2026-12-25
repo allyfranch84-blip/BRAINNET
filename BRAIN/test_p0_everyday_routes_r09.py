@@ -80,7 +80,8 @@ def test_these_receipts_are_routed_before_generic_deliberation():
     fn=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=='_send_command_observed')
     src=ast.unparse(fn)
     assert src.index('self._route_own_cursor(motion_intent)')<src.index('result = deliberate(self, text,')
-    assert src.index('self._open_native_start_menu(task_budget)')<src.index('result = deliberate(self, text,')
+    assert src.index('self._run_native_semantic_plan(text, task_budget)')<src.index('result = deliberate(self, text,')
+    assert 'self._open_native_start_menu(task_budget)' not in src
     assert src.index('result = observe_screen_scene(self._kernel, scene_query')<src.index('result = deliberate(self, text,')
     assert "'operational_route'" in src
 
@@ -145,9 +146,9 @@ def test_intent_recovery_prefers_distinct_small_model_not_4b_or_same_alias():
     'clica em menu iniciar','clique no start menu'])
 def test_start_click_goal_resolves_method_and_target(text):
     from system_intent import start_menu_goal
-    from browser_task_plan import grounded_fast_path
+    from system_intent import native_surface_candidate
     assert start_menu_goal(text)=='invoke'
-    assert grounded_fast_path(text)
+    assert native_surface_candidate(text)
 
 
 @pytest.mark.parametrize('text',[
@@ -455,3 +456,63 @@ def test_temporal_packet_and_model_feedback_are_compact_local_and_bound(monkeypa
     assert result['planner_feedback']['decision']=='inspect_next'
     assert result['goal_verified'] is False
     assert 'brainnet-qwen3:0.6b-q8' in result['reply']
+
+
+@pytest.mark.parametrize('text,clauses',[
+    ('abra o menu iniciar e clique em configuraçõe',('abra o menu iniciar','clique em configuraçõe')),
+    ('mostre o menu iniciar; depois selecione as configurações',('mostre o menu iniciar','selecione as configurações')),
+])
+def test_model_plan_binds_typo_and_composition_without_phrase_dispatch(text,clauses):
+    import json
+    from system_intent import validate_native_plan,native_surface_candidate
+    assert native_surface_candidate(text)
+    proposal={'status':'execute','steps':[{'op':'open_start_menu','evidence':clauses[0]},
+                                          {'op':'open_settings_from_start','evidence':clauses[1]}]}
+    plan,code=validate_native_plan(json.dumps(proposal),text)
+    assert code=='NATIVE_PLAN_VALIDATED'
+    assert [s['capability'] for s in plan['steps']]==['open_start_menu','open_settings_from_start']
+    if text.endswith('configuraçõe'):assert plan['bindings'][1]['label_match']=='ONE_EDIT_LABEL'
+    proposal['steps'].pop()
+    assert validate_native_plan(json.dumps(proposal),text)[0] is None  # omitted explicit step
+
+def test_model_plan_cannot_invent_targets_negation_or_extra_commands():
+    import json
+    from system_intent import validate_native_plan
+    proposal={'status':'execute','steps':[{'op':'open_start_menu','evidence':'abra o menu iniciar'},
+                                          {'op':'open_settings_from_start','evidence':'clique em configurações'}]}
+    raw=json.dumps(proposal)
+    for text in ('não abra o menu iniciar e clique em configurações','como abrir o menu iniciar?',
+                 'abra o menu iniciar e clique em configurações e apague arquivos','abra o menu iniciar e clique em Paint'):
+        assert validate_native_plan(raw,text)[0] is None
+
+def test_exact_phrase_invalid_model_never_dispatches_and_valid_typo_uses_model():
+    import json
+    tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8'))
+    method=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=='_run_native_semantic_plan')
+    ns={'time':time}
+    exec(compile(ast.Module(body=[method],type_ignores=[]),'native_plan_bridge','exec'),ns)
+    model=Mock(return_value=SimpleNamespace(model='fixture',text='invalid',output_tokens=5,finish_reason='stop'))
+    bridge=SimpleNamespace(_budgeted_conversation=model,_push_event=Mock(),
+                           _run_system_sequence=Mock(return_value={'status':'EFFECT_VERIFIED','reply':'fixture','goal_verified':True}),
+                           _open_native_start_menu=Mock())
+    execute=ns['_run_native_semantic_plan']
+    result=execute(bridge,'abra o menu iniciar e clique em configurações',task())
+    assert not result['dispatched'] and model.call_count==2
+    bridge._run_system_sequence.assert_not_called();bridge._open_native_start_menu.assert_not_called()
+    model.reset_mock()
+    model.return_value=SimpleNamespace(model='fixture',text=json.dumps({'status':'execute','steps':[
+        {'op':'open_start_menu','evidence':'abra o menu iniciar'},
+        {'op':'open_settings_from_start','evidence':'clique em configuraçõe'}]}),output_tokens=50,finish_reason='stop')
+    result=execute(bridge,'abra o menu iniciar e clique em configuraçõe',task())
+    assert model.call_count==1 and result['native_plan']['source']=='LLM_NATIVE_PLAN'
+    bridge._run_system_sequence.assert_called_once()
+    assert 'Plano do LLM' in result['reply']
+
+def test_verified_start_with_planner_stop_keeps_receipt_and_never_clicks():
+    from system_intent import system_sequence,execute_system_sequence
+    plan=system_sequence('abra o menu iniciar e clique em configurações')
+    run=Mock(return_value={'status':'EFFECT_VERIFIED','goal_verified':True,'dispatched':True,
+                           'planner_feedback':{'status':'RECEIVED','decision':'stop'},'reply':'fixture'})
+    r=execute_system_sequence(plan,run,lambda:None)
+    assert r['status']=='PARTIAL' and run.call_count==1
+    assert r['sequence_results'][0]['goal_verified'] and not r['goal_verified']

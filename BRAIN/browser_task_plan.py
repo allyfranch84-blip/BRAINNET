@@ -42,7 +42,7 @@ def grounded_fast_path(text):
     from visual_attention import screen_scene_request
     from owned_command_sequence import compile_sequence
     from editor_agent import project_kind,project_resume_request
-    if start_menu_goal(text) or system_sequence(text) is not None or screen_scene_request(text) is not None or compile_sequence(text) is not None or project_kind(text) is not None or project_resume_request(text):return True
+    if screen_scene_request(text) is not None or compile_sequence(text) is not None or project_kind(text) is not None or project_resume_request(text):return True
     from monitor_navigation import monitor_move_intent
     from situated_web_intent import explicit_click_reference
     if capability_query(text) or artifact_intent(text) is not None or own_cursor_intent(text) is not None or monitor_move_intent(text) is not None or explicit_click_reference(text) is not None:return True
@@ -459,6 +459,8 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,con
     if effect=='no_action':
         return reply('CONVERSATION','Entendido. Não executarei essa ação.')
     if effect=='native_system_sequence':
+        semantic_reader=getattr(bridge,'_run_native_semantic_plan',None)
+        if pretranslated is None and callable(semantic_reader):return attach(semantic_reader(text,budget))
         from system_intent import system_sequence
         native=system_sequence(text)
         reader=getattr(bridge,'_run_system_sequence',None)
@@ -466,6 +468,8 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,con
         budget.check_active()
         return attach(reader(native,budget))
     if effect=='open_start_menu':
+        semantic_reader=getattr(bridge,'_run_native_semantic_plan',None)
+        if pretranslated is None and callable(semantic_reader):return attach(semantic_reader(text,budget))
         from system_intent import start_menu_goal
         mode=start_menu_goal(text)
         reader=getattr(bridge,'_open_native_start_menu',None)

@@ -28,6 +28,8 @@ PURPOSES={
     'baseline':'Gerar resposta de referência.',
     'chat_benchmark_plan':'Planejar resposta experimental.',
     'chat_benchmark_direct':'Gerar referência neural experimental.',
+    'native_plan':'LLM decompõe o pedido em capacidades nativas, com evidência literal por etapa.',
+    'native_plan_recovery':'Uma nova tentativa de plano completo, sem repetir entradas.',
     'temporal_feedback':'Avaliar o recibo visual observado e propor a próxima observação ou parada, sem autorizar entrada.',
     'situated_intent':'Interpretar objetivo no ambiente observado.',
 }

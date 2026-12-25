@@ -982,10 +982,10 @@ class BrainnetBridge:
         if cloud_operational_requested or decider_requested:
             chat_extra=max(chat_extra,1536)
             task_deadline=max(task_deadline,150)
-        from system_intent import system_sequence,start_menu_goal
-        if system_sequence(text) or start_menu_goal(text):
-            task_deadline=max(task_deadline,45)
-            chat_extra=max(chat_extra,64)
+        from system_intent import native_surface_candidate
+        if native_surface_candidate(text):
+            task_deadline=max(task_deadline,210)
+            chat_extra=max(chat_extra,1536)
         from conversation_policy import task_token_limit
         task_budget = SharedTaskBudget(uuid.uuid4().hex, effective, time.monotonic() + task_deadline,
                                        current_authorization(), ExecutionLimits(8, MAX_CHUNKS+1 if long_reading_request else 8, limits['visual_steps'],
@@ -1101,12 +1101,8 @@ class BrainnetBridge:
                     result=self._route_own_cursor(motion_intent)
                     result['operational_route']='OWN_CURSOR_DIRECT'
                     result['semantic_learning_blocked']=True
-                elif not surface and (native_plan:=system_sequence(text)) is not None:
-                    result=self._run_system_sequence(native_plan,task_budget)
-                elif not surface and start_menu_click_request(text):
-                    result=self._open_native_start_menu(task_budget,activation='invoke')
-                elif not surface and start_menu_open_request(text):
-                    result=self._open_native_start_menu(task_budget)
+                elif not surface and native_surface_candidate(text):
+                    result=self._run_native_semantic_plan(text,task_budget)
                 elif not surface and owned_sequence is not None:
                     result=self._run_owned_sequence_direct(owned_sequence,task_budget)
                 elif not surface and scene_query is not None:
@@ -4852,6 +4848,62 @@ class BrainnetBridge:
             return {'status':'OBSERVED','code':'MONITOR_FRAME_CAPTURED','image':value,'frame_metadata':metadata,'dispatched':False}
         return {'status':'ACTION_BLOCKED','code':'TOOL_REJECTED','dispatched':False}
 
+    def _run_native_semantic_plan(self,text,budget):
+        """An LLM selects the operations first; source binding only validates."""
+        from system_intent import native_plan_prompt,native_plan_schema,validate_native_plan
+        from adaptive_resource_controller import BudgetExhausted
+        from intent_translation import question_request
+        scope=getattr(self,'_active_workspace_chat',None)
+        memory=getattr(self,'_cognitive_context',None)
+        attempts=[]
+        plan=None
+        for attempt in range(2):
+            budget.check_active()
+            if attempt and budget.deadline_monotonic-time.monotonic()<30:break
+            try:
+                prompt=native_plan_prompt(text)
+                if attempt:prompt='Reconsidere somente as ferramentas declaradas e copie as cláusulas literais completas. '+prompt
+                inference=self._budgeted_conversation(prompt,return_result=True,structured_intent=True,
+                    vehicle_stage='native_plan_recovery' if attempt else 'native_plan',
+                    intent_schema=native_plan_schema(),intent_retry_from=attempts[-1].get('model') if attempts else None)
+                if getattr(inference,'finish_reason',None) in ('length','max_tokens','timeout_partial'):
+                    plan,code=None,'TRUNCATED_OUTPUT'
+                else:plan,code=validate_native_plan(inference.text,text)
+                attempts.append({'model':inference.model,'code':code,
+                                 'tokens':inference.output_tokens,'finish_reason':inference.finish_reason})
+            except BudgetExhausted:raise
+            except Exception as exc:
+                attempts.append({'model':budget.snapshot().get('selected_model') if callable(getattr(budget,'snapshot',None)) else None,'code':type(exc).__name__})
+                plan=None
+            budget.check_active()
+            if getattr(self,'_active_workspace_chat',None)!=scope or getattr(self,'_cognitive_context',None) is not memory:
+                return {'status':'DELIBERATION_SCOPE_CHANGED','reply':'A conversa mudou. Nenhuma entrada enviada.','logs':[],'dispatched':False}
+            if plan is not None:break
+        proposal={'source':'LLM_NATIVE_PLAN','attempts':attempts,
+                  'status':plan.get('status') if plan else 'UNCONFIRMED',
+                  'steps':plan.get('steps',[]) if plan else [],
+                  'bindings':plan.get('bindings',[]) if plan else []}
+        self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'native_semantic_plan','kind':'intent_decision',
+            'state':'OBSERVED' if plan else 'INCOMPLETE','timestamp':time.time(),'stage':'native_plan',
+            'summary':'Plano proposto pelo LLM: '+(' → '.join(s['capability'] for s in proposal['steps']) or proposal['status']),
+            'proposal':proposal})
+        if not plan or plan.get('status')!='READY':
+            if plan and plan.get('status')=='OTHER' and question_request(text):
+                result=self._vehicle_chat(text,())
+                if isinstance(result,dict):result['native_plan']=proposal
+                return result
+            diagnostic='; '.join((a.get('model') or 'modelo não confirmado')+' / '+a['code'] for a in attempts)
+            return {'status':'CLARIFICATION_REQUIRED','reply':'O LLM não confirmou um plano nativo completo. Nenhuma entrada enviada. '+diagnostic,
+                    'logs':[],'dispatched':False,'goal_verified':False,'native_plan':proposal,'semantic_learning_blocked':True}
+        budget.check_active()
+        if len(plan['steps'])==1:
+            result=self._open_native_start_menu(budget,activation=plan['steps'][0]['activation'])
+        else:
+            result=self._run_system_sequence(plan,budget)
+        result['native_plan']=proposal
+        result['reply']='Plano do LLM ('+str(attempts[-1].get('model'))+'): '+' → '.join(step['capability'] for step in plan['steps'])+'\n'+result.get('reply','')
+        return result
+
     def _review_temporal_feedback(self,result,budget,next_goal=None):
         from system_intent import temporal_feedback_packet,temporal_feedback_schema,temporal_feedback_decision
         from adaptive_resource_controller import BudgetExhausted
@@ -4958,7 +5010,11 @@ class BrainnetBridge:
                         # The planner may take seconds. Re-observe before a
                         # dependent gesture; never consume a stale visual region.
                         budget.check_active()
-                        try:changed=visual.differences(visual.settled,visual.capture())
+                        try:
+                            changed=visual.differences(visual.settled,visual.capture())
+                            if changed==[] and result.get('planner_feedback',{}).get('decision')=='reobserve':
+                                time.sleep(.2);budget.check_active()
+                                changed=visual.differences(visual.settled,visual.capture())
                         except Exception:changed=None
                         if changed is None or changed:
                             result.update(status='VISUAL_EFFECT_UNCERTAIN',goal_verified=False)
@@ -6950,9 +7006,10 @@ class BrainnetBridge:
         if structured_intent:
             limits={**limits,'num_predict':min(256,limits['num_predict']),'num_ctx':max(4096,limits['num_ctx'])}
         temporal_feedback=vehicle_stage=='temporal_feedback'
-        intent_route=vehicle_stage in ('intent_route','intent_recovery','situated_intent','temporal_feedback')
+        native_planning=vehicle_stage in ('native_plan','native_plan_recovery')
+        intent_route=vehicle_stage in ('intent_route','intent_recovery','situated_intent','temporal_feedback','native_plan','native_plan_recovery')
         if intent_route:
-            deeper=(vehicle_stage=='intent_recovery' or budget.reasoning_mode=='DEEP')
+            deeper=(native_planning or vehicle_stage=='intent_recovery' or budget.reasoning_mode=='DEEP')
             limits={**limits,'num_predict':min(768,512 if deeper else 192),'num_ctx':4096,'timeout':55 if deeper else 30}
         if vehicle_stage in ('plan','baseline','chat_plan'):
             from moac_vehicle import PLAN_LIMIT, BASE_LIMIT, PLAN_CTX, BASE_CTX, PLAN_TIMEOUT, BASE_TIMEOUT
@@ -7021,9 +7078,9 @@ class BrainnetBridge:
                             if candidate:preferred_cpu_model=eligible_cpu
                         except Exception:pass
                     model=choose_intent_model(model_roles,model,prefer_cpu=preferred_cpu_model is not None)
-                    if vehicle_stage=='intent_recovery' and intent_retry_from:
+                    if (vehicle_stage=='intent_recovery' and intent_retry_from) or vehicle_stage=='native_plan_recovery':
                         from conversation_policy import choose_intent_recovery_model
-                        model=choose_intent_recovery_model(model_roles,intent_retry_from,model)
+                        model=choose_intent_recovery_model(model_roles,intent_retry_from or model,model)
                 else:
                     model=choose_model(model_roles,'BALANCED' if (visual_generation or vehicle_stage in ('plan','chat_quality','public_study','chat_discourse','cog01_extract','cog01_synthesis','ac01_extract','research_plan','research_explain','research_audit','editor_file')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
                 if not visual_generation and not structured_intent and vehicle_stage in ('chat_direct','chat_quality','chat_continue'):
@@ -7087,6 +7144,8 @@ class BrainnetBridge:
                 limits['timeout']=120 if budget.reasoning_mode=='DEEP' else 90
                 if residency_policy['keep_alive']!=0 and available>=5632*1024**2:
                     residency_policy={**residency_policy,'keep_alive':cpu_profile['keep_alive'],'reason':'CPU_INTENT_WARM_LEASE'}
+        if native_planning:
+            limits={**limits,'num_predict':768,'timeout':90,'num_ctx':4096}
         if temporal_feedback:
             if cpu_profile is None:
                 raise ConfigurationError('Margem de RAM insuficiente para o planejador visual local.',budget.task_id)
@@ -7179,7 +7238,7 @@ class BrainnetBridge:
             if intent_route:timeout=min(limits['timeout'],max(.001,remaining-(10 if vehicle_stage=='intent_recovery' else 0)))
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 messages=[{'role':'user','content':prompt}] if intent_route else None,
-                think=False if temporal_feedback else ((budget.reasoning_mode!='FAST' or vehicle_stage=='intent_recovery') if cpu_profile else deeper) if intent_route and (model.casefold().startswith(('qwen3.5:', 'qwen3.5-', 'brainnet-qwen35:')) or model.casefold() in ('qwen3:0.6b','brainnet-qwen3:0.6b-q8')) else None,
+                think=False if temporal_feedback else ((native_planning or budget.reasoning_mode!='FAST' or vehicle_stage=='intent_recovery') if cpu_profile else deeper) if intent_route and (model.casefold().startswith(('qwen3.5:', 'qwen3.5-', 'brainnet-qwen35:')) or model.casefold() in ('qwen3:0.6b','brainnet-qwen3:0.6b-q8')) else None,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
                 context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse','editor_project','cog01_extract','ac01_extract','research_plan','research_explain','research_audit'),json_schema=schema,
                 cancellation_event=budget.cancellation_event,
