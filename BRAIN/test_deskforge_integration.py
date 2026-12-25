@@ -106,7 +106,9 @@ def test_bridge_routes_specialist_without_generic_model_or_unverified_click(monk
     Bridge=type('Bridge',(),{'_visual_desktop_target':ns['_visual_desktop_target']})
     b=Bridge()
     b._kernel=SimpleNamespace()
-    monkeypatch.setenv('BRAINNET_DESKFORGE','1')
+    monkeypatch.delenv('BRAINNET_DESKFORGE',raising=False)
+    monkeypatch.setattr(visual,'_deskforge_http',Mock(
+        return_value={'data':[{'id':'DeskForge-Q4_K_M'}]}))
     generic=Mock(side_effect=AssertionError('no generic inference'))
     monkeypatch.setattr(visual,'locate',generic)
     r={'status':'VISUAL_CANDIDATE','point':(-600,450),'box':(-604,446,-595,455),
@@ -122,3 +124,24 @@ def test_bridge_routes_specialist_without_generic_model_or_unverified_click(monk
     assert result['situated_goal']['pixel_witness']==r['box'] and 'visual_box' not in result['situated_goal']
     b._move_desktop_cursor.assert_called_once_with('point',(-600,450))
     generic.assert_not_called()
+
+
+def test_primary_auto_selects_only_available_local_deskforge(monkeypatch):
+    from desktop_visual_grounding import deskforge_enabled
+    monkeypatch.delenv('BRAINNET_DESKFORGE',raising=False)
+    transport=Mock(return_value={'data':[{'id':'DeskForge-Q4_K_M'}]})
+    assert deskforge_enabled(transport=transport)
+    transport.assert_called_once_with('GET','/v1/models',None,1.0)
+    for catalog in ({'data':[{'id':'qwen3.5'}]}, {'data':[]},
+                    {'data':[{'id':'deskforge1'},{'id':'deskforge2'}]}, {}, None):
+        assert not deskforge_enabled(transport=Mock(return_value=catalog))
+    assert not deskforge_enabled(transport=Mock(side_effect=TimeoutError('offline')))
+
+def test_primary_explicit_override_does_not_probe(monkeypatch):
+    from desktop_visual_grounding import deskforge_enabled
+    transport=Mock(side_effect=AssertionError('no preflight'))
+    monkeypatch.setenv('BRAINNET_DESKFORGE','0')
+    assert not deskforge_enabled(transport=transport)
+    monkeypatch.setenv('BRAINNET_DESKFORGE','1')
+    assert deskforge_enabled(transport=transport)
+    transport.assert_not_called()

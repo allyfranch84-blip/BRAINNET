@@ -40,8 +40,29 @@ FUNCTIONS={
 ROLES={'text_entry':'editable text region','button':'button or menu control',
        'link':'hyperlink','selection':'selectable control','other':'requested visible object'}
 
-def deskforge_enabled():
-    return os.getenv('BRAINNET_DESKFORGE','0')=='1'
+def _deskforge_model_id(catalog):
+    if not isinstance(catalog,dict) or not isinstance(catalog.get('data'),list):
+        raise ValueError('DESKFORGE_MODEL_UNCONFIRMED')
+    models=[m['id'] for m in catalog['data'] if isinstance(m,dict)
+            and isinstance(m.get('id'),str) and 'deskforge' in m['id'].casefold()]
+    if len(models)!=1:raise ValueError('DESKFORGE_MODEL_UNCONFIRMED')
+    return models[0]
+
+def deskforge_enabled(*,transport=None):
+    # Primary visual specialist when available. This bounded metadata probe
+    # runs only after native grounding needs vision. No screenshot or
+    # inference is sent to an absent or unrelated server. Explicit opt-out
+    # and strict opt-in preserve the old operator controls.
+    mode=os.getenv('BRAINNET_DESKFORGE','auto').strip().casefold()
+    if mode=='0':return False
+    if mode=='1':return True
+    if mode!='auto':return False
+    transport=transport or _deskforge_http
+    try:
+        _deskforge_model_id(transport('GET','/v1/models',None,1.0))
+        return True
+    except (OSError,ValueError,TypeError,http.client.HTTPException):
+        return False
 
 def deskforge_task(plan):
     role=plan.get('target_role')
@@ -92,9 +113,7 @@ def deskforge_query(image,plan,timeout,*,transport=None):
         if left<=0:raise TimeoutError('DESKFORGE_DEADLINE')
         return left
     catalog=transport('GET','/v1/models',None,min(3,remaining()))
-    models=[m['id'] for m in catalog.get('data',[]) if isinstance(m,dict)
-            and isinstance(m.get('id'),str) and 'deskforge' in m['id'].casefold()]
-    if len(models)!=1:raise ValueError('DESKFORGE_MODEL_UNCONFIRMED')
+    model=_deskforge_model_id(catalog)
     # An independent request per action: one current image and compact task.
     # No conversation, screenshots from earlier actions or image persistence.
     reduced=image.copy()
@@ -105,7 +124,7 @@ def deskforge_query(image,plan,timeout,*,transport=None):
         reduced.save(data,format='PNG')
         if data.tell()>8*1024*1024:raise ValueError('DESKFORGE_IMAGE_BUDGET')
         url='data:image/png;base64,'+base64.b64encode(data.getvalue()).decode('ascii')
-    payload={'model':models[0],'messages':[
+    payload={'model':model,'messages':[
         {'role':'system','content':DESKFORGE_SYSTEM},
         {'role':'user','content':[{'type':'image_url','image_url':{'url':url}},
                                   {'type':'text','text':deskforge_task(plan)}]}],
