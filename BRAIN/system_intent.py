@@ -9,7 +9,7 @@ def is_unqualified_physical_door(text):
 
 def app_process_names(target):
     name = str(target).casefold().removesuffix(".exe").strip()
-    name = {"bloco de notas": "notepad", "editor de texto": "notepad", "calculadora": "calc", "paint": "mspaint", "krita": "krita", "lightroom": "lightroom"}.get(name, name)
+    name = {"bloco de notas": "notepad", "editor de texto": "notepad", "calculadora": "calc", "calculator": "calc", "vscode": "code", "paint": "mspaint", "krita": "krita", "lightroom": "lightroom"}.get(name, name)
     roots = {"calc", "calculator", "calculatorapp"} if name == "calc" else {name}
     return {variant for root in roots for variant in (root, root + ".exe")}
 
@@ -523,6 +523,7 @@ def temporal_feedback_decision(text):
 # Capability catalogue. The model selects operations; the binder accepts
 # only evidence in the original request and never dispatches an action.
 NATIVE_PLAN_OPS={
+    'open_application':('start_search',(),()),
     'open_start_menu':('hotkey',('menu iniciar','menu inicio','start menu'),
                        ('abra','abrir','abre','mostre','mostrar','exiba','exibir','acesse','acessar')),
     'click_start_menu':('invoke',('menu iniciar','menu inicio','start menu','iniciar do windows'),
@@ -569,20 +570,29 @@ def native_surface_candidate(text):
                for n in (2,3) for i in range(max(0,len(tokens)-n+1)))
 
 
+def native_app_candidate(text):
+    """Retrieve the application planning catalogue, never select an action."""
+    from intent_grounding import words,OPEN_CUES,mentioned_apps
+    from browser_task_plan import resume_request
+    if not isinstance(text,str) or not 1<=len(text.strip())<=1800 or text.lstrip().startswith('/') or '://' in text or resume_request(text):return False
+    tokens=words(text)
+    return bool(set(tokens)&OPEN_CUES and (mentioned_apps(text) or len(tokens)<=12))
+
+
 def native_plan_schema():
     return {'type':'object','additionalProperties':False,'required':['status','steps'],
             'properties':{'status':{'type':'string','enum':['execute','other','uncertain']},
                           'steps':{'type':'array','maxItems':2,'items':{'type':'object','additionalProperties':False,
                               'required':['op','evidence'],'properties':{
                                   'op':{'type':'string','enum':list(NATIVE_PLAN_OPS)},
-                                  'evidence':{'type':'string','maxLength':160}}}}}}
+                                  'evidence':{'type':'string','maxLength':160},'target':{'type':'string','maxLength':120}}}}}}
 
 
 def native_plan_prompt(text):
     import json
     return ('Planeje o pedido atual em português, pelo significado, mesmo com erro de digitação. '
             'Ferramentas: open_start_menu = abrir/mostrar menu Iniciar; click_start_menu = clicar no botão Iniciar; '
-            'open_settings_from_start = selecionar Configurações dentro do Iniciar após abri-lo. '
+            'open_settings_from_start = selecionar Configurações dentro do Iniciar após abri-lo; open_application = abrir qualquer aplicativo local instalado usando busca do Iniciar, informe target literal (nome do aplicativo). Não use open_application para sites ou entidades web. '
             'Para pedido composto, gere cada etapa na ordem necessária. evidence: copie a cláusula original inteira, sem corrigir a ortografia. '
             'Não transforme perguntas, negações, hipóteses ou pedidos fora das ferramentas em ações. Nesses casos use other ou uncertain e steps vazio. '
             'Responda apenas JSON status e steps. Exemplo de estrutura: {"status":"execute","steps":[{"op":"open_start_menu","evidence":"abra o menu iniciar"}]}. '
@@ -631,7 +641,7 @@ def validate_native_plan(raw,text):
     offset=0;compiled=[];bindings=[]
     allowed_gap={'e','depois','em','seguida','entao','apos','por','favor'}
     for item in row['steps']:
-        if type(item) is not dict or set(item)!={'op','evidence'}:return None,'NATIVE_PLAN_INVALID'
+        if type(item) is not dict or set(item) not in ({'op','evidence'},{'op','evidence','target'}):return None,'NATIVE_PLAN_INVALID'
         op,anchor=item['op'],item['evidence']
         if not isinstance(op,str) or op not in NATIVE_PLAN_OPS or not isinstance(anchor,str) or not anchor.strip():return None,'NATIVE_PLAN_INVALID'
         if literal_span(text,anchor) is None:return None,'NATIVE_EVIDENCE_NOT_LITERAL'
@@ -639,13 +649,22 @@ def validate_native_plan(raw,text):
         if pos<offset:return None,'NATIVE_EVIDENCE_ORDER'
         gap=normalize(text[offset:pos]).strip(' ,;.!').split()
         if any(word not in allowed_gap for word in gap):return None,'NATIVE_EVIDENCE_INCOMPLETE'
-        match=_bind_native_evidence(op,anchor)
-        if match is None:return None,'NATIVE_TARGET_UNBOUND'
-        compiled.append({'capability':'open_start_menu' if op=='click_start_menu' else op,
-                         'activation':NATIVE_PLAN_OPS[op][0]})
-        bindings.append({'op':op,'label_match':match})
+        if op=='open_application':
+            from intent_grounding import ground_plan
+            target=item.get('target')
+            if len(row['steps'])!=1 or not isinstance(target,str) or not literal_span(anchor,target):return None,'NATIVE_TARGET_UNBOUND'
+            try:grounded=ground_plan(text,{'status':'execute','steps':[{'action':'open_app','target':target}]})
+            except (ValueError,TypeError):return None,'NATIVE_TARGET_UNBOUND'
+            compiled.append({'capability':'open_application','activation':'start_search','target':grounded['steps'][0]['target']})
+            bindings.append({'op':op,'label_match':'LITERAL_APP'})
+        else:
+            match=_bind_native_evidence(op,anchor)
+            if match is None:return None,'NATIVE_TARGET_UNBOUND'
+            compiled.append({'capability':'open_start_menu' if op=='click_start_menu' else op,
+                             'activation':NATIVE_PLAN_OPS[op][0]})
+            bindings.append({'op':op,'label_match':match})
         offset=pos+len(anchor)
     if normalize(text[offset:]).strip(' ,;.!') not in ('','por favor'):return None,'NATIVE_EVIDENCE_INCOMPLETE'
-    if compiled[0]['capability']!='open_start_menu' or (len(compiled)==2 and compiled[1]['capability']!='open_settings_from_start'):
+    if compiled[0]['capability'] not in ('open_start_menu','open_application') or (len(compiled)==2 and (compiled[0]['capability']!='open_start_menu' or compiled[1]['capability']!='open_settings_from_start')):
         return None,'NATIVE_PLAN_DEPENDENCY'
     return {'status':'READY','steps':compiled,'bindings':bindings,'source':'LLM_NATIVE_PLAN'},'NATIVE_PLAN_VALIDATED'

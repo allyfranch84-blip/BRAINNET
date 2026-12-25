@@ -1786,7 +1786,10 @@ def cloud_operational_command(text,budget,execute,*,opener=None):
 
 # Decisions API is not chat completions. Only the explicit public turn
 # reaches this adapter; no screenshots, chat context, files, or tools.
+_DECIDER_CATALOG_OK_UNTIL=0.0
+
 def decider_public_request(text,budget,questions,*,opener=None):
+    global _DECIDER_CATALOG_OK_UNTIL
     from adaptive_resource_controller import BudgetExhausted
     from decimal import Decimal
     started=time.monotonic()
@@ -1810,13 +1813,15 @@ def decider_public_request(text,budget,questions,*,opener=None):
     try:
         # Official modality-filtered model catalog. Check exact ID and
         # every advertised charge; no alias or alternate paid model.
-        rows=_free_remote_json(transport,Request(_FREE_REMOTE_BASE+'/models?output_modalities=decisions',method='GET'),budget,6).get('data')
-        if not isinstance(rows,list):return {**result,'code':'DECIDER_CATALOG_UNCONFIRMED'}
-        matches=[r for r in rows if isinstance(r,dict) and r.get('id')==DECIDER_MODEL]
-        if len(matches)!=1:return {**result,'code':'DECIDER_MODEL_UNCONFIRMED'}
-        pricing=matches[0].get('pricing')
-        if not isinstance(pricing,dict) or not {'prompt','completion'}<=pricing.keys() or not all(_free_zero(v) for v in pricing.values()):
-            return {**result,'code':'DECIDER_PRICE_UNCONFIRMED'}
+        if opener is not None or time.monotonic()>=_DECIDER_CATALOG_OK_UNTIL:
+            rows=_free_remote_json(transport,Request(_FREE_REMOTE_BASE+'/models?output_modalities=decisions',method='GET'),budget,6).get('data')
+            if not isinstance(rows,list):return {**result,'code':'DECIDER_CATALOG_UNCONFIRMED'}
+            matches=[r for r in rows if isinstance(r,dict) and r.get('id')==DECIDER_MODEL]
+            if len(matches)!=1:return {**result,'code':'DECIDER_MODEL_UNCONFIRMED'}
+            pricing=matches[0].get('pricing')
+            if not isinstance(pricing,dict) or not {'prompt','completion'}<=pricing.keys() or not all(_free_zero(v) for v in pricing.values()):
+                return {**result,'code':'DECIDER_PRICE_UNCONFIRMED'}
+            if opener is None:_DECIDER_CATALOG_OK_UNTIL=time.monotonic()+60.0
         operation=budget.begin_inference(estimated_tokens=512)
         budget.record_inference('openrouter_decisions',DECIDER_MODEL,'INFERENCE_RUNNING')
         payload={'model':DECIDER_MODEL,'state':text,'questions':questions,

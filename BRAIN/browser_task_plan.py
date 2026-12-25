@@ -458,6 +458,11 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,con
         return None
     if effect=='no_action':
         return reply('CONVERSATION','Entendido. Não executarei essa ação.')
+    if effect=='open_application':
+        reader=getattr(bridge,'_open_semantic_application',None)
+        if not callable(reader):return reply('TARGET_REQUIRED','Habilidade de abertura de aplicativos não disponível.')
+        budget.check_active()
+        return attach(reader(target,budget))
     if effect=='native_system_sequence':
         semantic_reader=getattr(bridge,'_run_native_semantic_plan',None)
         if pretranslated is None and callable(semantic_reader):return attach(semantic_reader(text,budget))
@@ -1021,7 +1026,7 @@ def _resume_locked(bridge,context,budget,p,*,task_grant=None):
     return finish('PLAN_COMPLETED','Etapas solicitadas executadas; consulte os recibos. Entrega não é presumida.')
 
 
-def decider_public_turn(bridge,text,budget,context,*,answer,specialist,concept_answer=None,request=None,journal_factory=None):
+def decider_public_turn(bridge,text,budget,context,*,answer,specialist,concept_answer=None,request=None,journal_factory=None,local_fallback=None):
     """One explicitly public turn. Decisions select existing local consumers.
     No raw provider response becomes an executable plan or permission.
     """
@@ -1058,12 +1063,24 @@ def decider_public_turn(bridge,text,budget,context,*,answer,specialist,concept_a
         emit('Decider não concluiu: '+code+'. Sem autorização adicional.','INCOMPLETE')
         result={'status':'DECIDER_UNCONFIRMED','reply':'Decider não confirmou a decisão ('+code+'). Nenhuma ação executada; use o modo local para tentar novamente.',
                 'logs':[],'dispatched':False,'goal_verified':False}
+        # A failed service is not a semantic veto. The auxiliary local model
+        # can interpret the same request, with zero remote fallback.
+        eligible=(code in ('DECIDER_UNAVAILABLE','DECIDER_KEY_MISSING','QUOTA','KEY_REJECTED','CREDIT_OR_ROUTE_UNAVAILABLE','UNAVAILABLE')
+                  or code.startswith('HTTP_503_') or code.startswith('HTTP_404_'))
+        if eligible and callable(local_fallback) and budget.deadline_monotonic-time.monotonic()>25:
+            budget.check_active()
+            local=local_fallback()
+            if isinstance(local,dict):
+                result=local
+                receipt['fallback']='LOCAL_LLM'
+                result['reply']='Decider indisponível ('+code+'); auxiliar local:\n'+result.get('reply','')
     else:
         source='memória local validada' if receipt['source']=='LOCAL_MEMORY' else 'Decider remoto'
         from intent_translation import DECIDER_PLAN_STEPS
         stages=DECIDER_PLAN_STEPS[receipt['strategy']]
         summary=f"{source}: {receipt['capability']} · estratégia {receipt['strategy']} · confiança {receipt['confidence']:.0%}."
         if type(receipt.get('plan_confidence')) in (int,float):summary+=f" Confiança do plano: {receipt['plan_confidence']:.0%}."
+        if type(receipt.get('elapsed_ms')) in (int,float):summary+=f" API (tempo total): {receipt['elapsed_ms']} ms."
         receipt['plan_steps']=list(stages)
         emit(summary)
         if decision['effect']=='web_plan' and receipt['strategy']=='sequence':

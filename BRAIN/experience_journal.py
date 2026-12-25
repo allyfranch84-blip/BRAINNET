@@ -278,3 +278,29 @@ def recall_decider(journal,text):
         'consolidation':'CONSOLIDATED' if verified_effects>=3 else 'VERIFIED_CANDIDATE',
         'verified_effect_episodes':verified_effects,
         'remote_request':False,'action_authorized':False}
+
+
+# Typed task receipts: persist each observed native skill step immediately.
+# Failed or input-only steps are diagnostics, never learned skills.
+_APP_SEARCH_SCHEMA="""CREATE TABLE IF NOT EXISTS app_search_receipts(
+    task_id TEXT NOT NULL, ordinal INTEGER NOT NULL, created REAL NOT NULL,
+    app_fingerprint TEXT NOT NULL, step TEXT NOT NULL, status TEXT NOT NULL,
+    code TEXT NOT NULL, verified INTEGER NOT NULL, dispatched INTEGER NOT NULL,
+    PRIMARY KEY(task_id,ordinal))"""
+
+
+def record_app_search_step(journal,task_id,app,ordinal,receipt):
+    import re
+    if journal is None or not isinstance(task_id,str) or not re.fullmatch('[a-f0-9]{32}',task_id):return False
+    if type(ordinal) is not int or not 1<=ordinal<=4:return False
+    step=receipt.get('step');status=receipt.get('status');code=receipt.get('code')
+    if step not in ('open_start','type_query','select_app','confirm_app') or status not in ('VERIFIED','DISPATCHED','UNCONFIRMED','UNAVAILABLE'):return False
+    if not isinstance(code,str) or not re.fullmatch('[A-Z_]{1,80}',code):return False
+    if not isinstance(app,dict) or not isinstance(app.get('id'),str):return False
+    fingerprint=hashlib.sha256(('start-app-v1\0'+app['id']).encode('utf-8')).hexdigest()
+    with closing(sqlite3.connect(journal.path,timeout=.15)) as conn,conn:
+        conn.execute(_APP_SEARCH_SCHEMA)
+        conn.execute('INSERT OR IGNORE INTO app_search_receipts VALUES(?,?,?,?,?,?,?,?,?)',
+                     (task_id,ordinal,time.time(),fingerprint,step,status,code,int(receipt.get('verified') is True),int(receipt.get('dispatched') is True)))
+        conn.execute('DELETE FROM app_search_receipts WHERE rowid IN (SELECT rowid FROM app_search_receipts ORDER BY created DESC LIMIT -1 OFFSET 2048)')
+    return True

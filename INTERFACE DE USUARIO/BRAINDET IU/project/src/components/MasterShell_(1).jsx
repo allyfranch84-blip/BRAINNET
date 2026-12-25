@@ -1163,8 +1163,22 @@ function ChatPanelBody({ paired=false, request, clearRequest, inNotes=false, mes
   const { lite, stopExecution, isStopping, canStop, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab, openNoteTab, queueOpen, setQueueOpen, queueRunning, queueState, runMessageQueue } = useContext(ShellFxCtx);
   const [text, setText] = useState(()=>(paired||archive.area!=="common")?archive.drafts.current.get(archive.id)||"":"");
   const [deskMonitor,setDeskMonitor]=useState("1"),[deskTarget,setDeskTarget]=useState("");
-  const [deciderPublic,setDeciderPublic]=useState(false);
-  useEffect(()=>{if(paired||compact||archive.area!=="common")setDeciderPublic(false);},[paired,compact,archive.area]);
+  // Explicit opt-in stays tied to one chat; never inherit prior-chat egress.
+  const deciderScope=(!paired&&!compact&&archive.area==="common"&&archive.id)?String(archive.id):null;
+  const [deciderSelection,setDeciderSelection]=useState({scope:null,enabled:false});
+  const deciderPublic=!!deciderScope&&deciderSelection.scope===deciderScope&&deciderSelection.enabled;
+  useEffect(()=>{
+    let enabled=false;
+    if(deciderScope){try{enabled=localStorage.getItem("bn.decider.public."+deciderScope)==="1";}catch{}}
+    setDeciderSelection({scope:deciderScope,enabled});
+  },[deciderScope]);
+  const toggleDecider=()=>{
+    if(!deciderScope)return;
+    const enabled=!deciderPublic;
+    try{if(enabled)localStorage.setItem("bn.decider.public."+deciderScope,"1");
+        else localStorage.removeItem("bn.decider.public."+deciderScope);}catch{}
+    setDeciderSelection({scope:deciderScope,enabled});
+  };
   const handled=useRef(null);
   useEffect(()=>{
     if((!paired&&archive.area==="common")||!archive.id)return;
@@ -1348,7 +1362,7 @@ function ChatPanelBody({ paired=false, request, clearRequest, inNotes=false, mes
       <form onSubmit={submit} className="bn-main-form" style={{ background: "var(--chip)", border: "1px solid var(--edge)" }}>
         <EditableChatInput data-brainnet-composer="true" aria-label="Compositor de mensagens da BRAINNET" inputRef={inputRef} value={text} onValueChange={setText} placeholder="Digite uma mensagem ou /comando…" className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
         <div className="bn-chat-tools">
-          {!paired&&!compact&&archive.area==="common"&&<button type="button" disabled={pending} aria-pressed={deciderPublic} title="Ativa o Decider como roteador de todas as mensagens públicas digitadas nesta conversa até desativar; sem histórico nem tela" onClick={()=>setDeciderPublic(x=>!x)} style={{color:deciderPublic?"var(--cyan)":"var(--muted)"}}>{deciderPublic?"Decider principal · público":"Ativar Decider principal"}</button>}
+          {!paired&&!compact&&archive.area==="common"&&<button type="button" disabled={pending} aria-pressed={deciderPublic} title="Ativa o Decider como roteador de todas as mensagens públicas digitadas nesta conversa, inclusive após reiniciar, até desativar; sem histórico nem tela" onClick={toggleDecider} style={{color:deciderPublic?"var(--cyan)":"var(--muted)"}}>{deciderPublic?"Decider principal · público":"Ativar Decider principal"}</button>}
           <details className="bn-composer-menu"><summary aria-label="Menu de ferramentas da conversa" title="Ferramentas da conversa">+</summary><div className="bn-chat-pop">{!peek&&<button type="button" onClick={()=>setVideoOpen(true)}>Vídeo local</button>}<CopyButton text={historyText} label="Copiar chat inteiro"/>
           {paired&&["individual","coletiva"].map(scope=><button key={scope} type="button"
             title={scope==="individual"?"Recuperar automaticamente só nesta conversa. Editável em Notas.":"Recuperar em todas as conversas. Editável em Notas."}

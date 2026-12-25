@@ -982,8 +982,8 @@ class BrainnetBridge:
         if cloud_operational_requested or decider_requested:
             chat_extra=max(chat_extra,1536)
             task_deadline=max(task_deadline,150)
-        from system_intent import native_surface_candidate
-        if native_surface_candidate(text):
+        from system_intent import native_surface_candidate,native_app_candidate
+        if native_surface_candidate(text) or native_app_candidate(text):
             task_deadline=max(task_deadline,210)
             chat_extra=max(chat_extra,1536)
         from conversation_policy import task_token_limit
@@ -1064,8 +1064,13 @@ class BrainnetBridge:
                             if (project_kind(decider_goal) or project_resume_request(decider_goal)) and not getattr(self,'_workspace_context_ids',()) and not _shell_browser_for_command.get():
                                 return self._prepare_editor_project(decider_goal,task_budget,resume=bool(project_resume_request(decider_goal)),scope=command_chat_scope)
                             return self._send_command_impl(decider_goal,semantic_goal=goal)
+                        def decider_local_fallback():
+                            if native_surface_candidate(decider_goal) or native_app_candidate(decider_goal):
+                                return self._run_native_semantic_plan(decider_goal,task_budget)
+                            return None
                         result=decider_public_turn(self,decider_goal,task_budget,observed_context,
-                            answer=decider_answer,specialist=decider_specialist,concept_answer=decider_answer)
+                            answer=decider_answer,specialist=decider_specialist,concept_answer=decider_answer,
+                            local_fallback=decider_local_fallback)
                 elif free_remote_requested:
                     from inference_backend import free_remote_command
                     result=(free_remote_command(text,task_budget) if not surface and not _shell_browser_for_command.get() and not (isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision')
@@ -1101,7 +1106,7 @@ class BrainnetBridge:
                     result=self._route_own_cursor(motion_intent)
                     result['operational_route']='OWN_CURSOR_DIRECT'
                     result['semantic_learning_blocked']=True
-                elif not surface and native_surface_candidate(text):
+                elif not surface and not project_requested and (native_surface_candidate(text) or native_app_candidate(text)):
                     result=self._run_native_semantic_plan(text,task_budget)
                 elif not surface and owned_sequence is not None:
                     result=self._run_owned_sequence_direct(owned_sequence,task_budget)
@@ -4848,6 +4853,40 @@ class BrainnetBridge:
             return {'status':'OBSERVED','code':'MONITOR_FRAME_CAPTURED','image':value,'frame_metadata':metadata,'dispatched':False}
         return {'status':'ACTION_BLOCKED','code':'TOOL_REJECTED','dispatched':False}
 
+    def _open_semantic_application(self,target,budget):
+        """Reusable local Start-search skill, callable by a higher-level plan."""
+        from ui_motor_context import open_application_via_start
+        from experience_journal import decision_journal,record_app_search_step
+        from adaptive_resource_controller import BudgetExhausted
+        if budget is None:return {'status':'UNAVAILABLE','reply':'Sem tarefa ativa.','logs':[],'dispatched':False}
+        try:journal=decision_journal()
+        except Exception:journal=None
+        def report(app,ordinal,receipt):
+            self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'start_app_skill',
+                'kind':'operation_receipt','state':'OBSERVED','timestamp':time.time(),'stage':'open_application',
+                'summary':f"{ordinal}. {receipt['step']} · {receipt['code']}"})
+            try:record_app_search_step(journal,budget.task_id,app,ordinal,receipt)
+            except Exception:logger.warning('[START_APP] receipt persistence unavailable')
+        try:
+            budget.check_active()
+            result=open_application_via_start(target,self._kernel.eye,self._kernel.effector,budget,report)
+        except BudgetExhausted:raise
+        except Exception as exc:
+            logger.warning('[START_APP] %s',type(exc).__name__)
+            return {'status':'GOAL_UNVERIFIED','reply':'Habilidade interrompida: '+type(exc).__name__+'. Nenhuma entrada incerta foi repetida.','logs':[],'dispatched':None}
+        result['logs']=[]
+        result['semantic_learning_blocked']=True
+        if result.get('app_search_steps'):
+            result['reply']+='\n'+'\n'.join(f"{i+1}. {r['step']} · {r['code']}" for i,r in enumerate(result['app_search_steps']))
+        if result.get('goal_verified') is True and isinstance(result.get('window'),dict):
+            with self._p4_lock:self._ui_motor_window=result['window']
+            if result.get('dispatched') is True and journal:
+                try:
+                    learned=journal.append(budget.task_id,{'status':'execute','steps':[{'action':'open_app','target':target}]},result)
+                    if learned:result['verified_experience']=learned
+                except (ValueError,TypeError,OSError):pass
+        return result
+
     def _run_native_semantic_plan(self,text,budget):
         """An LLM selects the operations first; source binding only validates."""
         from system_intent import native_plan_prompt,native_plan_schema,validate_native_plan
@@ -4888,15 +4927,15 @@ class BrainnetBridge:
             'summary':'Plano proposto pelo LLM: '+(' → '.join(s['capability'] for s in proposal['steps']) or proposal['status']),
             'proposal':proposal})
         if not plan or plan.get('status')!='READY':
-            if plan and plan.get('status')=='OTHER' and question_request(text):
-                result=self._vehicle_chat(text,())
-                if isinstance(result,dict):result['native_plan']=proposal
-                return result
+            if plan and plan.get('status')=='OTHER':
+                return None  # permit the existing separate conversational/web route
             diagnostic='; '.join((a.get('model') or 'modelo não confirmado')+' / '+a['code'] for a in attempts)
             return {'status':'CLARIFICATION_REQUIRED','reply':'O LLM não confirmou um plano nativo completo. Nenhuma entrada enviada. '+diagnostic,
                     'logs':[],'dispatched':False,'goal_verified':False,'native_plan':proposal,'semantic_learning_blocked':True}
         budget.check_active()
-        if len(plan['steps'])==1:
+        if len(plan['steps'])==1 and plan['steps'][0]['capability']=='open_application':
+            result=self._open_semantic_application(plan['steps'][0]['target'],budget)
+        elif len(plan['steps'])==1:
             result=self._open_native_start_menu(budget,activation=plan['steps'][0]['activation'])
         else:
             result=self._run_system_sequence(plan,budget)
@@ -4915,7 +4954,7 @@ class BrainnetBridge:
             'observation':packet})
         # A verified known primitive does not need another inference. Otherwise,
         # deliver the receipt to the small local text planner, not cloud APIs.
-        if packet['observation']=='UNAVAILABLE' or not packet['action_dispatched'] or (packet['goal_verified'] and next_goal is None):
+        if packet['observation']=='UNAVAILABLE' or not packet['action_dispatched'] or (packet['goal_verified'] and packet['observation'] in ('ONE_STABLE_CHANGE','NO_CHANGE')):
             return
         if budget.deadline_monotonic-time.monotonic()<10:
             result['planner_feedback']={'status':'BUDGET_LOW'}
@@ -7009,7 +7048,7 @@ class BrainnetBridge:
         native_planning=vehicle_stage in ('native_plan','native_plan_recovery')
         intent_route=vehicle_stage in ('intent_route','intent_recovery','situated_intent','temporal_feedback','native_plan','native_plan_recovery')
         if intent_route:
-            deeper=(native_planning or vehicle_stage=='intent_recovery' or budget.reasoning_mode=='DEEP')
+            deeper=(vehicle_stage in ('native_plan_recovery','intent_recovery') or budget.reasoning_mode=='DEEP' and not native_planning)
             limits={**limits,'num_predict':min(768,512 if deeper else 192),'num_ctx':4096,'timeout':55 if deeper else 30}
         if vehicle_stage in ('plan','baseline','chat_plan'):
             from moac_vehicle import PLAN_LIMIT, BASE_LIMIT, PLAN_CTX, BASE_CTX, PLAN_TIMEOUT, BASE_TIMEOUT
@@ -7145,7 +7184,7 @@ class BrainnetBridge:
                 if residency_policy['keep_alive']!=0 and available>=5632*1024**2:
                     residency_policy={**residency_policy,'keep_alive':cpu_profile['keep_alive'],'reason':'CPU_INTENT_WARM_LEASE'}
         if native_planning:
-            limits={**limits,'num_predict':768,'timeout':90,'num_ctx':4096}
+            limits={**limits,'num_predict':512 if vehicle_stage=='native_plan_recovery' else 160,'timeout':75 if vehicle_stage=='native_plan_recovery' else 25,'num_ctx':4096}
         if temporal_feedback:
             if cpu_profile is None:
                 raise ConfigurationError('Margem de RAM insuficiente para o planejador visual local.',budget.task_id)
@@ -7238,7 +7277,7 @@ class BrainnetBridge:
             if intent_route:timeout=min(limits['timeout'],max(.001,remaining-(10 if vehicle_stage=='intent_recovery' else 0)))
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 messages=[{'role':'user','content':prompt}] if intent_route else None,
-                think=False if temporal_feedback else ((native_planning or budget.reasoning_mode!='FAST' or vehicle_stage=='intent_recovery') if cpu_profile else deeper) if intent_route and (model.casefold().startswith(('qwen3.5:', 'qwen3.5-', 'brainnet-qwen35:')) or model.casefold() in ('qwen3:0.6b','brainnet-qwen3:0.6b-q8')) else None,
+                think=False if temporal_feedback or vehicle_stage=='native_plan' or (plain_prose and settings.get('automatic') and budget.reasoning_mode!='DEEP' and model.casefold().startswith(('qwen3:', 'qwen3.5:', 'qwen3.5-', 'brainnet-qwen3')) and not model.casefold().endswith('-thinking')) else ((native_planning or budget.reasoning_mode!='FAST' or vehicle_stage=='intent_recovery') if cpu_profile else deeper) if intent_route and (model.casefold().startswith(('qwen3.5:', 'qwen3.5-', 'brainnet-qwen35:')) or model.casefold() in ('qwen3:0.6b','brainnet-qwen3:0.6b-q8')) else None,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
                 context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse','editor_project','cog01_extract','ac01_extract','research_plan','research_explain','research_audit'),json_schema=schema,
                 cancellation_event=budget.cancellation_event,
@@ -8462,7 +8501,7 @@ class BrainnetBridge:
 
         try:
             from workspace_intent import local_motion
-            local_app_plan = local_motion(text) or direct_app_request(text)
+            local_app_plan = local_motion(text)
         except ValueError as exc:
             if str(exc) == 'APPLICATION_AMBIGUOUS':
                 return clarify_application()
@@ -8709,19 +8748,13 @@ class BrainnetBridge:
             outcome=describe_monitor(present.snapshot() if present is not None else {},plan['steps'][0]['monitor'])
             return {**outcome,'logs':[],'dispatched':False}
         if plan['steps'][0]['action']=='open_app':
-            from ui_motor_context import open_application
             app=plan['steps'][0]['target']
             try:
                 budget.check_active()
-                outcome=open_application(app,deadline=min(budget.deadline_monotonic,time.monotonic()+12))
+                outcome=self._open_semantic_application(app,budget)
             except Exception as exc:
                 return {'status':'GOAL_UNVERIFIED','reply':f'Abertura de {app} não confirmada ({type(exc).__name__}).','logs':[]}
-            if outcome['status']=='EFFECT_VERIFIED':
-                window=outcome['window']
-                with self._p4_lock:
-                    self._ui_motor_window=window
-                return {'status':'EFFECT_VERIFIED','code':outcome.get('code'),'reply':f"{window['app']} aberto e verificado; contexto definido automaticamente (HWND {window['hwnd']}, PID {window['pid']}). Use /ui controls.",'logs':[],'dispatched':outcome['dispatched'],'context_window':window}
-            return {'status':outcome['status'],'code':outcome['code'],'reply':f"Abertura de {app}: {outcome['code']}.",'logs':[],'dispatched':outcome['dispatched']}
+            return outcome
         if plan['steps'][0]['action'] in ('move_to','click_target'):
             step = plan['steps'][0]
             if step.get('app'):

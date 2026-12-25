@@ -7,7 +7,7 @@ import json
 import time
 import unicodedata
 
-EFFECTS=('access','search','answer','explain','observe','observe_screen','observe_change','open_start_menu','native_system_sequence','material','specialist','web_plan','follow_visible_link','follow_visible_result','follow_named_link','no_action','uncertain')
+EFFECTS=('access','search','answer','explain','observe','observe_screen','observe_change','open_start_menu','native_system_sequence','open_application','material','specialist','web_plan','follow_visible_link','follow_visible_result','follow_named_link','no_action','uncertain')
 KINDS=('digital','physical','abstract','unknown','none')
 EMPTY_EFFECTS=('material','specialist','web_plan','no_action','uncertain')
 
@@ -18,6 +18,7 @@ INTENT_PROFILES=(
     ('observe','Inspeção do conteúdo e controles de uma página web atual, leitura do documento sem navegar.'),
     ('observe_change','Comparação temporal da imagem observada, mudança de posição ou aparência ao longo do tempo.'),
     ('open_start_menu','Abrir a superfície nativa do menu Iniciar do Windows, inclusive ativando seu botão quando solicitado.'),
+    ('open_application','Abrir um aplicativo instalado no sistema operacional pelo menu Iniciar, pesquisando o nome do aplicativo.'),
     ('native_system_sequence','Sequência nativa do Windows: abrir menu Iniciar e ativar o controle Configurações, verificando cada efeito.'),
     ('specialist','Execução de operação no computador, controle do cursor, teclado, foco, abertura de aplicações, geração de artefato.'),
     ('access','Disponibilizar uma entidade, aplicação, interface ou serviço identificado.'),
@@ -91,6 +92,7 @@ CAPABILITIES={
     'access_abstract':('access','abstract','Expressão figurada, sem ação.'),
     'search':('search','digital','Investigar informação por consulta.'),
     'open_start_menu':('open_start_menu','digital','Apenas abrir o menu Iniciar do Windows; target literal do menu.'),
+    'open_application':('open_application','digital','Abrir aplicativo local instalado: Calculadora, VS Code ou qualquer outro nome de software; target literal do aplicativo, não site, não URL.'),
     'native_system_sequence':('native_system_sequence','digital','Abrir o menu Iniciar e então ativar Configurações no menu; target vazio, sequência nativa dependente.'),
     'specialist':('specialist','none','Outro objetivo operacional: aplicativo, controle, código, desenho ou artefato.'),
     'answer':('answer','abstract','Conversa, explicação ampla, questão conceitual, comparação ou criação textual.'),
@@ -258,6 +260,12 @@ def parse(raw,text):
         from system_intent import system_sequence
         plan=system_sequence(text)
         if kind!='digital' or target or not plan or plan.get('status')!='READY':return None,'INVALID_SYSTEM_SEQUENCE'
+    elif effect=='open_application':
+        from intent_grounding import ground_plan
+        if kind!='digital' or not literal_span(text,target) or question_request(text):return None,'INVALID_APP_GOAL'
+        try:ground_plan(text,{'status':'execute','steps':[{'action':'open_app','target':target}]})
+        except (ValueError,TypeError):return None,'INVALID_APP_GOAL'
+        target=literal_span(text,target)
     elif effect=='open_start_menu':
         from system_intent import start_menu_goal
         if kind!='digital' or not start_menu_goal(text) or not literal_span(text,target):return None,'INVALID_SYSTEM_SURFACE_GOAL'
@@ -449,7 +457,7 @@ DECIDER_PLANS={
     'abstain':'Não agir; falta informação ou há negação.'
 }
 _DECIDER_COMPAT={
-    'open_start_menu':{'direct_native'},'native_system_sequence':{'sequence'},'observe_screen':{'observe_first'},'observe':{'observe_first'},
+    'open_start_menu':{'direct_native'},'open_application':{'direct_native','sequence','local_action'},'native_system_sequence':{'sequence'},'observe_screen':{'observe_first'},'observe':{'observe_first'},
     'observe_change':{'observe_first'},'follow_visible_link':{'local_action','observe_first'},
     'follow_visible_result':{'local_action','observe_first'},'follow_named_link':{'local_action','observe_first'},
     'web_plan':{'sequence'},'access_digital':{'discovery','local_action'},

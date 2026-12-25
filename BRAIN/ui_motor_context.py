@@ -489,3 +489,333 @@ def open_application(app, *, deadline):
     focused=win32gui.GetForegroundWindow()==window['hwnd']
     return {'status':'EFFECT_VERIFIED','code':'APP_WINDOW_VERIFIED','window':window,
             'focused':focused,'dispatched':launched}
+
+
+# Search the actual Start menu catalogue; this is not a command line or
+# a table of app-specific gestures. The catalogue is shared and read-only.
+_START_APPS_CACHE=(0.,())
+_START_SHELLS=frozenset(('startmenuexperiencehost.exe','searchhost.exe','searchapp.exe','shellexperiencehost.exe'))
+
+
+def start_app_catalog():
+    global _START_APPS_CACHE
+    now=time.monotonic()
+    if now-_START_APPS_CACHE[0]<120 and _START_APPS_CACHE[1]:return _START_APPS_CACHE[1]
+    import json
+    try:
+        proc=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',
+            '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress'],
+            capture_output=True,timeout=6,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        if proc.returncode or len(proc.stdout)>1024*1024:return ()
+        rows=json.loads(proc.stdout.decode('utf-8-sig'))
+        if isinstance(rows,dict):rows=[rows]
+        if not isinstance(rows,list):return ()
+        out=tuple({'name':r['Name'],'id':r['AppID']} for r in rows if isinstance(r,dict)
+                  and isinstance(r.get('Name'),str) and 0<len(r['Name'])<=160
+                  and isinstance(r.get('AppID'),str) and 0<len(r['AppID'])<=512)
+        _START_APPS_CACHE=(now,out)
+        return out
+    except (OSError,ValueError,subprocess.SubprocessError):return ()
+
+
+def bind_start_app(target,rows):
+    """Resolve only an actual listed app, with no web or shell-command fallback."""
+    from intent_grounding import canonical_app
+    if not isinstance(target,str) or not 1<=len(target.strip())<=120 or any(c in target for c in ('\n','\r','<','>','|','&',';','/','\\',':','"')):
+        return None
+    key=normalize(target)
+    canonical=canonical_app(target)
+    exact={r['id']:r for r in rows if normalize(r['name'])==key}
+    if len(exact)==1:return next(iter(exact.values()))
+    if exact:return None
+    if canonical:
+        aliases={r['id']:r for r in rows if canonical_app(r['name'])==canonical}
+        if len(aliases)==1:return next(iter(aliases.values()))
+    return None
+
+
+def search_result_match(label,name,app_marker):
+    """Require category evidence to distinguish the local app from web results."""
+    from intent_grounding import canonical_app
+    parts=[p.strip() for p in normalize(name).split(',') if p.strip()]
+    if not parts:return False
+    markers=('app','aplicativo','aplicacao','application')
+    category=app_marker or any(p in markers for p in parts[1:])
+    native_name=normalize(label)
+    candidate=parts[0]
+    for marker in markers:
+        if candidate.endswith(' '+marker):
+            candidate=candidate[:-(len(marker)+1)];category=True;break
+    if candidate!=native_name:
+        a,b=canonical_app(candidate),canonical_app(native_name)
+        if not a or a!=b:return False
+    return bool(category)
+
+
+def execute_start_app_skill(app,adapter,check_active,on_step=None):
+    """Reusable open-app primitive; each step emits a receipt before the next."""
+    steps=[]
+    dispatched=False
+    def finish(status,code,window=None):
+        out={'status':status,'code':code,'dispatched':dispatched,'goal_verified':status=='EFFECT_VERIFIED',
+             'app_search_steps':steps,'operational_route':'START_APP_SEARCH',
+             'reply':f"{app['name']}: "+('janela verificada.' if status=='EFFECT_VERIFIED' else code+'.')}
+        if window:out['window']=window;out['context_window']=window
+        return out
+    def record(step,result):
+        nonlocal dispatched
+        dispatched=dispatched or bool(result.get('dispatched'))
+        steps.append({'step':step,'status':result.get('status','UNAVAILABLE'),'code':result.get('code','UNKNOWN'),
+                      'verified':result.get('status')=='VERIFIED','dispatched':bool(result.get('dispatched'))})
+        if callable(on_step):on_step(app,len(steps),dict(steps[-1]))
+    check_active()
+    already=adapter.observe_app()
+    if already:
+        record('confirm_app',{'status':'VERIFIED','code':'APP_ALREADY_FOREGROUND'})
+        return finish('EFFECT_VERIFIED','APP_ALREADY_FOREGROUND',already)
+    for step in ('open_start','type_query','select_app'):
+        check_active()
+        result=getattr(adapter,step)()
+        record(step,result)
+        if result.get('status') not in ('VERIFIED','DISPATCHED'):return finish('GOAL_UNVERIFIED' if dispatched else 'TARGET_REQUIRED',result.get('code','UNCONFIRMED'))
+    check_active()
+    window=adapter.wait_app()
+    record('confirm_app',{'status':'VERIFIED' if window else 'UNCONFIRMED','code':'APP_WINDOW_VERIFIED' if window else 'APP_WINDOW_UNCONFIRMED'})
+    return finish('EFFECT_VERIFIED' if window else 'GOAL_UNVERIFIED','APP_WINDOW_VERIFIED' if window else 'APP_WINDOW_UNCONFIRMED',window)
+
+
+class _StartAppAdapter:
+    def __init__(self,app,eye,effector,budget):
+        self.app=app;self.eye=eye;self.effector=effector;self.budget=budget
+        self.expected_path=None
+        from causal_trajectory import DynamicAppInventory
+        try:
+            entry=DynamicAppInventory().resolve_exact(app['name'])
+            path,code=dynamic_launch_path(entry)
+            if not code:self.expected_path=os.path.normcase(os.path.realpath(path))
+        except Exception:pass
+
+    def _check(self,action):
+        from execution_authority import require_action_allowed
+        self.budget.check_active();require_action_allowed(action)
+
+    def _shell_focus(self):
+        import win32gui,win32process,psutil
+        try:
+            hwnd=win32gui.GetForegroundWindow()
+            if hwnd:
+                pid=win32process.GetWindowThreadProcessId(hwnd)[1]
+                if psutil.Process(pid).name().casefold() in _START_SHELLS:return hwnd
+                return None
+            import uiautomation as auto
+            with auto.UIAutomationInitializerInThread():
+                node=auto.GetFocusedControl()
+                if node and node.HasKeyboardFocus and psutil.Process(node.ProcessId).name().casefold() in _START_SHELLS:
+                    for _ in range(12):
+                        if not node:break
+                        h=node.NativeWindowHandle
+                        if h:
+                            root=win32gui.GetAncestor(h,2) or h
+                            owner=win32process.GetWindowThreadProcessId(root)[1]
+                            if psutil.Process(owner).name().casefold() in _START_SHELLS:return root
+                        node=node.GetParentControl()
+        except Exception:pass
+        return None
+
+    def observe_app(self):
+        import win32gui,win32process,psutil
+        from system_intent import app_process_names,hosted_app_window
+        from uia_chat_readonly import inspect_window
+        from intent_grounding import canonical_app
+        try:
+            hwnd=win32gui.GetForegroundWindow()
+            if not hwnd or not win32gui.IsWindowVisible(hwnd) or win32gui.IsIconic(hwnd):return None
+            pid=win32process.GetWindowThreadProcessId(hwnd)[1]
+            process=psutil.Process(pid)
+            name=process.name().casefold()
+            if name in _START_SHELLS:return None
+            canonical=canonical_app(self.app['name'])
+            same=bool(self.expected_path and os.path.normcase(os.path.realpath(process.exe()))==self.expected_path)
+            if not same and canonical:
+                same=(name in app_process_names(canonical) or canonical_app(name)==canonical
+                      or (name=='applicationframehost.exe' and bool(hosted_app_window(canonical,hwnd))))
+            if not same:
+                # AppUserModelID is identity rather than a caption. A packaged
+                # app may have a child process under ApplicationFrameHost.
+                candidates=[pid]
+                if name=='applicationframehost.exe':
+                    def child(ch,_):
+                        candidates.append(win32process.GetWindowThreadProcessId(ch)[1]);return True
+                    win32gui.EnumChildWindows(hwnd,child,None)
+                same=any(_process_aumid(p).casefold()==self.app['id'].casefold() for p in set(candidates))
+            if not same:return None
+            identity=inspect_window(hwnd)
+            if identity and identity['pid']==pid and identity['started']==process.create_time():
+                return {**identity,'app':process.name()}
+        except Exception:pass
+        return None
+
+    def open_start(self):
+        from focus_isolation import suspend_master_shell_focus
+        from visual_attention import TemporalScreenTransition,capture_transition_grid
+        self._check('HOTKEY')
+        suspend_master_shell_focus(15.)
+        if self._shell_focus():
+            return {'status':'VERIFIED','code':'SHELL_ALREADY_FOCUSED','dispatched':False}
+        import ctypes
+        visual=TemporalScreenTransition(capture_transition_grid)
+        visual.begin()
+        try:
+            self._check('HOTKEY')
+            raw=ctypes.windll.user32
+            try:raw.keybd_event(0x5B,0,0,0)
+            finally:raw.keybd_event(0x5B,0,2,0)
+            end=min(self.budget.deadline_monotonic,time.monotonic()+2.0)
+            while time.monotonic()<end:
+                self.budget.check_active()
+                visual.sample()
+                if self._shell_focus():return {'status':'VERIFIED','code':'START_SEARCH_FOCUS','dispatched':True}
+                time.sleep(.12)
+            # No arbitrary typing on mere pixel movement. A single OS-level
+            # search accelerator is a safe way to acquire search focus.
+            self._check('HOTKEY')
+            self.effector.send_hotkey(['win','s'])
+            end=min(self.budget.deadline_monotonic,time.monotonic()+2.0)
+            while time.monotonic()<end:
+                self.budget.check_active()
+                if self._shell_focus():return {'status':'VERIFIED','code':'SEARCH_FOCUS_RECOVERED','dispatched':True}
+                time.sleep(.12)
+            return {'status':'UNCONFIRMED','code':'SEARCH_FOCUS_UNCONFIRMED','dispatched':True}
+        finally:visual.close()
+
+    def type_query(self):
+        from focus_isolation import suspend_master_shell_focus
+        import uiautomation as auto
+        import psutil
+        self._check('TYPE')
+        suspend_master_shell_focus(12.)
+        if not self._shell_focus():return {'status':'UNCONFIRMED','code':'SEARCH_FOCUS_CHANGED'}
+        with auto.UIAutomationInitializerInThread():
+            node=auto.GetFocusedControl()
+            if node and node.HasKeyboardFocus and node.ControlTypeName=='EditControl' and psutil.Process(node.ProcessId).name().casefold() in _START_SHELLS:
+                self._check('HOTKEY')
+                self.effector.send_hotkey(['ctrl','a'])
+        sent=False
+        for i in range(0,len(self.app['name']),8):
+            self._check('TYPE')
+            if not self._shell_focus():return {'status':'UNCONFIRMED','code':'SEARCH_FOCUS_CHANGED','dispatched':sent}
+            sent=True
+            if self.effector.send_text(self.app['name'][i:i+8]) is not True:
+                return {'status':'UNCONFIRMED','code':'SEARCH_INPUT_UNCONFIRMED','dispatched':True}
+        # Dispatch is not proof of search; the next read locates the app result.
+        return {'status':'DISPATCHED','code':'QUERY_SENT_TO_SHELL','dispatched':sent}
+
+    def _result_nodes(self,auto):
+        import psutil
+        hwnd=self._shell_focus()
+        if not hwnd:return []
+        root=auto.ControlFromHandle(hwnd)
+        out={}
+        for index,entry in enumerate(auto.WalkTree(root,getChildren=lambda c:c.GetChildren())):
+            node,depth=entry[:2]
+            if index>=450:return []  # incomplete scan cannot prove uniqueness
+            if depth>24:continue
+            try:
+                if (node.ControlTypeName not in ('ButtonControl','ListItemControl','MenuItemControl','DataItemControl')
+                        or not node.IsEnabled or node.IsOffscreen or node.IsPassword
+                        or psutil.Process(node.ProcessId).name().casefold() not in _START_SHELLS):continue
+                if not search_result_match(self.app['name'],node.Name,True):continue
+                marker=False
+                for c in (node,*node.GetChildren()[:12]):
+                    if normalize(c.Name) in ('app','aplicativo','aplicacao','application','apps','aplicativos'):marker=True
+                parent=node.GetParentControl()
+                for _ in range(3):
+                    if not parent:break
+                    if normalize(parent.Name) in ('apps','aplicativos','aplicacoes','applications'):marker=True
+                    parent=parent.GetParentControl()
+                if not search_result_match(self.app['name'],node.Name,marker):continue
+                rect=node.BoundingRectangle
+                box=tuple(map(int,(rect.left,rect.top,rect.right,rect.bottom)))
+                if box[0]>=box[2] or box[1]>=box[3]:continue
+                rid=tuple(node.GetRuntimeId())
+                if rid:out[(node.ProcessId,rid,box)]=node
+            except Exception:continue
+        return list(out.items())
+
+    def select_app(self):
+        import uiautomation as auto
+        import win32gui,win32process,psutil
+        end=min(self.budget.deadline_monotonic,time.monotonic()+4.0)
+        with auto.UIAutomationInitializerInThread():
+            while time.monotonic()<end:
+                self._check('UIA_BUTTON_INVOKE')
+                if not self._shell_focus():return {'status':'UNCONFIRMED','code':'SEARCH_FOCUS_CHANGED'}
+                candidates=self._result_nodes(auto)
+                if len(candidates)!=1:
+                    time.sleep(.18);continue
+                expected,node=candidates[0]
+                fresh=self._result_nodes(auto)
+                if len(fresh)!=1 or fresh[0][0]!=expected:continue
+                node=fresh[0][1]
+                pid,_,box=expected
+                point=((box[0]+box[2])//2,(box[1]+box[3])//2)
+                try:
+                    hit=win32gui.WindowFromPoint(point)
+                    if not hit or psutil.Process(win32process.GetWindowThreadProcessId(hit)[1]).name().casefold() not in _START_SHELLS:
+                        return {'status':'UNCONFIRMED','code':'APP_RESULT_OCCLUDED'}
+                except Exception:return {'status':'UNCONFIRMED','code':'APP_RESULT_CHANGED'}
+                self._check('UIA_BUTTON_INVOKE')
+                if not self._shell_focus():return {'status':'UNCONFIRMED','code':'SEARCH_FOCUS_CHANGED'}
+                pattern=node.GetInvokePattern()
+                try:
+                    if pattern and getattr(pattern,'pattern',None):pattern.Invoke(waitTime=0)
+                    elif node.HasKeyboardFocus:
+                        self._check('HOTKEY');self.effector.send_hotkey(['enter'])
+                    else:return {'status':'UNCONFIRMED','code':'APP_RESULT_NOT_ACTUATABLE'}
+                except Exception:pass  # input may have been dispatched; never repeat it
+                return {'status':'DISPATCHED','code':'LOCAL_APP_RESULT_ACTIVATED_ONCE','dispatched':True}
+        return {'status':'UNCONFIRMED','code':'LOCAL_APP_RESULT_NOT_UNIQUE'}
+
+    def wait_app(self):
+        end=min(self.budget.deadline_monotonic,time.monotonic()+12.)
+        while time.monotonic()<end:
+            self.budget.check_active()
+            window=self.observe_app()
+            if window:return window
+            time.sleep(.15)
+        return None
+
+
+def _process_aumid(pid):
+    """Read package application identity for a process, if Windows exposes it."""
+    import ctypes
+    from ctypes import wintypes
+    try:
+        kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+        kernel.OpenProcess.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.DWORD]
+        kernel.OpenProcess.restype=wintypes.HANDLE
+        kernel.CloseHandle.argtypes=[wintypes.HANDLE]
+        kernel.GetApplicationUserModelId.argtypes=[wintypes.HANDLE,ctypes.POINTER(wintypes.UINT),wintypes.LPWSTR]
+        kernel.GetApplicationUserModelId.restype=wintypes.LONG
+        h=kernel.OpenProcess(0x1000,False,pid)
+        if not h:return ''
+        try:
+            length=wintypes.UINT()
+            if kernel.GetApplicationUserModelId(h,ctypes.byref(length),None)!=122 or not 0<length.value<=512:return ''
+            buf=ctypes.create_unicode_buffer(length.value)
+            return buf.value if kernel.GetApplicationUserModelId(h,ctypes.byref(length),buf)==0 else ''
+        finally:kernel.CloseHandle(h)
+    except Exception:return ''
+
+
+def open_application_via_start(app,eye,effector,budget,on_step=None):
+    """Single reusable skill for any unique, enumerated Start application."""
+    from causal_trajectory import WindowsAppResolver
+    from execution_authority import require_action_allowed
+    require_action_allowed('OPEN_APP');budget.check_active()
+    target=bind_start_app(app,start_app_catalog())
+    if target is None:return {'status':'TARGET_REQUIRED','code':'START_APP_NOT_UNIQUE','reply':'Aplicativo não identificado unicamente no catálogo Iniciar.','dispatched':False,'goal_verified':False}
+    lock=WindowsAppResolver._start_menu_lock
+    if not lock.acquire(blocking=False):return {'status':'BUSY','code':'START_BUSY','reply':'Outra busca está em curso.','dispatched':False,'goal_verified':False}
+    try:return execute_start_app_skill(target,_StartAppAdapter(target,eye,effector,budget),budget.check_active,on_step)
+    finally:lock.release()

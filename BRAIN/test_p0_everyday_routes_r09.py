@@ -516,3 +516,80 @@ def test_verified_start_with_planner_stop_keeps_receipt_and_never_clicks():
     r=execute_system_sequence(plan,run,lambda:None)
     assert r['status']=='PARTIAL' and run.call_count==1
     assert r['sequence_results'][0]['goal_verified'] and not r['goal_verified']
+
+
+@pytest.mark.parametrize('utterance,target',[
+    ('abra a calculadora','calculadora'),
+    ('abra o VS Code','VS Code'),
+    ('abra o programa Audacity','Audacity'),
+])
+def test_generic_application_semantic_plan_is_not_an_app_specific_recipe(utterance,target):
+    import json
+    from system_intent import validate_native_plan,native_app_candidate
+    assert native_app_candidate(utterance)
+    plan,code=validate_native_plan(json.dumps({'status':'execute','steps':[
+        {'op':'open_application','evidence':utterance,'target':target}]}),utterance)
+    assert code=='NATIVE_PLAN_VALIDATED'
+    assert plan['steps'][0]['capability']=='open_application' and plan['steps'][0]['activation']=='start_search'
+
+def test_generic_application_plan_requires_literal_and_no_unplanned_commands():
+    import json
+    from system_intent import validate_native_plan
+    raw=json.dumps({'status':'execute','steps':[{'op':'open_application','evidence':'abra a calculadora','target':'PowerShell'}]})
+    assert validate_native_plan(raw,'abra a calculadora')[0] is None
+    raw=json.dumps({'status':'execute','steps':[{'op':'open_application','evidence':'abra a calculadora','target':'calculadora'}]})
+    assert validate_native_plan(raw,'abra a calculadora e envie um e-mail')[0] is None
+
+def test_start_app_binding_and_search_result_distinguish_web_from_installed_apps():
+    from ui_motor_context import bind_start_app,search_result_match
+    rows=[{'name':'Calculadora','id':'local.calc'},{'name':'Visual Studio Code','id':'local.code'},
+          {'name':'Audacity','id':'local.audio'}]
+    assert bind_start_app('calculator',rows)==rows[0]
+    assert bind_start_app('VS Code',rows)==rows[1]
+    assert bind_start_app('Audacity',rows)==rows[2]
+    assert bind_start_app('unknown',rows) is None
+    assert bind_start_app('Audacity',rows+[{'name':'Audacity','id':'other'}]) is None
+    assert search_result_match('Calculadora','Calculadora, Aplicativo',False)
+    assert search_result_match('Visual Studio Code','Visual Studio Code App',False)
+    assert not search_result_match('Calculadora','Calculadora, Web',False)
+    assert not search_result_match('Calculadora','Calculadora',False)
+
+def test_start_search_skill_memorizes_steps_and_waits_for_actual_app():
+    from ui_motor_context import execute_start_app_skill
+    adapter=SimpleNamespace(observe_app=Mock(return_value=None),
+        open_start=Mock(return_value={'status':'VERIFIED','code':'START_SEARCH_FOCUS','dispatched':True}),
+        type_query=Mock(return_value={'status':'DISPATCHED','code':'QUERY_SENT_TO_SHELL','dispatched':True}),
+        select_app=Mock(return_value={'status':'DISPATCHED','code':'LOCAL_APP_RESULT_ACTIVATED_ONCE','dispatched':True}),
+        wait_app=Mock(return_value={'hwnd':1,'pid':2,'app':'Audacity.exe'}))
+    report=Mock();app={'name':'Audacity','id':'local.audio'}
+    result=execute_start_app_skill(app,adapter,lambda:None,report)
+    assert result['goal_verified'] and report.call_count==4
+    assert [r['step'] for r in result['app_search_steps']]==['open_start','type_query','select_app','confirm_app']
+    assert result['app_search_steps'][1]['verified'] is False
+    adapter.select_app.return_value={'status':'UNCONFIRMED','code':'LOCAL_APP_RESULT_NOT_UNIQUE'}
+    adapter.wait_app.reset_mock()
+    result=execute_start_app_skill(app,adapter,lambda:None)
+    assert not result['goal_verified'] and 'LOCAL_APP_RESULT_NOT_UNIQUE' in result['reply']
+    adapter.wait_app.assert_not_called()
+
+def test_start_search_receipts_persist_without_raw_app_identity(tmp_path):
+    from experience_journal import ExperienceJournal,record_app_search_step
+    import sqlite3
+    journal=ExperienceJournal(tmp_path)
+    assert record_app_search_step(journal,'0'*32,{'id':'visible-app-identity'},1,
+      {'step':'open_start','status':'VERIFIED','code':'START_SEARCH_FOCUS','verified':True,'dispatched':True})
+    with sqlite3.connect(journal.path) as conn:
+        row=conn.execute('SELECT app_fingerprint,step,verified FROM app_search_receipts').fetchone()
+    assert len(row[0])==64 and row[0]!='visible-app-identity' and row[1:] == ('open_start',1)
+
+def test_decider_native_application_is_grounded_and_routes_without_second_model():
+    from intent_translation import parse
+    from browser_task_plan import deliberate
+    import json
+    text='abra a calculadora'
+    decision,code=parse(json.dumps({'capability':'open_application','target':'calculadora'}),text)
+    assert code=='TRANSLATED' and decision['effect']=='open_application'
+    bridge=SimpleNamespace(_open_semantic_application=Mock(return_value={'status':'EFFECT_VERIFIED','reply':'fixture'}))
+    result=deliberate(bridge,text,task(),pretranslated=(decision,{'code':'TRANSLATED'}))
+    assert result['status']=='EFFECT_VERIFIED'
+    bridge._open_semantic_application.assert_called_once()

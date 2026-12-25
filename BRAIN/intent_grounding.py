@@ -8,6 +8,7 @@ from copy import deepcopy
 
 APP_ALIASES={
     'paint':('paint','mspaint'),
+    'vscode':('vscode','vs code','visual studio code'),
     'notepad':('notepad','bloco de notas','bloco notas'),
     'calculator':('calculator','calculadora','calc','calculatorapp'),
     'thorium':('thorium',), 'whatsapp':('whatsapp',), 'telegram':('telegram',),
