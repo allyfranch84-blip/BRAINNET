@@ -864,7 +864,7 @@ class BrainnetBridge:
         from moac_discourse import mechanism_request, PLAN_TOKENS as DISCOURSE_TOKENS, PLAN_TIMEOUT as DISCOURSE_TIMEOUT
         trial=topic_command(text)
         chat_mode=getattr(self,'_vehicle_chat_mode','auto')
-        from editor_agent import implementation_request
+        from editor_agent import implementation_request,project_kind
         from workspace_note_chat import selected_surface,surface_turn
         surface=selected_surface(workspace_context)
         from cognitive_long_reading import eligible as long_reading_eligible, MAX_CHUNKS, EXTRACT_TOKENS, SYNTHESIS_TOKENS
@@ -872,6 +872,7 @@ class BrainnetBridge:
         long_reading_request=(getattr(self._kernel,'minimal_mode',False) and chat_mode=='auto'
                               and surface is None and long_reading_eligible(text) and scoped_composition(text) is None
                               and explicit_composition(text) is None)
+        project_profile=project_kind(text)
         editor_request=(not long_reading_request and getattr(self._kernel,'minimal_mode',False) and chat_mode=='auto'
                         and (surface is None or surface["surface"]=="editor")
                         and not getattr(self,'_workspace_context_ids',()) and implementation_request(text))
@@ -897,8 +898,8 @@ class BrainnetBridge:
             # Separate planning and baseline budgets; no motor limit changes.
             task_deadline={'antes':TIMEOUT,'plano':PLAN_TIMEOUT,'comparar':BASE_TIMEOUT}[trial[0]]
         if editor_request:
-            chat_extra=max(chat_extra,3600)
-            task_deadline=max(task_deadline,300)
+            chat_extra=max(chat_extra,5000 if project_profile=='WEB_STATIC' else 4300)
+            task_deadline=max(task_deadline,360 if project_profile=='WEB_STATIC' else 300)
         from cognitive_artifact_intent import artifact_intent
         artifact=artifact_intent(text)
         if artifact and artifact.kind=='observed_visual':
@@ -1013,6 +1014,8 @@ class BrainnetBridge:
                     result['semantic_learning_blocked']=True
                 elif not surface and start_menu_open_request(text):
                     result=self._open_native_start_menu(task_budget)
+                elif not surface and owned_sequence is not None:
+                    result=self._run_owned_sequence_direct(owned_sequence,task_budget)
                 elif not surface and scene_query is not None:
                     from visual_attention import observe_screen_scene
                     from perception_route import report as scene_report
@@ -1040,6 +1043,8 @@ class BrainnetBridge:
                 elif surface and surface["surface"]=="notes" and not text.strip().startswith("/"):
                     result=surface_turn(self,text,surface)
                     if result is not None:result["semantic_learning_blocked"]=True
+                elif editor_request:
+                    result=self._prepare_editor_project(text,task_budget)
                 elif artifact and artifact.kind=='observed_visual':
                     from cognitive_artifact_intent import observed_visual_source
                     result=self._draw_situated_browser(observed_visual_source(text))
@@ -1057,7 +1062,7 @@ class BrainnetBridge:
                     result=read_message(text,read_infer,task_budget.check_active,read_progress)
                     result['semantic_learning_blocked']=True
                 else:
-                    result=self._prepare_editor_project(text,task_budget) if editor_request else None
+                    result=None
                     if result is None and surface:
                         result=surface_turn(self,text,surface)
                         if result is not None:result["semantic_learning_blocked"]=True
@@ -1289,7 +1294,7 @@ class BrainnetBridge:
                             result['reply']+=' Teste local disponível: /colaboracao verificar '+case_id+'.'
             except Exception as exc:logger.warning('[APPRENTICESHIP] receipt: %s',type(exc).__name__)
         result['task_budget'] = task_budget.snapshot()
-        if (result.get('operational_route') in ('OWN_CURSOR_DIRECT','NATIVE_START_MENU')
+        if (result.get('operational_route') in ('OWN_CURSOR_DIRECT','NATIVE_START_MENU','OWN_CURSOR_SEQUENCE')
                 and result['task_budget'].get('inference_calls_used')==0):
             result['reply']+='\n\nRota local · 0 inferências de LLM.'
         try:
@@ -2144,23 +2149,11 @@ class BrainnetBridge:
             if budget is not None:budget.check_active()
             return command(self._apprenticeship(),prompt_raw)
         if not physical_lab:
-            from owned_command_sequence import compile_sequence,execute_sequence
+            from owned_command_sequence import compile_sequence
             sequence_plan=compile_sequence(prompt_raw)
             if sequence_plan is not None:
-                if sequence_plan['status']!='READY':
-                    return {'status':'CLARIFICATION_REQUIRED','reply':sequence_plan['reason'],'logs':[],'dispatched':False}
-                if not self._semantic_sequence_lock.acquire(blocking=False):
-                    return {'status':'BUSY','reply':'Uma tarefa motora já está em execução.','logs':[],'dispatched':False}
-                try:
-                    from adaptive_resource_controller import current_task_budget
-                    budget=current_task_budget.get()
-                    def run_owned(step):
-                        if step['kind']=='monitor':
-                            return self._move_desktop_cursor('monitor',step['selector'])
-                        return self._move_desktop_cursor(step['gesture'],step['distance'])
-                    return execute_sequence(sequence_plan,run_owned,budget.check_active if budget is not None else lambda:None)
-                finally:
-                    self._semantic_sequence_lock.release()
+                from adaptive_resource_controller import current_task_budget
+                return self._run_owned_sequence_direct(sequence_plan,current_task_budget.get())
         from monitor_navigation import monitor_move_intent
         monitor_target=monitor_move_intent(prompt_raw)
         if monitor_target is not None and not physical_lab:
@@ -4621,6 +4614,26 @@ class BrainnetBridge:
         track(ctx['tab_id'],ctx['generation'])
         return reply(requested_message('Solicitei a navegação na aba interna ativa.'),'BROWSER_REQUESTED')
 
+    def _run_owned_sequence_direct(self,sequence_plan,budget):
+        from owned_command_sequence import execute_sequence
+        if budget is None or sequence_plan.get('status')!='READY':
+            return {'status':'CLARIFICATION_REQUIRED','reply':sequence_plan.get('reason','Nenhuma tarefa ativa para sequência.'),'logs':[],'dispatched':False}
+        if not self._semantic_sequence_lock.acquire(blocking=False):
+            return {'status':'BUSY','reply':'Uma tarefa motora já está em execução.','logs':[],'dispatched':False}
+        try:
+            self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'owned_command_sequence',
+                'kind':'route_decision','state':'PROCESSING','timestamp':time.time(),
+                'summary':'Plano de '+str(len(sequence_plan['steps']))+' etapas de cursor próprio; executar e verificar cada etapa antes da próxima.'})
+            def run_owned(step):
+                budget.check_active()
+                if step['kind']=='monitor':return self._move_desktop_cursor('monitor',step['selector'])
+                return self._move_desktop_cursor(step['gesture'],step['distance'])
+            result=execute_sequence(sequence_plan,run_owned,budget.check_active)
+            result['operational_route']='OWN_CURSOR_SEQUENCE'
+            result['semantic_learning_blocked']=True
+            return result
+        finally:self._semantic_sequence_lock.release()
+
     def _open_native_start_menu(self,budget):
         from system_intent import execute_start_menu
         from execution_authority import require_action_allowed
@@ -6471,6 +6484,7 @@ class BrainnetBridge:
 
     def _prepare_editor_project(self, question, budget):
         from editor_generation import generate_project, ProjectRejected
+        from editor_agent import project_kind,plan_schema
         from inference_backend import InferenceError
         def reply(status, text, **extra):
             return {'status':status,'reply':text,'logs':[],'dispatched':False,
@@ -6478,11 +6492,19 @@ class BrainnetBridge:
         pending=getattr(self,'_editor_agent_draft',None)
         if pending:
             return reply('EDITOR_PROJECT_DRAFT','Há um projeto aguardando revisão no editor. Crie os arquivos ou descarte o rascunho antes de solicitar outro.',editor_draft_id=pending['id'])
+        kind=project_kind(question)
+        if kind is None:return reply('TARGET_REQUIRED','O tipo de artefato não foi confirmado.')
+        def progress(stage,status,message):
+            self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'editor_project',
+                'kind':'route_decision','stage':stage,'state':status,'timestamp':time.time(),'summary':message})
+        def plan_infer(prompt):
+            return self._budgeted_conversation(prompt,return_result=True,structured_intent=True,
+                intent_schema=plan_schema(),specialist_question=question)
         def infer(prompt, model):
             return self._budgeted_conversation(prompt,return_result=True,
                 vehicle_stage='editor_file',specialist_question=question,vehicle_model=model)
         try:
-            draft=generate_project(question,infer,budget.check_active)
+            draft=generate_project(question,infer,budget.check_active,kind=kind,plan_infer=plan_infer,progress=progress)
         except ProjectRejected as exc:
             return reply('INCOMPLETE',f'Projeto rejeitado na etapa {exc.stage}: {exc.reason}. Modelo: {exc.model}; tokens: {exc.tokens}. A tentativa de reparo não foi suficiente. Nenhum arquivo criado ou teste executado.',editor_failure={'stage':exc.stage,'reason':exc.reason,'model':exc.model,'tokens':exc.tokens})
         except (ValueError,SyntaxError,TypeError,InferenceError,RecursionError) as exc:
@@ -6490,7 +6512,15 @@ class BrainnetBridge:
         budget.check_active()
         self._editor_agent_draft=draft
         attempts=draft['generation_attempts']
-        return reply('EDITOR_PROJECT_DRAFT',f'Preparei solution.py e test_solution.py no editor local com {draft["model"]}, em {len(attempts)} inferências. Sintaxe e estrutura dos testes verificadas; testes não executados. Revise os arquivos e confirme a criação.',editor_draft_id=draft['id'],editor_model=draft['model'],editor_generation=attempts)
+        plan=draft.get('plan') or {}
+        filenames=', '.join(row['path'] for row in draft['files'])
+        requirement_lines='\n'.join('- '+r for r in plan.get('requirements',[]))
+        description=('Verificações estáticas dos arquivos e referências locais concluídas; comportamento no navegador ainda não testado.' if kind=='WEB_STATIC'
+                     else 'Sintaxe e estrutura dos testes verificadas; testes não executados.')
+        summary=f'Preparei {filenames} no editor local com {draft["model"]}, em {len(attempts)} tentativas de geração de arquivos. {description}'
+        if requirement_lines:summary+='\n\n**Requisitos do plano:**\n'+requirement_lines
+        summary+='\n\nRevise os arquivos e confirme a criação local. Nenhum pagamento, publicação ou execução foi realizado.' if kind=='WEB_STATIC' else '\n\nRevise os arquivos e confirme a criação.'
+        return reply('EDITOR_PROJECT_DRAFT',summary,editor_draft_id=draft['id'],editor_model=draft['model'],editor_generation=attempts,project_plan=plan)
 
     def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False, structured_intent=False, visual_kind=None, vehicle_stage=None, vehicle_model=None, vehicle_progress=None, benchmark_limit=None, specialist_question=None, intent_schema=None):
         """Main conversational inference; no retry or implicit backend fallback."""
@@ -6568,7 +6598,7 @@ class BrainnetBridge:
                     from conversation_policy import choose_intent_model
                     model=choose_intent_model(model_roles,model)
                 else:
-                    model=choose_model(model_roles,'BALANCED' if (visual_generation or vehicle_stage in ('plan','chat_quality','public_study','chat_discourse','cog01_extract','cog01_synthesis','ac01_extract','research_plan','research_explain','research_audit')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
+                    model=choose_model(model_roles,'BALANCED' if (visual_generation or vehicle_stage in ('plan','chat_quality','public_study','chat_discourse','cog01_extract','cog01_synthesis','ac01_extract','research_plan','research_explain','research_audit','editor_file')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
                 if not visual_generation and not structured_intent and vehicle_stage in ('chat_direct','chat_quality','chat_continue'):
                     model=prose_model(model_roles,budget.reasoning_mode,model)
                 # Only read-only conversation supplies the original question. Never

@@ -13,6 +13,12 @@ def coding_hint(question):
     text = ''.join(c for c in unicodedata.normalize('NFKD', question.casefold())
                    if not unicodedata.combining(c))
     words = set(''.join(c if c.isalnum() else ' ' for c in text).split())
+    ordered=''.join(c if c.isalnum() else ' ' for c in text).split()
+    # Creation of a web project is a coding domain even if the person says
+    # only "faz um site de vendas" and never names a programming language.
+    if (ordered and ordered[0] in {'faca','faz','crie','criar','implemente','desenvolva','construa','monte','gere'}
+            and (words & {'site','website','web','landing'} or {'loja','virtual'}.issubset(words) or {'loja','online'}.issubset(words))):
+        return True
     languages = {'python', 'rust', 'javascript', 'typescript', 'sql', 'java', 'powershell'}
     structures = {'codigo', 'funcao', 'classe', 'algoritmo', 'script', 'programa',
                   'programacao', 'teste', 'testes', 'api', 'compilador', 'bug', 'debug'}
