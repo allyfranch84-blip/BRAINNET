@@ -189,6 +189,11 @@ def invoke_start_button(bridge,budget,is_open,suspend_focus):
         state=is_open()
         if state is True:return 'already_open'
         if state is not False:return None
+        # Move only our virtual cursor; the actual click is the native Invoke.
+        move=getattr(bridge,'_move_desktop_cursor',None)
+        if callable(move):
+            moved=move('point',point)
+            if moved.get('status')!='EFFECT_VERIFIED':return None
         # Bind again after focus/observation; use the freshly resolved node.
         actual,node=_button_at(auto,displays[0],point)
         if not valid(actual):return None
@@ -527,7 +532,7 @@ NATIVE_PLAN_OPS={
     'open_start_menu':('hotkey',('menu iniciar','menu inicio','start menu'),
                        ('abra','abrir','abre','mostre','mostrar','exiba','exibir','acesse','acessar')),
     'click_start_menu':('invoke',('menu iniciar','menu inicio','start menu','iniciar do windows'),
-                        ('clique','clicar','clica','selecione','selecionar')),
+                        ('clique','clicar','clica','selecione','selecionar','abra','abrir','abre')),
     'open_settings_from_start':('invoke',('configuracoes','configuracao','settings','configuracoes do windows'),
                                ('clique','clicar','clica','selecione','selecionar','abra','abrir','abre','acesse','acessar','entre'))
 }
@@ -592,7 +597,7 @@ def native_plan_prompt(text):
     import json
     return ('Planeje o pedido atual em português, pelo significado, mesmo com erro de digitação. '
             'Ferramentas: open_application = abrir aplicativo local instalado; é uma habilidade completa que pesquisa e abre, não decomponha em open_start_menu. Informe evidence como nome literal do aplicativo. '
-            'open_start_menu = objetivo explícito de mostrar o menu Iniciar; click_start_menu = clique explícito no botão Iniciar; open_settings_from_start = ativar Configurações dentro do menu solicitado. Não use open_application para sites. '
+            'open_start_menu = objetivo explícito de mostrar o menu Iniciar; click_start_menu = clique explícito no botão Iniciar ou abrir o menu com o mouse/cursor; nesse caso use somente click_start_menu, não open_start_menu seguido de click_start_menu, e copie a cláusula inteira; open_settings_from_start = ativar Configurações dentro do menu solicitado. Não use open_application para sites. '
             'Para pedido composto, gere cada etapa na ordem necessária. evidence: copie somente o nome literal do alvo (pode copiar a cláusula completa), sem corrigir a ortografia. '
             'Não transforme perguntas, negações, hipóteses ou pedidos fora das ferramentas em ações. Nesses casos use other ou uncertain e steps vazio. '
             'Responda apenas JSON status e steps, sem copiar nomes não presentes no pedido. '
@@ -608,7 +613,13 @@ def _bind_native_evidence(op,evidence):
     if words[:2]==['por','favor']:words=words[2:]
     if words[-2:]==['por','favor']:words=words[:-2]
     if not words or words[0] not in verbs:return None
-    words=words[1:]
+    verb=words[0];words=words[1:]
+    mouse_mode=False
+    if op=='click_start_menu':
+        for suffix in (['com','o','mouse'],['com','o','cursor'],['com','mouse'],['com','cursor'],['usando','o','mouse'],['usando','o','cursor']):
+            if words[-len(suffix):]==suffix:
+                words=words[:-len(suffix)];mouse_mode=True;break
+        if verb in ('abra','abrir','abre') and not mouse_mode:return None
     while words and words[0] in ('o','a','os','as','no','na','nas','nos','em','ao','na','do','da','um','uma'):
         words=words[1:]
     if op=='click_start_menu':

@@ -32,6 +32,7 @@ PURPOSES={
     'native_plan_recovery':'Uma nova tentativa de plano completo, sem repetir entradas.',
     'temporal_feedback':'Avaliar o recibo visual observado e propor a próxima observação ou parada, sem autorizar entrada.',
     'situated_intent':'Interpretar objetivo no ambiente observado.',
+    'scoped_button_plan':'LLM seleciona sequência compacta de controles reais da janela explicitamente nomeada; cada etapa será reobservada.',
 }
 
 def purpose(stage,structured=False,visual=False):

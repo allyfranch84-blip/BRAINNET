@@ -940,3 +940,81 @@ def test_observed_windows_system_calculator_visual_regression():
     assert evidence['boxes'][2]==(70,190,118,208)
     rows[3]['texto']='Site'
     assert visual_best_match('calculadora',rows,831,865) is None
+
+
+def test_r39_identity_channels_and_new_visible_window(monkeypatch):
+    import ui_motor_context as mc
+    proc=SimpleNamespace(name=lambda:'CalculatorApp.exe',exe=Mock(side_effect=PermissionError))
+    assert mc._match_process('calculadora',proc,'invalid/path')
+    proc.exe.assert_not_called()
+    old={'hwnd':1,'pid':10,'started':1}
+    new={'hwnd':2,'pid':20,'started':2}
+    assert mc._new_app_window([old],[old,new])==new
+    assert mc._new_app_window([old],[old]) is None
+    assert mc._new_app_window([], [old,new]) is None
+
+
+def test_r39_start_with_mouse_preserves_one_model_selected_modality():
+    import json
+    from system_intent import validate_native_plan
+    text='abra o menu iniciar com o mouse'
+    raw=json.dumps({'status':'execute','steps':[{'op':'click_start_menu','evidence':text}]})
+    plan,code=validate_native_plan(raw,text)
+    assert code=='NATIVE_PLAN_VALIDATED'
+    assert plan['steps']==[{'capability':'open_start_menu','activation':'invoke'}]
+    raw=json.dumps({'status':'execute','steps':[{'op':'open_start_menu','evidence':text}]})
+    assert validate_native_plan(raw,text)[0] is None
+    raw=json.dumps({'status':'execute','steps':[{'op':'click_start_menu','evidence':'abra o menu iniciar'}]})
+    assert validate_native_plan(raw,'abra o menu iniciar')[0] is None
+
+
+def test_r39_scope_retrieval_not_a_fixed_calculator_phrase():
+    from ui_motor_context import observed_app_scope
+    assert observed_app_scope('na calculadora faça 2 x 2')=='calculator'
+    assert observed_app_scope('calcule 7 vezes 8 na calculadora')=='calculator'
+    assert observed_app_scope('no Paint escolha a cor vermelha')=='paint'
+    assert observed_app_scope('no editor de imagens faça uma seleção',[{'app':'Photo.exe','product_labels':['editor de imagens']}])=='photo'
+    assert observed_app_scope('na calculadora faça 2 x 2 e no Paint escolha uma cor') is None
+    assert observed_app_scope('o que é uma calculadora?') is None
+
+
+def _r39_row(i,name,kind='ButtonControl',pid=5):
+    return {'runtime_id':(i,), 'name':name,'automation_id':str(i),'process_id':pid,'rect':(0,0,20,20),
+            'control_type':kind,'is_enabled':True,'is_offscreen':False,'is_password':False,'invoke_supported':kind=='ButtonControl'}
+
+
+def test_r39_model_bound_sequence_tracks_every_native_effect_without_replay():
+    import json
+    from ui_motor_context import scoped_button_snapshot,parse_scoped_button_plan,execute_scoped_button_plan
+    rows=[_r39_row(1,'Two'),_r39_row(2,'Multiply by'),_r39_row(3,'Equals'),_r39_row(4,'Display is 0','TextControl')]
+    def snap(label):
+        return scoped_button_snapshot({'pid':5},rows[:3]+[_r39_row(4,label,'TextControl')])
+    snapshots=[snap(label) for label in ('Display is 0','Display is 2','2 ×','Display is 2','Display is 4')]
+    raw=json.dumps({'status':'execute','steps':[0,1,0,2],'expected':'4'})
+    plan=parse_scoped_button_plan(raw,'na calculadora faça 2 x 2',snapshots[0])
+    assert plan is not None
+    position=[0];calls=[]
+    def observe(wait=False,before=None):return snapshots[position[0]]
+    def invoke(button):
+        calls.append(button['name']);position[0]+=1
+        return {'status':'GOAL_UNVERIFIED'}
+    output=execute_scoped_button_plan(plan,snapshots[0],observe,invoke,lambda:None)
+    assert calls==['Two','Multiply by','Two','Equals']
+    assert output['code']=='UI_EXPECTED_DISPLAY_OBSERVED' and output['observed_result']==['Display is 4']
+    assert output['goal_verified'] is False # display observation only, not semantic proof
+    assert len(output['ui_receipts'])==4
+    output=execute_scoped_button_plan(plan,snapshots[0],lambda **kw:snapshots[0],Mock(return_value={'status':'GOAL_UNVERIFIED'}),lambda:None)
+    assert len(output['ui_receipts'])==1 and output['code']=='UI_EFFECT_UNCONFIRMED'
+
+
+def test_r39_plan_rejects_invented_buttons_and_noncommand():
+    import json
+    from ui_motor_context import scoped_button_snapshot,parse_scoped_button_plan
+    snapshot=scoped_button_snapshot({'pid':5},[_r39_row(1,'Two'),_r39_row(2,'Delete file'),_r39_row(3,'Other owner',pid=6)])
+    for raw,text in [
+        ({'status':'execute','steps':[2],'expected':'4'},'na calculadora faça 2 x 2'),
+        ({'status':'execute','steps':[1],'expected':''},'na calculadora faça 2 x 2'),
+        ({'status':'execute','steps':[0],'expected':'4'},'na calculadora não faça 2 x 2'),
+        ({'status':'execute','steps':[0],'expected':'4'},'na calculadora quanto é 2 x 2?')]:
+        assert parse_scoped_button_plan(json.dumps(raw),text,snapshot) is None
+    assert len(snapshot['buttons'])==2

@@ -983,7 +983,17 @@ class BrainnetBridge:
             chat_extra=max(chat_extra,1536)
             task_deadline=max(task_deadline,150)
         from system_intent import native_surface_candidate,native_app_candidate
-        if native_surface_candidate(text) or native_app_candidate(text):
+        from ui_motor_context import observed_app_scope
+        app_scope=None
+        if not surface and not project_requested:
+            app_scope=observed_app_scope(text)
+            from app_identity import words as app_words
+            if set(app_words(text)) & {'na','no','em','nesse','nessa'}:
+                try:
+                    present=getattr(self._kernel,'perceptual_present',None)
+                    app_scope=observed_app_scope(text,(present.snapshot() if present else {}).get('windows',[]))
+                except Exception:pass
+        if native_surface_candidate(text) or native_app_candidate(text) or app_scope:
             task_deadline=max(task_deadline,210)
             chat_extra=max(chat_extra,1536)
         from conversation_policy import task_token_limit
@@ -1113,6 +1123,8 @@ class BrainnetBridge:
                     result=self._route_own_cursor(motion_intent)
                     result['operational_route']='OWN_CURSOR_DIRECT'
                     result['semantic_learning_blocked']=True
+                elif app_scope and not surface and not project_requested and not _shell_browser_for_command.get():
+                    result=self._run_scoped_button_plan(text,app_scope,task_budget)
                 elif not surface and not project_requested and (native_surface_candidate(text) or native_app_candidate(text)):
                     result=self._run_native_semantic_plan(text,task_budget)
                 elif not surface and owned_sequence is not None:
@@ -4894,6 +4906,116 @@ class BrainnetBridge:
                 except (ValueError,TypeError,OSError):pass
         return result
 
+    def _run_scoped_button_plan(self,text,app,budget):
+        """Use the same observed controls and native actuator for unfamiliar app tasks."""
+        from ui_motor_context import (_app_windows,same_window,scoped_button_snapshot,
+            scoped_button_plan_prompt,scoped_button_plan_schema,parse_scoped_button_plan,
+            execute_scoped_button_plan,activate_selected_window,stable_foreground)
+        from uia_control_executor import last_input_snapshot
+        from execution_authority import authorization_scope
+        from adaptive_resource_controller import BudgetExhausted
+        from focus_isolation import suspend_master_shell_focus
+        import win32gui
+        def fail(code,detail=None):
+            return {'status':'TARGET_REQUIRED','code':code,'reply':detail or ('Plano de interface: '+code+'. Nenhuma nova entrada enviada.'),
+                    'logs':[],'dispatched':False,'semantic_learning_blocked':True}
+        try:
+            budget.check_active()
+            windows=_app_windows(app)
+            if len(windows)!=1:return fail('APP_SCOPE_NOT_UNIQUE')
+            window=windows[0]
+            from intent_grounding import canonical_app
+            # Preserve the existing dedicated browser/dialogue/security routes;
+            # this bounded actuator is for local application controls only.
+            if canonical_app(window['app']) in ('chrome','firefox','msedge','thorium','chatgpt','whatsapp','telegram','discord','signal'):
+                return None
+            scope=getattr(self,'_active_workspace_chat',None)
+            memory=getattr(self,'_cognitive_context',None)
+            baseline=last_input_snapshot()
+            initial_focus=win32gui.GetForegroundWindow()
+            if not baseline:return fail('UI_INPUT_UNKNOWN')
+            def active():
+                budget.check_active()
+                if (getattr(self,'_active_workspace_chat',None)!=scope or
+                        getattr(self,'_cognitive_context',None) is not memory):raise ValueError('DELIBERATION_SCOPE_CHANGED')
+            def scan(foreground=False):
+                active()
+                if not same_window(window,foreground=foreground):return None
+                current=last_input_snapshot()
+                if not current or current['tick']!=baseline['tick']:return None
+                rows=self._kernel.eye.scan_uia_properties(window['hwnd'],max_controls=1200,max_depth=24)
+                if not same_window(window,foreground=foreground):return None
+                return scoped_button_snapshot(window,rows)
+            initial=scan()
+            if not initial or not initial['buttons']:return fail('UI_BUTTONS_UNAVAILABLE')
+            inference=self._budgeted_conversation(scoped_button_plan_prompt(text,app,initial),
+                return_result=True,structured_intent=True,vehicle_stage='scoped_button_plan',intent_schema=scoped_button_plan_schema())
+            active()
+            plan=None if inference.finish_reason in ('length','max_tokens','timeout_partial') else parse_scoped_button_plan(inference.text,text,initial)
+            if not plan:return fail('UI_PLAN_REJECTED','O LLM não produziu uma sequência de botões legítima para '+app+'. Nenhuma entrada enviada. Modelo: '+inference.model+'.')
+            if plan['status']=='other':return fail('UI_PLAN_OTHER','O pedido não foi convertido em uma sequência de botões reversível. Nenhuma entrada enviada.')
+            if plan['status']!='execute':return fail('UI_PLAN_UNCERTAIN')
+            self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'scoped_button_plan','kind':'intent_decision',
+                'state':'OBSERVED','timestamp':time.time(),'stage':'scoped_button_plan','model':inference.model,
+                'summary':'Plano do LLM: '+' → '.join(initial['buttons'][j]['name'] for j in plan['steps'])})
+            suspend_master_shell_focus(30.)
+            current=last_input_snapshot()
+            if not current or current['tick']!=baseline['tick']:return fail('USER_INPUT_CHANGED')
+            if stable_foreground(deadline=budget.deadline_monotonic)!=initial_focus:return fail('FOCUS_CHANGED')
+            focus=activate_selected_window(window,initial_focus,deadline=budget.deadline_monotonic)
+            if focus['status']!='READY':return fail(focus['code'])
+            # The input stream belongs to the user. Do not inject a physical click or keyboard shortcut.
+            def observe(wait=False,before=None):
+                if not wait:return scan(True)
+                end=min(budget.deadline_monotonic,time.monotonic()+2.)
+                last=None
+                while time.monotonic()<end:
+                    active();time.sleep(.18)
+                    last=scan(True)
+                    if last is None:return None
+                    if last!=before:
+                        time.sleep(.15);active()
+                        settled=scan(True)
+                        if settled==last:return last
+                return last if last==before else None
+            anchored=observe()
+            if anchored!=initial:return fail('UI_SCENE_CHANGED')
+            def invoke(button):
+                active()
+                if not getattr(self._kernel,'loop',None) or not self._kernel.loop.is_running():return {'status':'ACTION_BLOCKED'}
+                descriptor={**button,'hwnd':window['hwnd'],'pid':window['pid'],'process_started':window['started'],
+                            'control_started':window.get('app_started',window['started'])}
+                payload={'target':descriptor,'intent':'INVOKE','baseline_input':baseline}
+                async def dispatch():
+                    with authorization_scope(budget.cancellation_event):
+                        return await self._kernel.bridge.dispatch('activate_ui_control',payload,
+                            timeout_sec=min(10,max(.01,budget.deadline_monotonic-time.monotonic())))
+                future=asyncio.run_coroutine_threadsafe(dispatch(),self._kernel.loop)
+                try:
+                    response=future.result(timeout=min(12,max(.01,budget.deadline_monotonic-time.monotonic())))
+                    return response.result if response.status=='completed' and isinstance(response.result,dict) else {'status':'ACTION_UNCERTAIN'}
+                except Exception:
+                    budget.cancellation_event.set();future.cancel()
+                    return {'status':'ACTION_UNCERTAIN'}
+            def emit(receipt):
+                self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'scoped_button_plan',
+                    'kind':'operation_receipt','state':'OBSERVED','timestamp':time.time(),'stage':'scoped_button_plan',
+                    'summary':str(receipt['ordinal'])+'. '+receipt['button']+' · '+receipt['code']})
+            result=execute_scoped_button_plan(plan,anchored,observe,invoke,active,emit)
+            with self._p4_lock:self._ui_motor_window=window
+            steps=result['ui_receipts']
+            result.update(logs=[],semantic_learning_blocked=True,context_window=window,operational_route='SCOPED_NATIVE_UIA')
+            result['reply']='Plano do LLM ('+inference.model+'): '+' → '.join(initial['buttons'][j]['name'] for j in plan['steps'])
+            result['reply']+='\n'+str(len(steps))+'/'+str(len(plan['steps']))+' etapas tentadas · '+result['code']+'.'
+            if steps:result['reply']+='\n'+'\n'.join(str(x['ordinal'])+'. '+x['button']+' · '+x['code'] for x in steps)
+            if result['observed_result']:result['reply']+='\nTexto de resultado observado: '+'; '.join(result['observed_result'])
+            result['reply']+='\nSem mouse físico; não repeti entradas incertas.'
+            return result
+        except BudgetExhausted:raise
+        except Exception as exc:
+            return {'status':'GOAL_UNVERIFIED','reply':'Operação situada interrompida ('+type(exc).__name__+'). Não repeti entradas.',
+                    'logs':[],'dispatched':None,'semantic_learning_blocked':True}
+
     def _run_native_semantic_plan(self,text,budget):
         """An LLM selects the operations first; source binding only validates."""
         import json
@@ -7080,8 +7202,9 @@ class BrainnetBridge:
             limits={**limits,'num_predict':min(256,limits['num_predict']),'num_ctx':max(4096,limits['num_ctx'])}
         temporal_feedback=vehicle_stage=='temporal_feedback'
         app_choice=vehicle_stage in ('app_choice','app_choice_recovery')
-        native_planning=vehicle_stage in ('native_plan','native_plan_recovery') or app_choice
-        intent_route=vehicle_stage in ('intent_route','intent_recovery','situated_intent','temporal_feedback','native_plan','native_plan_recovery','app_choice','app_choice_recovery')
+        scoped_buttons=vehicle_stage=='scoped_button_plan'
+        native_planning=vehicle_stage in ('native_plan','native_plan_recovery') or app_choice or scoped_buttons
+        intent_route=vehicle_stage in ('intent_route','intent_recovery','situated_intent','temporal_feedback','native_plan','native_plan_recovery','app_choice','app_choice_recovery','scoped_button_plan')
         if intent_route:
             deeper=(vehicle_stage in ('native_plan_recovery','intent_recovery') or budget.reasoning_mode=='DEEP' and not native_planning)
             limits={**limits,'num_predict':min(768,512 if deeper else 192),'num_ctx':4096,'timeout':55 if deeper else 30}
@@ -7220,6 +7343,8 @@ class BrainnetBridge:
                     residency_policy={**residency_policy,'keep_alive':cpu_profile['keep_alive'],'reason':'CPU_INTENT_WARM_LEASE'}
         if native_planning:
             limits={**limits,'num_predict':512 if vehicle_stage=='native_plan_recovery' else 160,'timeout':75 if vehicle_stage=='native_plan_recovery' else 25,'num_ctx':4096}
+        if scoped_buttons:
+            limits={**limits,'num_predict':160,'timeout':40,'num_ctx':4096}
         if app_choice:
             limits={**limits,'num_predict':64,'timeout':25 if vehicle_stage=='app_choice_recovery' else 15,'num_ctx':4096}
         if temporal_feedback:
@@ -7314,7 +7439,7 @@ class BrainnetBridge:
             if intent_route:timeout=min(limits['timeout'],max(.001,remaining-(10 if vehicle_stage=='intent_recovery' else 0)))
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 messages=[{'role':'user','content':prompt}] if intent_route else None,
-                think=False if temporal_feedback or app_choice or vehicle_stage=='native_plan' or (plain_prose and settings.get('automatic') and budget.reasoning_mode!='DEEP' and model.casefold().startswith(('qwen3:', 'qwen3.5:', 'qwen3.5-', 'brainnet-qwen3')) and not model.casefold().endswith('-thinking')) else ((native_planning or budget.reasoning_mode!='FAST' or vehicle_stage=='intent_recovery') if cpu_profile else deeper) if intent_route and (model.casefold().startswith(('qwen3.5:', 'qwen3.5-', 'brainnet-qwen35:')) or model.casefold() in ('qwen3:0.6b','brainnet-qwen3:0.6b-q8')) else None,
+                think=False if temporal_feedback or app_choice or scoped_buttons or vehicle_stage=='native_plan' or (plain_prose and settings.get('automatic') and budget.reasoning_mode!='DEEP' and model.casefold().startswith(('qwen3:', 'qwen3.5:', 'qwen3.5-', 'brainnet-qwen3')) and not model.casefold().endswith('-thinking')) else ((native_planning or budget.reasoning_mode!='FAST' or vehicle_stage=='intent_recovery') if cpu_profile else deeper) if intent_route and (model.casefold().startswith(('qwen3.5:', 'qwen3.5-', 'brainnet-qwen35:')) or model.casefold() in ('qwen3:0.6b','brainnet-qwen3:0.6b-q8')) else None,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
                 context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse','editor_project','cog01_extract','ac01_extract','research_plan','research_explain','research_audit'),json_schema=schema,
                 cancellation_event=budget.cancellation_event,

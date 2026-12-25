@@ -21,7 +21,7 @@ def activate_ui_control(descriptor, action, *, value=None, baseline_input=None):
     require_action_allowed('ACTIVATE_UI_CONTROL')
     token=current_authorization()
     if token is None or token.is_set():return {'status':'ACTION_BLOCKED','reason':'authorization unavailable or revoked'}
-    if action not in ('CLICK','EXPAND','SELECT','TOGGLE','SET_VALUE'):
+    if action not in ('CLICK','EXPAND','SELECT','TOGGLE','SET_VALUE','INVOKE'):
         return {'status':'ACTION_BLOCKED','reason':'unsupported intent'}
     if not isinstance(descriptor,dict) or not descriptor.get('name') or not descriptor.get('runtime_id'):
         return {'status':'ACTION_BLOCKED','reason':'target identity incomplete'}
@@ -33,6 +33,20 @@ def activate_ui_control(descriptor, action, *, value=None, baseline_input=None):
         current_pid=wintypes.DWORD();ctypes.windll.user32.GetWindowThreadProcessId(hwnd,ctypes.byref(current_pid))
         if current_pid.value!=pid or psutil.Process(pid).create_time()!=birth:
             return {'status':'ACTION_BLOCKED','reason':'process identity changed'}
+        control_pid=pid
+        if action=='INVOKE':
+            # A UWP child remains anchored to the independently bound frame.
+            control_pid=int(descriptor.get('control_pid',pid))
+            if control_pid!=pid:
+                import win32gui,win32process
+                owner=psutil.Process(pid)
+                if owner.name().casefold()!='applicationframehost.exe':return {'status':'ACTION_BLOCKED','reason':'foreign control owner'}
+                children=[]
+                def child(ch,_):
+                    children.append(win32process.GetWindowThreadProcessId(ch)[1]);return True
+                win32gui.EnumChildWindows(hwnd,child,None)
+                if control_pid not in children or psutil.Process(control_pid).create_time()!=descriptor.get('control_started'):
+                    return {'status':'ACTION_BLOCKED','reason':'hosted app identity changed'}
         current=last_input_snapshot()
         if (not isinstance(baseline_input,dict) or not isinstance(current,dict) or
             current.get('tick')!=baseline_input.get('tick') or current.get('idle_ms',0)<750):
@@ -42,11 +56,13 @@ def activate_ui_control(descriptor, action, *, value=None, baseline_input=None):
             root=auto.ControlFromHandle(hwnd)
             if not root.Exists(0,0):return {'status':'ACTION_BLOCKED','reason':'window UIA unavailable'}
             matches=[]
-            for control,depth in auto.WalkTree(root,getChildren=lambda c:c.GetChildren()):
-                if depth>6:continue
+            for index,(control,depth) in enumerate(auto.WalkTree(root,getChildren=lambda c:c.GetChildren())):
+                if action=='INVOKE' and index>=1200:return {'status':'ACTION_BLOCKED','reason':'control traversal limit'}
+                if depth>(24 if action=='INVOKE' else 6):continue
                 try:
                     if str(control.Name).casefold()!=str(descriptor['name']).casefold():continue
-                    if int(control.ProcessId)!=pid:continue
+                    if int(control.ProcessId)!=control_pid:continue
+                    if action=='INVOKE' and tuple(control.GetRuntimeId())!=tuple(descriptor['runtime_id']):continue
                     matches.append(control)
                 except Exception:continue
             if len(matches)!=1:return {'status':'ACTION_BLOCKED','reason':'target stale or ambiguous'}
@@ -55,8 +71,14 @@ def activate_ui_control(descriptor, action, *, value=None, baseline_input=None):
                 (descriptor.get('automation_id') and control.AutomationId!=descriptor['automation_id']) or
                 (descriptor.get('control_type') and control.ControlTypeName!=descriptor['control_type'])):
                 return {'status':'ACTION_BLOCKED','reason':'target identity changed'}
+            if action=='INVOKE' and (control.ControlTypeName!='ButtonControl' or control.IsPassword is not False):
+                return {'status':'ACTION_BLOCKED','reason':'not a public native button'}
             if control.IsEnabled is not True or control.IsOffscreen is not False:
                 return {'status':'ACTION_BLOCKED','reason':'target disabled, offscreen or unknown'}
+            if action=='INVOKE':
+                rect=control.BoundingRectangle
+                if (int(rect.left),int(rect.top),int(rect.right),int(rect.bottom))!=tuple(descriptor.get('rect',())):
+                    return {'status':'ACTION_BLOCKED','reason':'control geometry changed'}
             # Recheck after UIA traversal, inside the same serialised operation.
             require_action_allowed('ACTIVATE_UI_CONTROL')
             latest=last_input_snapshot()
@@ -68,7 +90,8 @@ def activate_ui_control(descriptor, action, *, value=None, baseline_input=None):
                     return p if p is not None and getattr(p,'pattern',None) is not None else None
                 except Exception:return None
             pattern=None;method=None;before=None
-            if action in ('CLICK','EXPAND'):
+            if action=='INVOKE':pattern=get_pattern('GetInvokePattern');method='INVOKE'
+            elif action in ('CLICK','EXPAND'):
                 pattern=get_pattern('GetExpandCollapsePattern')
                 if pattern is not None:
                     before=pattern.ExpandCollapseState;method='EXPAND'
@@ -86,7 +109,7 @@ def activate_ui_control(descriptor, action, *, value=None, baseline_input=None):
             elif method=='SELECT':ok=pattern.Select(waitTime=0)
             elif method=='TOGGLE':ok=pattern.Toggle(waitTime=0)
             else:ok=pattern.SetValue(value,waitTime=0)
-            if ok is not True:return {'status':'ACTION_FAILED','reason':'UIA operation failed','method':method}
+            if ok is not True and action!='INVOKE':return {'status':'ACTION_FAILED','reason':'UIA operation failed','method':method}
             effect=False
             try:
                 if method=='EXPAND':effect=before != pattern.ExpandCollapseState and pattern.ExpandCollapseState==1
