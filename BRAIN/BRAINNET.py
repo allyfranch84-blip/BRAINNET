@@ -847,6 +847,8 @@ class BrainnetBridge:
         task_deadline = 60 if semantic_motor else (180 if p4_requested else limits['timeout'])
         free_remote_requested = bool(re.match(r'^/modelo gratuito(?:\s|$)', text.strip(), re.I))
         if free_remote_requested:task_deadline=max(task_deadline,45)
+        cloud_operational_requested = text.strip().casefold().split(maxsplit=2)[:2]==['/modelo','operar-publico']
+        if cloud_operational_requested:task_deadline=max(task_deadline,150)
         extended_generation = None
         if getattr(self._kernel,'minimal_mode',False):
             from conversation_router import classify_message
@@ -879,7 +881,7 @@ class BrainnetBridge:
                         and not getattr(self,'_workspace_context_ids',()))
         discourse_request=mechanism_request(text) if chat_mode=='auto' else None
         # Reserve planning + direct fallback only for eligible ordinary prose.
-        chat_extra=0
+        chat_extra=1536 if cloud_operational_requested else 0
         if (getattr(self._kernel,'minimal_mode',False)
                 and isinstance(getattr(self,'_active_workspace_chat',None),str)
                 and not project_requested and chat_mode in ('auto','hibrido') and chat_plan_eligible(text)):
@@ -949,6 +951,9 @@ class BrainnetBridge:
         if scene_query and (not surface or isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision'):
             task_deadline=max(task_deadline,100)
             chat_extra=max(chat_extra,300)
+        if cloud_operational_requested:
+            chat_extra=max(chat_extra,1536)
+            task_deadline=max(task_deadline,150)
         from conversation_policy import task_token_limit
         task_budget = SharedTaskBudget(uuid.uuid4().hex, effective, time.monotonic() + task_deadline,
                                        current_authorization(), ExecutionLimits(8, MAX_CHUNKS+1 if long_reading_request else 8, limits['visual_steps'],
@@ -1002,6 +1007,10 @@ class BrainnetBridge:
                     from inference_backend import free_remote_command
                     result=(free_remote_command(text,task_budget) if not surface and not _shell_browser_for_command.get() and not (isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision')
                         else {'status':'FREE_REMOTE_SCOPE_REJECTED','reply':'Abra o chat comum para uma pergunta pública isolada. Nenhum conteúdo foi enviado.','logs':[],'dispatched':False,'semantic_learning_blocked':True,'moac_diagnostic':True})
+                elif cloud_operational_requested:
+                    from inference_backend import cloud_operational_command
+                    result=(cloud_operational_command(text,task_budget,self._cloud_local_tool) if not surface and not _shell_browser_for_command.get() and not (isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision')
+                        else {'status':'CLOUD_SCOPE_REJECTED','reply':'Abra o chat comum para a operação pública delimitada.','logs':[],'dispatched':False,'semantic_learning_blocked':True,'moac_diagnostic':True})
                 elif manual_deskforge and not (isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision'):
                     if surface or _shell_browser_for_command.get():
                         result={'status':'TARGET_REQUIRED','reply':'Abra a conversa principal para o teste manual de DeskForge.','logs':[],'dispatched':False,'semantic_learning_blocked':True}
@@ -1197,7 +1206,7 @@ class BrainnetBridge:
                 # AC-01 acquires only original evidence, never generated replies.
                 # Reuse the current task budget; inability to learn must not
                 # replace a completed conversational/observation response.
-                if (not free_remote_requested and getattr(kernel,'minimal_mode',False) and chat_mode=='auto'
+                if (not free_remote_requested and not cloud_operational_requested and getattr(kernel,'minimal_mode',False) and chat_mode=='auto'
                         and isinstance(command_chat_scope,str)
                         and getattr(self,'_active_workspace_chat',None)==command_chat_scope
                         and getattr(self,'_cognitive_context',None) is command_cognitive_context):
@@ -4678,6 +4687,70 @@ class BrainnetBridge:
             result['semantic_learning_blocked']=True
             return result
         finally:self._semantic_sequence_lock.release()
+
+    def _cloud_local_tool(self,scope,name,args,budget):
+        """Execute only a scope-authorized primitive in the human command context.
+        Model cannot grant itself authority or send arbitrary commands to the kernel.
+        """
+        from inference_backend import _CLOUD_OPERATION_SCOPES
+        from adaptive_resource_controller import current_task_budget
+        from execution_authority import require_action_allowed
+        if (budget is not current_task_budget.get() or budget.cancellation_event is not current_authorization()
+                or name not in _CLOUD_OPERATION_SCOPES.get(scope,())):
+            return {'status':'ACTION_BLOCKED','code':'SCOPE_MISMATCH','dispatched':False}
+        budget.check_active()
+        if name=='inspect_start_menu' and args=={}:
+            value=self._kernel.context_engine.is_start_menu_open()
+            return {'status':'OBSERVED' if type(value) is bool else 'UNAVAILABLE','start_open':value,'dispatched':False}
+        if name=='open_start_menu' and args=={}:
+            return self._open_native_start_menu(budget)
+        if name=='open_application' and args=={} and scope in ('paint','notepad','calculator'):
+            from ui_motor_context import open_application
+            require_action_allowed('OPEN_APP')
+            outcome=open_application(scope,deadline=min(budget.deadline_monotonic,time.monotonic()+12))
+            confirmed=outcome.get('status')=='EFFECT_VERIFIED' and outcome.get('code')=='APP_WINDOW_VERIFIED'
+            if confirmed and isinstance(outcome.get('window'),dict):
+                with self._p4_lock:self._ui_motor_window=outcome['window']
+            return {**outcome,'goal_verified':confirmed}
+        if name=='move_own_cursor' and set(args)=={'direction','distance'}:
+            direction=args['direction'];distance=args['distance']
+            if direction not in ('left','right','up','down','any') or type(distance) is not int or not 1<=distance<=200:
+                return {'status':'ACTION_BLOCKED','code':'INVALID_MOTION','dispatched':False}
+            result=self._move_desktop_cursor({'left':'esquerda','right':'direita','up':'cima','down':'baixo','any':'any'}[direction],distance)
+            own=result.get('own_cursor') or {}
+            confirmed=(result.get('status')=='EFFECT_VERIFIED' and result.get('goal_verified') is True
+                       and own.get('physical_input_dispatched') is False)
+            return {**result,'goal_verified':confirmed}
+        if name=='observe_monitor' and args=={} and scope in ('monitor1','monitor2'):
+            # Explicitly public monitor scope, one capture only. Never include
+            # other screens, titles, OCR, chat memory, or the native desktop path.
+            import base64,io
+            from visual_attention import preview_displays
+            from ui_ocr_grounding import _capture
+            require_action_allowed('CAPTURE_SCREEN')
+            manager=getattr(self._kernel,'visual_attention',None)
+            if manager is not None and getattr(manager,'allow_capture',True) is False:
+                return {'status':'DENIED','code':'CAPTURE_DISABLED','dispatched':False}
+            number=int(scope[-1])
+            matches=[d for d in preview_displays() if d['number']==number]
+            if len(matches)!=1:return {'status':'TARGET_REQUIRED','code':'MONITOR_UNCONFIRMED','dispatched':False}
+            display=matches[0]
+            box=(display['left'],display['top'],display['left']+display['width'],display['top']+display['height'])
+            frame=_capture(box)
+            budget.check_active()
+            if frame is None or frame.size!=(display['width'],display['height']) or display not in preview_displays():
+                return {'status':'TARGET_CHANGED','code':'FRAME_UNCONFIRMED','dispatched':False}
+            image=frame.convert('RGB')
+            image.thumbnail((1024,1024))
+            output=io.BytesIO()
+            try:
+                image.save(output,format='JPEG',quality=82)
+                value='data:image/jpeg;base64,'+base64.b64encode(output.getvalue()).decode('ascii')
+            finally:
+                output.close();image.close();frame.close()
+            if len(value)>1400000:return {'status':'UNAVAILABLE','code':'FRAME_TOO_LARGE','dispatched':False}
+            return {'status':'OBSERVED','code':'MONITOR_FRAME_CAPTURED','image':value,'dispatched':False}
+        return {'status':'ACTION_BLOCKED','code':'TOOL_REJECTED','dispatched':False}
 
     def _open_native_start_menu(self,budget):
         from system_intent import execute_start_menu

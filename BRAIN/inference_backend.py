@@ -1283,7 +1283,7 @@ def free_remote_command(text, budget, *, opener=None):
     status = receipt["status"]
     if "text" in receipt:
         body = receipt["text"]
-        detail = "\n\nFonte: " + model + " (remoto; custo USD 0 informado, conteúdo não verificado)."
+        detail = "\n\nFonte: " + model + " (remoto; custo USD 0 informado, conteúdo não verificado). Consulta textual sem atuador. Para agir, use /modelo operar-publico com um escopo explícito."
         if status == "FREE_REMOTE_PARTIAL":
             detail += " Resposta parcial por limite de saída."
         return {**output, "status": status, "reply": body + detail,
@@ -1457,4 +1457,211 @@ def cloud_specialist_batch(objective, jobs, public_confirmed=False, paid_confirm
         return {'ok':True,'status':'COMPLETED','results':rows,'goal_verified':False,
                 'semantic_learning_blocked':True,'dispatched':False}
     except Exception:return {'ok':False,'status':'BATCH_UNAVAILABLE'}
+    finally:_CLOUD_BATCH_LOCK.release()
+
+
+# Local tools are not arbitrary code or URLs. The explicit operator scope
+# determines the exact admissible operations before the first remote request.
+_CLOUD_OPERATION_SCOPES={
+    'iniciar':('inspect_start_menu','open_start_menu'),
+    'paint':('open_application',),
+    'notepad':('open_application',),
+    'calculator':('open_application',),
+    'cursor':('move_own_cursor',),
+    'monitor1':('observe_monitor',),
+    'monitor2':('observe_monitor',),
+}
+_CLOUD_TOOL_DESCRIPTIONS={
+    'inspect_start_menu':'Observe se o menu Iniciar esta aberto.',
+    'open_start_menu':'Abra o menu Iniciar e confirme visualizacao pelo verificador local.',
+    'open_application':'Abra somente o aplicativo explicitamente autorizado no escopo; confirme a janela.',
+    'move_own_cursor':'Mova apenas o cursor virtual da BrainNet, nao o mouse humano.',
+    'observe_monitor':'Capture uma unica imagem do monitor explicitamente autorizado como publico.',
+}
+_CLOUD_DIRECTION=('left','right','up','down','any')
+
+def _cloud_tool_specs(scope):
+    tools=[]
+    for name in _CLOUD_OPERATION_SCOPES[scope]:
+        props={'direction':{'type':'string','enum':list(_CLOUD_DIRECTION)},
+               'distance':{'type':'integer','minimum':1,'maximum':200}} if name=='move_own_cursor' else {}
+        tools.append({'type':'function','function':{'name':name,'description':_CLOUD_TOOL_DESCRIPTIONS[name],
+            'parameters':{'type':'object','properties':props,'required':list(props),'additionalProperties':False}}})
+    return tools
+
+def _cloud_decode_call(choice,allowed,native):
+    """No regex, arbitrary command text, shell, generated code, or fuzzy parsing."""
+    if not isinstance(choice,dict):raise ValueError('invalid choice')
+    message=choice.get('message')
+    if not isinstance(message,dict):raise ValueError('invalid message')
+    calls=message.get('tool_calls')
+    if calls:
+        if not native or choice.get('finish_reason')!='tool_calls' or not isinstance(calls,list) or len(calls)!=1:
+            raise ValueError('invalid calls')
+        row=calls[0]
+        if not isinstance(row,dict) or row.get('type')!='function' or not isinstance(row.get('id'),str) or not 1<=len(row['id'])<=128:
+            raise ValueError('invalid call')
+        f=row.get('function')
+        if not isinstance(f,dict) or not isinstance(f.get('arguments'),str) or len(f['arguments'])>1024:
+            raise ValueError('invalid args')
+        name=f.get('name');args=json.loads(f['arguments']);cid=row['id']
+    else:
+        text=message.get('content')
+        if choice.get('finish_reason')!='stop' or not isinstance(text,str) or len(text)>8000:
+            raise ValueError('no complete response')
+        if native:return 'final',{'text':text},None
+        v=json.loads(text)
+        if not isinstance(v,dict) or set(v)!={'tool','arguments'}:raise ValueError('invalid envelope')
+        name=v['tool'];args=v['arguments'];cid=None
+        if name=='final':
+            if isinstance(args,dict) and set(args)=={'text'} and isinstance(args['text'],str):return name,args,cid
+            raise ValueError('invalid final')
+    if not isinstance(name,str) or name not in allowed or not isinstance(args,dict):
+        raise ValueError('tool rejected')
+    if name=='move_own_cursor':
+        if set(args)!={'direction','distance'} or args['direction'] not in _CLOUD_DIRECTION or type(args['distance']) is not int or not 1<=args['distance']<=200:
+            raise ValueError('invalid motion')
+    elif args:raise ValueError('unexpected arguments')
+    return name,args,cid
+
+def cloud_operational_command(text,budget,execute,*,opener=None):
+    """Bounded public closed loop, one effectful operation max.
+    execute is a local trusted bridge callback, never provider-controlled code.
+    """
+    from adaptive_resource_controller import BudgetExhausted
+    base={'logs':[],'semantic_learning_blocked':True,'moac_diagnostic':True,
+          'dispatched':False,'goal_verified':False,'operational_route':'CLOUD_TOOL_LOOP'}
+    receipts=[];costs=[];local_verified=False;attempted=False;used=set();visual_observed=False
+    def done(status,detail,conclusion=None):
+        dispatched=True if any(r['dispatched'] is True for r in receipts) else None if any(r['dispatched'] is None for r in receipts) else False
+        lines=[r['tool']+' → '+r['status']+(' · '+r['code'] if r.get('code') else '') for r in receipts]
+        reply=detail+('\nRecibos locais: '+'; '.join(lines) if lines else '')
+        if conclusion:reply+='\nConclusão do modelo (não é evidência): '+conclusion
+        return {**base,'status':'EFFECT_VERIFIED' if local_verified else status,'reply':reply,'cloud_tool_receipts':receipts,
+                'cloud_cost_receipts':costs,'dispatched':dispatched,'goal_verified':local_verified}
+    head,sep,goal=text.strip().partition('::')
+    words=head.split()
+    if not sep or len(words)!=4 or [x.casefold() for x in words[:2]]!=['/modelo','operar-publico']:
+        return done('CLOUD_SCOPE_REQUIRED','Use /modelo operar-publico <id> <iniciar|paint|notepad|calculator|cursor|monitor1|monitor2> :: <objetivo público>. A escolha do escopo autoriza somente essa capacidade; monitor envia uma captura pública à nuvem.')
+    _,_,model,scope=words;goal=goal.strip()
+    if scope not in _CLOUD_OPERATION_SCOPES or not _cloud_public_text(goal,4000) or not goal:
+        return done('CLOUD_SCOPE_REQUIRED','Escopo ou objetivo público inválido.')
+    if not _CLOUD_BATCH_LOCK.acquire(False):return done('CLOUD_BUSY','Especialistas de nuvem ocupados.')
+    try:
+        profiles=_cloud_profiles()
+        profile=profiles.get(model)
+        if not profile or profile['paid']:return done('CLOUD_MODEL_REJECTED','Esta rota operacional aceita apenas perfil gratuito cadastrado.')
+        secrets=_cloud_known_secrets(profiles)
+        if any(k in goal or k in profile['instructions'] for k in secrets):
+            return done('CLOUD_INPUT_REJECTED','Possível credencial no objetivo ou instruções.')
+        if model in FREE_REMOTE_MODELS:_,key=_free_remote_key(model)
+        else:_,_,key=_api_key_material(_cloud_slot(model))
+        if not key:return done('CLOUD_KEY_MISSING','Configure a chave local do modelo.')
+        transport=opener if opener is not None else local_http_opener()
+        from urllib.parse import quote
+        data=_free_remote_json(transport,Request(_FREE_REMOTE_BASE+'/model/'+quote(model,safe='/:'),
+            method='GET'),budget,6).get('data')
+        if not isinstance(data,dict) or data.get('id')!=model:
+            return done('CLOUD_MODEL_REJECTED','Identidade do modelo não confirmada.')
+        pricing=data.get('pricing')
+        if not isinstance(pricing,dict) or not {'prompt','completion'}<=pricing.keys() or not all(_free_zero(v) for v in pricing.values()):
+            return done('CLOUD_PRICE_UNCONFIRMED','Preço zero não confirmado; nenhuma inferência enviada.')
+        if scope.startswith('monitor') and 'image' not in ((data.get('architecture') or {}).get('input_modalities') or []):
+            return done('CLOUD_MODALITY_REJECTED','Modelo não anuncia entrada de imagem.')
+        native='tools' in (data.get('supported_parameters') or [])
+        tools=_cloud_tool_specs(scope)
+        all_tools=tools
+        allowed=set(_CLOUD_OPERATION_SCOPES[scope])
+        system=('Voce opera a BrainNet por meio de ferramentas locais autorizadas, nao por acesso direto ao PC. '
+                'Escolha a ferramenta efetiva, nao explique ao usuario como agir. Escopo autorizado: '+scope+
+                '. O resultado do atuador/sensor e a unica evidencia de efeito. Nunca invente sucesso. '
+                'Use no maximo uma acao e uma observacao. Depois do recibo, conclua em portugues.')
+        if not native:system+=(' Responda APENAS JSON valido sem markdown, com exatamente {"tool":"nome","arguments":{}}. '
+            'Ferramentas: '+json.dumps(tools,ensure_ascii=False)+
+            '. Para concluir: {"tool":"final","arguments":{"text":"conclusao baseada em recibo"}}.')
+        if profile['instructions']:system+='\nInstrucoes individuais do operador:\n'+profile['instructions']
+        messages=[{'role':'system','content':system},{'role':'user','content':goal}]
+        for turn in range(3):
+            budget.check_active()
+            op=budget.begin_inference(estimated_tokens=512);usage={};confirmed=False
+            budget.record_inference('openrouter_tool_loop',model,'INFERENCE_RUNNING')
+            try:
+                payload={'model':model,'messages':messages,'max_tokens':512,'stream':False,'usage':{'include':True},
+                         'provider':{'allow_fallbacks':False,'data_collection':'deny',
+                                     'max_price':{'prompt':0,'completion':0,'request':0,'image':0}}}
+                if model in FREE_REMOTE_MODELS:payload['provider']['only']=['nvidia']
+                if native:payload.update(tools=all_tools,tool_choice='auto' if tools else 'none',parallel_tool_calls=False)
+                req=Request(_FREE_REMOTE_BASE+'/chat/completions',data=json.dumps(payload).encode(),
+                            headers={'Content-Type':'application/json','Authorization':'Bearer '+key},method='POST')
+                data=_free_remote_json(transport,req,budget,38)
+                usage=data.get('usage') if isinstance(data.get('usage'),dict) else {}
+                if not _free_zero(usage.get('cost')) or usage.get('is_byok') is True:
+                    return done('CLOUD_COST_UNCONFIRMED','Custo zero não confirmado; nenhuma nova ação autorizada.')
+                costs.append(0)
+                if not _cloud_model_matches(model,data.get('model')):
+                    return done('CLOUD_MODEL_UNCONFIRMED','Modelo retornado diferente do autorizado.')
+                if type(usage.get('completion_tokens')) is not int or not 0<=usage['completion_tokens']<=512:
+                    return done('CLOUD_TOKEN_UNCONFIRMED','Limite de saída não confirmado.')
+                choice=data['choices'][0]
+                raw=choice.get('message') or {}
+                if any(k in json.dumps(raw,ensure_ascii=False) for k in secrets):
+                    return done('CLOUD_SECRET_REJECTED','Resposta descartada por possível credencial.')
+                name,args,cid=_cloud_decode_call(choice,allowed,native)
+                confirmed=True
+            except (ValueError,TypeError,KeyError,IndexError):
+                return done('CLOUD_TOOL_CONTRACT_INVALID','Modelo não devolveu uma chamada de ferramenta válida. Nenhuma nova ação executada.')
+            finally:
+                budget.finish_inference(op,reported_tokens=usage.get('completion_tokens'),
+                                        reported_input_tokens=usage.get('prompt_tokens'),confirmed=confirmed)
+                budget.record_inference('openrouter_tool_loop',model,'INFERENCE_FINISHED' if confirmed else 'INFERENCE_FAILED')
+            if name=='final':
+                if local_verified:return done('EFFECT_VERIFIED','Efeito da ferramenta confirmado de forma independente.',args['text'])
+                if visual_observed:return done('OBSERVED','Imagem observada localmente e enviada ao modelo; interpretação não verificada.',args['text'])
+                return done('CLOUD_GOAL_UNVERIFIED','O modelo concluiu sem efeito local verificado.',args['text'])
+            if turn>=2 or name in used or (attempted and name not in ('inspect_start_menu','observe_monitor')):
+                return done('CLOUD_STEP_LIMIT','Limite de ferramentas atingido. Não repeti nenhuma ação.')
+            used.add(name)
+            if name in ('open_start_menu','open_application','move_own_cursor'):attempted=True
+            budget.check_active()
+            try:result=execute(scope,name,args,budget)
+            except Exception:result={'status':'GOAL_UNVERIFIED','dispatched':None}
+            if not isinstance(result,dict):result={'status':'GOAL_UNVERIFIED','dispatched':None}
+            # Only fixed codes, booleans and explicitly authorized image may cross.
+            status=result.get('status')
+            if not isinstance(status,str) or not status.isascii() or not status.replace('_','').isalnum() or len(status)>64:status='GOAL_UNVERIFIED'
+            code=result.get('code')
+            if not isinstance(code,str) or not code.isascii() or not code.replace('_','').isalnum() or len(code)>64:code=None
+            receipt={'tool':name,'status':status,'code':code,'dispatched':result.get('dispatched') if type(result.get('dispatched')) is bool else None,
+                     'effect_verified':result.get('goal_verified') is True and status=='EFFECT_VERIFIED'}
+            if type(result.get('start_open')) is bool and name=='inspect_start_menu':receipt['start_open']=result['start_open']
+            receipts.append(receipt)
+            local_verified=local_verified or receipt['effect_verified']
+            image=None
+            if name=='observe_monitor' and status=='OBSERVED':
+                image=_cloud_image(result.get('image'))
+                visual_observed=bool(image)
+            if native:
+                messages.append({'role':'assistant','content':None,'tool_calls':[{'id':cid,'type':'function','function':{'name':name,'arguments':json.dumps(args)}}]})
+                messages.append({'role':'tool','tool_call_id':cid,'content':json.dumps(receipt)})
+            else:
+                messages.append({'role':'assistant','content':json.dumps({'tool':name,'arguments':args})})
+                messages.append({'role':'user','content':'Recibo independente da BrainNet: '+json.dumps(receipt)})
+            if image:
+                messages.append({'role':'user','content':[{'type':'text','text':'Quadro público observado agora. Descreva-o e conclua.'},
+                    {'type':'image_url','image_url':{'url':image}}]})
+            # After any effectful attempt or visual observation, give the model
+            # the receipt once, but never permit another effectful call.
+            if attempted or image:
+                allowed=set()
+                tools=[]
+                if native:
+                    # No tools on the final inference; the local receipt remains.
+                    native='final-native'
+        return done('EFFECT_VERIFIED' if local_verified else 'CLOUD_GOAL_UNVERIFIED','Encerrado pelo limite de inferências.')
+    except BudgetExhausted:
+        return done('EFFECT_VERIFIED' if local_verified else 'CLOUD_TIMEOUT','Prazo encerrado; recibos existentes preservados. Não repeti ação.')
+    except HTTPError as exc:
+        return done('EFFECT_VERIFIED' if local_verified else 'CLOUD_UNAVAILABLE','Retorno remoto interrompido (HTTP '+str(exc.code)+'); nenhuma nova tentativa.')
+    except Exception:
+        return done('EFFECT_VERIFIED' if local_verified else 'CLOUD_UNAVAILABLE','Retorno remoto não confirmado; nenhuma nova tentativa.')
     finally:_CLOUD_BATCH_LOCK.release()

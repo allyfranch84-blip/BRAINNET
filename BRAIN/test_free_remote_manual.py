@@ -349,3 +349,94 @@ def test_cloud_secret_in_task_or_instructions_rejected(cloud_vault):
     assert backend.cloud_specialist_batch('Objetivo',jobs,True,False,opener=t)['status']=='SECRET_REJECTED'
     assert backend.cloud_specialist_catalog('save',cloud_profile(model,instructions='fixture-key-thinking'))['status']=='SECRET_REJECTED'
     t.assert_not_called()
+
+
+def op_catalog(model=MODEL,native=True,vision=False):
+    return body({'data':{'id':model,'pricing':{'prompt':'0','completion':'0'},
+            'supported_parameters':['tools'] if native else [],
+            'architecture':{'input_modalities':['text','image'] if vision else ['text']}}})
+
+def op_response(message,finish='stop',model=MODEL):
+    return body({'model':model,'usage':{'cost':0,'prompt_tokens':15,'completion_tokens':25},
+                 'choices':[{'finish_reason':finish,'message':message}]})
+
+def op_tool(name,args=None,ident='call_fixture'):
+    return op_response({'content':None,'tool_calls':[{'id':ident,'type':'function',
+            'function':{'name':name,'arguments':json.dumps(args or {})}}]},'tool_calls')
+
+def op_command(scope='iniciar',goal='Abra o menu Iniciar.'):
+    return '/modelo operar-publico '+MODEL+' '+scope+' :: '+goal
+
+def test_remote_native_tool_loop_real_local_receipt_not_model_claim(cloud_vault):
+    assert backend._store_api_key('openrouter_super','fixture-super-key')['ok']
+    transport=Mock(side_effect=[op_catalog(),op_tool('inspect_start_menu'),op_tool('open_start_menu',ident='call_2'),
+                                op_response({'content':'O menu está aberto.'})])
+    execute=Mock(side_effect=[{'status':'OBSERVED','start_open':False,'dispatched':False},
+                              {'status':'EFFECT_VERIFIED','goal_verified':True,'dispatched':True,'private_window':'do not send'}])
+    r=backend.cloud_operational_command(op_command(),budget(),execute,opener=transport)
+    assert r['goal_verified'] and r['status']=='EFFECT_VERIFIED' and r['dispatched']
+    assert [c.args[1] for c in execute.call_args_list]==['inspect_start_menu','open_start_menu']
+    final=json.loads(transport.call_args.args[0].data)
+    assert final['tool_choice']=='none'
+    assert 'EFFECT_VERIFIED' in str(final['messages']) and 'private_window' not in str(final)
+    assert 'fixture-super-key' not in str(final) and r['semantic_learning_blocked']
+
+def test_remote_json_decoder_for_no_native_tools(cloud_vault):
+    assert backend._store_api_key('openrouter_super','fixture-super-key')['ok']
+    transport=Mock(side_effect=[op_catalog(native=False),
+        op_response({'content':'{"tool":"open_start_menu","arguments":{}}'}),
+        op_response({'content':'{"tool":"final","arguments":{"text":"Aberto."}}'})])
+    execute=Mock(return_value={'status':'EFFECT_VERIFIED','goal_verified':True,'dispatched':True})
+    r=backend.cloud_operational_command(op_command(),budget(),execute,opener=transport)
+    assert r['status']=='EFFECT_VERIFIED';execute.assert_called_once()
+    assert 'tools' not in json.loads(transport.call_args.args[0].data)
+
+def test_remote_tool_scope_no_arbitrary_action_or_claim(cloud_vault):
+    assert backend._store_api_key('openrouter_super','fixture-super-key')['ok']
+    for reply in [op_tool('open_application'),op_tool('open_start_menu',{'command':'evil'}),
+                  op_response({'content':'Abri o menu.'})]:
+        transport=Mock(side_effect=[op_catalog(),reply])
+        execute=Mock()
+        r=backend.cloud_operational_command(op_command(),budget(),execute,opener=transport)
+        assert not r['goal_verified'] and not r['dispatched']
+        execute.assert_not_called()
+
+def test_remote_effect_not_repeated_after_uncertain_receipt(cloud_vault):
+    assert backend._store_api_key('openrouter_super','fixture-super-key')['ok']
+    transport=Mock(side_effect=[op_catalog(),op_tool('open_start_menu'),op_tool('open_start_menu',ident='repeat')])
+    execute=Mock(return_value={'status':'GOAL_UNVERIFIED','dispatched':True})
+    r=backend.cloud_operational_command(op_command(),budget(),execute,opener=transport)
+    assert not r['goal_verified'] and r['dispatched'] is True
+    execute.assert_called_once()
+
+def test_remote_single_public_visual_frame_and_no_other_private_data(cloud_vault):
+    import base64
+    assert backend._store_api_key('openrouter_super','fixture-super-key')['ok']
+    image='data:image/jpeg;base64,'+base64.b64encode(b'\xff\xd8\xfffixture').decode()
+    transport=Mock(side_effect=[op_catalog(vision=True),op_tool('observe_monitor'),
+                                op_response({'content':'Vejo uma interface.'})])
+    execute=Mock(return_value={'status':'OBSERVED','code':'MONITOR_FRAME_CAPTURED','image':image,'dispatched':False,'private_title':'secret-title'})
+    r=backend.cloud_operational_command(op_command('monitor1','Descreva o monitor público.'),budget(),execute,opener=transport)
+    assert r['status']=='OBSERVED' and not r['goal_verified'] and not r['dispatched']
+    final=json.loads(transport.call_args.args[0].data)
+    assert final['messages'][-1]['content'][1]['image_url']['url']==image
+    assert 'secret-title' not in str(final) and image not in str(r)
+    execute.assert_called_once()
+
+def test_remote_visual_requires_explicit_scope_and_model_modalities(cloud_vault):
+    assert backend._store_api_key('openrouter_super','fixture-super-key')['ok']
+    execute=Mock();transport=Mock(return_value=op_catalog(vision=False))
+    r=backend.cloud_operational_command(op_command('monitor2'),budget(),execute,opener=transport)
+    assert r['status']=='CLOUD_MODALITY_REJECTED'
+    execute.assert_not_called();assert transport.call_count==1
+    transport=Mock()
+    assert backend.cloud_operational_command('/modelo operar-publico '+MODEL+' :: observe',budget(),execute,opener=transport)['status']=='CLOUD_SCOPE_REQUIRED'
+    transport.assert_not_called()
+
+def test_cloud_tool_bridge_has_explicit_authority_and_no_arbitrary_command_dispatch():
+    tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8'))
+    adapter=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=='_cloud_local_tool')
+    src=ast.unparse(adapter)
+    assert 'current_authorization()' in src and 'current_task_budget.get()' in src
+    assert '_open_native_start_menu(budget)' in src and 'open_application(scope' in src
+    assert 'self.send_command(' not in src and 'eval(' not in src and 'exec(' not in src
