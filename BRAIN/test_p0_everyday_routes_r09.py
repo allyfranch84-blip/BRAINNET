@@ -326,3 +326,103 @@ def test_sequence_real_sensor_waits_for_visible_host_without_duplicate_input(sta
     result=execute_system_sequence(system_sequence('abra o menu iniciar e clique em configurações'),run,lambda:None)
     assert result['goal_verified'] and len(result['sequence_results'])==2
     marker.assert_called_once()
+
+
+def temporal_grid(value=0, *, second=False):
+    import numpy as np
+    a=np.zeros((36,64,3),dtype=np.uint8)
+    if value:a[10:30,12:48]=value
+    b=np.zeros_like(a)
+    if second:b[4:20,5:25]=100
+    return {(1,0,0,1920,1080):a,(2,1920,0,1600,900):b}
+
+
+def test_temporal_stable_transition_and_return_are_not_semantic_evidence():
+    from visual_attention import TemporalScreenTransition
+    t=[0.];current=[temporal_grid()]
+    observer=TemporalScreenTransition(lambda:current[0],clock=lambda:t[0])
+    observer.begin()
+    def sample(value,steps=3):
+        current[0]=temporal_grid(value)
+        for _ in range(steps):
+            t[0]+=.15;observer.sample()
+    sample(70)
+    first=observer.receipt()
+    assert first['status']=='ONE_STABLE_CHANGE' and first['stable_changes']==1
+    assert len(first['regions'])==1 and first['regions'][0]['monitor']==1
+    assert first['semantic_verified'] is False and first['action_authorized'] is False
+    sample(0)
+    result=observer.receipt()
+    assert result['status']=='RETURNED_TO_BASELINE' and result['stable_changes']==2
+    assert result['regions']==[]
+    observer.close()
+    assert observer.before is observer.last is observer.settled is observer.candidate is None
+
+
+def test_animation_is_not_counted_as_multiple_settled_states():
+    from visual_attention import TemporalScreenTransition
+    t=[0.];current=[temporal_grid()]
+    v=TemporalScreenTransition(lambda:current[0],clock=lambda:t[0]);v.begin()
+    for value in (30,60,90,120,120,120):
+        t[0]+=.15;current[0]=temporal_grid(value);v.sample()
+    assert v.receipt()['stable_changes']==1
+    assert v.receipt()['changed_samples']==4
+    assert v.receipt()['status']=='ONE_STABLE_CHANGE'
+    # One tiny moving cursor should not count as a second scene.
+    current[0]=temporal_grid(120)
+    current[0][(1,0,0,1920,1080)][0,0]=255
+    t[0]+=.15;v.sample()
+    assert v.receipt()['stable_changes']==1
+
+
+def test_start_visual_observation_does_not_require_visible_named_host():
+    from visual_attention import TemporalScreenTransition
+    t=[0.];current=[temporal_grid()];key=Mock()
+    def press():
+        key();current[0]=temporal_grid(100)
+    v=TemporalScreenTransition(lambda:current[0],clock=lambda:t[0])
+    def sleep(x):t[0]+=x
+    sense=Mock(return_value=False)
+    r=execute_start_menu(is_open=sense,press_start=press,check_active=lambda:None,authorize=lambda _:None,
+                         suspend_focus=lambda _:None,clock=lambda:t[0],sleep=sleep,visual=v)
+    assert r['status']=='VISUAL_TRANSITION_OBSERVED' and r['visual_transition']['stable_changes']==1
+    assert not r['goal_verified'] and r['dispatched']
+    key.assert_called_once()
+    assert sense.call_count==3  # pre-action twice, post-observation once
+
+
+def test_two_temporal_changes_do_not_dispatch_next_action_blindly():
+    from visual_attention import TemporalScreenTransition
+    from system_intent import system_sequence,execute_system_sequence
+    t=[0.];current=[temporal_grid()];key=Mock()
+    def press():
+        key();current[0]=temporal_grid(100)
+    v=TemporalScreenTransition(lambda:current[0],clock=lambda:t[0])
+    def sleep(x):
+        t[0]+=x
+        if t[0]>=1.0:current[0]=temporal_grid()
+    r=execute_start_menu(is_open=lambda:False,press_start=press,check_active=lambda:None,authorize=lambda _:None,
+                         suspend_focus=lambda _:None,clock=lambda:t[0],sleep=sleep,visual=v)
+    assert r['status']=='VISUAL_EFFECT_UNCERTAIN'
+    assert r['visual_transition']['status']=='RETURNED_TO_BASELINE'
+    run=Mock(return_value=r)
+    result=execute_system_sequence(system_sequence('abra o menu iniciar e clique em configurações'),run,lambda:None)
+    assert run.call_count==1 and not result['goal_verified']
+    key.assert_called_once()
+
+
+def test_visual_transition_allows_scoped_target_search_but_not_learning():
+    from system_intent import system_sequence,execute_system_sequence,settings_candidates
+    plan=system_sequence('abra o menu iniciar e clique em configurações')
+    run=Mock(side_effect=[
+        {'status':'VISUAL_TRANSITION_OBSERVED','dispatched':True,'goal_verified':False,'reply':'mudou',
+         'visual_transition':{'status':'ONE_STABLE_CHANGE'}},
+        {'status':'TARGET_REQUIRED','dispatched':False,'goal_verified':False,'reply':'alvo ausente'}])
+    r=execute_system_sequence(plan,run,lambda:None)
+    assert run.call_count==2 and not r['goal_verified']
+    assert 'Etapas restantes não executadas' not in r['reply']
+    row={'process_id':42,'control_type':'ListItemControl','is_enabled':True,'is_offscreen':False,
+         'is_password':False,'runtime_id':[1,2],'name':'Configurações','rect':[500,600,600,650]}
+    assert len(settings_candidates([row],42,(0,0,1920,1080),(400,500,900,900)))==1
+    assert not settings_candidates([row],42,(0,0,1920,1080),(0,0,200,200))
+    assert not settings_candidates([row],43,(0,0,1920,1080))

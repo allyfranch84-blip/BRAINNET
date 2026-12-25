@@ -591,6 +591,102 @@ def preview_displays():
     return sorted(displays, key=lambda row:row['number'])
 
 
+
+class TemporalScreenTransition:
+    """Tiny volatile color grids: count settled transitions, not animation frames.
+
+    Only screen change is observed. The receipt never asserts a window identity,
+    action causation or permission. The final changed area can guide a new target
+    search, but must not be used as a click coordinate.
+    """
+    def __init__(self, capture, *, clock=time.monotonic):
+        self.capture=capture;self.clock=clock
+        self.before=self.last=self.settled=None
+        self.transitions=0;self.changed_samples=0;self.samples=0
+        self.candidate=None;self.candidate_since=0.;self.last_transition=0.
+        self.invalid=False;self.started=0.;self.closed=False
+
+    @staticmethod
+    def differences(a,b):
+        import numpy as np
+        if a is None or b is None or a.keys()!=b.keys():return None
+        areas=[]
+        for key,first in a.items():
+            last=b[key]
+            if first.shape!=last.shape:return None
+            delta=np.max(np.abs(first.astype(np.int16)-last.astype(np.int16)),axis=2)
+            mask=delta>=18
+            # Ignore isolated cursor movement, clock and small text changes.
+            if np.count_nonzero(mask)<max(12,mask.size*.015):continue
+            ys,xs=np.where(mask)
+            n,l,t,w,h=key;gh,gw=mask.shape
+            areas.append({'monitor':n,'rect':(l+int(xs.min()*w/gw),t+int(ys.min()*h/gh),
+                           l+math.ceil((xs.max()+1)*w/gw),t+math.ceil((ys.max()+1)*h/gh)),
+                          'changed_fraction':round(float(mask.mean()),4)})
+        return areas
+
+    def begin(self):
+        self.started=self.clock()
+        try:self.before=self.last=self.settled=self.capture()
+        except Exception:self.invalid=True
+        if not self.before:self.invalid=True
+
+    def sample(self):
+        if self.invalid:return
+        try:
+            now=self.clock();current=self.capture()
+            step=self.differences(self.last,current)
+            delta=self.differences(self.settled,current)
+            if step is None or delta is None:
+                self.invalid=True;return
+            self.samples+=1;self.changed_samples+=int(bool(step))
+            if delta:
+                if self.candidate is None or self.differences(self.candidate,current):
+                    self.candidate=current;self.candidate_since=now
+                elif now-self.candidate_since>=.25:
+                    self.transitions+=1;self.last_transition=now
+                    self.settled=current;self.candidate=None
+            else:self.candidate=None
+            self.last=current
+        except Exception:self.invalid=True
+
+    def receipt(self):
+        areas=self.differences(self.before,self.last) if not self.invalid else None
+        if self.invalid or areas is None or self.samples<2:state='UNAVAILABLE'
+        elif self.candidate is not None:state='UNSTABLE'
+        elif self.transitions>=2 and not areas:state='RETURNED_TO_BASELINE'
+        elif self.transitions>=2:state='MULTIPLE_STABLE_CHANGES'
+        elif self.transitions==1 and areas:state='ONE_STABLE_CHANGE'
+        elif self.changed_samples:state='TRANSIENT_CHANGE'
+        else:state='NO_CHANGE'
+        return {'status':state,'stable_changes':self.transitions,'changed_samples':self.changed_samples,
+                'samples':self.samples,'regions':areas or [],'elapsed_ms':round((self.clock()-self.started)*1000),
+                'semantic_verified':False,'action_authorized':False}
+
+    def close(self):
+        self.before=self.last=self.settled=self.candidate=None
+        self.closed=True
+
+
+def capture_transition_grid():
+    """Capture locally via the existing MSS backend and immediately reduce to 64x36."""
+    import cv2
+    import numpy as np
+    import mss
+    from execution_authority import require_action_allowed
+    require_action_allowed('CAPTURE_SCREEN')
+    displays=preview_displays()
+    if not 1<=len(displays)<=4:raise RuntimeError('DISPLAY_TOPOLOGY')
+    result={}
+    with mss.mss() as camera:
+        for d in displays:
+            key=tuple(d[k] for k in ('number','left','top','width','height'))
+            rect={k:d[k] for k in ('left','top','width','height')}
+            raw=np.asarray(camera.grab(rect))
+            if raw.shape[:2]!=(d['height'],d['width']):raise RuntimeError('DISPLAY_CHANGED')
+            result[key]=cv2.resize(raw[:,:,:3],(64,36),interpolation=cv2.INTER_AREA)
+    return result
+
 def _preview_analysis(frame, previous, display, search, hint=None, weight=0., region=None, motion=None):
     """Fast peripheral scan; the selected region drives a full-resolution detail sample."""
     import cv2

@@ -4855,11 +4855,15 @@ class BrainnetBridge:
         lock=WindowsAppResolver._start_menu_lock
         if not lock.acquire(blocking=False):return {'status':'BUSY','reply':'Outra operação do menu está em andamento.','logs':[],'dispatched':False}
         try:
+            transition=None
             def run(step):
+                nonlocal transition
                 if step['capability']=='open_start_menu':
-                    return self._open_native_start_menu(budget,activation=step['activation'])
+                    result=self._open_native_start_menu(budget,activation=step['activation'])
+                    transition=result.get('visual_transition')
+                    return result
                 if step['capability']=='open_settings_from_start':
-                    return invoke_settings_from_start(self,budget)
+                    return invoke_settings_from_start(self,budget,transition=transition)
                 return {'status':'TARGET_REQUIRED','reply':'Etapa não vinculada.','dispatched':False}
             return execute_system_sequence(plan,run,budget.check_active)
         finally:lock.release()
@@ -4894,9 +4898,22 @@ class BrainnetBridge:
                     try:user32.keybd_event(0x5B,0,0,0)
                     finally:user32.keybd_event(0x5B,0,2,0)
                 action=(lambda:invoke_start_button(self,budget,is_open,suspend_master_shell_focus)) if activation=='invoke' else press_start
-                result=execute_start_menu(is_open=is_open,press_start=action,
-                    check_active=budget.check_active,authorize=require_action_allowed,
-                    suspend_focus=suspend_master_shell_focus,activation=activation)
+                from visual_attention import TemporalScreenTransition,capture_transition_grid
+                attention=getattr(self._kernel,'visual_attention',None)
+                visual=TemporalScreenTransition(capture_transition_grid) if attention is None or attention.allow_capture else None
+                try:
+                    result=execute_start_menu(is_open=is_open,press_start=action,
+                        check_active=budget.check_active,authorize=require_action_allowed,
+                        suspend_focus=suspend_master_shell_focus,activation=activation,visual=visual)
+                finally:
+                    if visual is not None:visual.close()
+                transition=result.get('visual_transition')
+                if transition:
+                    result['reply']+=f"\nVisão temporal: {transition['status']} · {transition['stable_changes']} mudanças estáveis · {transition['changed_samples']}/{transition['samples']} quadros alterados · {transition['elapsed_ms']} ms."
+                    if transition['stable_changes']>=2:
+                        result['reply']+=" Possível perda de foco ou nova transição; não implica fechamento."
+                    if transition['regions']:
+                        result['reply']+=" Monitores alterados: "+', '.join(str(r['monitor']) for r in transition['regions'])+'.'
                 # The last actual sensor observation, not a new or inferred state.
                 details=[{k:r.get(k) for k in ('class','foreground','size_ok','dwm_hr','cloaked','hits')}
                          for r in observation.get('candidates',[])][:8]

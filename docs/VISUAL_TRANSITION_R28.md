@@ -1,0 +1,8 @@
+# R28 — verificação temporal visual após o ato
+
+Pedido de Henrique: acompanhar quantas vezes a tela muda, sem bloquear a verificação somente pela identidade da janela. R27 retornou CLOSED / 0 candidatos / foco UNKNOWN.
+
+- Captura MSS local, reduzida a grade BGR 64×36 por monitor; até 4 monitores, sem OCR, VLM, rede ou gravação. O baseline é imediatamente anterior à entrada com isolamento de foco. A amostragem ocorre somente por 2,4 s após a entrada, cerca de 150 ms entre quadros.
+- Compara mudança material, distingue quadros alterados de plateaus estáveis (250 ms). Uma mudança estável é evidência visual, duas ou retorno ao baseline sinalizam outra transição, possível perda de foco. Animações sem estabilização não contam como novas situações. Nenhuma mudança por si só é comprovação de um objetivo semântico ou autorização.
+- A sequência pode continuar **procurando** o controle Configurações na região efetivamente alterada sem exigir uma classe/HWND Iniciar específico. Pontos internos apenas levantam superfícies do shell; não são coordenadas de clique. O acionamento exige UIA atual, controle único de semântica exata, owner, região, identidade, ponto, padrão de invocação e autorização local. O alvo jamais é inferido do centro da mudança. Se voltou ao baseline, está instável ou houve mais de uma transição sem confirmação nativa, não tenta a segunda etapa.
+- Registra contagens, estados e monitores, preservando a diferença entre mudança observada e objetivo confirmado. A aprendizagem continua bloqueada sem efeito semântico confirmado. Os testes simulam os recibos e não substituem validação no PC.
