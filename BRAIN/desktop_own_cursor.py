@@ -116,7 +116,7 @@ class DesktopOwnCursor:
     def _rects(self):
         return [tuple(m['rect']) for m in self._topology()]
 
-    def run(self,gesture,distance,position,cancel,deadline):
+    def run(self,gesture,distance,position,cancel,deadline,*,motion_examples=()):
         if not self.lock.acquire(blocking=False):return {'status':'BUSY','trajectory':[]}
         done=threading.Event();state={'trajectory':[],'status':'PENDING'}
         try:
@@ -135,7 +135,7 @@ class DesktopOwnCursor:
                         points,target=plan_owned_cursor_test(monitors,origin,2 if distance is None else distance)
                     else:
                         points,target=(plan_monitor_path(monitors,origin,distance) if gesture=='monitor'
-                                       else plan_point_path(monitors,origin,distance))
+                                       else plan_point_path(monitors,origin,distance,examples=motion_examples,motion_receipt=state))
                     state['target_monitor']=target
                     state['expected_position']=points[-1]
                 else:
