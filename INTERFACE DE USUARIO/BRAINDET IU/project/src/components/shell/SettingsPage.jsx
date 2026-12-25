@@ -105,7 +105,131 @@ export default function SettingsPage({theme,onToggleTheme,browserPreference,onBr
    {apiKeyNotice&&<small role="status">{apiKeyNotice}</small>}
    <small>Cada modelo usa sua própria chave, se configurada. Se não houver, usa somente a chave padrão opcional do OpenRouter; nunca a chave do outro modelo. Salvar não envia nada. Variáveis de ambiente anteriores continuam válidas.</small>
   </section>
+  <CloudSpecialistPanel kernel={kernel} card={card} line={line}/>
   <section className="bn-settings-card" style={card}><h2 style={{fontSize:20}}>ChatGPT e colaboração</h2><RemoteChatLauncher kernel={kernel}/></section>
   <section className="bn-settings-card" style={card}><h2 style={{fontSize:20}}>Organização da Home</h2><p>Arraste os blocos para reorganizá-los dentro de Sistema ou Habilidades.</p><button className="bn-field" disabled={!homeLayout.ready} onClick={homeLayout.reset}>Restaurar disposição original</button>{homeLayout.notice&&<small role="status">{homeLayout.notice}</small>}</section>
  </div>;
+}
+
+
+const CLOUD_ROLE_LABEL={thinking:"Pensamento",action:"Ação · proposta",vision:"Visão",review:"Revisão",general:"Geral"};
+const newCloudProfile=()=>({model:"",role:"general",instructions:"",paid:false,prompt_cap:0,completion_cap:0});
+const newCloudJob=()=>({model:"",task:"",image:null});
+function CloudSpecialistPanel({kernel,card,line}){
+ const [models,setModels]=useState([]);
+ const [form,setForm]=useState(null);
+ const [editing,setEditing]=useState(false);
+ const [busy,setBusy]=useState(false);
+ const [notice,setNotice]=useState("");
+ const [objective,setObjective]=useState("");
+ const [jobs,setJobs]=useState([newCloudJob()]);
+ const [isPublic,setIsPublic]=useState(false);
+ const [paidOK,setPaidOK]=useState(false);
+ const [result,setResult]=useState(null);
+ const supported=kernel.bridge==="pywebview";
+ const validModels=models.filter(m=>m.key_configured);
+ const paid=jobs.some(j=>models.find(m=>m.model===j.model)?.paid);
+ async function refresh(){
+  const r=await kernel.call("cloud_specialist_settings","list");
+  if(!r?.ok)throw Error(r?.status||"CATALOG_UNAVAILABLE");
+  setModels(r.models||[]);
+ }
+ useEffect(()=>{if(supported)refresh().catch(()=>setNotice("Catálogo local ainda indisponível."));},[supported,kernel.call]);
+ const patchForm=(p)=>setForm(prev=>({...prev,...p}));
+ function edit(m){
+  setEditing(true);setForm({model:m.model,role:m.role,instructions:m.instructions,paid:m.paid,prompt_cap:m.prompt_cap,completion_cap:m.completion_cap});
+ }
+ async function save(){
+  setBusy(true);setNotice("");
+  try{
+    const r=await kernel.call("cloud_specialist_settings","save",form);
+    if(!r?.ok)throw Error(r?.status||"Não salvo");
+    setModels(r.models); const row=r.models.find(m=>m.model===form.model);
+    setForm(null);setIsPublic(false);setPaidOK(false);
+    // The secret is never an HTML input or a bridge argument.
+    if(row&&!row.key_configured){
+      const k=await kernel.call("api_key_settings","edit",row.slot);
+      setNotice(k?.status==="SAVED"?"Especialista e chave individual salvos.":"Cadastro salvo; chave ainda não confirmada.");
+      await refresh();
+    }else setNotice("Especialista salvo.");
+  }catch(e){setNotice("Não confirmei o cadastro ("+e.message+").");}
+  finally{setBusy(false);}
+ }
+ async function keyAction(action,slot){
+  setBusy(true);setNotice("");
+  try{const r=await kernel.call("api_key_settings",action,slot);if(!r?.ok)throw Error(r?.status||"Indisponível");
+   await refresh();setNotice(r.status==="CANCELLED"?"Operação cancelada.":"Cofre individual atualizado.");
+  }catch(e){setNotice("Cofre não confirmado ("+e.message+").");}finally{setBusy(false);}
+ }
+ function updateJob(i,patch){
+  setJobs(prev=>prev.map((j,n)=>n===i?{...j,...patch}:j));setIsPublic(false);setPaidOK(false);
+ }
+ async function chooseImage(i,file){
+  if(!file){updateJob(i,{image:null});return;}
+  setBusy(true);
+  try{
+   if(!["image/png","image/jpeg"].includes(file.type)||file.size>8*1024*1024)throw Error();
+   const bitmap=await createImageBitmap(file);
+   try{
+    const scale=Math.min(1,1024/Math.max(bitmap.width,bitmap.height));
+    const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+    const ctx=canvas.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+    const image=canvas.toDataURL("image/jpeg",.8);
+    if(image.length>1400000)throw Error();
+    updateJob(i,{image});setNotice("Imagem selecionada. Somente será enviada no lote confirmado.");
+   }finally{bitmap.close();}
+  }catch{updateJob(i,{image:null});setNotice("Imagem não aceita. Use PNG/JPEG de até 8 MB.");}
+  finally{setBusy(false);}
+ }
+ async function run(){
+  setBusy(true);setResult(null);setNotice("");
+  try{
+   const r=await kernel.call("cloud_specialist_run",objective,jobs,isPublic,paidOK);
+   if(!r?.ok){setNotice("Lote não iniciado: "+(r?.status||"indisponível")+(r?.model?" · "+r.model:""));return;}
+   setResult(r.results);setNotice("Lote retornado. Resultados são propostas não verificadas.");
+  }catch{setNotice("Resultado do lote não confirmado. Não repetimos chamadas.");}
+  finally{setBusy(false);setIsPublic(false);setPaidOK(false);}
+ }
+ const canRun=supported&&!busy&&isPublic&&(!paid||paidOK)&&objective.trim()&&jobs.every(j=>j.model&&j.task.trim())&&new Set(jobs.map(j=>j.model)).size===jobs.length;
+ return <section className="bn-settings-card" style={card}>
+  <h2 style={{fontSize:20}}>Especialistas de nuvem</h2>
+  <p>Cadastre modelos de chat pelo ID oficial do <a href="https://openrouter.ai/models" target="_blank" rel="noreferrer">OpenRouter</a>. Cada modelo tem função, instruções e chave próprias. Os dados do cadastro são locais; a chave fica no cofre do Windows.</p>
+  <button className="bn-field" disabled={!supported||busy} onClick={()=>{setEditing(false);setForm(newCloudProfile());}}>+ Adicionar modelo</button>
+  {form&&<div style={{display:"grid",gap:10,border:"1px solid var(--edge)",padding:12,borderRadius:12}}>
+   <label>ID oficial do modelo <input className="bn-field" disabled={editing||busy} value={form.model} maxLength={160} placeholder="autor/modelo:free" onChange={e=>patchForm({model:e.target.value.trim()})}/></label>
+   <label>Especialidade <select className="bn-field" disabled={busy} value={form.role} onChange={e=>patchForm({role:e.target.value})}>{Object.entries(CLOUD_ROLE_LABEL).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+   <label>Instruções individuais (não inclua segredos)<textarea className="bn-field" rows={3} maxLength={1200} disabled={busy} value={form.instructions} onChange={e=>patchForm({instructions:e.target.value})}/></label>
+   <label><input type="checkbox" checked={form.paid} disabled={busy} onChange={e=>patchForm({paid:e.target.checked,prompt_cap:0,completion_cap:0})}/> Permitir cobrança neste modelo (exige confirmação em cada lote)</label>
+   {form.paid&&<><label>Limite entrada (USD / milhão de tokens) <input type="number" min="0" max="100" step="0.01" value={form.prompt_cap} disabled={busy} onChange={e=>patchForm({prompt_cap:Number(e.target.value)})}/></label>
+    <label>Limite saída (USD / milhão de tokens) <input type="number" min="0" max="100" step="0.01" value={form.completion_cap} disabled={busy} onChange={e=>patchForm({completion_cap:Number(e.target.value)})}/></label>
+    <small>Limites de tarifa, não de gasto total. Defina também um limite de crédito na chave OpenRouter. Taxas extras não são autorizadas.</small></>}
+   <div style={line}><button className="bn-field" disabled={busy||!form.model} onClick={save}>Salvar e configurar chave</button><button className="bn-field" disabled={busy} onClick={()=>setForm(null)}>Cancelar</button></div>
+  </div>}
+  {models.map(m=><div key={m.model} style={{borderTop:"1px solid var(--edge)",paddingTop:10,display:"grid",gap:8}}>
+   <strong style={{overflowWrap:"anywhere"}}>{m.model}</strong><small>{CLOUD_ROLE_LABEL[m.role]} · {m.paid?"Pago":"Somente gratuito"} · {m.key_configured?"Chave individual configurada":"Chave individual ausente"}</small>
+   <div style={line}><button className="bn-field" disabled={busy} onClick={()=>edit(m)}>Editar função e instruções</button>
+    <button className="bn-field" disabled={busy} onClick={()=>keyAction("edit",m.slot)}>{m.key_stored?"Trocar chave":"Salvar chave"}</button>
+    <button className="bn-field" disabled={busy||!m.key_stored} onClick={()=>keyAction("remove",m.slot)}>Remover chave</button></div>
+  </div>)}
+  <h3>Equipe de especialistas</h3>
+  <p>Até três modelos diferentes trabalham em paralelo, cada qual com sua subtarefa. Nenhum acesso à tela, histórico ou memória é enviado automaticamente.</p>
+  <label>Objetivo público comum <textarea className="bn-field" rows={3} maxLength={2000} disabled={busy} value={objective} onChange={e=>{setObjective(e.target.value);setIsPublic(false);setPaidOK(false);}}/></label>
+  {jobs.map((j,i)=>{const m=models.find(x=>x.model===j.model);return <div key={i} style={{border:"1px solid var(--edge)",borderRadius:12,padding:12,display:"grid",gap:8}}>
+   <div style={line}><strong>Subtarefa {i+1}</strong>{jobs.length>1&&<button className="bn-field" disabled={busy} onClick={()=>{setJobs(prev=>prev.filter((_,n)=>n!==i));setIsPublic(false);setPaidOK(false);}}>Remover</button>}</div>
+   <select className="bn-field" aria-label={"Modelo da subtarefa "+(i+1)} disabled={busy} value={j.model} onChange={e=>updateJob(i,{model:e.target.value,image:null})}><option value="">Selecione um modelo com chave</option>{validModels.map(x=><option key={x.model} value={x.model}>{CLOUD_ROLE_LABEL[x.role]} · {x.model}</option>)}</select>
+   <textarea className="bn-field" aria-label={"Descrição da subtarefa "+(i+1)} rows={3} disabled={busy} maxLength={2000} value={j.task} onChange={e=>updateJob(i,{task:e.target.value})} placeholder="O que este especialista deve resolver?"/>
+   {m?.role==="vision"&&<label>Imagem pública opcional (PNG/JPEG) <input type="file" accept="image/png,image/jpeg" disabled={busy} onChange={e=>chooseImage(i,e.target.files?.[0])}/>{j.image&&<img src={j.image} alt="Imagem que será enviada" style={{maxWidth:180,maxHeight:100,display:"block"}}/>}</label>}
+   {m?.instructions&&<details><summary>Instruções que serão enviadas</summary><p style={{whiteSpace:"pre-wrap"}}>{m.instructions}</p></details>}
+   {m?.paid&&<small>Tarifas máximas: entrada USD {m.prompt_cap}/M, saída USD {m.completion_cap}/M.</small>}
+  </div>})}
+  <button className="bn-field" disabled={busy||jobs.length>=3} onClick={()=>{setJobs(prev=>[...prev,newCloudJob()]);setIsPublic(false);setPaidOK(false);}}>+ Subtarefa paralela</button>
+  <label><input type="checkbox" checked={isPublic} disabled={busy} onChange={e=>setIsPublic(e.target.checked)}/> Confirmo que o objetivo, subtarefas, instruções e imagens selecionadas são públicos e podem ser enviados ao OpenRouter e aos provedores.</label>
+  {paid&&<label><input type="checkbox" checked={paidOK} disabled={busy} onChange={e=>setPaidOK(e.target.checked)}/> Autorizo cobrança pelos modelos pagos selecionados neste lote, dentro das tarifas configuradas.</label>}
+  <button className="bn-field" disabled={!canRun} onClick={run}>{busy?"Processando…":"Executar equipe em paralelo"}</button>
+  {notice&&<small role="status">{notice}</small>}
+  {result&&<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(230px,1fr))",gap:10}}>{result.map(r=><div key={r.model} style={{border:"1px solid var(--edge)",borderRadius:12,padding:12,overflowWrap:"anywhere"}}>
+   <strong>{CLOUD_ROLE_LABEL[r.role]} · {r.model}</strong><p>{r.status}{typeof r.elapsed_s==="number"?" · "+r.elapsed_s+" s":""}{typeof r.cost_usd_reported==="number"?" · USD "+r.cost_usd_reported:" · custo não confirmado"}</p>
+   {r.text&&<p style={{whiteSpace:"pre-wrap"}}>{r.text}</p>}<small>Não comprova execução ou aprendizagem.</small>
+  </div>)}</div>}
+ </section>;
 }

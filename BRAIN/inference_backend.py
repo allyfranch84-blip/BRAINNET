@@ -943,6 +943,116 @@ API_KEY_PROVIDERS={
 FREE_REMOTE_KEY_SLOTS={FREE_REMOTE_MODELS[0]:'openrouter_super',FREE_REMOTE_MODELS[1]:'openrouter_ultra'}
 
 
+
+# Catalog metadata only, outside the checkout. Keys remain in WinCred.
+_CLOUD_CATALOG_LOCK=threading.RLock()
+_CLOUD_BATCH_LOCK=threading.Lock()
+_CLOUD_ROLES=('thinking','action','vision','review','general')
+_CLOUD_MAX_MODELS=24
+
+def _cloud_catalog_path():
+    root=os.getenv('LOCALAPPDATA')
+    if not root or not Path(root).is_absolute():
+        raise ValueError('LOCALAPPDATA unavailable')
+    return Path(root)/'BRAINNET'/'cloud_specialists_v1.json'
+
+def _cloud_model_id(value):
+    import re
+    return isinstance(value,str) and len(value)<=160 and bool(re.fullmatch(
+        r'[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*(?::free)?',value))
+
+def _cloud_slot(model):
+    import hashlib
+    return FREE_REMOTE_KEY_SLOTS.get(model) or 'cloud_'+hashlib.sha256(model.encode()).hexdigest()
+
+def _cloud_public_text(value, limit):
+    import re
+    return (isinstance(value,str) and len(value.encode('utf-8'))<=limit
+        and not re.search(r'(?i)\b(?:sk-(?:or-v1-)?[a-z0-9_-]{12,}|nvapi-[a-z0-9_-]+|bearer\s+\S+|(?:senha|password|api[_ -]?key)\s*[:=]\s*\S+)',value))
+
+def _cloud_profile(value):
+    if not isinstance(value,dict) or set(value)!= {'model','role','instructions','paid','prompt_cap','completion_cap'}:
+        raise ValueError('invalid profile')
+    model=value['model']
+    if not _cloud_model_id(model) or value['role'] not in _CLOUD_ROLES or type(value['paid']) is not bool:
+        raise ValueError('invalid model or role')
+    if not _cloud_public_text(value['instructions'],2000):
+        raise ValueError('invalid instructions')
+    for k in ('prompt_cap','completion_cap'):
+        v=value[k]
+        if type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=100:
+            raise ValueError('invalid rate cap')
+    if not value['paid'] and (value['prompt_cap'] or value['completion_cap']):
+        raise ValueError('free profile cannot set paid rates')
+    if value['paid'] and not (value['prompt_cap'] or value['completion_cap']):
+        raise ValueError('paid profile requires rate cap')
+    if model in FREE_REMOTE_MODELS and value['paid']:
+        raise ValueError('free model cannot be paid')
+    return dict(value)
+
+def _cloud_profiles():
+    defaults={model:{'model':model,'role':role,'instructions':'','paid':False,'prompt_cap':0,'completion_cap':0}
+              for model,role in zip(FREE_REMOTE_MODELS,('vision','thinking'))}
+    with _CLOUD_CATALOG_LOCK:
+        path=_cloud_catalog_path()
+        if not path.exists():return defaults
+        if path.stat().st_size>128*1024:raise ValueError('oversized catalog')
+        value=json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(value,list) or len(value)>_CLOUD_MAX_MODELS:
+            raise ValueError('invalid catalog')
+        seen=set()
+        for row in value:
+            profile=_cloud_profile(row)
+            if profile['model'] in seen:raise ValueError('duplicate model')
+            seen.add(profile['model'])
+            defaults[profile['model']]=profile
+        if len(defaults)>_CLOUD_MAX_MODELS:raise ValueError('catalog full')
+        return defaults
+
+def _api_key_spec(provider):
+    if not isinstance(provider,str):return None
+    fixed=API_KEY_PROVIDERS.get(provider)
+    if fixed:return fixed
+    if not provider.startswith('cloud_') or len(provider)!=70:return None
+    try:
+        for model in _cloud_profiles():
+            if _cloud_slot(model)==provider:
+                return ('BRAINNET/OpenRouter/Specialist/'+provider[6:]+'/v1',None,model)
+    except Exception:pass
+    return None
+
+def _cloud_known_secrets(profiles):
+    slots=['openrouter',*(_cloud_slot(model) for model in profiles)]
+    return tuple(key for slot in slots for _,_,key in [_api_key_material(slot)] if key)
+
+def cloud_specialist_catalog(action='list',profile=None):
+    """Local metadata CRUD; never accept a credential field or perform inference."""
+    try:
+        with _CLOUD_CATALOG_LOCK:
+            profiles=_cloud_profiles()
+            if action=='save':
+                item=_cloud_profile(profile)
+                if any(key in item['instructions'] or key in item['model'] for key in _cloud_known_secrets(profiles)):
+                    return {'ok':False,'status':'SECRET_REJECTED'}
+                profiles[item['model']]=item
+                if len(profiles)>_CLOUD_MAX_MODELS:return {'ok':False,'status':'CATALOG_FULL'}
+                path=_cloud_catalog_path();path.parent.mkdir(parents=True,exist_ok=True)
+                tmp=path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
+                try:
+                    tmp.write_text(json.dumps(list(profiles.values()),ensure_ascii=False),encoding='utf-8')
+                    os.replace(tmp,path)
+                finally:
+                    if tmp.exists():tmp.unlink()
+            elif action!='list':return {'ok':False,'status':'INVALID_ACTION'}
+            rows=[]
+            for model,row in profiles.items():
+                slot=_cloud_slot(model)
+                state=api_key_vault_status(slot)
+                rows.append({**row,'slot':slot,'key_configured':state['configured'],
+                             'key_stored':state['stored'],'key_source':state['source']})
+            return {'ok':True,'status':'SAVED' if action=='save' else 'READY','models':rows}
+    except Exception:return {'ok':False,'status':'CATALOG_UNAVAILABLE'}
+
 def _valid_local_api_key(value):
     return isinstance(value,str) and 8<=len(value)<=512 and all(33<=ord(c)<=126 for c in value)
 
@@ -961,7 +1071,7 @@ def _credential_missing(exc):
 
 def _read_api_key_vault(provider,adapter=None):
     """Internal only. No exceptions, raw provider messages or secrets in receipts."""
-    spec=API_KEY_PROVIDERS.get(provider) if isinstance(provider,str) else None
+    spec=_api_key_spec(provider)
     if spec is None:return 'PROVIDER_REJECTED',None
     cred=adapter if adapter is not None else _windows_vault_adapter()
     if cred is None:return 'VAULT_UNAVAILABLE',None
@@ -978,8 +1088,8 @@ def _read_api_key_vault(provider,adapter=None):
 def _api_key_material(provider,adapter=None):
     state,key=_read_api_key_vault(provider,adapter)
     if key:return state,'windows_credential_manager',key
-    spec=API_KEY_PROVIDERS.get(provider) if isinstance(provider,str) else None
-    legacy=os.getenv(spec[1],'').strip() if spec is not None else ''
+    spec=_api_key_spec(provider)
+    legacy=os.getenv(spec[1],'').strip() if spec is not None and spec[1] else ''
     if _valid_local_api_key(legacy):return state,'environment',legacy
     return state,'none',None
 
@@ -1003,12 +1113,13 @@ def api_key_vault_status(provider,*,adapter=None):
 
 def _store_api_key(provider,key,adapter=None):
     """Called only from native masked dialog, never a public bridge method."""
-    if not isinstance(provider,str) or provider not in API_KEY_PROVIDERS or not _valid_local_api_key(key):
+    spec=_api_key_spec(provider)
+    if spec is None or not _valid_local_api_key(key):
         return {'ok':False,'status':'INVALID_KEY_OR_PROVIDER'}
     cred=adapter if adapter is not None else _windows_vault_adapter()
     if cred is None:return {'ok':False,'status':'VAULT_UNAVAILABLE'}
     try:
-        cred.CredWrite({'Type':cred.CRED_TYPE_GENERIC,'TargetName':API_KEY_PROVIDERS[provider][0],
+        cred.CredWrite({'Type':cred.CRED_TYPE_GENERIC,'TargetName':spec[0],
             'CredentialBlob':key,'Persist':cred.CRED_PERSIST_LOCAL_MACHINE,
             'UserName':'BRAINNET','Comment':'BRAINNET local API credential'},0)
         state,readback=_read_api_key_vault(provider,cred)
@@ -1021,10 +1132,11 @@ def _store_api_key(provider,key,adapter=None):
 
 
 def _delete_api_key(provider,adapter=None):
-    if not isinstance(provider,str) or provider not in API_KEY_PROVIDERS:return {'ok':False,'status':'PROVIDER_REJECTED'}
+    spec=_api_key_spec(provider)
+    if spec is None:return {'ok':False,'status':'PROVIDER_REJECTED'}
     cred=adapter if adapter is not None else _windows_vault_adapter()
     if cred is None:return {'ok':False,'status':'VAULT_UNAVAILABLE'}
-    try:cred.CredDelete(API_KEY_PROVIDERS[provider][0],cred.CRED_TYPE_GENERIC,0)
+    try:cred.CredDelete(spec[0],cred.CRED_TYPE_GENERIC,0)
     except Exception as exc:
         if not _credential_missing(exc):return {'ok':False,'status':'VAULT_DELETE_FAILED'}
     result=api_key_vault_status(provider,adapter=cred)
@@ -1189,3 +1301,160 @@ def free_remote_command(text, budget, *, opener=None):
     }
     return {**output, "status": status, "reply": messages.get(status, "Consulta remota indisponível ou não confirmada ("+status+").")
         + " Nenhum fallback pago, ação local ou aprendizagem automática foi acionado.", "free_remote_receipt": receipt}
+
+
+_CLOUD_ROLE_PROMPTS={
+    'thinking':'Analise o objetivo, decomponha dependencias e proponha um plano verificavel.',
+    'action':'Proponha a proxima acao concreta, seus requisitos e efeito observavel. Nao afirme que foi executada.',
+    'vision':'Descreva somente o conteudo visivel da imagem fornecida; diferencie observacao e hipotese.',
+    'review':'Revise riscos, lacunas, criterios de validacao e alternativas.',
+    'general':'Responda a subtarefa com clareza e indique incertezas.',
+}
+
+def _cloud_image(value):
+    import base64,binascii
+    if value is None:return None
+    if not isinstance(value,str) or len(value)>1400000:raise ValueError('image too large')
+    prefix,sep,encoded=value.partition(',')
+    if sep!=',' or prefix not in ('data:image/png;base64','data:image/jpeg;base64'):
+        raise ValueError('invalid image')
+    try:raw=base64.b64decode(encoded,validate=True)
+    except (ValueError,binascii.Error):raise ValueError('invalid image') from None
+    if not raw or len(raw)>1024*1024:raise ValueError('image too large')
+    if prefix=='data:image/png;base64' and not raw.startswith(b'\x89PNG\r\n\x1a\n'):
+        raise ValueError('invalid png')
+    if prefix=='data:image/jpeg;base64' and not raw.startswith(b'\xff\xd8\xff'):
+        raise ValueError('invalid jpeg')
+    return value
+
+def _cloud_price(profile, transport, budget, image):
+    from decimal import Decimal
+    from urllib.parse import quote
+    model=profile['model']
+    data=_free_remote_json(transport,Request(_FREE_REMOTE_BASE+'/model/'+quote(model,safe='/:'),
+        method='GET'),budget,6).get('data')
+    if not isinstance(data,dict) or data.get('id')!=model:return False
+    if image:
+        architecture=data.get('architecture')
+        if not isinstance(architecture,dict) or 'image' not in (architecture.get('input_modalities') or []):
+            return False
+    pricing=data.get('pricing')
+    if not isinstance(pricing,dict) or not {'prompt','completion'}<=pricing.keys():return False
+    if not profile['paid']:return all(_free_zero(v) for v in pricing.values())
+    # Catalog quotes USD/token; provider routing limits are USD/million tokens.
+    # Other nonzero or unrecognized charges are not authorized by these caps.
+    try:
+        for field,v in pricing.items():
+            if field not in ('prompt','completion'):
+                if not _free_zero(v):return False
+                continue
+            if type(v) not in (str,int,float):return False
+            price=Decimal(str(v))
+            if not price.is_finite() or price<0 or price*1000000>Decimal(str(profile[field+'_cap'])):
+                return False
+        return True
+    except Exception:return False
+
+def _cloud_model_matches(model,reported):
+    if not isinstance(reported,str):return False
+    allowed={model}
+    if model.endswith(':free'):allowed.add(model.removesuffix(':free'))
+    if model==FREE_REMOTE_MODELS[0]:allowed.update(('nvidia/nemotron-3.5-super-vl-20261015:free','nvidia/nemotron-3.5-super-vl-20261015'))
+    if model==FREE_REMOTE_MODELS[1]:allowed.update(('nvidia/nemotron-3-ultra-550b-a55b-20260604:free','nvidia/nemotron-3-ultra-550b-a55b-20260604'))
+    return reported in allowed
+
+def _cloud_job(profile, objective, task, image, key, budget, transport, secrets):
+    from adaptive_resource_controller import BudgetExhausted
+    from decimal import Decimal
+    model=profile['model'];role=profile['role'];started=time.monotonic()
+    result={'model':model,'role':role,'status':'UNAVAILABLE','verified':False,'dispatched':False}
+    operation=None;usage={};confirmed=False
+    try:
+        if not _cloud_price(profile,transport,budget,image):
+            return {**result,'status':'PRICE_OR_MODALITY_UNCONFIRMED'}
+        budget.check_active()
+        operation=budget.begin_inference(estimated_tokens=1024)
+        content='Objetivo compartilhado:\n'+objective+'\n\nSua subtarefa:\n'+task
+        if image:content=[{'type':'text','text':content},{'type':'image_url','image_url':{'url':image}}]
+        system='Responda em português. Você é um especialista remoto, sem acesso a ferramentas locais. '+_CLOUD_ROLE_PROMPTS[role]
+        if profile['instructions']:system+='\nInstruções adicionais do operador:\n'+profile['instructions']
+        provider={'allow_fallbacks':False,'data_collection':'deny',
+                  'max_price':{'prompt':profile['prompt_cap'],'completion':profile['completion_cap'],'request':0,'image':0}}
+        if model in FREE_REMOTE_MODELS:provider['only']=['nvidia']
+        payload={'model':model,'messages':[{'role':'system','content':system},{'role':'user','content':content}],
+                 'max_tokens':1024,'stream':False,'usage':{'include':True},'provider':provider}
+        request=Request(_FREE_REMOTE_BASE+'/chat/completions',data=json.dumps(payload).encode('utf-8'),
+            headers={'Content-Type':'application/json','Authorization':'Bearer '+key},method='POST')
+        data=_free_remote_json(transport,request,budget,75)
+        usage=data.get('usage') if isinstance(data.get('usage'),dict) else {}
+        raw_cost=usage.get('cost')
+        if type(raw_cost) not in (str,int,float) or usage.get('is_byok') is True:
+            return {**result,'status':'COST_UNCONFIRMED'}
+        cost=Decimal(str(raw_cost))
+        if not cost.is_finite() or cost<0 or cost>1000 or (not profile['paid'] and cost!=0):
+            return {**result,'status':'COST_UNCONFIRMED'}
+        result['cost_usd_reported']=float(cost)
+        if not _cloud_model_matches(model,data.get('model')):
+            return {**result,'status':'MODEL_UNCONFIRMED'}
+        choice=data['choices'][0];message=choice['message'];text=message.get('content')
+        finish=choice.get('finish_reason')
+        if (finish not in ('stop','length') or message.get('tool_calls') or not isinstance(text,str)
+                or not text.strip() or any(secret in text for secret in secrets)):
+            return {**result,'status':'RESPONSE_UNCONFIRMED'}
+        reported=usage.get('completion_tokens')
+        if type(reported) is not int or not 0<=reported<=1024:
+            return {**result,'status':'TOKEN_LIMIT_UNCONFIRMED'}
+        confirmed=True
+        return {**result,'status':'RESPONSE' if finish=='stop' else 'PARTIAL','text':text.strip(),
+                'reported_model':data['model'],'prompt_tokens':usage.get('prompt_tokens'),
+                'completion_tokens':reported,'elapsed_s':round(time.monotonic()-started,2)}
+    except BudgetExhausted:return {**result,'status':'TIMEOUT_UNCONFIRMED'}
+    except HTTPError as exc:return {**result,'status':{401:'KEY_REJECTED',402:'CREDIT_OR_ROUTE_UNAVAILABLE',403:'ACCESS_DENIED',429:'QUOTA'}.get(exc.code,'UNAVAILABLE')}
+    except Exception:return result
+    finally:
+        if operation is not None:
+            budget.finish_inference(operation,reported_tokens=usage.get('completion_tokens'),
+                reported_input_tokens=usage.get('prompt_tokens'),confirmed=confirmed)
+
+def cloud_specialist_batch(objective, jobs, public_confirmed=False, paid_confirmed=False, *, opener=None):
+    """One bounded parallel group. All jobs are selected by the operator.
+    Explicit public text/image only. No implicit context, actions, retries or learning.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from adaptive_resource_controller import SharedTaskBudget,ExecutionLimits
+    if public_confirmed is not True:return {'ok':False,'status':'PUBLIC_CONFIRMATION_REQUIRED'}
+    if not _CLOUD_BATCH_LOCK.acquire(False):return {'ok':False,'status':'BUSY'}
+    try:
+        if not _cloud_public_text(objective,4000) or not objective.strip() or not isinstance(jobs,list) or not 1<=len(jobs)<=3:
+            return {'ok':False,'status':'INVALID_BATCH'}
+        profiles=_cloud_profiles()
+        secrets=_cloud_known_secrets(profiles)
+        selected=[];seen=set()
+        for job in jobs:
+            if not isinstance(job,dict) or set(job)!={'model','task','image'}:return {'ok':False,'status':'INVALID_JOB'}
+            model=job['model'];task=job['task']
+            if not isinstance(model,str) or model not in profiles or model in seen or not _cloud_public_text(task,4000) or not task.strip():
+                return {'ok':False,'status':'INVALID_JOB'}
+            seen.add(model);profile=profiles[model]
+            if profile['paid'] and paid_confirmed is not True:return {'ok':False,'status':'PAID_CONFIRMATION_REQUIRED'}
+            try:image=_cloud_image(job['image'])
+            except ValueError:return {'ok':False,'status':'INVALID_IMAGE'}
+            if image and profile['role']!='vision':return {'ok':False,'status':'IMAGE_REQUIRES_VISION_ROLE'}
+            if any(k in objective or k in task or k in profile['instructions'] for k in secrets):
+                return {'ok':False,'status':'SECRET_REJECTED'}
+            _,_,key=_api_key_material(_cloud_slot(model))
+            # New catalog never silently borrows another slot or the shared key.
+            if not key:return {'ok':False,'status':'KEY_MISSING','model':model}
+            selected.append((profile,task,image,key))
+        budget=SharedTaskBudget(uuid.uuid4().hex,'BALANCED',time.monotonic()+90,threading.Event(),
+            ExecutionLimits(3,len(selected),0,1024*len(selected)))
+        def run(row):
+            profile,task,image,key=row
+            return _cloud_job(profile,objective,task,image,key,budget,
+                opener if opener is not None else local_http_opener(),secrets)
+        with ThreadPoolExecutor(max_workers=len(selected),thread_name_prefix='cloud-specialist') as executor:
+            rows=list(executor.map(run,selected))
+        return {'ok':True,'status':'COMPLETED','results':rows,'goal_verified':False,
+                'semantic_learning_blocked':True,'dispatched':False}
+    except Exception:return {'ok':False,'status':'BATCH_UNAVAILABLE'}
+    finally:_CLOUD_BATCH_LOCK.release()

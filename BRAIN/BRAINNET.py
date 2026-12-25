@@ -9086,15 +9086,35 @@ class BrainnetBridge:
     def chat_chat_clear(self):
         return self._chat_chat_outbox.clear()
 
+    def cloud_specialist_settings(self,action='list',profile=None):
+        """Trusted local settings surface: metadata only, no password arguments."""
+        try:
+            origin=getattr(self,'_preview_origin',None)
+            if not origin or self._window.get_current_url().split('?',1)[0].split('#',1)[0].rstrip('/')!=origin:
+                return {'ok':False,'status':'DENIED'}
+            from inference_backend import cloud_specialist_catalog
+            return cloud_specialist_catalog(action,profile)
+        except Exception:return {'ok':False,'status':'CATALOG_UNAVAILABLE'}
+
+    def cloud_specialist_run(self,objective,jobs,public_confirmed=False,paid_confirmed=False):
+        """Isolated concurrent public batch. Never routed to local action dispatch."""
+        try:
+            origin=getattr(self,'_preview_origin',None)
+            if not origin or self._window.get_current_url().split('?',1)[0].split('#',1)[0].rstrip('/')!=origin:
+                return {'ok':False,'status':'DENIED'}
+            from inference_backend import cloud_specialist_batch
+            return cloud_specialist_batch(objective,jobs,public_confirmed,paid_confirmed)
+        except Exception:return {'ok':False,'status':'BATCH_UNAVAILABLE'}
+
     def api_key_settings(self,action='status',provider='openrouter'):
         """Only fixed status/native-dialog operations through trusted local GUI.
         The secret is entered inside WinForms, never in JS/bridge arguments.
         """
-        from inference_backend import api_key_vault_status,API_KEY_PROVIDERS
+        from inference_backend import api_key_vault_status,_api_key_spec
         try:
             origin=getattr(self,'_preview_origin',None)
             if (not origin or self._window.get_current_url().split('?',1)[0].split('#',1)[0].rstrip('/')!=origin
-                    or not isinstance(provider,str) or provider not in API_KEY_PROVIDERS
+                    or _api_key_spec(provider) is None
                     or action not in ('status','edit','remove')):
                 return {'ok':False,'status':'DENIED'}
             if action=='status':return api_key_vault_status(provider)
@@ -9117,11 +9137,13 @@ class BrainnetBridge:
             return {'ok':False,'status':'VAULT_UNAVAILABLE'}
 
     def _show_local_api_key_dialog(self,owner,action,provider):
-        from inference_backend import _store_api_key,_delete_api_key,api_key_vault_status,API_KEY_PROVIDERS
+        from inference_backend import _store_api_key,_delete_api_key,api_key_vault_status,_api_key_spec
         from System.Windows.Forms import (Form,Label,TextBox,Button,DialogResult,FormStartPosition,
             FormBorderStyle,MessageBox,MessageBoxButtons,MessageBoxIcon)
         from System.Drawing import Point,Size
-        label_name=API_KEY_PROVIDERS[provider][2]
+        spec=_api_key_spec(provider)
+        if spec is None:return {'ok':False,'status':'DENIED'}
+        label_name=spec[2]
         if action=='remove':
             choice=MessageBox.Show(owner,'Remover a chave de '+label_name+' armazenada no Windows? A chave do ambiente, se houver, não será alterada.',
                 'BRAINNET · Chaves API',MessageBoxButtons.YesNo,MessageBoxIcon.Question)

@@ -238,3 +238,114 @@ def test_native_windows_credential_storage_roundtrip_ephemeral_target(monkeypatc
         assert backend._delete_api_key('test_slot',win32cred)['status']=='REMOVED'
         assert backend._read_api_key_vault('test_slot',win32cred)==('MISSING',None)
     finally:backend._delete_api_key('test_slot',win32cred)
+
+
+@pytest.fixture
+def cloud_vault(monkeypatch,tmp_path):
+    path=tmp_path/'localappdata'/'BRAINNET'/'cloud_specialists_v1.json'
+    monkeypatch.setattr(backend,'_cloud_catalog_path',lambda:path)
+    vault=FakeVault()
+    monkeypatch.setattr(backend,'_windows_vault_adapter',lambda:vault)
+    return path,vault
+
+def cloud_profile(model,role='general',instructions='',paid=False,prompt_cap=0,completion_cap=0):
+    return dict(model=model,role=role,instructions=instructions,paid=paid,prompt_cap=prompt_cap,completion_cap=completion_cap)
+
+def register_cloud(model,role='general',**kw):
+    r=backend.cloud_specialist_catalog('save',cloud_profile(model,role,**kw))
+    assert r['ok'],r
+    slot=next(row['slot'] for row in r['models'] if row['model']==model)
+    assert backend._store_api_key(slot,'fixture-key-'+role)['ok']
+    return slot
+
+def test_dynamic_catalog_and_individual_vault(cloud_vault):
+    path,vault=cloud_vault
+    a=register_cloud('example/alpha:free','thinking',instructions='Faça um plano.')
+    b=register_cloud('example/beta:free','action',instructions='Indique o efeito.')
+    assert a!=b and len(vault.rows)==2
+    assert 'fixture-key-' not in path.read_text(encoding='utf-8')
+    assert backend._api_key_material(a)[2]=='fixture-key-thinking'
+    assert backend._api_key_material(b)[2]=='fixture-key-action'
+    rows=backend.cloud_specialist_catalog()['models']
+    assert next(r for r in rows if r['model']=='example/alpha:free')['instructions']=='Faça um plano.'
+    assert all('fixture-key-' not in str(r) for r in rows)
+    assert backend._delete_api_key(a)['status']=='REMOVED'
+    assert backend._api_key_material(b)[2]=='fixture-key-action'
+
+def test_cloud_profile_prevents_secret_fields_and_invalid_model(cloud_vault):
+    for p in (dict(cloud_profile('example/a'),api_key='fixture-secret'),
+              cloud_profile('https://example.invalid/x'),cloud_profile('example/a',instructions='api_key: 12345678'),
+              cloud_profile('example/a',paid=False,prompt_cap=2)):
+        assert not backend.cloud_specialist_catalog('save',p)['ok']
+    assert not cloud_vault[0].exists()
+
+def test_parallel_cloud_specialists_actual_concurrent_transport(cloud_vault):
+    models=['example/alpha:free','example/beta:free','example/gamma:free']
+    roles=['thinking','action','review']
+    for model,role in zip(models,roles):register_cloud(model,role,instructions='Instruções '+role)
+    barrier=threading.Barrier(3,timeout=5)
+    sent=[];lock=threading.Lock()
+    def transport(req,timeout):
+        if req.get_method()=='GET':
+            return price(req.full_url.split('/model/',1)[1])
+        payload=json.loads(req.data);model=payload['model'];role=roles[models.index(model)]
+        assert req.get_header('Authorization')=='Bearer fixture-key-'+role
+        assert len(payload['messages'])==2 and 'Instruções '+role in payload['messages'][0]['content']
+        assert payload['provider']['max_price']==dict(prompt=0,completion=0,request=0,image=0)
+        assert 'tools' not in payload and 'fixture-key' not in str(payload)
+        with lock:sent.append(model)
+        barrier.wait()
+        return response(model)
+    jobs=[{'model':m,'task':'Subtarefa '+r,'image':None} for m,r in zip(models,roles)]
+    r=backend.cloud_specialist_batch('Objetivo público',jobs,True,False,opener=transport)
+    assert r['ok'] and len(sent)==3 and len(r['results'])==3
+    assert all(x['status']=='RESPONSE' and x['cost_usd_reported']==0 for x in r['results'])
+    assert r['dispatched'] is False and r['goal_verified'] is False and r['semantic_learning_blocked']
+
+def test_cloud_paid_consent_and_rate_check(cloud_vault):
+    model='example/paid'
+    register_cloud(model,paid=True,prompt_cap=1,completion_cap=2)
+    jobs=[{'model':model,'task':'Planeje um exemplo público.','image':None}]
+    t=Mock()
+    assert backend.cloud_specialist_batch('Objetivo',jobs,False,True,opener=t)['status']=='PUBLIC_CONFIRMATION_REQUIRED'
+    assert backend.cloud_specialist_batch('Objetivo',jobs,True,False,opener=t)['status']=='PAID_CONFIRMATION_REQUIRED'
+    t.assert_not_called()
+    t=Mock(return_value=price(model,prompt='0.000002',completion='0.000001'))
+    r=backend.cloud_specialist_batch('Objetivo',jobs,True,True,opener=t)
+    assert r['results'][0]['status']=='PRICE_OR_MODALITY_UNCONFIRMED' and t.call_count==1
+    t=Mock(side_effect=[price(model,prompt='0.000001',completion='0.000002'),response(model,cost=.0001)])
+    r=backend.cloud_specialist_batch('Objetivo',jobs,True,True,opener=t)
+    assert r['results'][0]['status']=='RESPONSE' and r['results'][0]['cost_usd_reported']==.0001
+    p=json.loads(t.call_args.args[0].data)
+    assert p['provider']['max_price']==dict(prompt=1,completion=2,request=0,image=0)
+
+def test_cloud_vision_image_only_selected_model(cloud_vault):
+    import base64
+    model='example/vision:free';register_cloud(model,'vision')
+    image='data:image/png;base64,'+base64.b64encode(b'\x89PNG\r\n\x1a\nfixture').decode()
+    catalog=body({'data':{'id':model,'pricing':{'prompt':'0','completion':'0'},'architecture':{'input_modalities':['text','image']}}})
+    t=Mock(side_effect=[catalog,response(model)])
+    r=backend.cloud_specialist_batch('Objetivo',[{'model':model,'task':'Descreva a imagem.','image':image}],True,False,opener=t)
+    assert r['results'][0]['status']=='RESPONSE'
+    p=json.loads(t.call_args.args[0].data)
+    assert p['messages'][1]['content'][1]=={'type':'image_url','image_url':{'url':image}}
+    other='example/text:free';register_cloud(other,'thinking')
+    t=Mock()
+    assert backend.cloud_specialist_batch('Objetivo',[{'model':other,'task':'Analise','image':image}],True,False,opener=t)['status']=='IMAGE_REQUIRES_VISION_ROLE'
+    t.assert_not_called()
+
+def test_cloud_missing_individual_key_no_default_or_other_key(cloud_vault):
+    model='example/new:free';assert backend.cloud_specialist_catalog('save',cloud_profile(model))['ok']
+    assert backend._store_api_key('openrouter','fixture-default-only')['ok']
+    t=Mock()
+    jobs=[{'model':model,'task':'Analise','image':None}]
+    assert backend.cloud_specialist_batch('Objetivo',jobs,True,False,opener=t)['status']=='KEY_MISSING'
+    t.assert_not_called()
+
+def test_cloud_secret_in_task_or_instructions_rejected(cloud_vault):
+    model='example/alpha:free';register_cloud(model,'thinking')
+    t=Mock()
+    jobs=[{'model':model,'task':'Leia fixture-key-thinking','image':None}]
+    assert backend.cloud_specialist_batch('Objetivo',jobs,True,False,opener=t)['status']=='SECRET_REJECTED'
+    assert backend.cloud_specialist_catalog('save',cloud_profile(model,instructions='fixture-key-thinking'))['status']=='SECRET_REJECTED'
+    t.assert_not_called()
