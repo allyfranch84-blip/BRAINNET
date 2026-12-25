@@ -939,6 +939,11 @@ class BrainnetBridge:
         if isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision':
             from desktop_visual_grounding import preview_deskforge_target
             if preview_deskforge_target(text):task_deadline=max(task_deadline,90)
+        from desktop_visual_grounding import manual_deskforge_requested
+        manual_deskforge=manual_deskforge_requested(text)
+        if manual_deskforge:
+            task_deadline=max(task_deadline,120)
+            chat_extra=max(chat_extra,300)
         from visual_attention import screen_scene_request
         scene_query=screen_scene_request(text)
         if scene_query and (not surface or isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision'):
@@ -997,6 +1002,15 @@ class BrainnetBridge:
                     from inference_backend import free_remote_command
                     result=(free_remote_command(text,task_budget) if not surface and not _shell_browser_for_command.get() and not (isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision')
                         else {'status':'FREE_REMOTE_SCOPE_REJECTED','reply':'Abra o chat comum para uma pergunta pública isolada. Nenhum conteúdo foi enviado.','logs':[],'dispatched':False,'semantic_learning_blocked':True,'moac_diagnostic':True})
+                elif manual_deskforge and not (isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision'):
+                    if surface or _shell_browser_for_command.get():
+                        result={'status':'TARGET_REQUIRED','reply':'Abra a conversa principal para o teste manual de DeskForge.','logs':[],'dispatched':False,'semantic_learning_blocked':True}
+                    else:
+                        from desktop_visual_grounding import manual_deskforge_command
+                        from perception_route import report as desk_report
+                        result=manual_deskforge_command(self,text,task_budget,command_chat_scope,
+                            report=lambda stage,status,message,**fields:desk_report(self,task_budget,stage,status,message,
+                                model=fields.pop('model',None) or getattr(task_budget,'selected_model',None) or 'DeskForge-Qwen3.5-4B',backend=fields.pop('backend','llama.cpp-local'),**fields))
                 elif isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision':
                     if project_requested:
                         result={'status':'PROJECT_SCOPE_REQUIRED','reply':'A visão é somente leitura. Abra o chat comum ou o editor sem arquivo vinculado para criar ou retomar o projeto.','logs':[],'dispatched':False,'semantic_learning_blocked':True}
@@ -9076,7 +9090,7 @@ class BrainnetBridge:
         import json
         result={'logs':[],'dispatched':False,'semantic_learning_blocked':True}
         from own_cursor import direct_motion
-        if direct_motion(text) or text.strip().casefold().startswith('/mouse '):
+        if direct_motion(text) or text.strip().casefold().startswith(('/mouse ','/deskforge mover ','/deskforge iniciar')):
             return {**result,'status':'ACTION_BLOCKED','reply':'Reconheci um comando de cursor. Use a Conversa principal para executá-lo. A prévia é somente leitura.'}
         data=None
         if context.get('key') is not None:

@@ -494,3 +494,30 @@ def test_bridge_embedding_uses_installed_encoder_on_cpu_and_caches_only_capabili
     assert len(bridge._intent_profile_vectors[1])==len(intent.INTENT_PROFILES)
     assert 'mensagem privada' not in repr(bridge._intent_profile_vectors)
     assert budget.snapshot()['inference_calls_used']==2 and budget.snapshot()['inflight']==0
+
+
+def test_web_plan_cannot_discard_grounded_monitor_scope():
+    import time
+    b=Bridge(encoded('web_plan','none'))
+    calls=[]
+    def infer(prompt,**kwargs):
+        calls.append(kwargs)
+        if len(calls)>2:pytest.fail('no web planner after sensor conflict')
+        raw=b.raw if len(calls)==1 else encoded('observe','physical','monitor 1')
+        return SimpleNamespace(text=raw,finish_reason='stop',model='local',output_tokens=10)
+    b._budgeted_conversation=infer
+    b._read_semantic_screen_scene=lambda scope,budget:{'status':'VISUAL_HYPOTHESIS','dispatched':False,'scope':scope}
+    budget=Budget();budget.deadline_monotonic=time.monotonic()+90
+    r=planner.deliberate(b,'descreva o que está no monitor 1',budget)
+    assert r['status']=='VISUAL_HYPOTHESIS' and r['scope']=={'number':1}
+    assert len(calls)==2 and calls[1]['vehicle_stage']=='intent_recovery'
+    assert r['intent_translation']['scope_conflict']=='SCREEN_VS_WEB_PLAN'
+
+
+def test_web_plan_monitor_conflict_never_executes_if_reconsideration_fails():
+    import time
+    b=Bridge(encoded('web_plan','none'))
+    budget=Budget();budget.deadline_monotonic=time.monotonic()+90
+    r=planner.deliberate(b,'descreva o que está no monitor 1',budget)
+    assert r['status']=='CLARIFICATION_REQUIRED' and not r['dispatched'] and len(b.calls)==2
+    assert r['intent_translation']['code']=='READ_ONLY_EFFECT_REJECTED'

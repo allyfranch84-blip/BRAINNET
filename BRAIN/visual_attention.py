@@ -2613,7 +2613,7 @@ def screen_scene_request(text):
 
 def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,report=lambda *a,**k:None,
                          capture=None,displays=None,foreground=None,deskforge_describe=None,local_describe=None,
-                         memory_check=None,native_summary=None):
+                         memory_check=None,native_summary=None,deskforge_only=False,scope_valid=None):
     """One current visual frame, one specialist first, one safe fallback at most.
 
     No raw OCR dump, model actions, screenshot persistence or external egress.
@@ -2654,6 +2654,7 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
             display=matches[0]
         label=f'Monitor {number}'+(' · região selecionada' if preview is not None and data.get('regiao') else '')
         def valid():
+            if scope_valid is not None and not scope_valid():return False
             if manager is not None and getattr(manager,'allow_capture',True) is False:return False
             if preview is not None and (not preview.current(context['key'],context['revision'])
                     or preview.describe(context['key'],context['seq'],context['revision']) is None):return False
@@ -2713,6 +2714,9 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
             visual_description=visual)
     def fallback_native():
         if not valid():return result('CONTEXT_CHANGED','O monitor, foco ou seleção mudou durante a análise.')
+        if deskforge_only:
+            reason='; '.join(str(r.get('reason') or r.get('status')) for r in routes[-2:])
+            return result('VISUAL_UNAVAILABLE',label+': teste exclusivo DeskForge não concluído. '+reason+'. Não consultei outro modelo nem OCR.')
         report('UIA_SCENE','PROCESSING','Consultando metadados atuais; sem transcrição de OCR.')
         is_chat=False
         try:
@@ -2757,6 +2761,7 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
             (' Fonte: acessibilidade atual, não descrição neural dos pixels.' if is_chat else
              ' Peça uma região específica ou consulte /visao monitor '+str(number)+' para OCR diagnóstico.'))
     def tiny_fallback(*,allow_cold=False):
+        if deskforge_only:return fallback_native()
         if not valid():return result('CONTEXT_CHANGED','A tela ou seleção mudou.')
         if memory_check()<3584*1024**2 or budget.deadline_monotonic-time.monotonic()<12:return fallback_native()
         getter=getattr(supervisor,'tiny_visual_fallback',None)
@@ -2816,6 +2821,7 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
                 routes.append(visual)
                 if visual['status']=='VISUAL_HYPOTHESIS':return render(visual)
                 if visual['status']=='CONTEXT_CHANGED':return result('CONTEXT_CHANGED','O monitor ou seleção mudou durante a análise.')
+                if deskforge_only:return fallback_native()
                 # Do not stack another heavy model onto an occupied or externally
                 # managed llama.cpp server. Only yield a confirmed idle owned child.
                 if supervisor is None or not supervisor.deskforge_idle(force=True):
@@ -2836,6 +2842,7 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
         else:
             routes.append({'model':DESKFORGE_MODEL,'status':'NOT_USED','reason':'DeskForge não disponível ou desabilitado'})
             report('DESKFORGE_SCENE','INCOMPLETE','DeskForge não disponível; nenhuma chamada ao modelo.')
+        if deskforge_only:return fallback_native()
         if not valid():return result('CONTEXT_CHANGED','A tela ou seleção mudou.')
         if memory_check()<5*1024**3 or budget.deadline_monotonic-time.monotonic()<12:return fallback_native()
         # One existing general-purpose VLM may describe rather than ground

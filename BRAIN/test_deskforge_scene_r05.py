@@ -165,3 +165,24 @@ def test_actual_main_bridge_routes_before_legacy_ocr_and_workspace_isolated():
     assert isinstance(scene.orelse[0],ast.If) and 'observation_request' in ast.unparse(scene.orelse[0].test)
     body=ast.unparse(scene)
     assert 'observe_screen_scene' in body and 'scene_report' in body
+
+
+def test_manual_description_never_falls_back_or_releases_ready_server(scene):
+    k,b,sup,cap,kw=scene
+    desc=Mock(return_value={'status':'INVALID_VISUAL_DESCRIPTION','model':ACTUAL})
+    fallback=Mock(side_effect=AssertionError('manual route cannot use another model'))
+    kw['native_summary']=Mock(side_effect=AssertionError('no native fallback'))
+    r=va.observe_screen_scene(k,{'number':2},deskforge_only=True,deskforge_describe=desc,
+        local_describe=fallback,**kw)
+    assert r['status']=='VISUAL_UNAVAILABLE' and 'exclusivo DeskForge' in r['reply']
+    assert desc.call_count==1
+    fallback.assert_not_called();kw['native_summary'].assert_not_called();sup.deskforge_idle.assert_not_called()
+
+
+def test_manual_description_pressure_does_not_use_tiny_fallback(scene):
+    k,b,sup,cap,kw=scene
+    sup.ensure_deskforge.return_value='VISUAL_RESOURCE_PRESSURE'
+    sup.deskforge_reason='RAM_DURING_START'
+    r=va.observe_screen_scene(k,{'number':2},deskforge_only=True,**kw)
+    assert r['status']=='VISUAL_UNAVAILABLE' and 'RAM_DURING_START' in r['reply']
+    sup.tiny_visual_fallback.assert_not_called();cap.assert_not_called()

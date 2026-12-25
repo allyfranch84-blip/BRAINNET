@@ -408,7 +408,7 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,con
     No synthetic commands, no lexical opening fallback, no model-generated
     destination. An unknown service is a confirmation, not a web action.
     """
-    from intent_translation import translate,diagnostic,question_request,screen_scope
+    from intent_translation import translate,diagnostic,question_request,screen_scope,explicit_screen_target
     decision,receipt=translate(bridge,text,budget,context,recovery=recovery)
     invalid_observation = decision is None and receipt.get('code') == 'INVALID_OBSERVATION_GOAL' and callable(answer)
     situated_question = (question_request(text) and context
@@ -420,15 +420,22 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,con
     failed_route=(decision is None and receipt.get('code') in (
         'INFERENCE_INVALIDRESPONSE','INFERENCE_REASONINGLOOP','EMPTY_OUTPUT',
         'INVALID_JSON','INVALID_FIELDS','TRUNCATED_OUTPUT','INVALID_SCREEN_SCOPE','INVALID_OBSERVATION_GOAL') and remaining>=25)
-    if (receipt.get('code')!='DELIBERATION_SCOPE_CHANGED'
-            and not diagnostic_only and not recovery and (invalid_observation or situated_question or failed_route)):
+    # A web-plan proposal cannot discard a grounded physical monitor. This
+    # is a typed scope conflict, not an interpretation of the sentence. Ask
+    # another small model for the informational objective before any web plan.
+    screen_web_conflict=bool(decision and decision['effect']=='web_plan' and explicit_screen_target(text) is not None)
+    if screen_web_conflict and not diagnostic_only and not recovery and remaining<25:
+        decision=None
+        receipt={**receipt,'code':'SCREEN_WEB_SCOPE_CONFLICT'}
+    elif (receipt.get('code')!='DELIBERATION_SCOPE_CHANGED'
+            and not diagnostic_only and not recovery and (invalid_observation or situated_question or failed_route or screen_web_conflict)):
         # A failed classification is not an instruction. One bounded second
         # interpretation, restricted to informational effects, can recover.
         first=receipt
         budget.check_active()
         decision,receipt=translate(bridge,text,budget,context,read_only=True,
-            compact=failed_route,previous_model=first.get('model') if failed_route else None)
-        receipt={**receipt,'first_pass':first,'read_only_reconsideration':True}
+            compact=failed_route or screen_web_conflict,previous_model=first.get('model') if failed_route or screen_web_conflict else None)
+        receipt={**receipt,'first_pass':first,'read_only_reconsideration':True,**({'scope_conflict':'SCREEN_VS_WEB_PLAN'} if screen_web_conflict else {})}
     def reply(status,message,**extra):
         return {'status':status,'reply':message,'logs':[],'dispatched':False,
                 'goal_verified':False,'intent_translation':receipt,**extra}

@@ -577,7 +577,8 @@ def preview_deskforge_target(text):
     return match.group(1).strip() if match else None
 
 
-def preview_deskforge(kernel,preview,context,data,target,budget,*,query=None,memory_check=None,report=lambda *a:None):
+def preview_deskforge(kernel,preview,context,data,target,budget,*,query=None,memory_check=None,report=lambda *a:None,
+                      capture=None,scope_valid=None):
     # Explicit read-only request from the actually displayed frame; never
     # invoke the specialist per video frame or send screenshots off-device.
     from adaptive_resource_controller import BudgetExhausted
@@ -585,6 +586,14 @@ def preview_deskforge(kernel,preview,context,data,target,budget,*,query=None,mem
     def reply(status,text,**extra):return {**result,'status':status,'reply':text,**extra}
     if budget is None:return reply('UNAVAILABLE','Não há orçamento ativo para a consulta visual.')
     key,seq,revision=(context.get(k) for k in ('key','seq','revision'))
+    direct=preview is None
+    def current():
+        manager=getattr(kernel,'visual_attention',None)
+        if manager is not None and getattr(manager,'allow_capture',True) is False:return False
+        if scope_valid is not None and not scope_valid():return False
+        return direct or preview.current(key,revision)
+    if direct and (not callable(capture) or not callable(scope_valid)):
+        return reply('TARGET_REQUIRED','O monitor precisa de uma captura e geometria confirmadas.')
     supervisor=getattr(kernel,'deskforge_supervisor',None)
     if not deskforge_enabled(supervisor=supervisor):
         return reply('UNAVAILABLE','DeskForge local indisponível; verifique a instalação.')
@@ -596,7 +605,7 @@ def preview_deskforge(kernel,preview,context,data,target,budget,*,query=None,mem
             import psutil
             memory_check=lambda:psutil.virtual_memory().available
         if memory_check()<3*1024**3:return reply('VISUAL_RESOURCE_PRESSURE','RAM insuficiente para a consulta visual.')
-        if not preview.current(key,revision):return reply('STALE_FRAME','A região selecionada mudou.')
+        if not current():return reply('STALE_FRAME','A região selecionada ou monitor mudou.')
         box=(data.get('regiao') or {}).get('box')
         attention_mode='SELECTED_TUNNEL' if box is not None else 'MONITOR_FRAME'
         if box is None:
@@ -621,9 +630,11 @@ def preview_deskforge(kernel,preview,context,data,target,budget,*,query=None,mem
         if supervisor is not None:
             status=supervisor.ensure_deskforge(budget,report=report)
             if status!='READY':return reply(status,'DeskForge não iniciou: '+str(supervisor.deskforge_reason or status)+'.')
-        if not preview.current(key,revision):return reply('STALE_FRAME','A seleção mudou durante a partida.')
-        frame=preview.pixels(key,seq,revision,target=box)
+        if not current():return reply('STALE_FRAME','A seleção ou monitor mudou durante a partida.')
+        frame=capture(region) if direct else preview.pixels(key,seq,revision,target=box)
         if frame is None:return reply('STALE_FRAME','O quadro de origem expirou.')
+        if direct and (frame.size!=(region[2]-region[0],region[3]-region[1]) or not current()):
+            return reply('STALE_FRAME','A captura não corresponde ao monitor selecionado.')
         if memory_check()<3*1024**3:return reply('VISUAL_RESOURCE_PRESSURE','RAM insuficiente para a consulta visual.')
         remaining=budget.deadline_monotonic-time.monotonic()
         if remaining<8:return reply('VISUAL_BUDGET_INSUFFICIENT','Tempo insuficiente para uma inferência.')
@@ -636,8 +647,9 @@ def preview_deskforge(kernel,preview,context,data,target,budget,*,query=None,mem
             op=budget.begin_inference(estimated_tokens=64);actual_model=model
             budget.record_inference('llama.cpp-local',model,'INFERENCE_RUNNING')
             gaze_token=begin_specialist_gaze(attention,region,min(budget.deadline_monotonic,time.monotonic()+45),model,
-                preview_ref=(key,revision))
+                preview_ref=None if direct else (key,revision))
             report('INFERENCE_RUNNING','DeskForge POST: quadro focal; modelo '+model+'.')
+        inference_started=time.monotonic()
         try:
             report('PROCESSING','DeskForge: verificando catálogo, slot e quadro focal.')
             # A preview monitor is not an independently bound window.
@@ -662,13 +674,35 @@ def preview_deskforge(kernel,preview,context,data,target,budget,*,query=None,mem
             end_specialist_gaze(attention,gaze_token)
         budget.finish_inference(op,reported_tokens=usage.get('completion_tokens'),reported_input_tokens=usage.get('prompt_tokens'))
         budget.record_inference('llama.cpp-local',actual_model,'INFERENCE_FINISHED')
+        inference_ms=round((time.monotonic()-inference_started)*1000)
         report('INFERENCE_FINISHED','DeskForge: resposta do modelo recebida; quadro será revalidado.')
         budget.check_active()
-        if not preview.current(key,revision) or preview.describe(key,seq,revision) is None:
+        if not current() or (not direct and preview.describe(key,seq,revision) is None):
             return reply('STALE_FRAME','O quadro ou seleção mudou durante a consulta.')
         candidate=deskforge_point(raw,region)
         if not candidate:return reply('VISUAL_TARGET_UNCONFIRMED','DeskForge não confirmou um ponto válido.')
         point=candidate['point']
+        if direct:
+            # Reobserve a bounded local neighbourhood immediately after the POST.
+            # A stable patch is not proof of the control's identity or function.
+            x,y=point;l,t,r,b=region
+            witness=(max(l,x-20),max(t,y-20),min(r,x+21),min(b,y+21))
+            expected=crop(frame,witness,region).convert('RGB')
+            fresh=capture(witness)
+            stable=bool(fresh is not None and fresh.size==expected.size and
+                digest(fresh.convert('RGB'))==digest(expected) and current())
+            report('OBSERVED' if stable else 'INCOMPLETE',
+                'Ponto candidato; pixels locais reobservados.' if stable else 'Ponto candidato, mas os pixels locais mudaram.')
+            normalized=(round((x-left)/width,4),round((y-top)/height,4))
+            short=actual_model.replace('\\','/').rsplit('/',1)[-1] if isinstance(actual_model,str) else 'modelo não confirmado'
+            return reply('VISUAL_CANDIDATE',f'DeskForge · {short} · {inference_ms/1000:.1f} s · monitor {display.get("number")}: ponto candidato {point} px, posição relativa {normalized}. '
+                +('Região local reobservada sem mudança. ' if stable else 'Região não confirmada no quadro atual. ')
+                +'Identidade do alvo não verificada; nenhuma ação executada.',
+                point=point,point_monitor_fraction=normalized,pixel_stability_verified=stable,semantic_verified=False,
+                attention_mode='MANUAL_MONITOR',actual_model=actual_model,duration_ms=inference_ms,
+                input_tokens=usage.get('prompt_tokens'),output_tokens=usage.get('completion_tokens'),verified_context_steps=0,
+                cache_prompt_requested=usage.get('deskforge_cache_prompt_requested'),
+                cache_tokens_reported=usage.get('deskforge_cache_tokens_reported'))
         annotated=preview.pin_specialist(key,seq,revision,point)
         report('OBSERVED','Ponto candidato retornado; identidade e efeito não verificados.')
         return reply('VISUAL_CANDIDATE',f'DeskForge localizou um ponto candidato em {point}, no quadro {seq}. '
@@ -684,3 +718,109 @@ def preview_deskforge(kernel,preview,context,data,target,budget,*,query=None,mem
     finally:
         if supervisor is not None:supervisor.deskforge_touch()
         _DESKFORGE_FLIGHT.release()
+
+
+def manual_deskforge_requested(text):
+    return isinstance(text,str) and text.strip().casefold().split(maxsplit=1)[:1]==['/deskforge']
+
+
+def manual_deskforge_command(bridge,text,budget,scope,*,displays=None,capture=None,query=None,memory_check=None,
+                             report=lambda stage,status,message,**fields:None):
+    """Explicit local specialist lab, one task, one monitor, no click or typing.
+
+    The manual move authorizes only the independent click-through marker to
+    the model's candidate position after another patch observation. It cannot
+    authorize physical input, learn a procedure, or confirm a control's function.
+    """
+    from adaptive_resource_controller import BudgetExhausted
+    def reply(status,message,**extra):
+        return {'status':status,'reply':message,'logs':[],'dispatched':False,
+                'semantic_learning_blocked':True,'operational_route':'DESKFORGE_MANUAL',**extra}
+    cmd=text.strip()
+    plain=cmd.casefold()
+    if plain=='/deskforge':
+        return reply('OBSERVED','DeskForge manual: /deskforge iniciar · /deskforge estado · /deskforge descrever monitor 1 · /deskforge localizar monitor 1 :: botão Iniciar · /deskforge mover monitor 1 :: botão Iniciar. Mover usa somente o cursor próprio; nunca clica.')
+    supervisor=getattr(bridge._kernel,'deskforge_supervisor',None)
+    if supervisor is None:return reply('UNAVAILABLE','Supervisor local do DeskForge indisponível.')
+    if plain=='/deskforge estado':
+        state=supervisor.deskforge_snapshot()
+        return reply('OBSERVED','Último estado do DeskForge: '+str(state.get('state'))+' · '+str(state.get('endpoint'))+' · '+str(state.get('reason') or 'sem erro registrado')+'.',deskforge_state=state)
+    if plain=='/deskforge iniciar':
+        if not acquire_deskforge_for_request(budget,supervisor):return reply('VISUAL_BUSY','DeskForge está ocupado.')
+        try:
+            ready=supervisor.ensure_deskforge(budget,report=lambda status,message:report('DESKFORGE_START',status,message))
+            state=supervisor.deskforge_snapshot()
+            return reply(ready,'DeskForge: '+str(ready)+' · '+str(state.get('endpoint'))+' · '+str(state.get('reason') or 'sem erro registrado')+'. Nenhuma imagem enviada.',deskforge_state=state)
+        finally:
+            supervisor.deskforge_touch()
+            _DESKFORGE_FLIGHT.release()
+    description=re.fullmatch(r'/deskforge\s+descrever\s+monitor\s+([1-9][0-9]?)',cmd,re.I)
+    location=re.fullmatch(r'/deskforge\s+(localizar|mover)\s+monitor\s+([1-9][0-9]?)\s*::\s*([^\r\n]{1,160})',cmd,re.I)
+    if not description and not location:return reply('TARGET_REQUIRED','Use /deskforge para ver os comandos manuais. Informe o monitor e, para localizar ou mover, o alvo após ::.')
+    if not isinstance(scope,str) or not scope or getattr(bridge,'_active_workspace_chat',None)!=scope:
+        return reply('TARGET_REQUIRED','Abra uma conversa ativa para o teste manual.')
+    if displays is None:
+        from visual_attention import preview_displays
+        displays=preview_displays
+    monitor=int(description[1] if description else location[2])
+    moving=bool(location and location[1].casefold()=='mover')
+    try:
+        budget.check_active()
+        manager=getattr(bridge._kernel,'visual_attention',None)
+        if manager is None and callable(getattr(bridge._kernel,'get_foveal_attention',None)):
+            manager=bridge._kernel.get_foveal_attention()
+        if manager is not None and getattr(manager,'allow_capture',True) is False:
+            return reply('DENIED','Observação visual desativada.')
+        matches=[d for d in displays() if d['number']==monitor]
+        if len(matches)!=1:return reply('TARGET_REQUIRED','Monitor não confirmado.')
+        display=matches[0]
+        def valid():
+            budget.check_active()
+            return (getattr(bridge,'_active_workspace_chat',None)==scope
+                    and (manager is None or getattr(manager,'allow_capture',True))
+                    and display in displays())
+        if not valid():return reply('TARGET_CHANGED','Monitor ou conversa alterada.')
+        if capture is None:
+            from visual_attention import _capture_backend,_DeskDiveCamera
+            if _capture_backend()=='deskdive':
+                # Capture the single monitor, then crop the same physical
+                # coordinates; no unrelated monitor is sent to the VLM.
+                def capture(box):
+                    with _DeskDiveCamera(display,valid) as camera:
+                        frame=camera.image()
+                    if frame is None or frame.size!=(display['width'],display['height']):return None
+                    l,t=display['left'],display['top']
+                    return frame.crop((box[0]-l,box[1]-t,box[2]-l,box[3]-t))
+            else:
+                from ui_ocr_grounding import _capture
+                capture=_capture
+        if description:
+            from visual_attention import observe_screen_scene
+            result=observe_screen_scene(bridge._kernel,{'number':monitor},report=report,
+                capture=capture,displays=displays,deskforge_only=True,scope_valid=valid)
+            return {**result,'operational_route':'DESKFORGE_MANUAL'}
+        target=location[3].strip()
+        if not target:return reply('TARGET_REQUIRED','Informe o alvo visual.')
+        if moving:
+            from execution_authority import require_action_allowed
+            require_action_allowed('DESKTOP_OWN_CURSOR')
+        result=preview_deskforge(bridge._kernel,None,{}, {'display':display},target,budget,
+            query=query,memory_check=memory_check,capture=capture,scope_valid=valid,
+            report=lambda status,message:report('DESKFORGE_MANUAL',status,message))
+        result['operational_route']='DESKFORGE_MANUAL'
+        if not moving or result['status']!='VISUAL_CANDIDATE':return result
+        if not result.get('pixel_stability_verified') or not valid():
+            return {**result,'status':'TARGET_CHANGED','reply':result['reply']+' Não movi o cursor: a região não foi revalidada.'}
+        budget.check_active()
+        # Use the trusted motion adapter, never execute the model's click syntax.
+        motion=bridge._move_desktop_cursor('point',tuple(result['point']))
+        own=motion.get('own_cursor') or {}
+        verified=bool(motion.get('goal_verified') and own.get('window_position_verified')
+                and tuple(own.get('after') or ())==tuple(result['point']) and own.get('physical_input_dispatched') is False)
+        return {**result,'status':'CURSOR_POSITION_VERIFIED' if verified else 'CURSOR_POSITION_UNCONFIRMED',
+                'reply':result['reply'].replace('Identidade do alvo não verificada; nenhuma ação executada.','')+motion['reply']
+                +(' Posição do cursor confirmada; significado do alvo ainda é uma hipótese.' if verified else ' Não confirmei a posição final.'),
+                'own_cursor':own,'goal_verified':verified,'semantic_verified':False,'dispatched':False}
+    except BudgetExhausted:raise
+    except PermissionError:return reply('ACTION_BLOCKED','Autorização de cursor indisponível.')
+    except Exception as exc:return reply('UNAVAILABLE','Teste DeskForge indisponível ('+type(exc).__name__+').')

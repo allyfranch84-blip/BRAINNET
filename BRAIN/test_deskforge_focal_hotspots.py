@@ -170,3 +170,94 @@ def test_schema_store_path_survives_ephemeral_localappdata(tmp_path,monkeypatch)
     study(UIConceptSchemas.local())
     monkeypatch.setenv('LOCALAPPDATA',str(tmp_path/'temp2'))
     assert UIConceptSchemas.local().summary()['verified_hotspots']==3
+
+
+def manual_case(monkeypatch):
+    import execution_authority
+    monkeypatch.setenv('BRAINNET_DESKFORGE','1')
+    monkeypatch.setattr(execution_authority,'require_action_allowed',lambda *_:None)
+    sup=Mock();sup.ensure_deskforge.return_value='READY'
+    sup.deskforge_snapshot.return_value={'state':'READY','endpoint':'http://127.0.0.1:8080','reason':None}
+    display={'number':2,'left':-1600,'top':0,'width':1600,'height':900}
+    bridge=SimpleNamespace(_kernel=SimpleNamespace(deskforge_supervisor=sup),_active_workspace_chat='chat')
+    bridge._move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED','reply':'Cursor próprio deslocado.',
+        'goal_verified':True,'own_cursor':{'after':(-800,450),'window_position_verified':True,'physical_input_dispatched':False}})
+    cap=Mock(side_effect=lambda rect:Image.new('RGB',(rect[2]-rect[0],rect[3]-rect[1]),'white'))
+    query=Mock(return_value=('pyautogui.click(0.5000, 0.5000)',{'completion_tokens':12}))
+    kw=dict(displays=lambda:[display],capture=cap,query=query,memory_check=lambda:4*1024**3)
+    return bridge,sup,display,cap,query,kw
+
+
+def test_manual_start_does_not_capture_or_infer(monkeypatch):
+    b,s,d,c,q,kw=manual_case(monkeypatch)
+    r=v.manual_deskforge_command(b,'/deskforge iniciar',budget(),'chat',**kw)
+    assert r['status']=='READY' and r['operational_route']=='DESKFORGE_MANUAL'
+    s.ensure_deskforge.assert_called_once()
+    c.assert_not_called();q.assert_not_called();b._move_desktop_cursor.assert_not_called()
+
+
+def test_manual_grounding_uses_exact_monitor_and_does_not_move(monkeypatch):
+    b,s,d,c,q,kw=manual_case(monkeypatch)
+    r=v.manual_deskforge_command(b,'/deskforge localizar monitor 2 :: botão Iniciar',budget(),'chat',**kw)
+    assert r['status']=='VISUAL_CANDIDATE' and r['point']==(-800,450)
+    assert r['point_monitor_fraction']==(.5,.5) and r['pixel_stability_verified']
+    assert not r['semantic_verified'] and not r['dispatched']
+    assert c.call_args_list[0].args[0]==(-1600,0,0,900)
+    assert q.call_count==1 and r['actual_model']==v.DESKFORGE_MODEL
+    b._move_desktop_cursor.assert_not_called()
+
+
+def test_manual_move_reobserves_patch_and_uses_only_owned_marker(monkeypatch):
+    b,s,d,c,q,kw=manual_case(monkeypatch)
+    r=v.manual_deskforge_command(b,'/deskforge mover monitor 2 :: botão Iniciar',budget(),'chat',**kw)
+    assert r['status']=='CURSOR_POSITION_VERIFIED' and r['goal_verified']
+    assert not r['semantic_verified'] and not r['dispatched']
+    assert r['own_cursor']['physical_input_dispatched'] is False
+    assert c.call_count==2 and c.call_args_list[1].args[0]==(-820,430,-779,471)
+    b._move_desktop_cursor.assert_called_once_with('point',(-800,450))
+
+
+def test_manual_move_refuses_changed_local_pixels(monkeypatch):
+    b,s,d,c,q,kw=manual_case(monkeypatch)
+    c.side_effect=lambda rect:Image.new('RGB',(rect[2]-rect[0],rect[3]-rect[1]),
+        'white' if rect[2]-rect[0]==1600 else 'black')
+    r=v.manual_deskforge_command(b,'/deskforge mover monitor 2 :: botão',budget(),'chat',**kw)
+    assert r['status']=='TARGET_CHANGED' and not r['pixel_stability_verified']
+    b._move_desktop_cursor.assert_not_called()
+
+
+def test_manual_move_refuses_invalid_model_output_and_unknown_monitor(monkeypatch):
+    b,s,d,c,q,kw=manual_case(monkeypatch)
+    q.return_value=('pyautogui.click(200,800)',{})
+    r=v.manual_deskforge_command(b,'/deskforge mover monitor 2 :: botão',budget(),'chat',**kw)
+    assert r['status']=='VISUAL_TARGET_UNCONFIRMED'
+    b._move_desktop_cursor.assert_not_called()
+    c.reset_mock();q.reset_mock()
+    r=v.manual_deskforge_command(b,'/deskforge mover monitor 1 :: botão',budget(),'chat',**kw)
+    assert r['status']=='TARGET_REQUIRED'
+    c.assert_not_called();q.assert_not_called()
+
+
+def test_manual_move_does_not_claim_target_identity_or_position_if_marker_failed(monkeypatch):
+    b,s,d,c,q,kw=manual_case(monkeypatch)
+    b._move_desktop_cursor.return_value={'reply':'Não confirmei.','goal_verified':False,'own_cursor':{}}
+    r=v.manual_deskforge_command(b,'/deskforge mover monitor 2 :: botão',budget(),'chat',**kw)
+    assert r['status']=='CURSOR_POSITION_UNCONFIRMED' and not r['goal_verified'] and not r['semantic_verified']
+
+
+def test_manual_move_aborts_when_chat_changes_during_inference(monkeypatch):
+    b,s,d,c,q,kw=manual_case(monkeypatch)
+    def infer(*args):
+        b._active_workspace_chat='other'
+        return 'pyautogui.click(0.5000, 0.5000)',{}
+    q.side_effect=infer
+    r=v.manual_deskforge_command(b,'/deskforge mover monitor 2 :: botão',budget(),'chat',**kw)
+    assert r['status']=='STALE_FRAME'
+    b._move_desktop_cursor.assert_not_called()
+
+
+def test_main_manual_command_before_generic_interpretation():
+    tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8'))
+    method=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=='_send_command_observed')
+    src=ast.unparse(method)
+    assert src.index('manual_deskforge_command(self, text')<src.index('result = deliberate(self, text,')
