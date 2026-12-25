@@ -426,3 +426,32 @@ def test_visual_transition_allows_scoped_target_search_but_not_learning():
     assert len(settings_candidates([row],42,(0,0,1920,1080),(400,500,900,900)))==1
     assert not settings_candidates([row],42,(0,0,1920,1080),(0,0,200,200))
     assert not settings_candidates([row],43,(0,0,1920,1080))
+
+
+def test_temporal_packet_and_model_feedback_are_compact_local_and_bound(monkeypatch):
+    import json
+    from system_intent import temporal_feedback_packet,temporal_feedback_decision
+    result={'status':'VISUAL_TRANSITION_OBSERVED','goal_verified':False,'dispatched':True,
+            'reply':'mudança','visual_transition':{'status':'ONE_STABLE_CHANGE','stable_changes':1,
+            'samples':12,'changed_samples':3,'regions':[{'monitor':1,'rect':(20,30,300,400),'raw_image':'PRIVATE'}]}}
+    packet=temporal_feedback_packet(result,'open_settings_from_start')
+    assert packet['stable_changes']==1 and packet['next_goal']=='open_settings_from_start'
+    assert 'PRIVATE' not in json.dumps(packet)
+    assert temporal_feedback_decision('{"next":"inspect_next"}')=='inspect_next'
+    for invalid in ('{"next":"click"}','{"next":"inspect_next","x":50}','[]','not json'):
+        assert temporal_feedback_decision(invalid) is None
+    # Exercise the real bridge entrypoint with a model double, not just formatting.
+    tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8'))
+    method=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=='_review_temporal_feedback')
+    ns={'time':time,'json':json}
+    exec(compile(ast.Module(body=[method],type_ignores=[]),'bridge_feedback','exec'),ns)
+    monkeypatch.setitem(sys.modules,'focus_isolation',SimpleNamespace(suspend_master_shell_focus=Mock()))
+    model=Mock(return_value=SimpleNamespace(model='brainnet-qwen3:0.6b-q8',text='{"next":"inspect_next"}'))
+    bridge=SimpleNamespace(_push_event=Mock(),_budgeted_conversation=model)
+    ns['_review_temporal_feedback'](bridge,result,task(),'open_settings_from_start')
+    model.assert_called_once()
+    assert model.call_args.kwargs['vehicle_stage']=='temporal_feedback'
+    assert '"stable_changes":1' in model.call_args.args[0]
+    assert result['planner_feedback']['decision']=='inspect_next'
+    assert result['goal_verified'] is False
+    assert 'brainnet-qwen3:0.6b-q8' in result['reply']

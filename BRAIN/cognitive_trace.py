@@ -28,6 +28,7 @@ PURPOSES={
     'baseline':'Gerar resposta de referência.',
     'chat_benchmark_plan':'Planejar resposta experimental.',
     'chat_benchmark_direct':'Gerar referência neural experimental.',
+    'temporal_feedback':'Avaliar o recibo visual observado e propor a próxima observação ou parada, sem autorizar entrada.',
     'situated_intent':'Interpretar objetivo no ambiente observado.',
 }
 

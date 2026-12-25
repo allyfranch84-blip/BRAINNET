@@ -481,3 +481,39 @@ def invoke_settings_from_start(bridge,budget,transition=None):
         except Exception:pass
         time.sleep(.12)
     return reply('GOAL_UNVERIFIED','Solicitei Configurações uma vez, mas a janela não foi confirmada. Não repeti.',True)
+
+
+def temporal_feedback_packet(result,next_goal=None):
+    """Small local planner receipt. No raw image, OCR, or window text."""
+    transition=result.get('visual_transition')
+    if not isinstance(transition,dict):return None
+    status=transition.get('status')
+    if status not in ('ONE_STABLE_CHANGE','MULTIPLE_STABLE_CHANGES','RETURNED_TO_BASELINE','UNSTABLE','TRANSIENT_CHANGE','NO_CHANGE','UNAVAILABLE'):
+        return None
+    def number(k):
+        value=transition.get(k)
+        return max(0,min(100000,int(value))) if type(value) is int else 0
+    regions=[]
+    for row in (transition.get('regions') or [])[:4]:
+        rect=row.get('rect')
+        if type(row.get('monitor')) is int and isinstance(rect,(list,tuple)) and len(rect)==4 and all(type(x) is int for x in rect):
+            regions.append({'monitor':row['monitor'],'rect':list(rect)})
+    return {'observation':status,'stable_changes':number('stable_changes'),
+            'changed_samples':number('changed_samples'),'samples':number('samples'),
+            'regions':regions,'goal_verified':result.get('goal_verified') is True,
+            'action_dispatched':result.get('dispatched') is True,
+            'next_goal':next_goal if next_goal=='open_settings_from_start' else None}
+
+
+def temporal_feedback_schema():
+    return {'type':'object','properties':{'next':{'type':'string','enum':['inspect_next','reobserve','stop']}},
+            'required':['next'],'additionalProperties':False}
+
+
+def temporal_feedback_decision(text):
+    import json
+    try:row=json.loads(text)
+    except (ValueError,TypeError):return None
+    if type(row) is not dict or set(row)!= {'next'} or row['next'] not in ('inspect_next','reobserve','stop'):
+        return None
+    return row['next']

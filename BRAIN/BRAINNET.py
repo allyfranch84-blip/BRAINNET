@@ -982,6 +982,10 @@ class BrainnetBridge:
         if cloud_operational_requested or decider_requested:
             chat_extra=max(chat_extra,1536)
             task_deadline=max(task_deadline,150)
+        from system_intent import system_sequence,start_menu_goal
+        if system_sequence(text) or start_menu_goal(text):
+            task_deadline=max(task_deadline,45)
+            chat_extra=max(chat_extra,64)
         from conversation_policy import task_token_limit
         task_budget = SharedTaskBudget(uuid.uuid4().hex, effective, time.monotonic() + task_deadline,
                                        current_authorization(), ExecutionLimits(8, MAX_CHUNKS+1 if long_reading_request else 8, limits['visual_steps'],
@@ -4848,6 +4852,45 @@ class BrainnetBridge:
             return {'status':'OBSERVED','code':'MONITOR_FRAME_CAPTURED','image':value,'frame_metadata':metadata,'dispatched':False}
         return {'status':'ACTION_BLOCKED','code':'TOOL_REJECTED','dispatched':False}
 
+    def _review_temporal_feedback(self,result,budget,next_goal=None):
+        from system_intent import temporal_feedback_packet,temporal_feedback_schema,temporal_feedback_decision
+        from adaptive_resource_controller import BudgetExhausted
+        packet=temporal_feedback_packet(result,next_goal)
+        if packet is None:return
+        self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'visual_temporal',
+            'kind':'visual_transition','state':'OBSERVED','timestamp':time.time(),
+            'stage':'visual_feedback','summary':f"Transição visual: {packet['observation']}; {packet['stable_changes']} mudanças estáveis.",
+            'observation':packet})
+        # A verified known primitive does not need another inference. Otherwise,
+        # deliver the receipt to the small local text planner, not cloud APIs.
+        if packet['observation']=='UNAVAILABLE' or not packet['action_dispatched'] or (packet['goal_verified'] and next_goal is None):
+            return
+        if budget.deadline_monotonic-time.monotonic()<10:
+            result['planner_feedback']={'status':'BUDGET_LOW'}
+            return
+        prompt=('Você é o planejador local. Recibo visual observado após abrir o menu Iniciar do Windows. '
+                'Mudança de pixels não prova qual janela abriu. O próximo alvo, se houver, será localizado e revalidado por sensor local; jamais invente clique. '
+                'Escolha inspect_next para procurar o próximo alvo após uma mudança estável, reobserve para mudança incerta, stop se nenhuma ação restante. '
+                'Responda somente JSON com a chave next. Recibo: '+json.dumps(packet,ensure_ascii=False,separators=(',',':')))
+        try:
+            from focus_isolation import suspend_master_shell_focus
+            suspend_master_shell_focus(20.)
+            inferred=self._budgeted_conversation(prompt,return_result=True,structured_intent=True,
+                vehicle_stage='temporal_feedback',intent_schema=temporal_feedback_schema())
+            decision=temporal_feedback_decision(inferred.text)
+            result['planner_feedback']={'status':'RECEIVED' if decision else 'INVALID_RESPONSE',
+                                       'model':inferred.model,'decision':decision}
+        except BudgetExhausted:
+            raise
+        except Exception as exc:
+            result['planner_feedback']={'status':'UNAVAILABLE','reason':type(exc).__name__}
+        feedback=result['planner_feedback']
+        self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'visual_temporal',
+            'kind':'planner_feedback','state':'OBSERVED','timestamp':time.time(),'stage':'visual_feedback',
+            'summary':'Retorno do planejador local: '+feedback['status']+' · '+str(feedback.get('decision') or feedback.get('reason') or ''),
+            'feedback':feedback})
+        result['reply']+='\nPlanejador visual: '+feedback['status']+(' · '+feedback['model'] if feedback.get('model') else '')+(' · '+feedback['decision'] if feedback.get('decision') else '')
+
     def _run_system_sequence(self,plan,budget):
         from system_intent import execute_system_sequence,invoke_settings_from_start
         from causal_trajectory import WindowsAppResolver
@@ -4859,7 +4902,7 @@ class BrainnetBridge:
             def run(step):
                 nonlocal transition
                 if step['capability']=='open_start_menu':
-                    result=self._open_native_start_menu(budget,activation=step['activation'])
+                    result=self._open_native_start_menu(budget,activation=step['activation'],next_goal='open_settings_from_start')
                     transition=result.get('visual_transition')
                     return result
                 if step['capability']=='open_settings_from_start':
@@ -4868,7 +4911,7 @@ class BrainnetBridge:
             return execute_system_sequence(plan,run,budget.check_active)
         finally:lock.release()
 
-    def _open_native_start_menu(self,budget,*,activation='hotkey'):
+    def _open_native_start_menu(self,budget,*,activation='hotkey',next_goal=None):
         from system_intent import execute_start_menu,invoke_start_button
         from execution_authority import require_action_allowed
         from focus_isolation import suspend_master_shell_focus
@@ -4905,6 +4948,21 @@ class BrainnetBridge:
                     result=execute_start_menu(is_open=is_open,press_start=action,
                         check_active=budget.check_active,authorize=require_action_allowed,
                         suspend_focus=suspend_master_shell_focus,activation=activation,visual=visual)
+                    self._review_temporal_feedback(result,budget,next_goal)
+                    if (next_goal and result.get('status')=='VISUAL_TRANSITION_OBSERVED'
+                            and result.get('planner_feedback',{}).get('decision')=='stop'):
+                        result['status']='VISUAL_EFFECT_UNCERTAIN'
+                        result['reply']+='\nO planejador solicitou parar sem confirmação semântica.'
+                    if (visual is not None and next_goal and result.get('planner_feedback',{}).get('status') in ('RECEIVED','INVALID_RESPONSE','UNAVAILABLE')
+                            and result.get('status') in ('EFFECT_VERIFIED','VISUAL_TRANSITION_OBSERVED')):
+                        # The planner may take seconds. Re-observe before a
+                        # dependent gesture; never consume a stale visual region.
+                        budget.check_active()
+                        try:changed=visual.differences(visual.settled,visual.capture())
+                        except Exception:changed=None
+                        if changed is None or changed:
+                            result.update(status='VISUAL_EFFECT_UNCERTAIN',goal_verified=False)
+                            result['reply']+='\nA tela mudou ou não pôde ser reobservada após o LLM; não avancei para o próximo gesto.'
                 finally:
                     if visual is not None:visual.close()
                 transition=result.get('visual_transition')
@@ -6891,7 +6949,8 @@ class BrainnetBridge:
         limits = {**_EFFORT_LIMITS[budget.reasoning_mode], **(extended or {})}
         if structured_intent:
             limits={**limits,'num_predict':min(256,limits['num_predict']),'num_ctx':max(4096,limits['num_ctx'])}
-        intent_route=vehicle_stage in ('intent_route','intent_recovery','situated_intent')
+        temporal_feedback=vehicle_stage=='temporal_feedback'
+        intent_route=vehicle_stage in ('intent_route','intent_recovery','situated_intent','temporal_feedback')
         if intent_route:
             deeper=(vehicle_stage=='intent_recovery' or budget.reasoning_mode=='DEEP')
             limits={**limits,'num_predict':min(768,512 if deeper else 192),'num_ctx':4096,'timeout':55 if deeper else 30}
@@ -6939,7 +6998,7 @@ class BrainnetBridge:
         residency_before=None
         preferred_cpu_model=None
         cpu_profile=None
-        if getattr(self._kernel,'minimal_mode',False) and settings.get('automatic') and not vehicle_model:
+        if getattr(self._kernel,'minimal_mode',False) and (settings.get('automatic') or temporal_feedback) and not vehicle_model:
             from conversation_policy import choose_model
             try:
                 from inference_backend import _local_endpoint, local_http_opener
@@ -6995,6 +7054,10 @@ class BrainnetBridge:
                 raise
             except Exception:
                 logger.warning('[CONVERSATION] Catálogo indisponível; modelo configurado mantido.')
+        if temporal_feedback:
+            if not preferred_cpu_model:
+                raise ConfigurationError('Modelo local 0.6B não confirmado para o recibo visual.',budget.task_id)
+            model=preferred_cpu_model
         from model_role import generation_blocked
         if not model or generation_blocked(model) or model_roles.get(model) in ('EMBEDDING_ONLY','NO_COMPLETION'):
             raise ConfigurationError('Modelo de conversação incompatível: selecione um gerador de texto com /modelo usar ou /modelo auto.',budget.task_id)
@@ -7024,6 +7087,10 @@ class BrainnetBridge:
                 limits['timeout']=120 if budget.reasoning_mode=='DEEP' else 90
                 if residency_policy['keep_alive']!=0 and available>=5632*1024**2:
                     residency_policy={**residency_policy,'keep_alive':cpu_profile['keep_alive'],'reason':'CPU_INTENT_WARM_LEASE'}
+        if temporal_feedback:
+            if cpu_profile is None:
+                raise ConfigurationError('Margem de RAM insuficiente para o planejador visual local.',budget.task_id)
+            limits={**limits,'num_predict':64,'timeout':12,'num_ctx':4096}
         budget.check_active()
         if not structured_intent and not visual_generation and vehicle_stage in (None,'chat_direct','chat_quality'):
             from conversation_policy import independent_question
@@ -7112,7 +7179,7 @@ class BrainnetBridge:
             if intent_route:timeout=min(limits['timeout'],max(.001,remaining-(10 if vehicle_stage=='intent_recovery' else 0)))
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 messages=[{'role':'user','content':prompt}] if intent_route else None,
-                think=((budget.reasoning_mode!='FAST' or vehicle_stage=='intent_recovery') if cpu_profile else deeper) if intent_route and (model.casefold().startswith(('qwen3.5:', 'qwen3.5-', 'brainnet-qwen35:')) or model.casefold() in ('qwen3:0.6b','brainnet-qwen3:0.6b-q8')) else None,
+                think=False if temporal_feedback else ((budget.reasoning_mode!='FAST' or vehicle_stage=='intent_recovery') if cpu_profile else deeper) if intent_route and (model.casefold().startswith(('qwen3.5:', 'qwen3.5-', 'brainnet-qwen35:')) or model.casefold() in ('qwen3:0.6b','brainnet-qwen3:0.6b-q8')) else None,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
                 context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse','editor_project','cog01_extract','ac01_extract','research_plan','research_explain','research_audit'),json_schema=schema,
                 cancellation_event=budget.cancellation_event,
