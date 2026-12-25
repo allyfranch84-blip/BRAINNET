@@ -768,10 +768,25 @@ def test_partial_catalog_live_search_requires_verified_result_and_window(monkeyp
     assert mc.live_search_reference('calc & cmd') is None
 
 
-def test_live_search_never_treats_reference_or_empty_aumid_as_process_identity():
-    source=Path(__file__).with_name('ui_motor_context.py').read_text(encoding='utf-8')
-    assert "if not same and self.app.get('identity_kind')!='LIVE_SEARCH_REFERENCE':" in source
-    assert "same=bool(self.app.get('id'))" in source
+def test_live_search_never_treats_reference_or_empty_aumid_as_process_identity(monkeypatch):
+    import ui_motor_context as mc
+    import uia_chat_readonly as reader
+    adapter=object.__new__(mc._StartAppAdapter)
+    adapter.expected_path=None
+    adapter.app={'identity_kind':'LIVE_SEARCH_REFERENCE','id':'live-search:calculator','name':'Calculator'}
+    assert adapter._app_identity_options()['app_id'] is None
+    monkeypatch.setitem(sys.modules,'win32gui',SimpleNamespace(IsWindowVisible=lambda h:True,IsIconic=lambda h:False))
+    monkeypatch.setitem(sys.modules,'win32process',SimpleNamespace(GetWindowThreadProcessId=lambda h:(1,888888)))
+    proc=SimpleNamespace(name=lambda:'unrelated.exe',create_time=lambda:1.)
+    monkeypatch.setitem(sys.modules,'psutil',SimpleNamespace(Process=lambda p:proc))
+    monkeypatch.setattr(mc,'_match_process',lambda *a,**k:False)
+    monkeypatch.setattr(mc,'_process_aumid',lambda p:'')
+    monkeypatch.setattr(reader,'inspect_window',lambda h:{'hwnd':h,'pid':888888,'started':1.,'rect':(0,0,10,10)})
+    assert mc._bound_app_window(123,'Calculator',**adapter._app_identity_options()) is None
+    assert mc._bound_app_window(123,'Calculator',app_id='') is None
+    assert mc._bound_app_window(123,'Calculator',app_id='Sample!App') is None
+    monkeypatch.setattr(mc,'_process_aumid',lambda p:'Sample!App')
+    assert mc._bound_app_window(123,'Calculator',app_id='Sample!App')['pid']==888888
 
 
 def test_search_result_with_nested_label_and_category_and_detail_open_button():
