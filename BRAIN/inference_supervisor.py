@@ -3,10 +3,12 @@ import os
 import json
 import shutil
 import stat
+import re
 import subprocess
 import threading
 import time
 import logging
+import http.client
 from pathlib import Path
 from urllib.request import Request
 from inference_backend import local_http_opener, _local_endpoint
@@ -33,6 +35,198 @@ class InferenceSupervisor:
         self.worker=None
         self.external=False
         self.recovery_requested=threading.Event()
+        # The existing inference owner also manages the optional visual specialist.
+        # The minimal kernel uses these methods without launching its text backend.
+        self.deskforge_manager=None
+        self.deskforge_lock=threading.Lock()
+        self.deskforge_last_use=0.0
+        self.deskforge_retry_at=0.0
+        self.deskforge_failures=0
+        self.deskforge_state='STOPPED'
+        self.deskforge_reason=None
+
+    @staticmethod
+    def deskforge_assets():
+        # No automatic downloads, scans of the disk, or discovery of arbitrary executables.
+        # These are the independent build and GGUF files already installed locally.
+        return tuple(Path(os.environ.get(env) or default) for env,default in (
+            ('BRAINNET_DESKFORGE_EXE','A:/llama_cpp/b13638/llama-server.exe'),
+            ('BRAINNET_DESKFORGE_GGUF','A:/Modelos/DeskForge/DeskForge-Q4_K_M.gguf'),
+            ('BRAINNET_DESKFORGE_MMPROJ','A:/Modelos/DeskForge/mmproj.gguf')))
+
+    def deskforge_configured(self):
+        try:
+            return (self.kind != 'llamacpp' and
+                    os.getenv('BRAINNET_DESKFORGE_AUTOSTART','1')=='1' and
+                    all(p.is_file() for p in self.deskforge_assets()))
+        except OSError:
+            return False
+
+    @staticmethod
+    def _deskforge_free_vram(executable):
+        """Read the selected adapter's actual free MiB; unknown is not free."""
+        try:
+            result=subprocess.run([str(executable),'--list-devices'],
+                stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,
+                errors='replace',timeout=5,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            rows=re.findall(r'^\s*Vulkan0:\s+[^\r\n]+?\((\d+) MiB, (\d+) MiB free\)\s*$',
+                            result.stdout,re.MULTILINE)
+            if result.returncode!=0 or len(rows)!=1:return None
+            total,free=map(int,rows[0])
+            return free if 0<=free<=total else None
+        except (OSError,subprocess.TimeoutExpired,ValueError):
+            return None
+
+    @staticmethod
+    def _deskforge_port_open():
+        import socket
+        try:
+            with socket.create_connection(('127.0.0.1',8080),timeout=.3):
+                return True
+        except ConnectionRefusedError:
+            return False
+        except OSError:
+            # Unknown service state must not authorize a second owner.
+            return True
+
+    def _deskforge_result(self,status,reason=None):
+        self.deskforge_state=status
+        self.deskforge_reason=reason
+        LOG.info('DeskForge lifecycle state=%s reason=%s',status,reason)
+        return status
+
+    def _stop_deskforge_owned(self):
+        if self.deskforge_manager is not None:
+            self.deskforge_manager.stop(timeout=2)
+            self.deskforge_manager=None
+
+    def ensure_deskforge(self,budget,*,report=lambda *a:None):
+        """Called only under the visual single-flight guard, before screenshot capture."""
+        from adaptive_resource_controller import BudgetExhausted
+        from desktop_visual_grounding import _deskforge_http,_deskforge_model_id
+        from inference_backend import LlamaProcessManager,validate_model_artifacts
+        if not self.deskforge_lock.acquire(blocking=False):
+            return 'VISUAL_BUSY'
+        started=False
+        try:
+            budget.check_active()
+            if self.stop_event.is_set():return 'VISUAL_UNAVAILABLE'
+            if os.getenv('BRAINNET_DESKFORGE','auto').strip().casefold() not in ('auto','1'):
+                return 'VISUAL_UNAVAILABLE'
+            # Manual/external servers stay external: never terminate or replace them.
+            try:
+                _deskforge_model_id(_deskforge_http('GET','/v1/models',None,1.))
+                self.deskforge_last_use=time.monotonic()
+                return self._deskforge_result('READY')
+            except (OSError,ValueError,TypeError,http.client.HTTPException):
+                pass
+            if self.deskforge_manager is not None:
+                state=self.deskforge_manager.status()['state']
+                if state not in ('crashed','degraded','stopped','start_failed'):
+                    return self._deskforge_result('VISUAL_BUSY','OWNED_SERVER_NOT_READY')
+                self._stop_deskforge_owned()
+                self.deskforge_failures+=1
+                self.deskforge_retry_at=time.monotonic()+60
+            if self._deskforge_port_open():
+                return self._deskforge_result('VISUAL_UNAVAILABLE','PORT_OCCUPIED')
+            if not self.deskforge_configured():
+                return self._deskforge_result('VISUAL_UNAVAILABLE','ASSETS_OR_BACKEND_UNAVAILABLE')
+            if self.deskforge_failures>=2 or time.monotonic()<self.deskforge_retry_at:
+                return self._deskforge_result('VISUAL_UNAVAILABLE','RESTART_BACKOFF')
+            # Keep enough memory for Windows, text model, CPU projector and
+            # the visual request. No inferred free VRAM from nominal card size.
+            if budget.deadline_monotonic-time.monotonic()<40:
+                return self._deskforge_result('VISUAL_BUDGET_INSUFFICIENT')
+            if psutil.virtual_memory().available<5632*1024**2:
+                return self._deskforge_result('VISUAL_RESOURCE_PRESSURE','RAM_START_MARGIN')
+            exe,model,projector=self.deskforge_assets()
+            if model.stat().st_size>3*1024**3 or projector.stat().st_size>768*1024**2:
+                return self._deskforge_result('VISUAL_UNAVAILABLE','ASSET_SIZE_OUTSIDE_PROFILE')
+            validate_model_artifacts(str(model),str(projector),require_vision=True)
+            vram=self._deskforge_free_vram(exe)
+            LOG.info('DeskForge preflight free_vram_mib=%s required_mib=4608',vram)
+            if vram is None or vram<4608:
+                return self._deskforge_result('VISUAL_RESOURCE_PRESSURE','VRAM_UNKNOWN_OR_LOW')
+            budget.check_active()
+            if self.stop_event.is_set():return 'VISUAL_UNAVAILABLE'
+            if budget.deadline_monotonic-time.monotonic()<35:
+                return self._deskforge_result('VISUAL_BUDGET_INSUFFICIENT')
+            if psutil.virtual_memory().available<5632*1024**2:
+                return self._deskforge_result('VISUAL_RESOURCE_PRESSURE','RAM_START_MARGIN')
+            self.deskforge_manager=LlamaProcessManager(str(exe),str(model),
+                projector=str(projector),device='vulkan',device_name='Vulkan0',
+                context_size=2048,gpu_layers=99,concurrency=1,max_starts=1)
+            report('PROCESSING','DeskForge: iniciando o servidor local sob demanda.')
+            if self.deskforge_manager.start()!='started':
+                self.deskforge_manager=None
+                return self._deskforge_result('VISUAL_UNAVAILABLE','PORT_CHANGED')
+            started=True
+            self._deskforge_result('STARTING')
+            deadline=min(time.monotonic()+30,budget.deadline_monotonic-28)
+            while time.monotonic()<deadline and not self.stop_event.is_set():
+                budget.check_active()
+                if psutil.virtual_memory().available<3072*1024**2:
+                    self._stop_deskforge_owned()
+                    self.deskforge_retry_at=time.monotonic()+60
+                    return self._deskforge_result('VISUAL_RESOURCE_PRESSURE','RAM_DURING_START')
+                self.deskforge_manager.raise_if_failed()
+                try:
+                    health=_deskforge_http('GET','/health',None,
+                        min(1.,max(.05,deadline-time.monotonic())))
+                    if not isinstance(health,dict) or health.get('status')!='ok':
+                        raise ValueError('DESKFORGE_NOT_READY')
+                    _deskforge_model_id(_deskforge_http('GET','/v1/models',None,
+                        min(1.,max(.05,deadline-time.monotonic()))))
+                    self.deskforge_manager.raise_if_failed()
+                    self.deskforge_last_use=time.monotonic()
+                    self.deskforge_failures=0
+                    return self._deskforge_result('READY')
+                except (OSError,ValueError,TypeError,http.client.HTTPException):
+                    self.stop_event.wait(.25)
+            raise TimeoutError('DESKFORGE_START_TIMEOUT')
+        except BudgetExhausted:
+            if started:self._stop_deskforge_owned()
+            self._deskforge_result('STOPPED','CANCELLED')
+            raise
+        except Exception as exc:
+            self.deskforge_failures+=1
+            self.deskforge_retry_at=time.monotonic()+60
+            if self.deskforge_manager is not None:
+                try:self._stop_deskforge_owned()
+                except Exception:LOG.exception('DeskForge owned cleanup failed')
+            return self._deskforge_result('VISUAL_UNAVAILABLE',type(exc).__name__)
+        finally:
+            self.deskforge_lock.release()
+
+    def deskforge_touch(self):
+        self.deskforge_last_use=time.monotonic()
+
+    def deskforge_idle(self):
+        """Periodic kernel maintenance, under the visual single-flight guard."""
+        from desktop_visual_grounding import _deskforge_http
+        with self.deskforge_lock:
+            manager=self.deskforge_manager
+            if manager is None:return False
+            if manager.status()['state'] in ('crashed','degraded','stopped','start_failed'):
+                self._stop_deskforge_owned()
+                self.deskforge_failures+=1
+                self.deskforge_retry_at=time.monotonic()+60
+                self._deskforge_result('STOPPED','PROCESS_EXIT')
+                return True
+            pressured=psutil.virtual_memory().available<3072*1024**2
+            if time.monotonic()-self.deskforge_last_use<90 and not pressured:
+                return False
+            try:
+                slots=_deskforge_http('GET','/slots',None,1.)
+                if isinstance(slots,dict):slots=slots.get('value')
+                if not isinstance(slots,list) or len(slots)!=1 or slots[0].get('is_processing') is not False:
+                    return False
+            except (OSError,ValueError,TypeError,AttributeError,http.client.HTTPException):
+                return False
+            self._stop_deskforge_owned()
+            if pressured:self.deskforge_retry_at=time.monotonic()+60
+            self._deskforge_result('STOPPED','RAM_PRESSURE' if pressured else 'IDLE')
+            return True
 
     def _json(self,path,data=None,timeout=3):
         req=Request(_local_endpoint(self.endpoint)+path,data=json.dumps(data).encode() if data is not None else None,
@@ -330,8 +524,17 @@ class InferenceSupervisor:
                 'ownership':'external' if self.external else ('owned' if self.proc or self.manager else 'none'),
                 'error':self.error,'restarts':self.attempts}
 
-    def stop(self):
+    def shutdown_specialist(self):
         self.stop_event.set()
+        with self.deskforge_lock:
+            try:
+                self._stop_deskforge_owned()
+                self._deskforge_result('STOPPED')
+            except Exception:
+                LOG.exception('DeskForge shutdown unconfirmed')
+
+    def stop(self):
+        self.shutdown_specialist()
         with self.lock:
             self._stop_owned()
             self.state='STOPPED'

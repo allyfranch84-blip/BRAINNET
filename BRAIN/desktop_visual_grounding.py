@@ -22,7 +22,7 @@ SCHEMA={'type':'object','additionalProperties':False,
         'box':{'type':'array','items':{'type':'integer','minimum':0,'maximum':1000},'maxItems':4},
         'description':{'type':'string','maxLength':180}}}
 
-# Optional specialist. The endpoint is fixed to the local, manually launched
+# Optional specialist. The endpoint is fixed to the local, owned or external
 # llama.cpp server. Never forward a screenshot to another host or evaluate code.
 DESKFORGE_MODEL='DeskForge-Qwen3.5-4B'
 _DESKFORGE_FLIGHT=threading.Lock()
@@ -50,7 +50,7 @@ def _deskforge_model_id(catalog):
     if len(models)!=1:raise ValueError('DESKFORGE_MODEL_UNCONFIRMED')
     return models[0]
 
-def deskforge_enabled(*,transport=None):
+def deskforge_enabled(*,transport=None,supervisor=None):
     # Primary visual specialist when available. This bounded metadata probe
     # runs only after native grounding needs vision. No screenshot or
     # inference is sent to an absent or unrelated server. Explicit opt-out
@@ -64,7 +64,7 @@ def deskforge_enabled(*,transport=None):
         _deskforge_model_id(transport('GET','/v1/models',None,1.0))
         return True
     except (OSError,ValueError,TypeError,http.client.HTTPException):
-        return False
+        return supervisor is not None and supervisor.deskforge_configured()
 
 def deskforge_task(plan):
     role=plan.get('target_role')
@@ -146,18 +146,25 @@ def deskforge_query(image,plan,timeout,*,transport=None):
     return choice['message']['content'],value.get('usage',{})
 
 def locate_deskforge(window,monitors,plan,budget,*,capture=None,owner=None,valid=None,
-                     query=None,memory_check=None,report=lambda *a:None):
+                     query=None,memory_check=None,report=lambda *a:None,supervisor=None):
     """One visual inference at a time; no queued captures or authority."""
     budget.check_active()
     if not _DESKFORGE_FLIGHT.acquire(blocking=False):
         return {'status':'VISUAL_BUSY','source':'LOCAL_DESKFORGE_POINT'}
     try:
         return _locate_deskforge(window,monitors,plan,budget,capture=capture,owner=owner,
-            valid=valid,query=query,memory_check=memory_check,report=report)
+            valid=valid,query=query,memory_check=memory_check,report=report,supervisor=supervisor)
+    finally:
+        if supervisor is not None:supervisor.deskforge_touch()
+        _DESKFORGE_FLIGHT.release()
+
+def deskforge_maintenance(supervisor):
+    if not _DESKFORGE_FLIGHT.acquire(blocking=False):return False
+    try:return supervisor.deskforge_idle()
     finally:_DESKFORGE_FLIGHT.release()
 
 def _locate_deskforge(window,monitors,plan,budget,*,capture=None,owner=None,valid=None,
-                     query=None,memory_check=None,report=lambda *a:None):
+                     query=None,memory_check=None,report=lambda *a:None,supervisor=None):
     """Ground only a current, single-window region; point is not authority."""
     from adaptive_resource_controller import BudgetExhausted
     if capture is None or owner is None:
@@ -179,6 +186,15 @@ def _locate_deskforge(window,monitors,plan,budget,*,capture=None,owner=None,vali
         if not valid(window) or not owned(region,window,owner):return result('VISUAL_WINDOW_OCCLUDED_OR_CHANGED')
         remaining=budget.deadline_monotonic-time.monotonic()
         if remaining<12:return result('VISUAL_BUDGET_INSUFFICIENT')
+        if supervisor is not None:
+            stage='START'
+            ready=supervisor.ensure_deskforge(budget,report=report)
+            if ready!='READY':
+                return result(ready,stage=stage,error=supervisor.deskforge_reason)
+            budget.check_active()
+            # A cold start can take seconds. Rebind the actual window before capture.
+            if not valid(window) or not owned(region,window,owner):return result('VISUAL_CONTEXT_CHANGED')
+            if memory_check()<3*1024**3:return result('VISUAL_RESOURCE_PRESSURE')
         stage='CAPTURE'
         image=capture(region)
         if image.size!=(region[2]-region[0],region[3]-region[1]):return result('VISUAL_GEOMETRY_MISMATCH')

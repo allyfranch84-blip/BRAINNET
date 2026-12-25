@@ -624,7 +624,7 @@ class LlamaProcessManager:
     """Supervisao opt-in; reinicio e sempre solicitado explicitamente."""
     def __init__(self, executable: Optional[str], gguf: Optional[str], endpoint="http://127.0.0.1:8080",
                  device="cpu", max_starts=2, recovery_interval=2.0, version=None, context_size=2048,
-                 gpu_layers=None, concurrency=None, load_mode=None, device_name="Vulkan0", *, expected_model_sha256=None,
+                 gpu_layers=None, concurrency=None, load_mode=None, device_name="Vulkan0", *, expected_model_sha256=None, projector=None,
                  popen=subprocess.Popen, probe=None, port_probe=None, clock=time.monotonic):
         self.endpoint = _local_endpoint(endpoint)
         port = urlsplit(self.endpoint).port
@@ -648,6 +648,7 @@ class LlamaProcessManager:
             raise ConfigurationError("dispositivo Vulkan invalido")
         self.executable, self.gguf, self.device, self.version = executable, gguf, device, version
         self.expected_model_sha256 = expected_model_sha256
+        self.projector = projector
         self.context_size = context_size
         self.gpu_layers, self.concurrency, self.load_mode, self.device_name = gpu_layers, concurrency, load_mode, device_name
         self.max_starts, self.recovery_interval = max_starts, float(recovery_interval)
@@ -748,7 +749,10 @@ class LlamaProcessManager:
                 raise ConfigurationError("Use um llama-server independente da instalacao do Ollama")
             if not self.gguf or not Path(self.gguf).is_file():
                 raise ModelUnavailable("Modelo GGUF nao configurado ou nao encontrado")
-            if self.expected_model_sha256 is None:
+            if self.projector is not None:
+                validate_model_artifacts(self.gguf, self.projector, require_vision=True,
+                    expected_model_sha256=self.expected_model_sha256)
+            elif self.expected_model_sha256 is None:
                 validate_model_artifacts(self.gguf)
             else:
                 validate_model_artifacts(self.gguf, expected_model_sha256=self.expected_model_sha256)
@@ -761,6 +765,14 @@ class LlamaProcessManager:
                 args += ['--n-gpu-layers', str(self.gpu_layers)]
             if self.concurrency is not None:
                 args += ['--parallel', str(self.concurrency)]
+            if self.projector is not None:
+                # Bounded DeskForge profile for the tested independent Vulkan build.
+                # A CPU projector prevents an additional large GPU allocation.
+                args += ['--mmproj', self.projector, '--batch-size', '64', '--ubatch-size', '64',
+                         '--flash-attn', 'on', '--jinja', '--reasoning', 'off',
+                         '--image-min-tokens', '1024', '--image-max-tokens', '1024',
+                         '--no-mmproj-offload', '--cache-ram', '0', '--ctx-checkpoints', '0',
+                         '--cors-origins', 'localhost']
             if self.load_mode is not None:
                 try:
                     check = subprocess.run([self.executable, '--help'], capture_output=True, text=True,

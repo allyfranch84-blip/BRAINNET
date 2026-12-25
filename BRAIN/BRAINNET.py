@@ -462,9 +462,16 @@ class BrainnetKernel:
                     logger.warning('[ADAPTIVE-OBSERVE] indisponivel: %s', type(exc).__name__)
             logger.info("Kernel iniciado; disponibilidade dos subsistemas opcionais não verificada.")
             last_genisis=0.
+            last_specialist=0.
             while self.is_running:
                 tick=getattr(self,'_genisis_idle_tick',None)
                 now=time.monotonic()
+                specialist_owner=getattr(self,'deskforge_supervisor',None)
+                if specialist_owner is not None and specialist_owner.deskforge_manager is not None and now-last_specialist>=5:
+                    last_specialist=now
+                    from desktop_visual_grounding import deskforge_maintenance
+                    try:await asyncio.to_thread(deskforge_maintenance,specialist_owner)
+                    except Exception as exc:logger.warning('[DESKFORGE] manutenção: %s',type(exc).__name__)
                 if callable(tick) and now-last_genisis>=30:
                     with self._runtime_task_lock:idle=not self._runtime_tasks
                     if idle:
@@ -879,7 +886,13 @@ class BrainnetBridge:
         owned_sequence=compile_sequence(text)
         if owned_sequence and owned_sequence['status']=='READY':
             task_deadline=max(task_deadline,6*len(owned_sequence['steps'])+5)
-        if resuming or candidate_request(text) or text.strip().casefold().startswith('/intencao '):task_deadline=max(task_deadline,45)
+        if resuming or candidate_request(text) or text.strip().casefold().startswith('/intencao '):
+            task_deadline=max(task_deadline,45)
+            specialist_owner=getattr(self._kernel,'deskforge_supervisor',None)
+            if (specialist_owner is not None and os.getenv('BRAINNET_DESKFORGE','auto').strip().casefold() in ('auto','1')
+                    and specialist_owner.deskforge_configured()):
+                # Reserve cold-start time only for desktop candidates, never a fixed delay.
+                task_deadline=max(task_deadline,90)
         if long_reading_request:
             task_deadline=max(task_deadline,600)
             chat_extra=max(chat_extra,MAX_CHUNKS*EXTRACT_TOKENS+SYNTHESIS_TOKENS)
@@ -3733,7 +3746,8 @@ class BrainnetBridge:
                     'situated_goal':receipt,**extra}
         from adaptive_resource_controller import BudgetExhausted
         budget.check_active()
-        specialist=deskforge_enabled()
+        specialist_supervisor=getattr(self._kernel,'deskforge_supervisor',None)
+        specialist=deskforge_enabled(supervisor=specialist_supervisor)
         vision=getattr(self._kernel,'vision',None)
         if not specialist and vision is None:
             # Minimal profile intentionally defers vision initialization.
@@ -3763,7 +3777,7 @@ class BrainnetBridge:
             model=DESKFORGE_MODEL
             receipt['visual_model']=model
             route_report(self,budget,'DESKFORGE_GROUND','PROCESSING','Especialista local: localização de um objeto por função.',model)
-            observation=locate_deskforge(target,monitors,plan,budget,report=lambda status,message:route_report(self,budget,'DESKFORGE_GROUND',status,message,model))
+            observation=locate_deskforge(target,monitors,plan,budget,supervisor=specialist_supervisor,report=lambda status,message:route_report(self,budget,'DESKFORGE_GROUND',status,message,model))
             route_report(self,budget,'DESKFORGE_GROUND','OBSERVED' if observation['status']=='VISUAL_CANDIDATE' else 'INCOMPLETE','Localização visual: '+observation['status']+'.',model)
         else:
             from vision_eye import observation_model,OLLAMA_CHAT_URL
@@ -9311,11 +9325,12 @@ def start_kernel_thread(kernel_inst: BrainnetKernel) -> None:
 
 if __name__ == "__main__":
     kernel = BrainnetKernel()
+    from inference_supervisor import InferenceSupervisor
+    import atexit
+    kernel.deskforge_supervisor=InferenceSupervisor()
+    atexit.register(kernel.deskforge_supervisor.stop)
     if os.getenv('BRAINNET_MANAGE_INFERENCE','0')=='1':
-        from inference_supervisor import InferenceSupervisor
-        import atexit
-        kernel.inference_supervisor=InferenceSupervisor()
-        atexit.register(kernel.inference_supervisor.stop)
+        kernel.inference_supervisor=kernel.deskforge_supervisor
         kernel.inference_supervisor.launch(reset=os.getenv('BRAINNET_RESET_INFERENCE','0')=='1')
     bridge = BrainnetBridge(kernel)
     if bridge._genisis_continuity is not None:kernel._genisis_idle_tick=bridge._genisis_cycle
@@ -9412,6 +9427,7 @@ if __name__ == "__main__":
             logger.warning('[SUPERVISOR] canal local indisponível')
         webview.start(debug=False, private_mode=False)
     finally:
+        kernel.deskforge_supervisor.shutdown_specialist()
         if bridge._memory_maintenance is not None:
             bridge._memory_maintenance.close()
         from powershell_session import close_all as close_editor_terminal
