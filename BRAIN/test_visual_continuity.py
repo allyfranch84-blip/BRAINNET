@@ -252,12 +252,12 @@ def test_vision_chat_uses_only_bound_measurements_and_no_stale_fallback():
     preview.describe.return_value={'quadro':39,'regiao':{'cor_media':'#499bad'}}
     answer=ns['_vision_chat'](bridge,'Qual a cor?',ctx)
     preview.describe.assert_called_once_with('private-key',39,4)
-    prompt=bridge._budgeted_conversation.call_args.args[0]
-    assert not answer['dispatched'] and '#499bad' in prompt
-    assert 'private-key' not in prompt and 'untrusted-data' not in prompt
+    assert answer['status']=='OBSERVED' and not answer['dispatched'] and '#499bad' in answer['reply']
+    assert 'private-key' not in answer['reply'] and 'untrusted-data' not in answer['reply']
+    bridge._budgeted_conversation.assert_not_called()
     preview.describe.return_value=None
     assert ns['_vision_chat'](bridge,'Agora?',ctx)['status']=='STALE_FRAME'
-    bridge._budgeted_conversation.assert_called_once()
+    bridge._budgeted_conversation.assert_not_called()
 
 
 def test_preview_keeps_physical_bounds_across_frames_and_region_changes(monkeypatch):

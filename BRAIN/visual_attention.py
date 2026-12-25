@@ -52,6 +52,12 @@ class VisualAttentionManager:
         worker=getattr(self,'_continuous_vision',None)
         if worker is not None:worker.stop()
 
+    def note_specialist_focus(self,roi):
+        # Visual attention hint only, never a new evidence sample or a click.
+        self._last_foveal_sample=(self.clock(),tuple(roi))
+        worker=getattr(self,'_continuous_vision',None)
+        if worker is not None and callable(getattr(worker,'note_focus',None)):worker.note_focus(roi)
+
     def continuous_vision(self):
         from visual_continuity import ContinuousVision
         with self._lock:
@@ -557,7 +563,8 @@ def _preview_analysis(frame, previous, display, search, hint=None, weight=0., re
     focus = None
     if search:
         x,y,r,b = search
-        u,v = ((x+r)/2-display['left'])/display['width'], ((y+b)/2-display['top'])/display['height']
+        dw,dh=display.get('width',width),display.get('height',height)
+        u,v = ((x+r)/2-display['left'])/dw, ((y+b)/2-display['top'])/dh
         if 0<=u<1 and 0<=v<1:
             focus = (u,v,'search')
     # A screen-wide search or strong movement can outrank the user's suggestion.
@@ -969,13 +976,14 @@ class LivePreview:
         self._images = OrderedDict()
         self.examples=[]
         self._question = None
+        self._specialist_focus=None
 
     def stop(self, key=None):
         with self.condition:
             if key is None or key == self.session:
                 self.session = self.latest = self.hint = self.motor_sample = None
                 self.examples.clear()
-                self.evidence.clear(); self._images.clear(); self._question=None
+                self.evidence.clear(); self._images.clear(); self._question=None;self._specialist_focus=None
                 self.condition.notify_all()
         return {'status':'STOPPED'}
 
@@ -992,7 +1000,7 @@ class LivePreview:
             self.revision,self.hint=0,None
             self.examples.clear()
             self.show_edges=True
-            self.evidence.clear(); self._images.clear(); self._question=None
+            self.evidence.clear(); self._images.clear(); self._question=None;self._specialist_focus=None
             self.latest = self.motor_sample = None
             self.until = time.monotonic()+2
             threading.Thread(target=self._run,args=(key,display,height),
@@ -1002,7 +1010,7 @@ class LivePreview:
     def _active(self,key):
         return self.session==key and self.until>time.monotonic() and self.manager.allow_capture
 
-    def question(self, action, key, seq, revision):
+    def question(self, action, key, seq, revision, *, specialist=False):
         """One bounded reference to the exact displayed frame, never sent to JS."""
         stale={'status':'STALE_FRAME'}
         with self.condition:
@@ -1022,7 +1030,7 @@ class LivePreview:
                 encoded=self._images.get(seq)
                 if not row or row[1]!=revision or now-row[0]>2 or not encoded:
                     return stale
-                self._question=(ref,now+40,row[2],encoded)
+                self._question=(ref,now+(90 if specialist is True else 40),row[2],encoded)
             elif (action!='pulse' or not self._question or self._question[0]!=ref
                   or self._question[1]<=now):
                 return stale
@@ -1066,6 +1074,31 @@ class LivePreview:
                                math.ceil(r*frame.width),math.ceil(b*frame.height)))
         return frame
 
+    def pin_specialist(self,key,seq,revision,point):
+        with self.condition:
+            if not self._active(key) or self.revision!=revision:return False
+            data=self.describe(key,seq,revision)
+            q=self._reserved(seq,revision) if data else None
+            encoded=q[3] if q else (self._images.get(seq) if data else None)
+            latest=self.latest
+            if not encoded or not latest or latest.get('status')!='FRAME' or latest.get('image')!=encoded:return False
+            display=data['display']
+            x=(point[0]-display['left'])/display['width'];y=(point[1]-display['top'])/display['height']
+            if not (0<=x<1 and 0<=y<1):return False
+            self._specialist_focus=(revision,time.monotonic()+4,encoded,{'x':x,'y':y,'reason':'deskforge'})
+            self.manager.note_specialist_focus((point[0]-4,point[1]-4,point[0]+5,point[1]+5))
+            return True
+
+    def _specialist_overlay(self,row):
+        # Compare encoded frames already held for preview, no extra capture,
+        # decode, or inference. Any pixel/revision change removes the hint.
+        hint=self._specialist_focus
+        if hint is None:return
+        rev,until,encoded,focus=hint
+        if rev!=row.get('revision') or time.monotonic()>=until or row.get('image')!=encoded:
+            self._specialist_focus=None
+        else:row['focus']=dict(focus)
+
     def current(self,key,revision):
         with self.condition:return self._active(key) and revision==self.revision
 
@@ -1094,7 +1127,7 @@ class LivePreview:
                     if worker is not None and self.hint and self.number==1:
                         worker.attention_until=self.hinted_at+4
                     self.revision=rev
-                    self.evidence.clear(); self._images.clear(); self._question=None
+                    self.evidence.clear(); self._images.clear(); self._question=None;self._specialist_focus=None
             now=time.monotonic()
             if self._question and self._question[1]<=now:self._question=None
             self.until=now+(5 if self._question else 2)
@@ -1124,6 +1157,7 @@ class LivePreview:
                 if self._active(key):
                     if row['status']=='FRAME':
                         if row['revision']!=self.revision:return
+                        self._specialist_overlay(row)
                         if previous is not None and getattr(previous,'shape',None)==(18,32):
                             self.motor_sample=(key,display,captured_at,previous.tobytes())
                         region=row.get('region')
@@ -2219,6 +2253,12 @@ def describe_preview(kernel,preview,context,data,text,*,scope=None,scope_current
     if number and int(number[1])!=data['monitor']:
         return 'SCOPE_MISMATCH',f"A prévia mostra o monitor {data['monitor']}. Selecione o monitor solicitado."
     if not valid():return stale_reason()
+    # Existing pixel measurement answers a color-only question without
+    # asking a costly language/vision model or inventing object identity.
+    if re.fullmatch(r'qual\s+(?:é\s+)?a\s+cor\s*[?!.]?',text.strip(),re.I):
+        color=(data.get('regiao') or {}).get('cor_media')
+        if isinstance(color,str) and re.fullmatch(r'#[0-9a-fA-F]{6}',color):
+            return 'OBSERVED',f'Quadro {seq}: cor média da região selecionada {color}. Não é confirmação da cor de um objeto específico.'
     if data.get('regiao') and re.search(r'\b(mesm[oa] (?:objeto|forma|figura|coisa)|trajetória|trajetoria|rastrear)\b',text,re.I):
         tracks=data.get('tracks',[])
         status='TRACK_HYPOTHESIS' if len(tracks)==1 and tracks[0]['samples']>=2 else 'INCONCLUSIVE'

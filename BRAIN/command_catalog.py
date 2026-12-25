@@ -9,6 +9,8 @@ COMMANDS = (
  ('Chat','/continue <id>','Retoma seções elegíveis de um rascunho.','experimental','checkpoint e modelo','não'),
  ('Chat','/copy | /copie | /copy all | /copie all | /copy tudo | /copie tudo | /copy-all | /copietudo','Copia mensagens recentes ou histórico.','experimental','área de transferência','sim: escrita'),
  ('Modelos','/modelo listar','Consulta modelos instalados no endpoint Ollama configurado.','experimental','Ollama acessível','não'),
+ ('Modelos','/modelo gratuito listar','Verifica metadados públicos de preço zero; não confirma inferência.','experimental','OpenRouter acessível','somente leitura de catálogo'),
+ ('Modelos','/modelo gratuito enviar-publico <id> :: <pergunta>','Envia só a pergunta pública explícita a OpenRouter/NVIDIA; não envia memória ou tela.','experimental','chave privada e preço zero','sim: autorização explícita por mensagem'),
  ('Modelos','/modelo usar <nome>','Seleciona modelo encontrado no catálogo para próximas inferências conversacionais.','experimental','Ollama e modelo instalado','não'),
  ('Modelos','/modo auto | /modo fast | /modo balanced | /modo deep','Define orçamento cognitivo das próximas tarefas.','disponível','configuração gravável','não'),
  ('Modelos','/modo livre | /modo padrao | /modo status','Seleciona ou consulta estilo conversacional; não altera pesos nem permissões.','experimental','configuração gravável','não'),

@@ -871,3 +871,213 @@ def report_conversation_failure(supervisor,exc,budget):
     except Exception:
         # Keep the original inference error and completed budget receipt.
         pass
+
+
+# Explicit single-turn cloud egress only. These two exact free variants came
+# from review/free-teacher-recovery. Never register them in local Ollama,
+# automatic conversation routing, memory extraction, or the actuator.
+FREE_REMOTE_MODELS = (
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+)
+_FREE_REMOTE_BASE = "https://openrouter.ai/api/v1"
+_FREE_REMOTE_MAX_BYTES = 128 * 1024
+
+
+def _free_zero(value):
+    from decimal import Decimal, InvalidOperation
+    if type(value) not in (str, int, float):
+        return False
+    try:
+        return Decimal(str(value)) == Decimal(0)
+    except (InvalidOperation, ValueError):
+        return False
+
+
+def _free_remote_json(transport, req, budget, seconds):
+    budget.check_active()
+    remaining = budget.deadline_monotonic - time.monotonic()
+    if remaining <= 0:
+        budget.check_active()
+    with transport(req, timeout=min(seconds, max(.001, remaining))) as response:
+        raw = response.read(_FREE_REMOTE_MAX_BYTES + 1)
+    budget.check_active()
+    if len(raw) > _FREE_REMOTE_MAX_BYTES:
+        raise ValueError("oversized response")
+    value = json.loads(raw)
+    if not isinstance(value, dict):
+        raise ValueError("invalid response")
+    return value
+
+
+def _free_remote_price_check(model, transport, budget):
+    from urllib.parse import quote
+    if model not in FREE_REMOTE_MODELS:
+        return False
+    data = _free_remote_json(transport,
+        Request(_FREE_REMOTE_BASE + "/model/" + quote(model, safe="/:"), method="GET"),
+        budget, 5).get("data")
+    if not isinstance(data, dict) or data.get("id") != model:
+        return False
+    pricing = data.get("pricing")
+    # Require advertised prompt and completion price exactly zero. Reject any
+    # advertised extra nonzero or unknown component; no paid alias substitution.
+    return (isinstance(pricing, dict) and {"prompt", "completion"} <= pricing.keys()
+            and all(_free_zero(v) for v in pricing.values()))
+
+
+def free_remote_status(budget, *, opener=None):
+    """Public price metadata only. Does not test inference or expose the key."""
+    from adaptive_resource_controller import BudgetExhausted
+    transport = local_http_opener() if opener is None else opener
+    rows = []
+    for model in FREE_REMOTE_MODELS:
+        budget.check_active()
+        try:
+            free = _free_remote_price_check(model, transport, budget)
+            state = "FREE_PRICE_CONFIRMED" if free else "FREE_PRICE_UNCONFIRMED"
+        except BudgetExhausted:
+            raise
+        except Exception:
+            state = "CATALOG_UNAVAILABLE"
+        rows.append({"model": model, "status": state, "inference": "NOT_TESTED"})
+    return {"models": rows, "key_configured": bool(os.getenv("OPENROUTER_API_KEY", "").strip())}
+
+
+def free_remote_question(model, question, budget, *, opener=None):
+    """Send only the explicitly marked public text; no history, tools or images."""
+    from adaptive_resource_controller import BudgetExhausted
+    if model not in FREE_REMOTE_MODELS:
+        return {"status": "FREE_REMOTE_MODEL_REJECTED"}
+    if not isinstance(question, str) or not question.strip() or len(question.encode("utf-8")) > 8000:
+        return {"status": "FREE_REMOTE_INPUT_REJECTED"}
+    # Reject some obvious leaked credentials even when marked public.
+    # Not a privacy classifier; the user must still explicitly attest each prompt.
+    import re
+    if re.search(r"(?i)\b(?:sk-or-v1-[a-z0-9]+|bearer\s+[^\s]+|(?:senha|password|api[_ -]?key)\s*[:=]\s*\S+)", question):
+        return {"status": "FREE_REMOTE_INPUT_REJECTED"}
+    key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    if not key:
+        return {"status": "FREE_REMOTE_KEY_MISSING"}
+    transport = local_http_opener() if opener is None else opener
+    budget.check_active()
+    try:
+        if not _free_remote_price_check(model, transport, budget):
+            return {"status": "FREE_REMOTE_PRICE_UNCONFIRMED"}
+    except BudgetExhausted:
+        raise
+    except Exception:
+        return {"status": "FREE_REMOTE_CATALOG_UNAVAILABLE"}
+    budget.check_active()
+    estimated = 512
+    remaining = budget.deadline_monotonic - time.monotonic()
+    if remaining <= 1:
+        return {"status": "FREE_REMOTE_TIMEOUT"}
+    operation = budget.begin_inference(estimated_tokens=estimated)
+    status = "FREE_REMOTE_UNAVAILABLE"
+    usage = {}
+    confirmed = False
+    try:
+        budget.record_inference("openrouter_free_trial", model, "INFERENCE_RUNNING")
+        payload = {"model": model, "messages": [
+            {"role": "system", "content": "Responda à pergunta pública em português, indicando incertezas. Não execute ações."},
+            {"role": "user", "content": question}],
+            "max_tokens": estimated, "stream": False, "usage": {"include": True},
+            "provider": {"only": ["nvidia"], "allow_fallbacks": False,
+                         "max_price": {"prompt": 0, "completion": 0, "request": 0, "image": 0}}}
+        req = Request(_FREE_REMOTE_BASE + "/chat/completions",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Authorization": "Bearer " + key},
+            method="POST")
+        data = _free_remote_json(transport, req, budget, 35)
+        usage = data.get("usage")
+        if not isinstance(usage, dict):
+            usage = {}
+        if not _free_zero(usage.get("cost")) or usage.get("is_byok") is True:
+            status = "FREE_REMOTE_COST_UNCONFIRMED"
+            return {"status": status}
+        # OpenRouter can resolve its alias or omit the :free suffix on the
+        # reported name; require either the allowlisted alias or its known,
+        # versioned identity and a separate zero-cost usage receipt.
+        aliases = {model, model.removesuffix(":free")}
+        if model == FREE_REMOTE_MODELS[0]:
+            aliases.update(("nvidia/nemotron-3.5-super-vl-20261015:free", "nvidia/nemotron-3.5-super-vl-20261015"))
+        elif model == FREE_REMOTE_MODELS[1]:
+            aliases.update(("nvidia/nemotron-3-ultra-550b-a55b-20260604:free", "nvidia/nemotron-3-ultra-550b-a55b-20260604"))
+        if data.get("model") not in aliases:
+            status = "FREE_REMOTE_MODEL_UNCONFIRMED"
+            return {"status": status}
+        choice = data["choices"][0]
+        message = choice["message"]
+        content = message.get("content")
+        finish = choice.get("finish_reason")
+        if finish not in ("stop", "length") or message.get("tool_calls") or not isinstance(content, str) or not content.strip():
+            status = "FREE_REMOTE_RESPONSE_UNCONFIRMED"
+            return {"status": status}
+        reported = usage.get("completion_tokens")
+        if type(reported) is not int or not 0 <= reported <= estimated:
+            status = "FREE_REMOTE_RESPONSE_UNCONFIRMED"
+            return {"status": status}
+        confirmed = True
+        status = "FREE_REMOTE_RESPONSE" if finish == "stop" else "FREE_REMOTE_PARTIAL"
+        return {"status": status, "text": content.strip(), "model": model,
+                "reported_model": data["model"], "cost_usd_reported": 0,
+                "prompt_tokens": usage.get("prompt_tokens"), "completion_tokens": reported}
+    except BudgetExhausted:
+        raise
+    except HTTPError as exc:
+        status = {401: "FREE_REMOTE_KEY_REJECTED", 402: "FREE_REMOTE_NO_FREE_ROUTE",
+                  403: "FREE_REMOTE_ACCESS_DENIED", 429: "FREE_REMOTE_QUOTA"}.get(exc.code, "FREE_REMOTE_UNAVAILABLE")
+        return {"status": status}
+    except Exception:
+        return {"status": status}
+    finally:
+        budget.finish_inference(operation, reported_tokens=usage.get("completion_tokens"),
+            reported_input_tokens=usage.get("prompt_tokens"), confirmed=confirmed)
+        budget.record_inference("openrouter_free_trial", model,
+            "INFERENCE_FINISHED" if confirmed else "INFERENCE_FAILED")
+
+
+def free_remote_command(text, budget, *, opener=None):
+    """Explicit ingress. Listing never sends a prompt; every turn opts in anew."""
+    output = {"logs": [], "dispatched": False, "semantic_learning_blocked": True,
+              "moac_diagnostic": True, "goal_verified": False, "facts_verified": False}
+    stripped = text.strip()
+    if stripped.casefold() == "/modelo gratuito listar":
+        receipt = free_remote_status(budget, opener=opener)
+        lines = [row["model"] + " — " + row["status"] + "; inferência não testada"
+                 for row in receipt["models"]]
+        return {**output, "status": "FREE_REMOTE_CATALOG", "free_remote_catalog": receipt,
+                "reply": "Modelos remotos de avaliação (OpenRouter/NVIDIA):\n" + "\n".join(lines)
+                         + ("\nChave presente no ambiente (validade não testada)." if receipt["key_configured"]
+                            else "\nConfigure OPENROUTER_API_KEY no ambiente local; não cole a chave aqui.")
+                         + "\nCotas e retenção de dados podem se aplicar. Somente perguntas públicas."}
+    import re
+    match = re.fullmatch(r"/modelo gratuito enviar-publico\s+(\S+)\s*::\s*(.+)", stripped, re.I | re.S)
+    if match is None:
+        return {**output, "status": "FREE_REMOTE_EXPLICIT_REQUIRED",
+                "reply": "Use /modelo gratuito listar ou /modelo gratuito enviar-publico <id> :: <pergunta pública>. "
+                         "Somente o texto após :: será enviado para OpenRouter/NVIDIA; dados podem ser registrados. Não envie informações privadas."}
+    model, question = match.groups()
+    receipt = free_remote_question(model, question, budget, opener=opener)
+    status = receipt["status"]
+    if "text" in receipt:
+        body = receipt["text"]
+        detail = "\n\nFonte: " + model + " (remoto; custo USD 0 informado, conteúdo não verificado)."
+        if status == "FREE_REMOTE_PARTIAL":
+            detail += " Resposta parcial por limite de saída."
+        return {**output, "status": status, "reply": body + detail,
+                "free_remote_receipt": {k:v for k,v in receipt.items() if k!="text"}}
+    messages = {
+        "FREE_REMOTE_KEY_MISSING": "Configure OPENROUTER_API_KEY no ambiente privado antes de iniciar o Kernel (não cole a chave no chat).",
+        "FREE_REMOTE_KEY_REJECTED": "A chave não foi aceita; verifique a configuração local.",
+        "FREE_REMOTE_QUOTA": "Cota ou limite temporário atingido. Não repetimos a consulta.",
+        "FREE_REMOTE_NO_FREE_ROUTE": "Não existe rota gratuita aceita neste momento.",
+        "FREE_REMOTE_INPUT_REJECTED": "Entrada vazia, longa demais ou com possível credencial. Use somente texto público.",
+        "FREE_REMOTE_PRICE_UNCONFIRMED": "O catálogo não confirmou preço zero para o ID exato; nenhuma pergunta foi enviada.",
+        "FREE_REMOTE_COST_UNCONFIRMED": "O provedor não confirmou custo zero; a resposta foi descartada. Confira o painel de uso.",
+        "FREE_REMOTE_CATALOG_UNAVAILABLE": "Catálogo remoto indisponível; nenhuma pergunta foi enviada.",
+        "FREE_REMOTE_MODEL_REJECTED": "Modelo fora da lista explícita de variantes gratuitas.",
+    }
+    return {**output, "status": status, "reply": messages.get(status, "Consulta remota indisponível ou não confirmada ("+status+").")
+        + " Nenhum fallback pago, ação local ou aprendizagem automática foi acionado.", "free_remote_receipt": receipt}

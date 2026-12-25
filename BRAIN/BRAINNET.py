@@ -817,6 +817,8 @@ class BrainnetBridge:
         p4_requested = getattr(getattr(self, '_kernel', None), 'minimal_mode', False) and os.getenv('BRAINNET_P4_PHYSICAL_PROPOSALS') == '1' and text.strip().casefold() == '/mouse fisico mova o mouse em qualquer direção'
         semantic_motor = getattr(self._kernel, 'minimal_mode', False) and os.getenv('BRAINNET_MOTOR_SEMANTIC') == '1' and not text.strip().startswith('/')
         task_deadline = 60 if semantic_motor else (180 if p4_requested else limits['timeout'])
+        free_remote_requested = bool(re.match(r'^/modelo gratuito(?:\s|$)', text.strip(), re.I))
+        if free_remote_requested:task_deadline=max(task_deadline,45)
         extended_generation = None
         if getattr(self._kernel,'minimal_mode',False):
             from conversation_router import classify_message
@@ -904,6 +906,9 @@ class BrainnetBridge:
             from cognitive_research import PLAN_TOKENS as RP, EXPLAIN_TOKENS as RE, AUDIT_TOKENS as RA
             chat_extra=max(chat_extra,RP+RE+RA+(RP if relation_research else 0))
             task_deadline=max(task_deadline,300)
+        if isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision':
+            from desktop_visual_grounding import preview_deskforge_target
+            if preview_deskforge_target(text):task_deadline=max(task_deadline,90)
         from conversation_policy import task_token_limit
         task_budget = SharedTaskBudget(uuid.uuid4().hex, effective, time.monotonic() + task_deadline,
                                        current_authorization(), ExecutionLimits(8, MAX_CHUNKS+1 if long_reading_request else 8, limits['visual_steps'],
@@ -951,7 +956,11 @@ class BrainnetBridge:
                 from genisis_self import identity_query,report_identity,report_history
                 from visual_attention import observation_request,observe_requested
                 from own_cursor import direct_motion
-                if isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision':
+                if free_remote_requested:
+                    from inference_backend import free_remote_command
+                    result=(free_remote_command(text,task_budget) if not surface and not _shell_browser_for_command.get() and not (isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision')
+                        else {'status':'FREE_REMOTE_SCOPE_REJECTED','reply':'Abra o chat comum para uma pergunta pública isolada. Nenhum conteúdo foi enviado.','logs':[],'dispatched':False,'semantic_learning_blocked':True,'moac_diagnostic':True})
+                elif isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision':
                     result=self._vision_chat(text,workspace_context)
                 elif not surface and re.match(r'^/mem[oó]ria\s+(individual|coletiva)\b',text.strip(),re.I):
                     from workspace_note_chat import selective_memory_turn,reply as memory_reply
@@ -1119,7 +1128,7 @@ class BrainnetBridge:
                 # AC-01 acquires only original evidence, never generated replies.
                 # Reuse the current task budget; inability to learn must not
                 # replace a completed conversational/observation response.
-                if (getattr(kernel,'minimal_mode',False) and chat_mode=='auto'
+                if (not free_remote_requested and getattr(kernel,'minimal_mode',False) and chat_mode=='auto'
                         and isinstance(command_chat_scope,str)
                         and getattr(self,'_active_workspace_chat',None)==command_chat_scope
                         and getattr(self,'_cognitive_context',None) is command_cognitive_context):
@@ -1888,6 +1897,8 @@ class BrainnetBridge:
                 return resume(self,context,current_task_budget.get(),confirmed=confirmation_request(prompt_raw))
         p_low = prompt_raw.lower()
         p_norm = re.sub(r"\s+", " ", p_low).strip()
+        if p_norm=='/modelo gratuito' or p_norm.startswith('/modelo gratuito '):
+            return {'status':'FREE_REMOTE_EXPLICIT_REQUIRED','reply':'Use o chat comum para a consulta pública remota.','logs':[],'dispatched':False,'semantic_learning_blocked':True}
         if p_norm in ('/supervisor-cursor-test','/supervisor-cursor-test 1','/supervisor-cursor-test 2'):
             if (getattr(self._kernel,'minimal_mode',False)
                     and os.getenv('BRAINNET_CONTROL_ALLOW_CURSOR_TEST')=='1'):
@@ -3765,7 +3776,7 @@ class BrainnetBridge:
             receipt['visual_status']='VISUAL_INIT_UNCONFIRMED'
             return reply('UNAVAILABLE','A inicialização não disponibilizou o sensor visual local.',situated_stage='VISUAL_INIT')
         memory=None
-        if not specialist and os.getenv('BRAINNET_UI_CONCEPT_SCHEMAS','1')=='1' and isinstance(getattr(budget,'task_id',None),str):
+        if os.getenv('BRAINNET_UI_CONCEPT_SCHEMAS','1')=='1' and isinstance(getattr(budget,'task_id',None),str):
             try:
                 memory=getattr(self,'_ui_concept_schemas',None)
                 if memory is None:
@@ -3777,7 +3788,19 @@ class BrainnetBridge:
             model=DESKFORGE_MODEL
             receipt['visual_model']=model
             route_report(self,budget,'DESKFORGE_GROUND','PROCESSING','Especialista local: localização de um objeto por função.',model)
-            observation=locate_deskforge(target,monitors,plan,budget,supervisor=specialist_supervisor,report=lambda status,message:route_report(self,budget,'DESKFORGE_GROUND',status,message,model))
+            def verify_hotspot(candidate):
+                from situated_scene_context import reobserve_native_function,functional_conflict
+                field=bind_native_field(target,candidate)
+                concept=plan.get('target_concept')
+                if not field or not concept:return False
+                info=reobserve_native_function(self,target,field,concept,budget)
+                return bool(info and info.get('concept')==concept and not functional_conflict(info,concept)
+                            and native_control(target,field).get('status')=='TARGET_OBSERVED')
+            observation=locate_deskforge(target,monitors,plan,budget,supervisor=specialist_supervisor,
+                memory=memory,verify_hotspot=verify_hotspot,attention=getattr(self._kernel,'visual_attention',None),report=lambda status,message:route_report(self,budget,'DESKFORGE_GROUND',status,message,model))
+            if observation.get('source')=='LOCAL_HOTSPOT_REOBSERVED':
+                model='hotspot-FHRR+UIA'
+                receipt['visual_model']=model
             route_report(self,budget,'DESKFORGE_GROUND','OBSERVED' if observation['status']=='VISUAL_CANDIDATE' else 'INCOMPLETE','Localização visual: '+observation['status']+'.',model)
         else:
             from vision_eye import observation_model,OLLAMA_CHAT_URL
@@ -3857,9 +3880,15 @@ class BrainnetBridge:
         else:native=None
         if requested!='other' and plan['action']!='locate_control' and native is None:
             return reply('TARGET_REQUIRED','O controle nativo não foi confirmado no contexto atual. Não executei entrada.',situated_stage='FUNCTIONAL_REOBSERVATION')
+        if specialist and memory is not None and native is not None and functional_exact:
+            try:
+                if memory.learn_verified_hotspot(target,budget.task_id,observation,native,function_verified=True):
+                    receipt['concept_memory']=memory.summary()
+            except Exception as exc:logger.warning('[DESKFORGE_HOTSPOT] learning: %s',type(exc).__name__)
+        receipt['attention_mode']=observation.get('attention_mode')
         if plan['action']=='locate_control':
             return reply('OBSERVED','Localizei uma região candidata em '+target['app']+' na posição '+str(observation['point'])+'. Identidade funcional ainda é hipótese. Não movi o cursor nem cliquei.',situated_stage='VISUAL_LOCATION')
-        if memory is not None:
+        if memory is not None and not specialist:
             try:
                 if memory.learn(target,budget.task_id,observation,native=native is not None):
                     receipt['concept_memory']=memory.summary()
@@ -8795,6 +8824,15 @@ class BrainnetBridge:
             if not data:
                 return {**result,'status':'STALE_FRAME','reply':'A seleção ou o quadro mudou. Aguarde a atualização da prévia e envie novamente.'}
         import re
+        from desktop_visual_grounding import preview_deskforge_target,preview_deskforge
+        focus_target=preview_deskforge_target(text)
+        if focus_target:
+            if not data:return {**result,'status':'TARGET_REQUIRED','reply':'Ligue a prévia, marque um ponto ou região e peça localizar o objeto.'}
+            from adaptive_resource_controller import current_task_budget
+            from perception_route import report as route_report
+            budget=current_task_budget.get()
+            return preview_deskforge(self._kernel,manager.preview,context,data,focus_target,budget,
+                report=lambda status,message:route_report(self,budget,'DESKFORGE_PREVIEW',status,message,'DeskForge-Qwen3.5-4B'))
         if not (data and data.get('regiao')) and re.search(r'\b(regi[ãa]o|[áa]rea)\s+(marcada|selecionada|demarcada)\b',text,re.I):
             return {**result,'status':'TARGET_REQUIRED','reply':'Marque a região na prévia com um clique ou arraste. Os contornos numerados são automáticos.'}
         from visual_attention import asks_motion,numbered_shape,observation_request,observe_requested
@@ -8860,6 +8898,8 @@ class BrainnetBridge:
                 manager=getattr(self._kernel,'visual_attention',None)
                 if not manager or not isinstance(display,dict) or not isinstance(key,str):
                     return {'status':'STALE_FRAME'}
+                if display.get('specialist') is True:
+                    return manager.preview.question(action,key,after,display.get('revision'),specialist=True)
                 return manager.preview.question(action,key,after,display.get('revision'))
             if action in ('read','stop'):
                 manager=getattr(self._kernel,'visual_attention',None)
@@ -8903,7 +8943,7 @@ class BrainnetBridge:
         manager=getattr(self._kernel,'visual_attention',None)
         worker=getattr(manager,'_continuous_vision',None)
         row=worker.snapshot() if worker else {'status':getattr(self._kernel,'_genesis_startup_status','IDLE')}
-        status={k:row[k] for k in ('status','monitor','frames','sample_fps','automatic','mode','activation','target_fps') if k in row}
+        status={k:row[k] for k in ('status','monitor','frames','sample_fps','automatic','mode','activation','target_fps','focal') if k in row}
         learner=getattr(self,'_visual_mouse',None)
         if learner:status['mouse']=learner.snapshot()
         return status

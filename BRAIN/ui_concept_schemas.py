@@ -56,7 +56,9 @@ def valid_box(box):
             and box[0]<box[2] and box[1]<box[3])
 
 def valid_record(r):
-    if not isinstance(r,dict) or set(r)!={'app','episode','features','concept','context','relations','box','native'}:return False
+    keys={'app','episode','features','concept','context','relations','box','native'}
+    if not isinstance(r,dict) or set(r) not in (keys,keys|{'source'}):return False
+    if 'source' in r and (r['source']!='deskforge_native_verified' or r.get('native') is not True):return False
     def hashed(v):return isinstance(v,str) and len(v)==24 and all(c in '0123456789abcdef' for c in v)
     vocabulary={f'edge:{x}:{y}:{n}' for x in range(4) for y in range(4) for n in range(4)}
     return (hashed(r['app']) and hashed(r['episode']) and isinstance(r['features'],list)
@@ -71,7 +73,7 @@ class UIConceptSchemas:
         from hyperdimensional import FHRRHyperdimensionalEngine
         self.engine=engine or FHRRHyperdimensionalEngine(dimension=1024)
         self.path=Path(path) if path is not None else None
-        self.lock=RLock();self.records=[];self.vectors={};self.steps=0
+        self.lock=RLock();self.records=[];self.vectors={};self.steps=0;self.hotspot_steps=0
         if self.path is not None:
             try:
                 if self.path.stat().st_size<=256000:
@@ -81,8 +83,9 @@ class UIConceptSchemas:
 
     @classmethod
     def local(cls):
+        explicit=os.getenv('BRAINNET_UI_CONCEPT_SCHEMA_PATH')
         root=os.getenv('LOCALAPPDATA')
-        return cls(Path(root)/'BRAINNET'/'ui_concept_schemas_v1.json' if root else None)
+        return cls(Path(explicit) if explicit else Path(root)/'BRAINNET'/'ui_concept_schemas_v1.json' if root else None)
 
     def save(self):
         if self.path is None:return
@@ -112,6 +115,53 @@ class UIConceptSchemas:
             self.records=(self.records+[record])[-MAX_RECORDS:]
             self.save()
         return True
+
+    def learn_verified_hotspot(self,window,episode,observation,native,*,function_verified=False):
+        # Independent current native function and geometry, never model agreement alone.
+        if (function_verified is not True or observation.get('source')!='LOCAL_DESKFORGE_POINT'
+                or observation.get('pixel_stability_verified') is not True
+                or observation.get('concept') not in CONCEPTS[:-1]
+                or not isinstance(episode,str) or not episode or not native):
+            return False
+        from situated_desktop_intent import intersection,rect
+        box=rect(native.get('rect'));region=rect(observation.get('roi'))
+        if not box or not region or intersection(box,region)!=box:return False
+        point=observation.get('point')
+        if not point or not (box[0]<=point[0]<box[2] and box[1]<=point[1]<box[3]):return False
+        record={'app':app_scope(window),'episode':hashlib.sha256(episode.encode()).hexdigest()[:24],
+            'features':observation.get('features'),'concept':observation['concept'],
+            'context':'other','relations':['none'],'box':relative(box,region),
+            'native':True,'source':'deskforge_native_verified'}
+        if not valid_record(record):return False
+        with self.lock:
+            if any(r['episode']==record['episode'] for r in self.records):return False
+            self.records=(self.records+[record])[-MAX_RECORDS:]
+            self.save()
+        return True
+
+    def has_verified_hotspots(self,window,concept):
+        scope=app_scope(window)
+        with self.lock:
+            return sum(r.get('source')=='deskforge_native_verified' and r['app']==scope and r['concept']==concept
+                       for r in self.records)>=MIN_SUPPORT
+
+    def predict_verified_hotspot(self,window,features,concept):
+        # Only within the same app and a strongly matching current layout.
+        # Three independent episodes, no transfer and periodic re-exploration.
+        import numpy as np
+        with self.lock:
+            self.hotspot_steps+=1
+            if self.hotspot_steps%5==0:return None
+            scope=app_scope(window);query=self.vector(features);current=set(features)
+            matches=[r for r in self.records if r.get('source')=='deskforge_native_verified'
+                and r['app']==scope and r['concept']==concept
+                and len(current&set(r['features']))/len(current|set(r['features']))>=.75
+                and float(np.real(np.vdot(query,self.vector(r['features'])))/self.engine.dim)>=.85]
+            if len(matches)<MIN_SUPPORT:return None
+            box=[round(median(r['box'][i] for r in matches)) for i in range(4)]
+            if not valid_box(box) or any(max(abs(r['box'][i]-box[i]) for i in range(4))>70 for r in matches):
+                return None
+            return {'box':box,'support':len(matches),'requires_revalidation':True,'action_authorized':False}
 
     def vector(self,features):
         key=tuple(sorted(features))
@@ -153,4 +203,5 @@ class UIConceptSchemas:
         with self.lock:
             return {'episodes':len(self.records),'concepts':sorted({r['concept'] for r in self.records}),
                     'native_corroborated':sum(r['native'] for r in self.records),
+                    'verified_hotspots':sum(r.get('source')=='deskforge_native_verified' for r in self.records),
                     'status':'PROVISIONAL_ATTENTION_MEMORY','action_authorized':False}

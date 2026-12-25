@@ -146,14 +146,15 @@ def deskforge_query(image,plan,timeout,*,transport=None):
     return choice['message']['content'],value.get('usage',{})
 
 def locate_deskforge(window,monitors,plan,budget,*,capture=None,owner=None,valid=None,
-                     query=None,memory_check=None,report=lambda *a:None,supervisor=None):
+                     query=None,memory_check=None,report=lambda *a:None,supervisor=None,memory=None,verify_hotspot=None,attention=None):
     """One visual inference at a time; no queued captures or authority."""
     budget.check_active()
     if not _DESKFORGE_FLIGHT.acquire(blocking=False):
         return {'status':'VISUAL_BUSY','source':'LOCAL_DESKFORGE_POINT'}
     try:
         return _locate_deskforge(window,monitors,plan,budget,capture=capture,owner=owner,
-            valid=valid,query=query,memory_check=memory_check,report=report,supervisor=supervisor)
+            valid=valid,query=query,memory_check=memory_check,report=report,supervisor=supervisor,
+            memory=memory,verify_hotspot=verify_hotspot,attention=attention)
     finally:
         if supervisor is not None:supervisor.deskforge_touch()
         _DESKFORGE_FLIGHT.release()
@@ -164,7 +165,7 @@ def deskforge_maintenance(supervisor):
     finally:_DESKFORGE_FLIGHT.release()
 
 def _locate_deskforge(window,monitors,plan,budget,*,capture=None,owner=None,valid=None,
-                     query=None,memory_check=None,report=lambda *a:None,supervisor=None):
+                     query=None,memory_check=None,report=lambda *a:None,supervisor=None,memory=None,verify_hotspot=None,attention=None):
     """Ground only a current, single-window region; point is not authority."""
     from adaptive_resource_controller import BudgetExhausted
     if capture is None or owner is None:
@@ -186,6 +187,35 @@ def _locate_deskforge(window,monitors,plan,budget,*,capture=None,owner=None,vali
         if not valid(window) or not owned(region,window,owner):return result('VISUAL_WINDOW_OCCLUDED_OR_CHANGED')
         remaining=budget.deadline_monotonic-time.monotonic()
         if remaining<12:return result('VISUAL_BUDGET_INSUFFICIENT')
+        # A myelinated location is only a search hint. Use a fresh layout
+        # and an independent UIA functional check before skipping the model.
+        concept=concept_for(plan['target_role'],plan.get('target_concept'))
+        if (memory is not None and verify_hotspot is not None
+                and memory.has_verified_hotspots(window,concept)):
+            from ui_concept_schemas import project
+            stage='HOTSPOT'
+            layout=capture(region)
+            if layout.size!=(region[2]-region[0],region[3]-region[1]):return result('VISUAL_GEOMETRY_MISMATCH')
+            if not valid(window) or not owned(region,window,owner):return result('VISUAL_CONTEXT_CHANGED')
+            hint=memory.predict_verified_hotspot(window,signature(layout),concept)
+            if hint:
+                box=project(hint['box'],region)
+                x=(box[0]+box[2]-1)//2;y=(box[1]+box[3]-1)//2
+                witness=(max(region[0],x-4),max(region[1],y-4),min(region[2],x+5),min(region[3],y+5))
+                candidate={'point':(x,y),'box':witness,'point_only':True,'role':plan['target_role'],'concept':concept}
+                if owner((x,y),window) and owned(witness,window,owner) and verify_hotspot(candidate):
+                    budget.check_active()
+                    fresh=capture(witness)
+                    if (fresh.size==(witness[2]-witness[0],witness[3]-witness[1])
+                            and digest(fresh)==digest(crop(layout,witness,region))
+                            and valid(window) and owned(witness,window,owner) and owner((x,y),window)):
+                        if attention is not None:attention.note_specialist_focus(witness)
+                        report('OBSERVED','Hotspot aprendido reobservado por UIA; nenhuma inferência DeskForge.')
+                        return {**result('VISUAL_CANDIDATE',**candidate,roi=region,digest=digest(fresh),
+                            pixel_stability_verified=True,ownership_sampled=True,semantic_verified=False,
+                            attention_mode='VERIFIED_HOTSPOT_RECHECK',attention_support=hint['support']),
+                            'source':'LOCAL_HOTSPOT_REOBSERVED'}
+            del layout
         if supervisor is not None:
             stage='START'
             ready=supervisor.ensure_deskforge(budget,report=report)
@@ -230,10 +260,11 @@ def _locate_deskforge(window,monitors,plan,budget,*,capture=None,owner=None,vali
         if not valid(window) or not owned(box,window,owner) or not owner(candidate['point'],window):
             return result('VISUAL_TARGET_CHANGED')
         budget.check_active()
+        if attention is not None:attention.note_specialist_focus(box)
         return result('VISUAL_CANDIDATE',**candidate,roi=region,role=plan['target_role'],
-            concept=concept_for(plan['target_role'],plan.get('target_concept')),
+            concept=concept,features=signature(image) if memory is not None and concept!='other' else None,
             digest=digest(fresh),pixel_stability_verified=True,ownership_sampled=True,
-            semantic_verified=False)
+            semantic_verified=False,attention_mode='DESKFORGE_EXPLORATION')
     except BudgetExhausted:raise
     except Exception as exc:
         if isinstance(exc,ValueError) and str(exc)=='DESKFORGE_SLOT_BUSY':
@@ -347,11 +378,13 @@ def locate(window,monitors,plan,vision,budget,*,capture=None,owner=None,valid=No
         stage='VALIDATION'
         annotation={}
         if semantic:
-            if not isinstance(raw,dict) or set(raw)!=set(schema['required']):return result('VISUAL_CONCEPT_UNCONFIRMED')
+            if not isinstance(raw,dict):return result('VISUAL_CONCEPT_UNCONFIRMED')
             predicted_concept=raw.get('concept')
             context=raw.get('context');relations=raw.get('relations');absence=raw.get('absence')
-            if raw.get('found') is False and absence in ABSENCE:
+            if (raw.get('found') is False and absence in ABSENCE
+                    and set(raw) in ({'found','absence'},set(schema['required']))):
                 return result('VISUAL_TARGET_UNCONFIRMED',absence_hypothesis=absence,attention_mode=prediction['mode'])
+            if set(raw)!=set(schema['required']):return result('VISUAL_CONCEPT_UNCONFIRMED')
             if (predicted_concept not in CONCEPTS or context not in CONTEXTS or not isinstance(relations,list)
                     or not 1<=len(relations)<=5 or any(x not in RELATIONS for x in relations) or absence!='none'):
                 return result('VISUAL_CONCEPT_UNCONFIRMED')
@@ -439,3 +472,93 @@ def bind_native_field(window,candidate):
             if not root_seen or len(matches)!=1 or not same_geometry(window):return None
             return matches[0]
     except Exception:return None
+
+
+def preview_deskforge_target(text):
+    if not isinstance(text,str):return None
+    match=re.fullmatch(r'(?:/deskforge\s+localizar|localize|encontre|onde\s+(?:est[áa]|fica))\s+(.{1,160})',text.strip().rstrip('?').strip(),re.I)
+    return match.group(1).strip() if match else None
+
+
+def preview_deskforge(kernel,preview,context,data,target,budget,*,query=None,memory_check=None,report=lambda *a:None):
+    # Explicit read-only request from the actually displayed frame; never
+    # invoke the specialist per video frame or send screenshots off-device.
+    from adaptive_resource_controller import BudgetExhausted
+    result={'logs':[],'dispatched':False,'semantic_learning_blocked':True,'action_authorized':False}
+    def reply(status,text,**extra):return {**result,'status':status,'reply':text,**extra}
+    if budget is None:return reply('UNAVAILABLE','Não há orçamento ativo para a consulta visual.')
+    key,seq,revision=(context.get(k) for k in ('key','seq','revision'))
+    supervisor=getattr(kernel,'deskforge_supervisor',None)
+    if not deskforge_enabled(supervisor=supervisor):
+        return reply('UNAVAILABLE','DeskForge local indisponível; verifique a instalação.')
+    if not _DESKFORGE_FLIGHT.acquire(blocking=False):
+        return reply('VISUAL_BUSY','DeskForge já está analisando outro ponto.')
+    try:
+        budget.check_active()
+        if memory_check is None:
+            import psutil
+            memory_check=lambda:psutil.virtual_memory().available
+        if memory_check()<3*1024**3:return reply('VISUAL_RESOURCE_PRESSURE','RAM insuficiente para a consulta visual.')
+        if not preview.current(key,revision):return reply('STALE_FRAME','A região selecionada mudou.')
+        box=(data.get('regiao') or {}).get('box')
+        attention_mode='SELECTED_TUNNEL' if box is not None else 'MONITOR_FRAME'
+        if box is None:
+            # Deictic requests refer to the current point of interest, not
+            # any remembered or unrelated screen change. Explicit ROI wins.
+            focus=data.get('foco')
+            if (re.match(r'^(?:este|esta|esse|essa|isto|isso|aqui)\b',target,re.I)
+                    and isinstance(focus,dict) and all(type(focus.get(k)) in (int,float)
+                    and math.isfinite(focus[k]) and 0<=focus[k]<=1 for k in ('x','y'))):
+                x,y=focus['x'],focus['y']
+                box=(max(0.,x-.22),max(0.,y-.22),min(1.,x+.22),min(1.,y+.22))
+                attention_mode='PERIPHERAL_POINT_OF_INTEREST'
+            else:box=(0.,0.,1.,1.)
+        if (not isinstance(box,(list,tuple)) or len(box)!=4 or any(type(x) not in (int,float) or not math.isfinite(x) for x in box)
+                or not (0<=box[0]<box[2]<=1 and 0<=box[1]<box[3]<=1)):
+            return reply('TARGET_REQUIRED','Região visual inválida.')
+        display=data.get('display') or {}
+        left,top,width,height=(display.get(k) for k in ('left','top','width','height'))
+        if not all(type(x) is int for x in (left,top,width,height)) or width<=0 or height<=0:
+            return reply('STALE_FRAME','Monitor não confirmado.')
+        region=(left+int(width*box[0]),top+int(height*box[1]),left+math.ceil(width*box[2]),top+math.ceil(height*box[3]))
+        if supervisor is not None:
+            status=supervisor.ensure_deskforge(budget,report=report)
+            if status!='READY':return reply(status,'DeskForge não iniciou: '+str(supervisor.deskforge_reason or status)+'.')
+        if not preview.current(key,revision):return reply('STALE_FRAME','A seleção mudou durante a partida.')
+        frame=preview.pixels(key,seq,revision,target=box)
+        if frame is None:return reply('STALE_FRAME','O quadro de origem expirou.')
+        if memory_check()<3*1024**3:return reply('VISUAL_RESOURCE_PRESSURE','RAM insuficiente para a consulta visual.')
+        remaining=budget.deadline_monotonic-time.monotonic()
+        if remaining<8:return reply('VISUAL_BUDGET_INSUFFICIENT','Tempo insuficiente para uma inferência.')
+        budget.reserve('visual')
+        op=budget.begin_inference(estimated_tokens=64)
+        budget.record_inference('llama.cpp-local',DESKFORGE_MODEL,'INFERENCE_RUNNING')
+        try:
+            report('INFERENCE_RUNNING','DeskForge: analisando um quadro focal registrado, sem ações.')
+            raw,usage=(query or deskforge_query)(frame,{'target_role':'other','target':target},min(45,remaining-2))
+        except Exception:
+            budget.finish_inference(op,confirmed=False)
+            budget.record_inference('llama.cpp-local',DESKFORGE_MODEL,'INFERENCE_FAILED')
+            raise
+        budget.finish_inference(op,reported_tokens=usage.get('completion_tokens'),reported_input_tokens=usage.get('prompt_tokens'))
+        budget.record_inference('llama.cpp-local',DESKFORGE_MODEL,'INFERENCE_FINISHED')
+        budget.check_active()
+        if not preview.current(key,revision) or preview.describe(key,seq,revision) is None:
+            return reply('STALE_FRAME','O quadro ou seleção mudou durante a consulta.')
+        candidate=deskforge_point(raw,region)
+        if not candidate:return reply('VISUAL_TARGET_UNCONFIRMED','DeskForge não confirmou um ponto válido.')
+        point=candidate['point']
+        annotated=preview.pin_specialist(key,seq,revision,point)
+        report('OBSERVED','Ponto candidato retornado; identidade e efeito não verificados.')
+        return reply('VISUAL_CANDIDATE',f'DeskForge localizou um ponto candidato em {point}, no quadro {seq}. '
+            +('Destaque na visão ao vivo enquanto o quadro da prévia permanece igual. ' if annotated else 'A tela mudou; a posição refere-se apenas ao quadro analisado. ')
+            +'Nenhuma ação executada.',point=point,frame_seq=seq,semantic_verified=False,
+            attention_mode=attention_mode,specialist_focus=annotated)
+    except BudgetExhausted:raise
+    except Exception as exc:
+        if isinstance(exc,ValueError) and str(exc)=='DESKFORGE_SLOT_BUSY':
+            return reply('VISUAL_BUSY','DeskForge está ocupado; nenhuma nova imagem enviada.')
+        return reply('VISUAL_UNAVAILABLE','Consulta DeskForge indisponível ('+type(exc).__name__+').')
+    finally:
+        if supervisor is not None:supervisor.deskforge_touch()
+        _DESKFORGE_FLIGHT.release()

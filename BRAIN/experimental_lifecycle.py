@@ -145,6 +145,10 @@ class ExperimentalLifecycle:
                'BRAINNET_GLOBAL_PROPRIOCEPTION':'0','BRAINNET_ADAPTIVE_OBSERVE':'0',
                'BRAINNET_CONTROL_ENABLED':'0','BRAINNET_MINIMAL_GUI_PORT':'5198',
                'LOCALAPPDATA':str(self.scratch),'APPDATA':str(self.scratch)}
+        # Keep the existing structural schema store across supervisor
+        # scratch-directory rotations; never migrate raw captures or chats.
+        if os.environ.get('LOCALAPPDATA'):
+            env.setdefault('BRAINNET_UI_CONCEPT_SCHEMA_PATH',str(Path(os.environ['LOCALAPPDATA'])/'BRAINNET'/'ui_concept_schemas_v1.json'))
         from embedded_browser import browser_profile_path
         env['BRAINNET_BROWSER_PROFILE']=str(browser_profile_path())
         if self.evaluation_archive_path is not None:

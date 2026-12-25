@@ -1185,6 +1185,18 @@ function ChatPanelBody({ paired=false, request, clearRequest, inNotes=false, mes
   const [showSources,setShowSources]=useState(false);
   const [modelCatalog,setModelCatalog]=useState(null),[modelMenuStatus,setModelMenuStatus]=useState("");
   const [modelMenuBusy,setModelMenuBusy]=useState(false);
+  const [freeModel,setFreeModel]=useState("nvidia/nemotron-3.5-super-vl:free");
+  const [freeQuestion,setFreeQuestion]=useState("");
+  const [freeConfirmed,setFreeConfirmed]=useState(false);
+  useEffect(()=>{setFreeQuestion("");setFreeConfirmed(false);},[archive.id,archive.area]);
+  async function sendFreeQuestion(){
+    if(pending||modelMenuBusy||!freeConfirmed||!freeQuestion.trim()||archive.area!=="common"||compact)return;
+    const question=freeQuestion.trim();
+    setFreeConfirmed(false);
+    setFreeQuestion("");
+    await onSend("/modelo gratuito enviar-publico "+freeModel+" :: "+question);
+  }
+
   async function refreshModelCatalog(){
     if(pending||modelMenuBusy)return;
     setModelMenuBusy(true);setModelMenuStatus("");
@@ -1339,7 +1351,17 @@ function ChatPanelBody({ paired=false, request, clearRequest, inNotes=false, mes
               setText(old=>"/memoria "+scope+" "+old.replace(/^\/mem[oó]ria (individual|coletiva)\s*/i,""));
               e.currentTarget.closest("details").open=false;
               inputRef.current?.focus();
-            }}>Memória {scope}</button>)}<small>{conversationStatus?.automatic?"Modelo automático":conversationStatus?.model||"Modelo não confirmado"} · {effortMode||"Modo não confirmado"}</small>{latestResearch&&<button type="button" aria-expanded={showSources} onClick={()=>setShowSources(v=>!v)}>Fontes da pesquisa</button>}<button type="button" onClick={()=>onSend("/editor")}>Editor de código</button><button type="button" onClick={()=>onSend("/fila")}>Fila de mensagens</button><button type="button" disabled={pending} onClick={()=>onSend("/visual monitores")}>Mapa dos monitores</button><button type="button" disabled={pending} onClick={()=>onSend("/visual memoria")}>Gráfico de memória</button><button type="button" disabled={pending} onClick={()=>onSend("/simular workflow")}>Simulação de tokens</button><button type="button" disabled={pending} onClick={()=>onSend("/navegador")}>Navegador</button><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><details className="bn-composer-models"><summary>Modelo LLM</summary><div className="flex flex-col gap-2"><button type="button" disabled={pending||modelMenuBusy} onClick={refreshModelCatalog}>{modelCatalog?"Atualizar catálogo":"Carregar modelos do Ollama"}</button><select aria-label="Modelo de conversação" disabled={pending||modelMenuBusy} value={conversationStatus?.automatic?"auto":modelCatalog?.includes(conversationStatus?.model)?conversationStatus.model:""} onChange={e=>chooseConversationModel(e.target.value)}><option value="" disabled>{conversationStatus?.model||"Modelo não confirmado"}</option><option value="auto">Automático</option>{(modelCatalog||[]).filter(m=>m!=="auto").map(m=><option key={m} value={m}>{m}</option>)}</select>{modelMenuStatus&&<small role="status">{modelMenuStatus}</small>}</div></details><details className="bn-composer-models"><summary>Veículo de linguagem</summary><div className="flex flex-col gap-1">{[["auto","Automático · memória e fallback"],["llm","LLM direto · ensaio"],["hibrido","Híbrido · ensaio"],["memoria","Somente memória · experimental"],["complementar","Memória + complemento · experimental"],["status","Consultar modo"]].map(([id,label])=><button key={id} type="button" disabled={pending} onClick={()=>onSend(id==="status"?"/veiculo modo":"/veiculo modo "+id)}>{label}</button>)}</div></details></div></details>
+            }}>Memória {scope}</button>)}<small>{conversationStatus?.automatic?"Modelo automático":conversationStatus?.model||"Modelo não confirmado"} · {effortMode||"Modo não confirmado"}</small>{latestResearch&&<button type="button" aria-expanded={showSources} onClick={()=>setShowSources(v=>!v)}>Fontes da pesquisa</button>}<button type="button" onClick={()=>onSend("/editor")}>Editor de código</button><button type="button" onClick={()=>onSend("/fila")}>Fila de mensagens</button><button type="button" disabled={pending} onClick={()=>onSend("/visual monitores")}>Mapa dos monitores</button><button type="button" disabled={pending} onClick={()=>onSend("/visual memoria")}>Gráfico de memória</button><button type="button" disabled={pending} onClick={()=>onSend("/simular workflow")}>Simulação de tokens</button><button type="button" disabled={pending} onClick={()=>onSend("/navegador")}>Navegador</button><button type="button" disabled={pending} onClick={()=>onSend("/checkup")}>Diagnóstico</button><details className="bn-composer-models"><summary>Modelo LLM</summary><div className="flex flex-col gap-2"><button type="button" disabled={pending||modelMenuBusy} onClick={refreshModelCatalog}>{modelCatalog?"Atualizar catálogo":"Carregar modelos do Ollama"}</button><select aria-label="Modelo de conversação" disabled={pending||modelMenuBusy} value={conversationStatus?.automatic?"auto":modelCatalog?.includes(conversationStatus?.model)?conversationStatus.model:""} onChange={e=>chooseConversationModel(e.target.value)}><option value="" disabled>{conversationStatus?.model||"Modelo não confirmado"}</option><option value="auto">Automático</option>{(modelCatalog||[]).filter(m=>m!=="auto").map(m=><option key={m} value={m}>{m}</option>)}</select>{modelMenuStatus&&<small role="status">{modelMenuStatus}</small>}</div></details>{!compact&&archive.area==="common"&&<details className="bn-composer-models"><summary>Modelos gratuitos remotos</summary><div className="flex flex-col gap-2">
+      <small>OpenRouter/NVIDIA · avaliação gratuita com cotas. O serviço pode registrar o texto enviado. Não envia histórico, tela ou memória.</small>
+      <button type="button" disabled={pending} onClick={()=>onSend("/modelo gratuito listar")}>Verificar preço e configuração</button>
+      <select aria-label="Modelo remoto gratuito" value={freeModel} disabled={pending} onChange={e=>{setFreeModel(e.target.value);setFreeConfirmed(false);}}>
+        <option value="nvidia/nemotron-3.5-super-vl:free">Nemotron 3.5 Super VL (grátis)</option>
+        <option value="nvidia/nemotron-3-ultra-550b-a55b:free">Nemotron 3 Ultra (grátis)</option>
+      </select>
+      <textarea aria-label="Pergunta pública para o modelo remoto" placeholder="Pergunta pública, sem dados pessoais" maxLength={2000} value={freeQuestion} disabled={pending} onChange={e=>{setFreeQuestion(e.target.value);setFreeConfirmed(false);}}/>
+      <label><input type="checkbox" checked={freeConfirmed} disabled={pending} onChange={e=>setFreeConfirmed(e.target.checked)}/> Autorizo enviar somente esta pergunta pública ao provedor externo.</label>
+      <button type="button" disabled={pending||modelMenuBusy||!freeQuestion.trim()||!freeConfirmed} onClick={sendFreeQuestion}>Enviar pergunta pública uma vez</button>
+    </div></details>}<details className="bn-composer-models"><summary>Veículo de linguagem</summary><div className="flex flex-col gap-1">{[["auto","Automático · memória e fallback"],["llm","LLM direto · ensaio"],["hibrido","Híbrido · ensaio"],["memoria","Somente memória · experimental"],["complementar","Memória + complemento · experimental"],["status","Consultar modo"]].map(([id,label])=><button key={id} type="button" disabled={pending} onClick={()=>onSend(id==="status"?"/veiculo modo":"/veiculo modo "+id)}>{label}</button>)}</div></details></div></details>
           <select data-brainnet-selector="effort-mode" aria-label="Profundidade" title={effortError || "Profundidade de raciocínio"} value={effortMode || ""} disabled={pending} onChange={e=>changeEffort(e.target.value)}><option value="" disabled>Indisponível</option>{['FAST','BALANCED','DEEP','AUTO'].map(mode=><option key={mode} value={mode}>{mode==="DEEP"?"DeepThink":mode}</option>)}</select>
           <MicControl voiceOn={voiceOn} toggleVoice={toggleVoice} voiceMode={voiceMode} setVoiceMode={setVoiceMode}/>
         </div>
@@ -2935,7 +2957,7 @@ export default function MasterShell() {
 }
 
 const visionNames={square:"Quadrado",rectangle:"Retângulo",triangle:"Triângulo",round:"Forma circular"};
-const visionReasons={hint:"Sugestão da seleção",search:"Busca foveal recente",change:"Mudança local",contrast:"Contraste"};
+const visionReasons={deskforge:"Ponto candidato DeskForge",hint:"Sugestão da seleção",search:"Busca foveal recente",change:"Mudança local",contrast:"Contraste"};
 const visionErrors={TARGET_CHANGED:"O monitor mudou. Atualize a lista.",BUSY:"Uma prévia já está ativa. Aguarde dois segundos.",STOPPED:"A captura foi interrompida.",DENIED:"Captura não autorizada.",INVALID_SIZE:"Resolução indisponível.",CAPTURE_FAILED:"Falha ao capturar o monitor.",UNAVAILABLE:"Abra esta aba na Master Shell com o Kernel atualizado."};
 
 async function previewImage(data,type="jpeg"){
@@ -3132,7 +3154,8 @@ function VisionPreview({draftRef,messages=[],pending=false,onSend}={}){
     asking.current=true;
     let timer=null,reserved=false;
     const same=()=>shown.current?.key===snapshot?.key&&hint.current.revision===snapshot?.revision&&!drag.current&&!document.hidden;
-    const signal=action=>window.pywebview.api.vision_preview(action,snapshot.key,{revision:snapshot.revision},null,snapshot.seq);
+    const specialist=/^(?:\/deskforge\s+localizar|localize|encontre|onde\s+(?:est[áa]|fica))\s+/i.test(text);
+    const signal=action=>window.pywebview.api.vision_preview(action,snapshot.key,{revision:snapshot.revision,specialist},null,snapshot.seq);
     try{
       if(run){
         const receipt=await signal("reserve");
@@ -3315,7 +3338,7 @@ function VisionPreview({draftRef,messages=[],pending=false,onSend}={}){
     </header>
     {wave&&<div className="controls" style={{marginTop:10}}>
       <strong>WAVES · Fundo</strong>
-      <span>{wave.status==="SAMPLING"?"Monitor "+wave.monitor+" · "+Number(wave.target_fps||0).toFixed(1)+" fps alvo":wave.status}</span>
+      <span>{wave.status==="SAMPLING"?"Monitor "+wave.monitor+" · "+Number(wave.target_fps||0).toFixed(1)+" fps alvo":wave.status}{wave.focal?" · Foco DeskForge: "+wave.focal.status:""}</span>
       {wave.automatic&&<><select aria-label="Custo da visão" value={wave.mode||"wave"} onChange={async e=>{
         try{await window.pywebview.api.set_genesis_mode(e.target.value);}catch{setError("Modo indisponível.");}
       }}><option value="wave">Onda adaptativa</option><option value="economy">Econômico</option></select>
@@ -3354,6 +3377,7 @@ function VisionPreview({draftRef,messages=[],pending=false,onSend}={}){
           <button type="button" disabled={pending||!stats||!modelFiles.python||!modelFiles.OmniParser} onClick={e=>ask(e,"Quais símbolos aparecem com OmniParser?")}>OmniParser</button>
           <button type="button" disabled={pending||!stats||!modelFiles.python||!modelFiles.PaddleOCR} onClick={e=>ask(e,"Leia o texto com PaddleOCR")}>PaddleOCR</button>
           <small>Arquivos locais · {Object.keys(modelFiles).filter(k=>modelFiles[k]).join(", ")||"nenhum detectado"}</small>
+          {run&&<button type="button" disabled={pending} title="Localiza um alvo no quadro atual (somente leitura)" onClick={()=>setDraft(old=>old.trim()?"Localize "+old.replace(/^localize\s+/i,""):"Localize ")}>Localizar com DeskForge</button>}
           {box&&<><button type="button" disabled={pending} title="Consultar controles acessíveis da janela sob o centro da seleção" onClick={e=>ask(e,"Mapear chat")}>Mapear chat</button><button type="button" onClick={()=>selectBox(box)}>Sugerir de novo</button><button type="button" onClick={()=>selectBox(null)}>Limpar região</button></>}
         </div>}
         <div className="eye-chat">
@@ -3389,7 +3413,7 @@ function VisionPreview({draftRef,messages=[],pending=false,onSend}={}){
         </div>}
         <div className="block"><h3 style={{color:"#ffca61"}}>Foco de atenção</h3>
           {focus?<><div>{visionReasons[focus.reason]} · {Math.round(focus.x*100)}%, {Math.round(focus.y*100)}%</div>
-            <div className="row"><span style={{background:focus.color,width:16,height:16,borderRadius:4,border:"1px solid #738da3"}}/>Cor média {focus.color} <small>Contraste {focus.contrast}</small></div></>:<small>Sem foco detectado</small>}
+            {focus.reason==="deskforge"?<small>Hipótese de localização no quadro atual, sem clique.</small>:<div className="row"><span style={{background:focus.color,width:16,height:16,borderRadius:4,border:"1px solid #738da3"}}/>Cor média {focus.color} <small>Contraste {focus.contrast}</small></div>}</>:<small>Sem foco detectado</small>}
         </div>
         <div className="block"><h3 style={{color:"#82fff0"}}>Formas · {stats?.shapes.length??0}</h3>
           <div style={{maxHeight:194,overflowY:"auto"}}>{stats?.shapes.map(({kind,box},i)=><div key={i} className="row"><b>{i+1}</b>{visionNames[kind]||kind}<small>{Math.round((box[2]-box[0])*stats.w)} × {Math.round((box[3]-box[1])*stats.h)} px</small></div>)}</div>

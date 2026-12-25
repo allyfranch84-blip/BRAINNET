@@ -87,6 +87,7 @@ def test_real_start_method_offline_launches_under_supervisor(tmp_path,monkeypatc
     tree=ast.parse(Path(__file__).with_name('experimental_lifecycle.py').read_text(encoding='utf-8'))
     cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='ExperimentalLifecycle')
     method=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=='start')
+    sync_method=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=='_sync_startup')
     sha='a'*40;observed=[]
     def inspect(**kwargs):
         assert kwargs['offline_fallback'] is True
@@ -97,17 +98,23 @@ def test_real_start_method_offline_launches_under_supervisor(tmp_path,monkeypatc
         observed.append((args,kwargs))
         return SimpleNamespace(pid=123,poll=lambda:None)
     monkeypatch.setenv('BRAINNET_SUPERVISOR_TOKEN','x'*32)
-    import sys,logging
+    import sys,logging,threading
+    stable=tmp_path/'stable'
+    monkeypatch.setenv('LOCALAPPDATA',str(stable))
+    monkeypatch.delenv('BRAINNET_UI_CONCEPT_SCHEMA_PATH',raising=False)
     env=dict(Path=Path,psutil=SimpleNamespace(process_iter=lambda _:[]),os=os,
              time=time,inspect_update=inspect,automatic_updates_enabled=lambda:automatic,
              approved_update_sha=lambda:None,BRANCH=sync.BRANCH,ROOT=tmp_path,
              SCRIPT=tmp_path/'BRAINNET.py',subprocess=SimpleNamespace(check_output=lambda *a,**k:sha,Popen=launch),
-             sys=sys,logging=logging)
-    exec(compile(ast.Module(body=[method],type_ignores=[]),'startup_fixture','exec'),env)
+             sys=sys,logging=logging,threading=threading)
+    exec(compile(ast.Module(body=[method,sync_method],type_ignores=[]),'startup_fixture','exec'),env)
     h=SimpleNamespace(status=lambda:{'status':'STOPPED'},services=None,
-                      evaluation_archive_path=None,scratch=tmp_path,controller_version=sha)
+                      evaluation_archive_path=None,scratch=tmp_path,controller_version=sha,initial_sync=False)
+    h._sync_startup=lambda deadline:env['_sync_startup'](h,deadline)
     r=env['start'](h)
     assert r['git']['status']=='OFFLINE_LOCAL_READY'
     assert len(observed)==1 and h.version==sha
     assert observed[0][1]['env']['BRAINNET_CONTROL_ENABLED']=='0'
     assert observed[0][1]['env']['BRAINNET_MINIMAL']=='1'
+    assert observed[0][1]['env']['LOCALAPPDATA']==str(tmp_path)
+    assert observed[0][1]['env']['BRAINNET_UI_CONCEPT_SCHEMA_PATH']==str(stable/'BRAINNET'/'ui_concept_schemas_v1.json')

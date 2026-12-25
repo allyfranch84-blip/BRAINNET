@@ -449,7 +449,8 @@ def test_idle_critical_pressure_reuses_exact_fhrr_cache_maintenance(monkeypatch)
     # target to exercise actual eviction and deterministic regeneration.
     original=engine.maintain_token_cache
     maintain=Mock(side_effect=lambda **kw:original(**{**kw,'target_bytes':0}))
-    engine.maintain_token_cache=maintain
+    # The engine is slotted; patch its method at the owning class.
+    monkeypatch.setattr(type(engine),'maintain_token_cache',maintain)
     k=SimpleNamespace(vsa=engine,_runtime_task_lock=threading.Lock(),_runtime_tasks={'active':object()})
     assert reclaim_reproducible_cache(k,clock=lambda:now[0]) is None
     maintain.assert_not_called()

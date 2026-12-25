@@ -44,15 +44,36 @@ class ContinuousVision:
         self.motor_image = self.motor_sample = None
         self.motor_enabled = False
         self._state = {'status': 'IDLE'}
+        self._focus_request=None
 
     def snapshot(self):
         with self._lock:
-            return {**deepcopy(self._state), 'action_authorized': False,
-                    'semantic_verified': False, 'llm_calls': 0}
+            row=deepcopy(self._state)
+            if self._focus_request is None or self._focus_request[1]<=monotonic():
+                row.pop('focal',None)
+            return {**row,'action_authorized':False,'semantic_verified':False,'llm_calls':0}
+
+    def note_focus(self,roi):
+        # Only the active monitor's physical geometry. This updates priority,
+        # not the last sample. The existing worker crops its next real frame.
+        if not isinstance(roi,(tuple,list)) or len(roi)!=4 or any(type(x) is not int for x in roi):return False
+        with self._lock:
+            bounds=self._state.get('rect')
+            if self._state.get('status') not in ('STARTING','SAMPLING') or not bounds:return False
+            l,t,r,b=bounds;x0,y0,x1,y1=roi
+            if not (l<=x0<x1<=r and t<=y0<y1<=b):return False
+            x=(x0+x1)//2;y=(y0+y1)//2
+            rw=min(192,max(48,(x1-x0+1)//2));rh=min(192,max(48,(y1-y0+1)//2))
+            focal=(max(l,x-rw),max(t,y-rh),min(r,x+rw),min(b,y+rh))
+            self.attention_until=monotonic()+4
+            self._focus_request=(focal,self.attention_until)
+            self._state.pop('focal',None)
+            return True
 
     def stop(self):
         with self._lock:
             self._stop.set()
+            self._focus_request=None
             self.motor_image=self.motor_sample=None
             was_live=self._state.get('status') in ('STARTING','SAMPLING')
             self._state = {'status': 'STOPPED'}
@@ -89,6 +110,7 @@ class ContinuousVision:
             if self._thread is not None and self._thread.is_alive():
                 return {'status': 'BUSY', 'action_authorized': False}
             self._stop.clear()
+            self._focus_request=None
             self.motor_image=self.motor_sample=None
             self._state = {'status': 'STARTING', 'frames': 0, 'requested_fps': fps, 'automatic': automatic is True,'monitor':monitor,'rect':rect}
             self._thread = Thread(target=self._run, args=(rect, capture, valid, seconds, fps, automatic is True, busy, monitor), name='brainnet-genesis', daemon=True)
@@ -104,6 +126,7 @@ class ContinuousVision:
         scene=None;last_change_at=0;last_change_bbox=None;last_analysis=None;analysis_status='NOT_RUN'
         last_temporal=None
         level=0.; last_tick=start
+        focal_request=None;last_focal_sample=0.;focal_hash=None;focal=None
         if automatic:
             from genesis_scene import SceneAccumulator
             accumulator=SceneAccumulator(self.engine)
@@ -175,6 +198,24 @@ class ContinuousVision:
                     except Exception as exc:
                         scene=None
                         analysis_status='UNAVAILABLE_'+type(exc).__name__
+                # Same acquired image, at most two cheap ROI reductions/second.
+                # No second capture, detector or VLM; pixel change is not identity.
+                with self._lock:
+                    focus_request=self._focus_request
+                if focus_request and sampled_at<focus_request[1]:
+                    if focus_request!=focal_request:
+                        focal_request=focus_request;focal_hash=None;focal=None;last_focal_sample=0.
+                    if sampled_at-last_focal_sample>=.5:
+                        import hashlib
+                        fr=focus_request[0]
+                        patch=frame.crop((fr[0]-rect[0],fr[1]-rect[1],fr[2]-rect[0],fr[3]-rect[1]))
+                        marker=hashlib.sha256(patch.resize((32,32),Image.Resampling.BOX).convert('L').tobytes()).digest()
+                        focal={'rect':fr,'observed_at':sampled_at,'status':
+                               'BASELINE' if focal_hash is None else 'STABLE' if marker==focal_hash else 'CHANGED',
+                               'source':'DESKFORGE_ATTENTION_HINT','action_authorized':False}
+                        last_focal_sample=sampled_at;focal_hash=marker
+                else:
+                    focal_request=None;focal_hash=None;focal=None
                 gray=None
                 if self.motor_enabled and type(monitor) is int:
                     gray=frame.convert('L')
@@ -208,6 +249,8 @@ class ContinuousVision:
                                    'observed_at': sampled_at,'monitor':monitor,'rect':rect,
                                    'last_change_at':last_change_at,'last_change_bbox':last_change_bbox,
                                    'scene':scene,'analysis_status':analysis_status}
+                    if focal is not None and focal_request==self._focus_request:
+                        self._state['focal']=dict(focal)
                     # Reuse the actual already-acquired frame interval, not
                     # analysis/inference time. Bounded metadata only. Keep
                     # focal ROI evidence separate from peripheral sampling.
