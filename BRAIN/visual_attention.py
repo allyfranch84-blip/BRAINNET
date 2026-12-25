@@ -1012,7 +1012,8 @@ class PreviewStreamGate:
 
 
 class LivePreview:
-    """One volatile frame per active tab. No persistence, actions, or implicit startup."""
+    """One volatile frame per active tab. Optional local semantic sampling, never actions."""
+    SCENE_DUTY={'economy':.01,'adaptive':.20,'periodic':None}
     def __init__(self, manager):
         self.manager = manager
         self.condition = threading.Condition()
@@ -1030,10 +1031,169 @@ class LivePreview:
         self.examples=[]
         self._question = None
         self._specialist_focus=None
+        self.scene_mode='off'
+        self._scene_epoch=0
+        self._scene_due=0.
+        self._scene_last_thumb=None
+        self._scene_latest=None
+        self._scene_job=None
+        self._scene_status='OFF'
+
+    @staticmethod
+    def scene_interval(mode,elapsed):
+        """Target occupied wall time, not a GPU utilization cap."""
+        duty=LivePreview.SCENE_DUTY[mode]
+        return max(40.,elapsed/duty) if duty else 40.
+
+    def _reset_scene(self,mode='off'):
+        # Called under the preview condition. An in-flight HTTP response may
+        # still finish, but is discarded; never start a second specialist.
+        if self._scene_job is not None:self._scene_job.set()
+        self._scene_epoch+=1
+        self.scene_mode=mode
+        self._scene_due=time.monotonic()+2
+        self._scene_last_thumb=None
+        self._scene_latest=None
+        self._scene_status='OFF' if mode=='off' else 'WAITING'
+
+    def _scene_summary(self):
+        now=time.monotonic()
+        value={'mode':self.scene_mode,'status':self._scene_status,
+               'next_s':max(0,round(self._scene_due-now)) if self.scene_mode!='off' else None,
+               'action_authorized':False}
+        if self._scene_latest is not None:
+            captured,description=self._scene_latest
+            value.update(description,age_s=max(0,round(now-captured)))
+        return value
+
+    def recent_scene(self,display,box=None):
+        # A past visual hypothesis may explain context when the specialist
+        # is occupied. It cannot verify current pixels, roles or actions.
+        with self.condition:
+            if (not self._active(self.session) or self.scene_mode=='off'
+                    or display!=self._display or (tuple(box) if box else None)!=self.hint
+                    or self._scene_latest is None):
+                return None
+            row=self._scene_summary()
+            return row if row.get('age_s',181)<=180 else None
+
+    def _maybe_scene(self,key,display,revision,seq,raw,thumb,captured_at):
+        """Only an explicitly enabled live preview can offer an existing frame."""
+        import psutil
+        from adaptive_resource_controller import SharedTaskBudget,ExecutionLimits,BudgetExhausted
+        from desktop_visual_grounding import _DESKFORGE_FLIGHT
+        from visual_frame_description import describe_deskforge_frame
+        from PIL import Image
+        import cv2
+        kernel=self.manager.kernel
+        now=time.monotonic()
+        with self.condition:
+            mode=self.scene_mode
+            if (mode not in self.SCENE_DUTY or not self._active(key) or revision!=self.revision
+                    or self._question is not None or self._scene_job is not None or now<self._scene_due):
+                return
+            # Coarse signature is a scheduling hint only. Never infer identity
+            # from it. The periodic mode tries even on unchanged content.
+            pixels=thumb.tobytes() if getattr(thumb,'shape',None)==(18,32) else None
+            if mode!='periodic' and pixels is not None and self._scene_last_thumb is not None:
+                if sum(abs(x-y) for x,y in zip(pixels,self._scene_last_thumb))/len(pixels)<5:
+                    self._scene_due=now+10
+                    self._scene_status='UNCHANGED'
+                    return
+            supervisor=getattr(kernel,'deskforge_supervisor',None)
+            registry=getattr(kernel,'_runtime_tasks',None)
+            lock=getattr(kernel,'_runtime_task_lock',None)
+            if supervisor is None or registry is None or lock is None:
+                self._scene_due=now+40;self._scene_status='UNAVAILABLE';return
+            # Never wait on the task registry or compete with foreground work.
+            if not lock.acquire(blocking=False):
+                self._scene_due=now+10;self._scene_status='BUSY';return
+            try:
+                if registry:
+                    self._scene_due=now+10;self._scene_status='BUSY';return
+                try:pressure=psutil.virtual_memory().available<5632*1024**2 or psutil.cpu_percent(interval=None)>=75
+                except Exception:pressure=True
+                if pressure:
+                    self._scene_due=now+20;self._scene_status='PRESSURE';return
+                if not _DESKFORGE_FLIGHT.acquire(blocking=False):
+                    self._scene_due=now+10;self._scene_status='BUSY';return
+                cancel=threading.Event()
+                budget=SharedTaskBudget('preview-'+secrets.token_hex(12),'FAST',now+85,cancel,ExecutionLimits(1,1,1,160))
+                budget.maintenance_visual_scene=True
+                registry[budget.task_id]=budget
+                self._scene_job=cancel
+                self._scene_status='PREPARING'
+                epoch=self._scene_epoch
+                box=self.hint or (0,0,1,1)
+            finally:lock.release()
+        def valid():
+            with self.condition:
+                active=(self._active(key) and revision==self.revision and epoch==self._scene_epoch
+                        and self._question is None and not cancel.is_set())
+            if not active:return False
+            with lock:
+                return set(registry)=={budget.task_id}
+        def report(status,message,**fields):
+            # Never send screenshots or description text to logs.
+            with self.condition:
+                if epoch==self._scene_epoch and status=='INFERENCE_RUNNING':
+                    self._scene_status='ANALYZING'
+            logger.info('[DESKFORGE_BACKGROUND] status=%s',status)
+        def run():
+            value={'status':'CANCELLED'}
+            try:
+                if valid():
+                    # Start only through the existing supervisor and resource
+                    # guards. No extra capture; use the selected preview crop.
+                    ready=supervisor.ensure_deskforge(budget,report=report)
+                    if ready=='READY' and valid():
+                        x,y,w,h=(display[k] for k in ('left','top','width','height'))
+                        l,t,r,b=box
+                        region=(x+math.floor(w*l),y+math.floor(h*t),x+math.ceil(w*r),y+math.ceil(h*b))
+                        value=describe_deskforge_frame(frame,budget,valid=valid,report=report,
+                            attention=self.manager,region=region,preview_ref=(key,revision),
+                            transport=supervisor.deskforge_transport,background=True)
+                    else:value={'status':ready if valid() else 'CANCELLED'}
+            except BudgetExhausted:pass
+            except Exception as exc:
+                logger.warning('[DESKFORGE_BACKGROUND] %s',type(exc).__name__)
+                value={'status':'UNAVAILABLE'}
+            finally:
+                supervisor.deskforge_touch()
+                _DESKFORGE_FLIGHT.release()
+                with lock:registry.pop(budget.task_id,None)
+                elapsed=max(0.,time.monotonic()-now)
+                with self.condition:
+                    if self._scene_job is cancel:self._scene_job=None
+                    if epoch==self._scene_epoch and self._active(key) and revision==self.revision:
+                        self._scene_due=max(time.monotonic()+2,now+self.scene_interval(mode,elapsed))
+                        if not cancel.is_set() and value.get('status')=='VISUAL_HYPOTHESIS':
+                            self._scene_latest=(captured_at,{k:value[k] for k in
+                                ('description','language_warning','model','duration_ms') if k in value})
+                            self._scene_last_thumb=pixels
+                            self._scene_status='OBSERVED_SAMPLE'
+                        else:self._scene_status='CANCELLED' if cancel.is_set() else value.get('status','UNAVAILABLE')
+        # Copy only one bounded ROI before the capture loop overwrites raw.
+        try:
+            h,w=raw.shape[:2];l,t,r,b=box
+            cut=raw[math.floor(h*t):math.ceil(h*b),math.floor(w*l):math.ceil(w*r)]
+            ratio=min(1.,960/max(cut.shape[:2]))
+            pixels_rgb=cv2.cvtColor(cv2.resize(cut,None,fx=ratio,fy=ratio) if ratio<1 else cut,cv2.COLOR_BGRA2RGB)
+            frame=Image.fromarray(pixels_rgb)
+            threading.Thread(target=run,name='brainnet-preview-semantic',daemon=True).start()
+        except Exception:
+            supervisor.deskforge_touch()
+            _DESKFORGE_FLIGHT.release()
+            with lock:registry.pop(budget.task_id,None)
+            with self.condition:
+                if self._scene_job is cancel:self._scene_job=None
+                if epoch==self._scene_epoch:
+                    self._scene_due=now+40;self._scene_status='UNAVAILABLE'
 
     def stop(self, key=None):
         with self.condition:
             if key is None or key == self.session:
+                self._reset_scene()
                 self.session = self.latest = self.hint = self.motor_sample = None
                 self.examples.clear()
                 self.evidence.clear(); self._images.clear(); self._question=None;self._specialist_focus=None
@@ -1052,6 +1212,7 @@ class LivePreview:
             self.number=display["number"]
             self._display=dict(display)
             self.revision,self.hint=0,None
+            self._reset_scene()
             self.examples.clear()
             self.show_edges=True
             self.evidence.clear(); self._images.clear(); self._question=None;self._specialist_focus=None
@@ -1084,6 +1245,7 @@ class LivePreview:
                 encoded=self._images.get(seq)
                 if not row or row[1]!=revision or now-row[0]>2 or not encoded:
                     return stale
+                if self._scene_job is not None:self._scene_job.set()
                 self._question=(ref,now+(90 if specialist is True else 40),row[2],encoded)
             elif (action!='pulse' or not self._question or self._question[0]!=ref
                   or self._question[1]<=now):
@@ -1174,6 +1336,9 @@ class LivePreview:
                         and box[2]-box[0]>=.009 and box[3]-box[1]>=.009):
                     return {'status':'INVALID_HINT'}
                 self.show_edges=guidance.get('edges',True) is True
+                mode=guidance.get('deskforge_sampling','off')
+                if mode not in ('off',*self.SCENE_DUTY):return {'status':'INVALID_HINT'}
+                if mode!=self.scene_mode:self._reset_scene(mode)
                 if rev>self.revision:
                     self.hint=tuple(box) if box else None
                     self.hinted_at=time.monotonic()
@@ -1181,6 +1346,7 @@ class LivePreview:
                     if worker is not None and self.hint and self.number==1:
                         worker.attention_until=self.hinted_at+4
                     self.revision=rev
+                    self._reset_scene(self.scene_mode)
                     self.evidence.clear(); self._images.clear(); self._question=None;self._specialist_focus=None
             now=time.monotonic()
             if self._question and self._question[1]<=now:self._question=None
@@ -1195,7 +1361,7 @@ class LivePreview:
                     return row
                 # A completed POST may clear while this JPEG is still the latest.
                 # Return current metadata instead of advertising a finished gaze.
-                return {**row,'deskforge_view':self.manager.specialist_view(self._display,key,self.revision)}
+                return {**row,'deskforge_view':self.manager.specialist_view(self._display,key,self.revision),'deskforge_scene':self._scene_summary()}
             return {'status':'WAITING'}
 
     def _run(self,key,display,height):
@@ -1347,6 +1513,7 @@ class LivePreview:
                     publish(dict(status='FRAME',backend=backend,seq=seq,image=jpeg,edges=encode('.png',edges) if show_edges else None,
                                  revision=revision,region=region,
                                  shapes=shapes,focus=focus,objects=sample.get('result'),stream=gate.summary(),action_authorized=False))
+                    if self.scene_mode!='off':self._maybe_scene(key,display,revision,seq,raw,previous,captured_at)
                     next_tick=max(next_tick+gate.interval(economy=economy,special=use_deskdive,focal=hint is not None),time.monotonic())
                     with self.condition:
                         self.condition.wait_for(lambda:not self._active(key),max(0,next_tick-time.monotonic()))
@@ -2534,6 +2701,8 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
         if type(visual.get('cached_tokens_reported')) is int:
             info+=f" · cache {visual['cached_tokens_reported']}"
         # Snapshot, not a claim about an arbitrarily newer frame.
+        warning=visual.get('language_warning')
+        if warning:info+=' · '+warning
         return result('VISUAL_HYPOTHESIS',f'{label}: {why}\n\n{info}. Leitura do quadro capturado; sem ações.',
             visual_description=visual)
     def fallback_native():
@@ -2562,6 +2731,17 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
         report('UIA_SCENE','OBSERVED' if summary else 'INCOMPLETE', 'Metadados de interface disponíveis.' if summary else 'Conteúdo não confirmado.')
         reason='; '.join(str(r.get('reason') or r.get('status')) for r in routes[-2:])
         if not summary:summary='Não consegui identificar o conteúdo visual com segurança.'
+        # An earlier opted-in preview sample is useful context, but not a
+        # fresh inference. No action route or persistent memory consumes it.
+        recent=None
+        source_preview=getattr(manager,'preview',None)
+        if source_preview is not None and callable(getattr(source_preview,'recent_scene',None)):
+            box=((data or {}).get('regiao') or {}).get('box')
+            recent=source_preview.recent_scene(display,box)
+        if (isinstance(recent,dict) and type(recent.get('age_s')) is int
+                and isinstance(recent.get('description'),str)):
+            summary+=f" Última amostra DeskForge, capturada há {recent['age_s']} s (não atual): "+recent['description']
+            if recent.get('language_warning'):summary+=' '+recent['language_warning']
         return result('GUI_HYPOTHESIS' if is_chat else 'PERCEPTION_INCOMPLETE',
             label+': '+summary+(f'\n\nRota visual: {reason}.' if reason else '')+
             (' Fonte: acessibilidade atual, não descrição neural dos pixels.' if is_chat else

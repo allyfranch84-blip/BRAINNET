@@ -3070,6 +3070,9 @@ function VisionPreview({draftRef,messages=[],pending=false,onSend}={}){
   const [modelFiles,setModelFiles]=useState({});
   const [displays,setDisplays]=useState([]),[number,setNumber]=useState(0),[height,setHeight]=useState(480);
   const [run,setRun]=useState(false),[error,setError]=useState(""),[stats,setStats]=useState(null);
+  const [sceneMode,setSceneMode]=useState("off"),sceneChoice=useRef("off");
+  function changeSceneMode(value){sceneChoice.current=value;setSceneMode(value);}
+  useEffect(()=>{if(!run)changeSceneMode("off");},[run]);
   const lesson=useRef({}),[lab,setLab]=useState({note:""});
   const resetDemo=()=>{lesson.current={};setLab({note:""});};
   function demonstrate(){
@@ -3263,7 +3266,7 @@ function VisionPreview({draftRef,messages=[],pending=false,onSend}={}){
         if(!alive){stop();return;}
         since=performance.now();
         // Overlap only one bridge read with decoding. Never buffer a sequence of pictures.
-        const pull=()=>api.vision_preview("read",key,{...hint.current,edges:options.current.edges},null,seq).catch(()=>({status:"UNAVAILABLE"}));
+        const pull=()=>api.vision_preview("read",key,{...hint.current,edges:options.current.edges,deskforge_sampling:sceneChoice.current},null,seq).catch(()=>({status:"UNAVAILABLE"}));
         let pending=pull();
         while(alive){
           const frame=await pending;
@@ -3293,7 +3296,7 @@ function VisionPreview({draftRef,messages=[],pending=false,onSend}={}){
           const now=performance.now();
           if(now-since>=1000){fps=(count*1000/(now-since)).toFixed(1);count=0;since=now;}
           if(now-last>=160){
-            setStats({fps,seq,region:frame.region,revision:frame.revision,w:image.naturalWidth,h:image.naturalHeight,focus:frame.focus,shapes:frame.shapes,objects:frame.objects,deskforgeView:frame.deskforge_view});
+            setStats({fps,seq,region:frame.region,revision:frame.revision,w:image.naturalWidth,h:image.naturalHeight,focus:frame.focus,shapes:frame.shapes,objects:frame.objects,deskforgeView:frame.deskforge_view,deskforgeScene:frame.deskforge_scene});
             last=now;
           }
         }
@@ -3303,7 +3306,7 @@ function VisionPreview({draftRef,messages=[],pending=false,onSend}={}){
     })();
     return ()=>{document.removeEventListener("visibilitychange",hide);stop();};
   },[run,display,height]);
-  const focus=stats?.focus,objects=stats?.objects;
+  const focus=stats?.focus,objects=stats?.objects,scene=stats?.deskforgeScene;
   const region=box&&stats?.revision===hint.current.revision?stats.region:null;
   const outline=()=>{
     const el=canvas.current;
@@ -3436,6 +3439,20 @@ function VisionPreview({draftRef,messages=[],pending=false,onSend}={}){
           {stats?.deskforgeView?.state==="INFERENCE_RUNNING"&&<div style={{color:"#bda7ff",marginBottom:8}} role="status"><strong>DeskForge analisando</strong><br/><small>Área do quadro enviado (contorno violeta). O vídeo pode ter mudado após a captura.</small></div>}
           {focus?<><div>{visionReasons[focus.reason]} · {Math.round(focus.x*100)}%, {Math.round(focus.y*100)}%</div>
             {["deskforge","deskforge_recent","hotspot_recent"].includes(focus.reason)?<small>Ponto candidato de uma observação recente, sem clique.</small>:<div className="row"><span style={{background:focus.color,width:16,height:16,borderRadius:4,border:"1px solid #738da3"}}/>Cor média {focus.color} <small>Contraste {focus.contrast}</small></div>}</>:<small>Sem foco detectado</small>}
+        </div>
+        <div className="block"><h3 style={{color:"#bda7ff"}}>Interpretação semântica · DeskForge</h3>
+          <select value={sceneMode} disabled={!run} aria-label="Cadência do DeskForge" onChange={e=>changeSceneMode(e.target.value)}>
+            <option value="off">Sob demanda (sem fundo)</option>
+            <option value="economy">Adaptativo · alvo 1% do tempo</option>
+            <option value="adaptive">Adaptativo · alvo 20% do tempo</option>
+            <option value="periodic">Até uma amostra a cada 40 s</option>
+          </select>
+          <small style={{display:"block"}}>Só na prévia ativa. Em português, análise local de funções visíveis; não é limite percentual da GPU. Uma consulta em andamento pode terminar antes de liberar o modelo.</small>
+          {sceneMode!=="off"&&scene&&<div role="status">
+            <small>{{WAITING:"Aguardando amostra",UNCHANGED:"Sem mudança relevante",BUSY:"Prioridade às outras tarefas",PRESSURE:"Pausado por recursos",PREPARING:"Preparando modelo local",ANALYZING:"Inferência visual em andamento",OBSERVED_SAMPLE:"Hipótese de quadro anterior",CANCELLED:"Amostra descartada"}[scene.status]||scene.status} {scene.next_s>0?" · próxima tentativa em "+scene.next_s+" s":""}</small>
+            {scene.description&&<p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{scene.description}<br/><small>{scene.age_s??0} s desde a captura · hipótese semântica, não confirmação de controle · {scene.model?.split(/[\\/]/).pop()}{scene.duration_ms!=null?" · "+(scene.duration_ms/1000).toFixed(1)+" s":""}</small></p>}
+            {scene.language_warning&&<small>{scene.language_warning}</small>}
+          </div>}
         </div>
         <div className="block"><h3 style={{color:"#82fff0"}}>Formas · {stats?.shapes.length??0}</h3>
           <div style={{maxHeight:194,overflowY:"auto"}}>{stats?.shapes.map(({kind,box},i)=><div key={i} className="row"><b>{i+1}</b>{visionNames[kind]||kind}<small>{Math.round((box[2]-box[0])*stats.w)} × {Math.round((box[3]-box[1])*stats.h)} px</small></div>)}</div>

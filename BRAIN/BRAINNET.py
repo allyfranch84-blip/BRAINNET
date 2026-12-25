@@ -930,7 +930,8 @@ class BrainnetBridge:
                 if profile is not None:
                     profile['registry_wait_ms'] = (time.perf_counter()-lock_started)*1000
                 for previous in tuple(registry.values()):
-                    if getattr(previous,'maintenance_public_teacher',False):previous.cancellation_event.set()
+                    if (getattr(previous,'maintenance_public_teacher',False) or getattr(previous,'maintenance_visual_scene',False)):
+                        previous.cancellation_event.set()
                 registry[task_budget.task_id] = task_budget
         if profile is not None:
             profile['preparation_ms'] = (time.perf_counter()-command_started)*1000
