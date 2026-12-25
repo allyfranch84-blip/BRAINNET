@@ -1069,3 +1069,45 @@ def test_r40_localized_executable_metadata_alias_does_not_accept_arbitrary_title
     assert mc._match_process('calculadora',proc)
     monkeypatch.setattr(app_identity,'observed_labels',lambda _:['Browser'])
     assert not mc._match_process('calculadora',proc)
+
+
+def test_r41_exact_observed_button_names_and_json_diagnostics():
+    import json
+    from ui_motor_context import scoped_button_snapshot,scoped_button_refs,scoped_button_plan_schema,diagnose_scoped_button_plan
+    observed=scoped_button_snapshot({'pid':5},[_r39_row(1,'2'),_r39_row(2,'×'),_r39_row(3,'=')])
+    assert scoped_button_refs(observed)=={'2':0,'×':1,'=':2}
+    assert scoped_button_plan_schema(observed)['properties']['steps']['items']['enum']==['2','×','=']
+    plan,code=diagnose_scoped_button_plan(json.dumps({'status':'execute','steps':['2','×','2','='],'expected':'4'}),'na calculadora faça 2 x 2',observed)
+    assert code=='UI_PLAN_VALIDATED' and plan['steps']==[0,1,0,2]
+    assert diagnose_scoped_button_plan('bad','na calculadora faça 2 x 2',observed)[1]=='UI_PLAN_INVALID_JSON'
+    for refs in ([2],['inventado']):
+        assert diagnose_scoped_button_plan(json.dumps({'status':'execute','steps':refs,'expected':'4'}),'na calculadora faça 2 x 2',observed)[1]=='UI_PLAN_UNBOUND_BUTTON'
+    assert diagnose_scoped_button_plan(json.dumps({'status':'execute','steps':['2'],'expected':4}),'na calculadora faça 2 x 2',observed)[0]['expected']=='4'
+    assert diagnose_scoped_button_plan(json.dumps({'status':'execute','steps':['2'],'expected':{'fake':4}}),'na calculadora faça 2 x 2',observed)[1]=='UI_PLAN_EXPECTED_NOT_TEXT'
+    duplicates=scoped_button_snapshot({'pid':5},[_r39_row(1,'2'),_r39_row(2,'2')])
+    assert list(scoped_button_refs(duplicates))==['#0: 2','#1: 2']
+    assert diagnose_scoped_button_plan(json.dumps({'status':'execute','steps':['2'],'expected':''}),'na calculadora faça 2 x 2',duplicates)[0] is None
+
+
+def test_r41_deskforge_coordinates_persist_only_after_native_agreement(tmp_path):
+    import json
+    from ui_concept_schemas import UIConceptSchemas
+    window={'app':'example.exe','rect':(100,100,300,300)}
+    first={'name':'First','automation_id':'1','rect':(110,110,150,150)}
+    second={'name':'Second','automation_id':'2','rect':(160,110,200,150)}
+    buttons=[first,second]
+    path=tmp_path/'memory.json'
+    memory=UIConceptSchemas(path,engine=object())
+    point={'source':'LOCAL_DESKFORGE_POINT','pixel_stability_verified':True,'point':(130,130)}
+    assert not memory.learn_button_hotspot(window,buttons,first,point)
+    assert not memory.learn_button_hotspot(window,buttons,second,point,native_hit_verified=True)
+    assert memory.learn_button_hotspot(window,buttons,first,point,native_hit_verified=True)
+    stored=json.loads(path.read_text())['button_hotspots'][0]
+    assert stored['point']==[150,150] and 'First' not in json.dumps(stored)
+    restored=UIConceptSchemas(path,engine=object())
+    moved={'app':'example.exe','rect':(200,300,400,500)}
+    shifted=[{**b,'rect':(b['rect'][0]+100,b['rect'][1]+200,b['rect'][2]+100,b['rect'][3]+200)} for b in buttons]
+    hint=restored.button_hotspot(moved,shifted,shifted[0])
+    assert hint['point']==(230,330) and hint['requires_native_revalidation'] and not hint['action_authorized']
+    assert restored.button_hotspot(moved,[{**shifted[0],'rect':(201,301,215,315)},shifted[1]],shifted[0]) is None
+    assert restored.button_hotspot({**moved,'app':'another.exe'},shifted,shifted[0]) is None

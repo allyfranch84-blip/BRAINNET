@@ -4909,8 +4909,8 @@ class BrainnetBridge:
     def _run_scoped_button_plan(self,text,app,budget):
         """Use the same observed controls and native actuator for unfamiliar app tasks."""
         from ui_motor_context import (_app_windows,same_window,scoped_button_snapshot,
-            scoped_button_plan_prompt,scoped_button_plan_schema,parse_scoped_button_plan,
-            execute_scoped_button_plan,activate_selected_window,stable_foreground)
+            scoped_button_plan_prompt,scoped_button_plan_schema,diagnose_scoped_button_plan,scoped_button_refs,
+            execute_scoped_button_plan,activate_selected_window,stable_foreground,hit_target)
         from uia_control_executor import last_input_snapshot
         from execution_authority import authorization_scope
         from adaptive_resource_controller import BudgetExhausted
@@ -4948,17 +4948,43 @@ class BrainnetBridge:
                 return scoped_button_snapshot(window,rows)
             initial=scan()
             if not initial or not initial['buttons']:return fail('UI_BUTTONS_UNAVAILABLE')
-            inference=self._budgeted_conversation(scoped_button_plan_prompt(text,app,initial),
-                return_result=True,structured_intent=True,vehicle_stage='scoped_button_plan',intent_schema=scoped_button_plan_schema())
-            active()
-            plan=None if inference.finish_reason in ('length','max_tokens','timeout_partial') else parse_scoped_button_plan(inference.text,text,initial)
-            if not plan:return fail('UI_PLAN_REJECTED','O LLM não produziu uma sequência de botões legítima para '+app+'. Nenhuma entrada enviada. Modelo: '+inference.model+'.')
+            refs=scoped_button_refs(initial)
+            if not refs:return fail('UI_PLAN_AMBIGUOUS_REFS')
+            attempts=[];plan=None;inference=None
+            for attempt in range(2):
+                active()
+                if attempt and budget.deadline_monotonic-time.monotonic()<45:break
+                try:
+                    inference=self._budgeted_conversation(scoped_button_plan_prompt(text,app,initial,repair=attempts[-1]['code'] if attempts else None),
+                        return_result=True,structured_intent=True,vehicle_stage='scoped_button_recovery' if attempt else 'scoped_button_plan',
+                        intent_schema=scoped_button_plan_schema(initial),intent_retry_from=attempts[-1]['model'] if attempts else None)
+                    if inference.finish_reason in ('length','max_tokens','timeout_partial'):
+                        plan,code=None,'UI_PLAN_TRUNCATED'
+                    else:plan,code=diagnose_scoped_button_plan(inference.text,text,initial)
+                    attempts.append({'model':inference.model,'code':code,'finish_reason':inference.finish_reason,'tokens':inference.output_tokens})
+                except BudgetExhausted:raise
+                except Exception as exc:
+                    attempts.append({'model':budget.snapshot().get('selected_model'),'code':type(exc).__name__})
+                    plan=None
+                active()
+                self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'scoped_button_plan','kind':'intent_decision',
+                    'state':'OBSERVED' if plan else 'INCOMPLETE','timestamp':time.time(),'stage':'scoped_button_plan',
+                    'summary':'Plano de controles: '+str(attempts[-1]['code'])+' · modelo '+str(attempts[-1]['model'])})
+                if plan and plan['status'] in ('execute','other'):break
+                if attempts[-1]['code'] in ('UI_PLAN_UNSAFE_REQUEST','UI_PLAN_UNSAFE_BUTTON'):break
+                if scan()!=initial:return fail('UI_SCENE_CHANGED')
+            if not plan or plan['status']=='uncertain':
+                label_list=' | '.join(str(k)[:45] for k in list(refs)[:32])
+                detail=' ; '.join(str(r['model'])+' / '+r['code']+' / '+str(r.get('finish_reason') or 'sem término')+' / '+str(r.get('tokens','?'))+' tokens' for r in attempts)
+                result=fail('UI_PLAN_REJECTED','Plano sem execução: '+detail+'. '+str(len(refs))+' botões observados: '+label_list+'.')
+                result['ui_plan_attempts']=attempts
+                return result
             if plan['status']=='other':return fail('UI_PLAN_OTHER','O pedido não foi convertido em uma sequência de botões reversível. Nenhuma entrada enviada.')
             if plan['status']!='execute':return fail('UI_PLAN_UNCERTAIN')
             self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'scoped_button_plan','kind':'intent_decision',
                 'state':'OBSERVED','timestamp':time.time(),'stage':'scoped_button_plan','model':inference.model,
                 'summary':'Plano do LLM: '+' → '.join(initial['buttons'][j]['name'] for j in plan['steps'])})
-            suspend_master_shell_focus(30.)
+            suspend_master_shell_focus(65.)
             current=last_input_snapshot()
             if not current or current['tick']!=baseline['tick']:return fail('USER_INPUT_CHANGED')
             if stable_foreground(deadline=budget.deadline_monotonic)!=initial_focus:return fail('FOCUS_CHANGED')
@@ -4980,6 +5006,59 @@ class BrainnetBridge:
                 return last if last==before else None
             anchored=observe()
             if anchored!=initial:return fail('UI_SCENE_CHANGED')
+            # One local visual teaching sample per task, after the LLM has
+            # named legitimate buttons. Positions never substitute authority.
+            visual_receipts=[]
+            try:
+                from desktop_visual_grounding import deskforge_enabled,locate_deskforge,revalidate
+                from ui_concept_schemas import UIConceptSchemas
+                from perception_route import report as route_report
+                supervisor=getattr(self._kernel,'deskforge_supervisor',None)
+                attention=getattr(self._kernel,'visual_attention',None)
+                if os.getenv('BRAINNET_UI_CONCEPT_SCHEMAS','1')=='1' and (attention is None or getattr(attention,'allow_capture',True)):
+                    spatial=getattr(self,'_ui_concept_schemas',None)
+                    if spatial is None:self._ui_concept_schemas=spatial=UIConceptSchemas.local()
+                    pending=[]
+                    for index in dict.fromkeys(plan['steps']):
+                        button=anchored['buttons'][index]
+                        hint=spatial.button_hotspot(window,anchored['buttons'],button)
+                        if hint and hit_target(tuple(hint['point']),window,button):
+                            visual_receipts.append({'button':button['name'],'code':'DESKFORGE_HOTSPOT_REOBSERVED','point':hint['point']})
+                        else:pending.append(button)
+                    if pending and budget.deadline_monotonic-time.monotonic()>65 and deskforge_enabled(supervisor=supervisor):
+                        button=pending[0]
+                        from visual_attention import preview_displays
+                        monitors={str(d['number']):{'rect':(d['left'],d['top'],d['left']+d['width'],d['top']+d['height'])} for d in preview_displays()}
+                        if attention is None and callable(getattr(self._kernel,'get_foveal_attention',None)):
+                            attention=self._kernel.get_foveal_attention()
+                        if attention is None or getattr(attention,'allow_capture',True):
+                            observation=locate_deskforge(window,monitors,{'target_role':'button','target':button['name'],'target_concept':'other'},budget,
+                                supervisor=supervisor,attention=attention,report=lambda status,message:route_report(self,budget,
+                                    'DESKFORGE_BUTTON',status,message,model='DeskForge-Qwen3.5-4B',backend='llama.cpp-local'))
+                            active()
+                            code=observation.get('status','VISUAL_UNAVAILABLE')
+                            if code=='VISUAL_CANDIDATE':
+                                point=tuple(observation['point'])
+                                if (observe()==anchored and revalidate(window,observation)
+                                        and hit_target(point,window,button)
+                                        and spatial.learn_button_hotspot(window,anchored['buttons'],button,observation,native_hit_verified=True)):
+                                    code='DESKFORGE_HOTSPOT_SAVED'
+                                else:code='DESKFORGE_POINT_UNCORROBORATED'
+                            visual_receipts.append({'button':button['name'],'code':code,
+                                'point':observation.get('point') if code=='DESKFORGE_HOTSPOT_SAVED' else None})
+                    elif pending:visual_receipts.append({'button':pending[0]['name'],'code':'DESKFORGE_TEACHING_DEFERRED'})
+            except BudgetExhausted:
+                budget.check_active()
+                visual_receipts.append({'code':'DESKFORGE_BUDGET_DEFERRED'})
+            except Exception as exc:
+                visual_receipts.append({'code':'DESKFORGE_TEACHING_UNAVAILABLE','reason':type(exc).__name__})
+            for receipt in visual_receipts:
+                self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'deskforge_button_memory','kind':'operation_receipt',
+                    'state':'OBSERVED','timestamp':time.time(),'stage':'deskforge_button_memory',
+                    'summary':str(receipt.get('button') or '')+' · '+receipt['code']})
+            active()
+            suspend_master_shell_focus(25.)
+            if observe()!=anchored:return fail('UI_SCENE_CHANGED_AFTER_VISUAL_TEACHING')
             def invoke(button):
                 active()
                 if not getattr(self._kernel,'loop',None) or not self._kernel.loop.is_running():return {'status':'ACTION_BLOCKED'}
@@ -5004,11 +5083,12 @@ class BrainnetBridge:
             result=execute_scoped_button_plan(plan,anchored,observe,invoke,active,emit)
             with self._p4_lock:self._ui_motor_window=window
             steps=result['ui_receipts']
-            result.update(logs=[],semantic_learning_blocked=True,context_window=window,operational_route='SCOPED_NATIVE_UIA')
+            result.update(logs=[],semantic_learning_blocked=True,context_window=window,operational_route='SCOPED_NATIVE_UIA',ui_plan_attempts=attempts,deskforge_button_receipts=visual_receipts)
             result['reply']='Plano do LLM ('+inference.model+'): '+' → '.join(initial['buttons'][j]['name'] for j in plan['steps'])
             result['reply']+='\n'+str(len(steps))+'/'+str(len(plan['steps']))+' etapas tentadas · '+result['code']+'.'
             if steps:result['reply']+='\n'+'\n'.join(str(x['ordinal'])+'. '+x['button']+' · '+x['code'] for x in steps)
             if result['observed_result']:result['reply']+='\nTexto de resultado observado: '+'; '.join(result['observed_result'])
+            if visual_receipts:result['reply']+='\nDeskForge: '+'; '.join(str(x.get('button') or '')+' · '+x['code']+(' '+str(x['point']) if x.get('point') else '') for x in visual_receipts)
             result['reply']+='\nSem mouse físico; não repeti entradas incertas.'
             return result
         except BudgetExhausted:raise
@@ -7202,9 +7282,9 @@ class BrainnetBridge:
             limits={**limits,'num_predict':min(256,limits['num_predict']),'num_ctx':max(4096,limits['num_ctx'])}
         temporal_feedback=vehicle_stage=='temporal_feedback'
         app_choice=vehicle_stage in ('app_choice','app_choice_recovery')
-        scoped_buttons=vehicle_stage=='scoped_button_plan'
+        scoped_buttons=vehicle_stage in ('scoped_button_plan','scoped_button_recovery')
         native_planning=vehicle_stage in ('native_plan','native_plan_recovery') or app_choice or scoped_buttons
-        intent_route=vehicle_stage in ('intent_route','intent_recovery','situated_intent','temporal_feedback','native_plan','native_plan_recovery','app_choice','app_choice_recovery','scoped_button_plan')
+        intent_route=vehicle_stage in ('intent_route','intent_recovery','situated_intent','temporal_feedback','native_plan','native_plan_recovery','app_choice','app_choice_recovery','scoped_button_plan','scoped_button_recovery')
         if intent_route:
             deeper=(vehicle_stage in ('native_plan_recovery','intent_recovery') or budget.reasoning_mode=='DEEP' and not native_planning)
             limits={**limits,'num_predict':min(768,512 if deeper else 192),'num_ctx':4096,'timeout':55 if deeper else 30}
@@ -7275,7 +7355,7 @@ class BrainnetBridge:
                             if candidate:preferred_cpu_model=eligible_cpu
                         except Exception:pass
                     model=choose_intent_model(model_roles,model,prefer_cpu=preferred_cpu_model is not None)
-                    if (vehicle_stage=='intent_recovery' and intent_retry_from) or vehicle_stage in ('native_plan_recovery','app_choice_recovery'):
+                    if (vehicle_stage=='intent_recovery' and intent_retry_from) or vehicle_stage in ('native_plan_recovery','app_choice_recovery','scoped_button_recovery'):
                         from conversation_policy import choose_intent_recovery_model
                         model=choose_intent_recovery_model(model_roles,intent_retry_from or model,model)
                 else:
@@ -7344,7 +7424,7 @@ class BrainnetBridge:
         if native_planning:
             limits={**limits,'num_predict':512 if vehicle_stage=='native_plan_recovery' else 160,'timeout':75 if vehicle_stage=='native_plan_recovery' else 25,'num_ctx':4096}
         if scoped_buttons:
-            limits={**limits,'num_predict':160,'timeout':40,'num_ctx':4096}
+            limits={**limits,'num_predict':256 if vehicle_stage=='scoped_button_recovery' else 160,'timeout':50 if vehicle_stage=='scoped_button_recovery' else 40,'num_ctx':4096}
         if app_choice:
             limits={**limits,'num_predict':64,'timeout':25 if vehicle_stage=='app_choice_recovery' else 15,'num_ctx':4096}
         if temporal_feedback:

@@ -33,6 +33,7 @@ PURPOSES={
     'temporal_feedback':'Avaliar o recibo visual observado e propor a próxima observação ou parada, sem autorizar entrada.',
     'situated_intent':'Interpretar objetivo no ambiente observado.',
     'scoped_button_plan':'LLM seleciona sequência compacta de controles reais da janela explicitamente nomeada; cada etapa será reobservada.',
+    'scoped_button_recovery':'LLM alternativo corrige proposta rejeitada com os mesmos rótulos vivos, sem entrada adicional.',
 }
 
 def purpose(stage,structured=False,visual=False):

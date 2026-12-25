@@ -68,17 +68,43 @@ def valid_record(r):
         and isinstance(r['relations'],list) and 1<=len(r['relations'])<=5
         and all(x in RELATIONS for x in r['relations']) and valid_box(r['box']) and type(r['native']) is bool)
 
+def _button_key(button):
+    from ui_motor_context import normalize
+    return hashlib.sha256(json.dumps([normalize(button['name']),button.get('automation_id') or ''],ensure_ascii=False).encode()).hexdigest()[:24]
+
+
+def _button_layout(window,buttons):
+    from situated_desktop_intent import intersection,rect
+    region=rect(window.get('rect'))
+    if not region or not 1<=len(buttons)<=64:return None
+    rows=[]
+    for button in buttons:
+        box=rect(button.get('rect'))
+        if not box or intersection(box,region)!=box:return None
+        rows.append((_button_key(button),relative(box,region)))
+    if len({key for key,box in rows})!=len(rows):return None
+    return hashlib.sha256(json.dumps(sorted(rows),separators=(',',':')).encode()).hexdigest()[:24]
+
+
+def valid_button_hotspot(row):
+    if not isinstance(row,dict) or set(row)!={'app','layout','button','point','source'} or row['source']!='deskforge_native_button':return False
+    if any(not isinstance(row[k],str) or len(row[k])!=24 or any(c not in '0123456789abcdef' for c in row[k]) for k in ('app','layout','button')):return False
+    return isinstance(row['point'],list) and len(row['point'])==2 and all(type(v) is int and 0<=v<=1000 for v in row['point'])
+
+
 class UIConceptSchemas:
     def __init__(self,path=None,*,engine=None):
         from hyperdimensional import FHRRHyperdimensionalEngine
         self.engine=engine or FHRRHyperdimensionalEngine(dimension=1024)
         self.path=Path(path) if path is not None else None
-        self.lock=RLock();self.records=[];self.vectors={};self.steps=0;self.hotspot_steps=0
+        self.lock=RLock();self.records=[];self.button_hotspots=[];self.vectors={};self.steps=0;self.hotspot_steps=0
         if self.path is not None:
             try:
                 if self.path.stat().st_size<=256000:
                     data=json.loads(self.path.read_text(encoding='utf-8'))
-                    if data.get('version')==1:self.records=[r for r in data['records'][-MAX_RECORDS:] if valid_record(r)]
+                    if data.get('version')==1:
+                        self.records=[r for r in data['records'][-MAX_RECORDS:] if valid_record(r)]
+                        self.button_hotspots=[r for r in data.get('button_hotspots',[])[-MAX_RECORDS:] if valid_button_hotspot(r)]
             except (OSError,ValueError,TypeError,KeyError,AttributeError):pass
 
     @classmethod
@@ -94,7 +120,7 @@ class UIConceptSchemas:
             self.path.parent.mkdir(parents=True,exist_ok=True)
             with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=self.path.parent,delete=False) as f:
                 name=f.name
-                json.dump({'version':1,'records':self.records},f,separators=(',',':'))
+                json.dump({'version':1,'records':self.records,'button_hotspots':self.button_hotspots},f,separators=(',',':'))
             os.replace(name,self.path)
         except OSError:pass
         finally:
@@ -138,6 +164,39 @@ class UIConceptSchemas:
             self.records=(self.records+[record])[-MAX_RECORDS:]
             self.save()
         return True
+
+    def learn_button_hotspot(self,window,buttons,button,observation,*,native_hit_verified=False):
+        """Store only a DeskForge point corroborated by the exact current UIA button.
+        A coordinate is an attention hint, never authority or successful action.
+        """
+        if native_hit_verified is not True or observation.get('source')!='LOCAL_DESKFORGE_POINT' or observation.get('pixel_stability_verified') is not True:return False
+        layout=_button_layout(window,buttons)
+        point=observation.get('point')
+        if not layout or not isinstance(point,(tuple,list)) or len(point)!=2 or any(type(x) is not int for x in point):return False
+        x,y=point;hits=[b for b in buttons if b['rect'][0]<=x<b['rect'][2] and b['rect'][1]<=y<b['rect'][3]]
+        if len(hits)!=1 or hits[0]!=button:return False
+        l,t,r,b=window['rect']
+        row={'app':app_scope(window),'layout':layout,'button':_button_key(button),
+             'point':[round((x-l)/(r-l)*1000),round((y-t)/(b-t)*1000)],'source':'deskforge_native_button'}
+        if not valid_button_hotspot(row):return False
+        with self.lock:
+            self.button_hotspots=[old for old in self.button_hotspots if (old['app'],old['layout'],old['button'])!=(row['app'],row['layout'],row['button'])]
+            self.button_hotspots=(self.button_hotspots+[row])[-MAX_RECORDS:]
+            self.save()
+        return True
+
+    def button_hotspot(self,window,buttons,button):
+        layout=_button_layout(window,buttons)
+        if not layout:return None
+        key=app_scope(window),layout,_button_key(button)
+        with self.lock:
+            matches=[row for row in self.button_hotspots if (row['app'],row['layout'],row['button'])==key]
+        if len(matches)!=1:return None
+        l,t,r,b=window['rect'];px,py=matches[0]['point']
+        point=(l+round(px*(r-l)/1000),t+round(py*(b-t)/1000))
+        hits=[c for c in buttons if c['rect'][0]<=point[0]<c['rect'][2] and c['rect'][1]<=point[1]<c['rect'][3]]
+        if len(hits)!=1 or hits[0]!=button:return None
+        return {'point':point,'requires_native_revalidation':True,'action_authorized':False}
 
     def has_verified_hotspots(self,window,concept):
         scope=app_scope(window)
@@ -204,4 +263,5 @@ class UIConceptSchemas:
             return {'episodes':len(self.records),'concepts':sorted({r['concept'] for r in self.records}),
                     'native_corroborated':sum(r['native'] for r in self.records),
                     'verified_hotspots':sum(r.get('source')=='deskforge_native_verified' for r in self.records),
+                    'deskforge_button_hotspots':len(self.button_hotspots),
                     'status':'PROVISIONAL_ATTENTION_MEMORY','action_authorized':False}
