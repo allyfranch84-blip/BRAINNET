@@ -92,12 +92,16 @@ def valid_button_hotspot(row):
     return isinstance(row['point'],list) and len(row['point'])==2 and all(type(v) is int and 0<=v<=1000 for v in row['point'])
 
 
+def _button_storage_key(row):
+    return row['app'],row['layout'],row['button'],tuple(row['point'])
+
+
 class UIConceptSchemas:
     def __init__(self,path=None,*,engine=None):
         from hyperdimensional import FHRRHyperdimensionalEngine
         self.engine=engine or FHRRHyperdimensionalEngine(dimension=1024)
         self.path=Path(path) if path is not None else None
-        self.lock=RLock();self.records=[];self.button_hotspots=[];self.vectors={};self.steps=0;self.hotspot_steps=0
+        self.lock=RLock();self.records=[];self.button_hotspots=[];self._persisted_buttons=set();self.vectors={};self.steps=0;self.hotspot_steps=0
         if self.path is not None:
             try:
                 if self.path.stat().st_size<=256000:
@@ -105,6 +109,7 @@ class UIConceptSchemas:
                     if data.get('version')==1:
                         self.records=[r for r in data['records'][-MAX_RECORDS:] if valid_record(r)]
                         self.button_hotspots=[r for r in data.get('button_hotspots',[])[-MAX_RECORDS:] if valid_button_hotspot(r)]
+                        self._persisted_buttons={_button_storage_key(r) for r in self.button_hotspots}
             except (OSError,ValueError,TypeError,KeyError,AttributeError):pass
 
     @classmethod
@@ -114,19 +119,24 @@ class UIConceptSchemas:
         return cls(Path(explicit) if explicit else Path(root)/'BRAINNET'/'ui_concept_schemas_v1.json' if root else None)
 
     def save(self):
-        if self.path is None:return
+        """True only after writing and atomically replacing the configured file."""
+        if self.path is None:return False
         name=None
-        try:
-            self.path.parent.mkdir(parents=True,exist_ok=True)
-            with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=self.path.parent,delete=False) as f:
-                name=f.name
-                json.dump({'version':1,'records':self.records,'button_hotspots':self.button_hotspots},f,separators=(',',':'))
-            os.replace(name,self.path)
-        except OSError:pass
-        finally:
-            if name:
-                try:os.unlink(name)
-                except OSError:pass
+        with self.lock:
+            try:
+                self.path.parent.mkdir(parents=True,exist_ok=True)
+                with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=self.path.parent,delete=False) as f:
+                    name=f.name
+                    json.dump({'version':1,'records':self.records,'button_hotspots':self.button_hotspots},f,separators=(',',':'))
+                    f.flush();os.fsync(f.fileno())
+                os.replace(name,self.path)
+                self._persisted_buttons={_button_storage_key(r) for r in self.button_hotspots}
+                return True
+            except OSError:return False
+            finally:
+                if name:
+                    try:os.unlink(name)
+                    except OSError:pass
 
     def learn(self,window,episode,observation,*,native=False):
         if not observation.get('pixel_stability_verified') or observation.get('attention_mode')!='EXPLORATION':return False
@@ -182,8 +192,8 @@ class UIConceptSchemas:
         with self.lock:
             self.button_hotspots=[old for old in self.button_hotspots if (old['app'],old['layout'],old['button'])!=(row['app'],row['layout'],row['button'])]
             self.button_hotspots=(self.button_hotspots+[row])[-MAX_RECORDS:]
-            self.save()
-        return True
+            saved=self.save()
+            return 'PERSISTED' if saved else 'SESSION_ONLY'
 
     def button_hotspot(self,window,buttons,button):
         layout=_button_layout(window,buttons)
@@ -191,12 +201,14 @@ class UIConceptSchemas:
         key=app_scope(window),layout,_button_key(button)
         with self.lock:
             matches=[row for row in self.button_hotspots if (row['app'],row['layout'],row['button'])==key]
-        if len(matches)!=1:return None
+            if len(matches)!=1:return None
+            persisted=_button_storage_key(matches[0]) in self._persisted_buttons
         l,t,r,b=window['rect'];px,py=matches[0]['point']
         point=(l+round(px*(r-l)/1000),t+round(py*(b-t)/1000))
         hits=[c for c in buttons if c['rect'][0]<=point[0]<c['rect'][2] and c['rect'][1]<=point[1]<c['rect'][3]]
         if len(hits)!=1 or hits[0]!=button:return None
-        return {'point':point,'requires_native_revalidation':True,'action_authorized':False}
+        return {'point':point,'requires_native_revalidation':True,'action_authorized':False,
+                'persistence':'PERSISTED' if persisted else 'SESSION_ONLY'}
 
     def has_verified_hotspots(self,window,concept):
         scope=app_scope(window)
@@ -264,4 +276,5 @@ class UIConceptSchemas:
                     'native_corroborated':sum(r['native'] for r in self.records),
                     'verified_hotspots':sum(r.get('source')=='deskforge_native_verified' for r in self.records),
                     'deskforge_button_hotspots':len(self.button_hotspots),
+                    'deskforge_button_hotspots_persisted':sum(_button_storage_key(r) in self._persisted_buttons for r in self.button_hotspots),
                     'status':'PROVISIONAL_ATTENTION_MEMORY','action_authorized':False}

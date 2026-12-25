@@ -5043,7 +5043,7 @@ class BrainnetBridge:
                         button=anchored['buttons'][index]
                         hint=spatial.button_hotspot(window,anchored['buttons'],button)
                         if hint and hit_target(tuple(hint['point']),window,button):
-                            visual_receipts.append({'button':button['name'],'code':'DESKFORGE_HOTSPOT_REOBSERVED','point':hint['point']})
+                            visual_receipts.append({'button':button['name'],'code':'DESKFORGE_HOTSPOT_REOBSERVED' if hint.get('persistence')=='PERSISTED' else 'DESKFORGE_HOTSPOT_SESSION_REOBSERVED','point':hint['point']})
                         else:pending.append(button)
                     if pending and budget.deadline_monotonic-time.monotonic()>65 and deskforge_enabled(supervisor=supervisor):
                         button=pending[0]
@@ -5059,14 +5059,13 @@ class BrainnetBridge:
                             code=observation.get('status','VISUAL_UNAVAILABLE')
                             if code=='VISUAL_CANDIDATE':
                                 point=tuple(observation['point'])
-                                if (observe()==anchored and revalidate(window,observation)
-                                        and hit_target(point,window,button)
-                                        and spatial.learn_button_hotspot(window,anchored['buttons'],button,observation,native_hit_verified=True)):
-                                    code='DESKFORGE_HOTSPOT_SAVED'
-                                else:code='DESKFORGE_POINT_UNCORROBORATED'
+                                storage=False
+                                if (observe()==anchored and revalidate(window,observation) and hit_target(point,window,button)):
+                                    storage=spatial.learn_button_hotspot(window,anchored['buttons'],button,observation,native_hit_verified=True)
+                                code={'PERSISTED':'DESKFORGE_HOTSPOT_SAVED','SESSION_ONLY':'DESKFORGE_HOTSPOT_SESSION_ONLY'}.get(storage,'DESKFORGE_POINT_UNCORROBORATED')
                             visual_receipts.append({'button':button['name'],'code':code,
-                                'point':observation.get('point') if code=='DESKFORGE_HOTSPOT_SAVED' else None})
-                    elif pending:visual_receipts.append({'button':pending[0]['name'],'code':'DESKFORGE_TEACHING_DEFERRED'})
+                                'point':observation.get('point') if code in ('DESKFORGE_HOTSPOT_SAVED','DESKFORGE_HOTSPOT_SESSION_ONLY') else None})
+                    elif pending:visual_receipts.append({'button':pending[0]['name'],'code':'DESKFORGE_BUDGET_DEFERRED' if budget.deadline_monotonic-time.monotonic()<=65 else 'DESKFORGE_MODEL_UNAVAILABLE'})
             except BudgetExhausted:
                 budget.check_active()
                 visual_receipts.append({'code':'DESKFORGE_BUDGET_DEFERRED'})

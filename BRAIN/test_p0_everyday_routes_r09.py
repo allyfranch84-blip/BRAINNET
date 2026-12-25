@@ -1101,14 +1101,14 @@ def test_r41_deskforge_coordinates_persist_only_after_native_agreement(tmp_path)
     point={'source':'LOCAL_DESKFORGE_POINT','pixel_stability_verified':True,'point':(130,130)}
     assert not memory.learn_button_hotspot(window,buttons,first,point)
     assert not memory.learn_button_hotspot(window,buttons,second,point,native_hit_verified=True)
-    assert memory.learn_button_hotspot(window,buttons,first,point,native_hit_verified=True)
+    assert memory.learn_button_hotspot(window,buttons,first,point,native_hit_verified=True)=='PERSISTED'
     stored=json.loads(path.read_text())['button_hotspots'][0]
     assert stored['point']==[150,150] and 'First' not in json.dumps(stored)
     restored=UIConceptSchemas(path,engine=object())
     moved={'app':'example.exe','rect':(200,300,400,500)}
     shifted=[{**b,'rect':(b['rect'][0]+100,b['rect'][1]+200,b['rect'][2]+100,b['rect'][3]+200)} for b in buttons]
     hint=restored.button_hotspot(moved,shifted,shifted[0])
-    assert hint['point']==(230,330) and hint['requires_native_revalidation'] and not hint['action_authorized']
+    assert hint['point']==(230,330) and hint['requires_native_revalidation'] and not hint['action_authorized'] and hint['persistence']=='PERSISTED'
     assert restored.button_hotspot(moved,[{**shifted[0],'rect':(201,301,215,315)},shifted[1]],shifted[0]) is None
     assert restored.button_hotspot({**moved,'app':'another.exe'},shifted,shifted[0]) is None
 
@@ -1155,3 +1155,39 @@ def test_r42_change_during_dispatch_is_not_rebased_or_claimed():
     result=execute_scoped_button_plan({'steps':[0],'expected':'2'},snap,lambda **kw:snap,
         Mock(return_value={'status':'ACTION_BLOCKED','reason':'FOCUS_CHANGED'}),lambda:None)
     assert result['blocked_reason']=='FOCUS_CHANGED' and not result['dispatched']
+
+
+@pytest.mark.parametrize('path_configured',[False,True])
+def test_r43_never_claim_persistence_without_successful_replace(tmp_path,monkeypatch,path_configured):
+    import ui_concept_schemas as schemas
+    path=tmp_path/'memory.json' if path_configured else None
+    memory=schemas.UIConceptSchemas(path,engine=object())
+    window={'app':'example.exe','rect':(0,0,200,200)}
+    button={'name':'First','automation_id':'1','rect':(10,10,70,70)}
+    point={'source':'LOCAL_DESKFORGE_POINT','pixel_stability_verified':True,'point':(30,30)}
+    def fail_replace(*args):raise OSError('synthetic failed replace')
+    monkeypatch.setattr(schemas.os,'replace',fail_replace)
+    assert memory.learn_button_hotspot(window,[button],button,point,native_hit_verified=True)=='SESSION_ONLY'
+    assert memory.button_hotspot(window,[button],button)['persistence']=='SESSION_ONLY'
+    assert memory.summary()['deskforge_button_hotspots_persisted']==0
+    if path is not None:
+        assert not path.exists()
+        assert schemas.UIConceptSchemas(path,engine=object()).button_hotspot(window,[button],button) is None
+
+
+def test_r43_replacement_failure_does_not_claim_old_different_point_as_persisted(tmp_path,monkeypatch):
+    import ui_concept_schemas as schemas
+    path=tmp_path/'memory.json'
+    memory=schemas.UIConceptSchemas(path,engine=object())
+    window={'app':'example.exe','rect':(0,0,200,200)}
+    button={'name':'First','automation_id':'1','rect':(10,10,70,70)}
+    point={'source':'LOCAL_DESKFORGE_POINT','pixel_stability_verified':True,'point':(30,30)}
+    assert memory.learn_button_hotspot(window,[button],button,point,native_hit_verified=True)=='PERSISTED'
+    def fail_replace(*args):raise OSError('synthetic failed replace')
+    monkeypatch.setattr(schemas.os,'replace',fail_replace)
+    assert memory.learn_button_hotspot(window,[button],button,{**point,'point':(40,40)},native_hit_verified=True)=='SESSION_ONLY'
+    assert memory.button_hotspot(window,[button],button)['point']==(40,40)
+    assert memory.button_hotspot(window,[button],button)['persistence']=='SESSION_ONLY'
+    restored=schemas.UIConceptSchemas(path,engine=object())
+    assert restored.button_hotspot(window,[button],button)['point']==(30,30)
+    assert restored.button_hotspot(window,[button],button)['persistence']=='PERSISTED'
