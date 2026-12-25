@@ -1,0 +1,9 @@
+# R33 — catálogo, cota gratuita e plano compacto de aplicativos
+
+Recibo real de 25/12: /decider publico retornou QUOTA e o auxiliar local inventou open_start_menu como objetivo para Calculadora. QUOTA corresponde ao HTTP 429; não implica credencial inválida nem prova que o limite diário acabou.
+
+- /help, /ajuda, /comandos e a paleta usam o mesmo command_catalog. Incluídos comandos Decider (teste, status, público), DeskForge manual, visão contínua, especialistas públicos, memória e intenção. Categorias existentes são renderizadas dinamicamente.
+- /decider status consulta GET /api/v1/key e devolve somente used, limit e remaining de free_model_daily_requests, além da pausa local. Sem prompt, inferência, tecla, chave ou rótulo da conta no resultado. Referência: https://openrouter.ai/docs/api_reference/limits.
+- Ao receber 429, respeita Retry-After e X-RateLimit-Reset válidos. Sem cabeçalho usa pausa local de 60 segundos, não afirma reset do provedor. Se a consulta de cota após 429 comprovar zero restantes, aguarda o próximo dia UTC. A chave é representada por hash volátil na memória. Sem repetição automática de chamada ou fallback pago.
+- O auxiliar recebe somente candidatos de aplicativos realmente enumerados no catálogo Iniciar, com nome literal do pedido. Modelo escolhe open/other/uncertain e índice do candidato; máximo 64 tokens sem deliberação prolongada. O código valida o vínculo e o comando completo antes de chamar a habilidade genérica, e nunca seleciona a ação por correspondência textual. Se o catálogo estiver indisponível, o prompt geral não apresenta exemplo fixo de Iniciar.
+- Testes verificam a entrada real do bridge com um modelo simulado, catálogo, não execução quando incerto ou negado, e leitura sanitizada da cota. Não confirmam velocidade ou execução real no Windows de Henrique.

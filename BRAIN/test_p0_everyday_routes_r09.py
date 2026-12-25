@@ -610,3 +610,69 @@ def test_compact_model_evidence_binds_original_clause_without_repeating_tokens()
     assert validate_native_plan(json.dumps(model),'abra o menu iniciar e apague arquivos e clique em configurações')[0] is None
     app={'status':'execute','steps':[{'op':'open_application','evidence':'calculadora'}]}
     assert validate_native_plan(json.dumps(app),'abra a calculadora')[0]['steps'][0]['capability']=='open_application'
+
+
+def test_command_catalog_lists_decider_and_manual_vision():
+    from command_catalog import render_help,palette_commands
+    helptext=render_help()
+    for syntax in ('/decider teste','/decider status','/decider publico ::','/deskforge iniciar',
+                   '/deskforge localizar monitor','/modelo operar-publico','/comandos','/visual criar'):
+        assert syntax in helptext
+        assert any(syntax in r['syntax'] for r in palette_commands())
+
+def test_catalog_app_decision_uses_actual_installed_candidate_without_inventing_start():
+    import json
+    from ui_motor_context import retrieve_start_app_candidates,app_choice_schema,app_choice_prompt,validate_app_choice
+    rows=[{'name':'Calculadora','id':'local.calc'},{'name':'Visual Studio Code','id':'local.code'},
+          {'name':'Audacity','id':'local.audio'}]
+    candidates=retrieve_start_app_candidates('abra a calculadora',rows)
+    assert candidates==[{'name':'Calculadora','evidence':'calculadora'}]
+    assert 'open_start_menu' not in app_choice_prompt('abra a calculadora',candidates)
+    assert app_choice_schema(candidates)['properties']['candidate']['enum']==[-1,0]
+    plan,code=validate_app_choice('{"decision":"open","candidate":0}','abra a calculadora',candidates)
+    assert code=='APP_CHOICE_VALIDATED' and plan['steps'][0]['capability']=='open_application'
+    for text in ('não abra a calculadora','abra a calculadora e apague arquivos','qual a calculadora?'):
+        assert validate_app_choice('{"decision":"open","candidate":0}',text,candidates)[0] is None
+    assert validate_app_choice('{"decision":"open","candidate":1}','abra a calculadora',candidates)[0] is None
+    vscode=retrieve_start_app_candidates('abra o VS Code',rows)
+    assert vscode==[{'name':'Visual Studio Code','evidence':'VS Code'}]
+    none=retrieve_start_app_candidates('abra o aplicativo inexistente',rows)
+    assert none==[]
+
+def test_real_bridge_uses_short_choice_and_does_not_run_invalid_or_unselected_model(monkeypatch):
+    import json
+    import ui_motor_context
+    rows=[{'name':'Calculadora','id':'local.calc'}]
+    monkeypatch.setattr(ui_motor_context,'start_app_catalog',lambda:rows)
+    tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8'))
+    method=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=='_run_native_semantic_plan')
+    ns={'time':time}
+    exec(compile(ast.Module(body=[method],type_ignores=[]),'native_plan_bridge','exec'),ns)
+    model=Mock(return_value=SimpleNamespace(model='fixture',text='{"decision":"open","candidate":0}',output_tokens=12,finish_reason='stop'))
+    bridge=SimpleNamespace(_budgeted_conversation=model,_push_event=Mock(),
+        _open_semantic_application=Mock(return_value={'status':'EFFECT_VERIFIED','goal_verified':True,'reply':'fixture'}),
+        _open_native_start_menu=Mock())
+    result=ns['_run_native_semantic_plan'](bridge,'abra a calculadora',task())
+    assert result['native_plan']['retrieval']=='START_APP_CATALOG'
+    model.assert_called_once()
+    assert model.call_args.kwargs['vehicle_stage']=='app_choice'
+    bridge._open_semantic_application.assert_called_once()
+    bridge._open_native_start_menu.assert_not_called()
+    bridge._open_semantic_application.reset_mock()
+    model.return_value=SimpleNamespace(model='fixture',text='{"decision":"other","candidate":-1}',output_tokens=11,finish_reason='stop')
+    assert ns['_run_native_semantic_plan'](bridge,'abra a calculadora',task()) is None
+    bridge._open_semantic_application.assert_not_called()
+
+def test_decider_quota_header_and_status_counter_are_not_inference(monkeypatch):
+    import inference_backend as ib
+    from unittest.mock import Mock
+    info=ib.decider_retry_info({'Retry-After':'37','X-RateLimit-Remaining':'0','X-RateLimit-Limit':'50'},now=1000)
+    assert info['retry_after_seconds']==37 and info['rate_limit_remaining']==0 and info['retry_source']=='PROVIDER_HEADER'
+    assert ib.decider_retry_info({},now=1000)['retry_after_seconds']==60
+    monkeypatch.setattr(ib,'_api_key_material',lambda _:('','','fixture-secret'))
+    fetch=Mock(return_value={'data':{'label':'fixture-secret','free_model_daily_requests':{'used':50,'limit':50,'remaining':0}}})
+    monkeypatch.setattr(ib,'_free_remote_json',fetch)
+    result=ib.decider_quota_status(task(),opener=Mock())
+    assert result['free_requests']=={'used':50,'limit':50,'remaining':0}
+    assert 'fixture-secret' not in str(result)
+    assert fetch.call_args.args[1].get_method()=='GET' and fetch.call_args.args[1].full_url.endswith('/key')

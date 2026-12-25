@@ -1060,20 +1060,23 @@ def decider_public_turn(bridge,text,budget,context,*,answer,specialist,concept_a
         # No blind local retry after uncertain classification. The operator
         # can select the ordinary local router without cloud egress.
         code=receipt.get('code','DECIDER_UNAVAILABLE')
-        emit('Decider não concluiu: '+code+'. Sem autorização adicional.','INCOMPLETE')
+        retry=receipt.get('retry_after_seconds')
+        quota_note=(f' · espera de {retry} s ({receipt.get("retry_source","UNKNOWN")})' if type(retry) is int else '')
+        emit('Decider não concluiu: '+code+quota_note+'. Sem autorização adicional.','INCOMPLETE')
         result={'status':'DECIDER_UNCONFIRMED','reply':'Decider não confirmou a decisão ('+code+'). Nenhuma ação executada; use o modo local para tentar novamente.',
                 'logs':[],'dispatched':False,'goal_verified':False}
         # A failed service is not a semantic veto. The auxiliary local model
         # can interpret the same request, with zero remote fallback.
-        eligible=(code in ('DECIDER_UNAVAILABLE','DECIDER_KEY_MISSING','QUOTA','KEY_REJECTED','CREDIT_OR_ROUTE_UNAVAILABLE','UNAVAILABLE')
+        eligible=(code in ('DECIDER_UNAVAILABLE','DECIDER_KEY_MISSING','QUOTA','QUOTA_COOLDOWN','KEY_REJECTED','CREDIT_OR_ROUTE_UNAVAILABLE','UNAVAILABLE')
                   or code.startswith('HTTP_503_') or code.startswith('HTTP_404_'))
+        if type(retry) is int:result['reply']+=' Consulte /decider status para a cota diária.'
         if eligible and callable(local_fallback) and budget.deadline_monotonic-time.monotonic()>25:
             budget.check_active()
             local=local_fallback()
             if isinstance(local,dict):
                 result=local
                 receipt['fallback']='LOCAL_LLM'
-                result['reply']='Decider indisponível ('+code+'); auxiliar local:\n'+result.get('reply','')
+                result['reply']='Decider indisponível ('+code+quota_note+'); auxiliar local:\n'+result.get('reply','')+('\nConsulte /decider status para a cota diária.' if type(retry) is int else '')
     else:
         source='memória local validada' if receipt['source']=='LOCAL_MEMORY' else 'Decider remoto'
         from intent_translation import DECIDER_PLAN_STEPS

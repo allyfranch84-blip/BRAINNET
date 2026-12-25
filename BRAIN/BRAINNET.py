@@ -1036,7 +1036,14 @@ class BrainnetBridge:
                 from own_cursor import direct_motion
                 from system_intent import start_menu_open_request,start_menu_click_request,system_sequence
                 if decider_requested:
-                    if decider_probe:
+                    if ' '.join(text.strip().casefold().split())=='/decider status':
+                        from inference_backend import decider_quota_status
+                        quota=decider_quota_status(task_budget)
+                        counts=quota.get('free_requests') or {}
+                        line=(f"Cota gratuita diária (UTC): {counts['used']} usadas, {counts['remaining']} restantes de {counts['limit']}." if counts else 'Cota não confirmada: '+str(quota.get('code'))+'.')
+                        if quota.get('local_backoff_seconds'):line+=' Pausa local antes de nova tentativa: '+str(quota['local_backoff_seconds'])+' s.'
+                        result={'status':quota['status'],'reply':line+' Nenhuma inferência ou atuação.','logs':[],'dispatched':False,'semantic_learning_blocked':True,'decider_quota':quota}
+                    elif decider_probe:
                         from intent_translation import decider_translate
                         proposal,receipt=decider_translate('abra o menu iniciar',task_budget)
                         if proposal is None:
@@ -1044,7 +1051,7 @@ class BrainnetBridge:
                         else:
                             result={'status':'OBSERVED','reply':'Decider respondeu pela API Decisions: '+str(receipt.get('capability'))+' · '+str(receipt.get('strategy'))+' · confiança '+str(receipt.get('confidence'))+' · custo USD 0 reportado. Nenhuma atuação ou aprendizagem.','logs':[],'dispatched':False,'semantic_learning_blocked':True,'decider_decision':receipt}
                     elif not decider_goal:
-                        result={'status':'OBSERVED','reply':'Decider V1.3 (free): use /decider publico :: sua solicitação pública. O modelo escolhe capacidade e plano; somente o texto desta solicitação vai à API Decisions. Configure a chave individual em Configurações > Chaves API ou use a chave OpenRouter padrão. Não envie informações privadas. O modo local permanece disponível.','logs':[],'dispatched':False,'semantic_learning_blocked':True}
+                        result={'status':'OBSERVED','reply':'Decider V1.3 (free): /decider status (cota), /decider teste (API), /decider publico :: sua solicitação pública. O modelo escolhe capacidade e plano; somente o texto desta solicitação vai à API Decisions. Configure a chave individual em Configurações > Chaves API ou use a chave OpenRouter padrão. Não envie informações privadas. O modo local permanece disponível.','logs':[],'dispatched':False,'semantic_learning_blocked':True}
                     elif surface or isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision':
                         result={'status':'DECIDER_SCOPE_REJECTED','reply':'Abra a conversa comum para o roteamento público; não enviei a solicitação.','logs':[],'dispatched':False,'semantic_learning_blocked':True}
                     else:
@@ -4890,29 +4897,38 @@ class BrainnetBridge:
     def _run_native_semantic_plan(self,text,budget):
         """An LLM selects the operations first; source binding only validates."""
         import json
-        from system_intent import native_plan_prompt,native_plan_schema,validate_native_plan
+        from system_intent import native_plan_prompt,native_plan_schema,validate_native_plan,native_surface_candidate,native_app_candidate
+        from ui_motor_context import start_app_catalog,retrieve_start_app_candidates,app_choice_prompt,app_choice_schema,validate_app_choice
         from adaptive_resource_controller import BudgetExhausted
         from intent_translation import question_request
         scope=getattr(self,'_active_workspace_chat',None)
         memory=getattr(self,'_cognitive_context',None)
+        candidates=[]
+        if native_app_candidate(text) and not native_surface_candidate(text):
+            budget.check_active()
+            try:candidates=retrieve_start_app_candidates(text,start_app_catalog())
+            except Exception:pass
+            budget.check_active()
         attempts=[]
         plan=None
         for attempt in range(2):
             budget.check_active()
             if attempt and budget.deadline_monotonic-time.monotonic()<30:break
             try:
-                prompt=native_plan_prompt(text)
-                if attempt:prompt='Reconsidere somente as ferramentas declaradas e copie os nomes literais dos alvos. '+prompt
+                prompt=app_choice_prompt(text,candidates) if candidates else native_plan_prompt(text)
+                if attempt and not candidates:prompt='Reconsidere somente as ferramentas declaradas e copie os nomes literais dos alvos. '+prompt
+                stage=('app_choice_recovery' if attempt else 'app_choice') if candidates else ('native_plan_recovery' if attempt else 'native_plan')
                 inference=self._budgeted_conversation(prompt,return_result=True,structured_intent=True,
-                    vehicle_stage='native_plan_recovery' if attempt else 'native_plan',
-                    intent_schema=native_plan_schema(),intent_retry_from=attempts[-1].get('model') if attempts else None)
+                    vehicle_stage=stage,intent_schema=app_choice_schema(candidates) if candidates else native_plan_schema(),
+                    intent_retry_from=attempts[-1].get('model') if attempts else None)
                 if getattr(inference,'finish_reason',None) in ('length','max_tokens','timeout_partial'):
                     plan,code=None,'TRUNCATED_OUTPUT'
-                else:plan,code=validate_native_plan(inference.text,text)
+                else:plan,code=validate_app_choice(inference.text,text,candidates) if candidates else validate_native_plan(inference.text,text)
                 ops=[]
                 try:
                     raw=json.loads(inference.text)
                     from system_intent import NATIVE_PLAN_OPS
+                    if candidates and isinstance(raw,dict) and raw.get('decision')=='open':ops=['open_application']
                     if isinstance(raw,dict) and isinstance(raw.get('steps'),list):
                         ops=[r.get('op') for r in raw['steps'][:2] if isinstance(r,dict) and isinstance(r.get('op'),str) and r['op'] in NATIVE_PLAN_OPS]
                 except (TypeError,ValueError):pass
@@ -4926,7 +4942,7 @@ class BrainnetBridge:
             if getattr(self,'_active_workspace_chat',None)!=scope or getattr(self,'_cognitive_context',None) is not memory:
                 return {'status':'DELIBERATION_SCOPE_CHANGED','reply':'A conversa mudou. Nenhuma entrada enviada.','logs':[],'dispatched':False}
             if plan is not None:break
-        proposal={'source':'LLM_NATIVE_PLAN','attempts':attempts,
+        proposal={'source':'LLM_NATIVE_PLAN','retrieval':'START_APP_CATALOG' if candidates else 'NATIVE_CAPABILITIES','attempts':attempts,
                   'status':plan.get('status') if plan else 'UNCONFIRMED',
                   'steps':plan.get('steps',[]) if plan else [],
                   'bindings':plan.get('bindings',[]) if plan else []}
@@ -7053,8 +7069,9 @@ class BrainnetBridge:
         if structured_intent:
             limits={**limits,'num_predict':min(256,limits['num_predict']),'num_ctx':max(4096,limits['num_ctx'])}
         temporal_feedback=vehicle_stage=='temporal_feedback'
-        native_planning=vehicle_stage in ('native_plan','native_plan_recovery')
-        intent_route=vehicle_stage in ('intent_route','intent_recovery','situated_intent','temporal_feedback','native_plan','native_plan_recovery')
+        app_choice=vehicle_stage in ('app_choice','app_choice_recovery')
+        native_planning=vehicle_stage in ('native_plan','native_plan_recovery') or app_choice
+        intent_route=vehicle_stage in ('intent_route','intent_recovery','situated_intent','temporal_feedback','native_plan','native_plan_recovery','app_choice','app_choice_recovery')
         if intent_route:
             deeper=(vehicle_stage in ('native_plan_recovery','intent_recovery') or budget.reasoning_mode=='DEEP' and not native_planning)
             limits={**limits,'num_predict':min(768,512 if deeper else 192),'num_ctx':4096,'timeout':55 if deeper else 30}
@@ -7125,7 +7142,7 @@ class BrainnetBridge:
                             if candidate:preferred_cpu_model=eligible_cpu
                         except Exception:pass
                     model=choose_intent_model(model_roles,model,prefer_cpu=preferred_cpu_model is not None)
-                    if (vehicle_stage=='intent_recovery' and intent_retry_from) or vehicle_stage=='native_plan_recovery':
+                    if (vehicle_stage=='intent_recovery' and intent_retry_from) or vehicle_stage in ('native_plan_recovery','app_choice_recovery'):
                         from conversation_policy import choose_intent_recovery_model
                         model=choose_intent_recovery_model(model_roles,intent_retry_from or model,model)
                 else:
@@ -7193,6 +7210,8 @@ class BrainnetBridge:
                     residency_policy={**residency_policy,'keep_alive':cpu_profile['keep_alive'],'reason':'CPU_INTENT_WARM_LEASE'}
         if native_planning:
             limits={**limits,'num_predict':512 if vehicle_stage=='native_plan_recovery' else 160,'timeout':75 if vehicle_stage=='native_plan_recovery' else 25,'num_ctx':4096}
+        if app_choice:
+            limits={**limits,'num_predict':64,'timeout':25 if vehicle_stage=='app_choice_recovery' else 15,'num_ctx':4096}
         if temporal_feedback:
             if cpu_profile is None:
                 raise ConfigurationError('Margem de RAM insuficiente para o planejador visual local.',budget.task_id)
@@ -7285,7 +7304,7 @@ class BrainnetBridge:
             if intent_route:timeout=min(limits['timeout'],max(.001,remaining-(10 if vehicle_stage=='intent_recovery' else 0)))
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 messages=[{'role':'user','content':prompt}] if intent_route else None,
-                think=False if temporal_feedback or vehicle_stage=='native_plan' or (plain_prose and settings.get('automatic') and budget.reasoning_mode!='DEEP' and model.casefold().startswith(('qwen3:', 'qwen3.5:', 'qwen3.5-', 'brainnet-qwen3')) and not model.casefold().endswith('-thinking')) else ((native_planning or budget.reasoning_mode!='FAST' or vehicle_stage=='intent_recovery') if cpu_profile else deeper) if intent_route and (model.casefold().startswith(('qwen3.5:', 'qwen3.5-', 'brainnet-qwen35:')) or model.casefold() in ('qwen3:0.6b','brainnet-qwen3:0.6b-q8')) else None,
+                think=False if temporal_feedback or app_choice or vehicle_stage=='native_plan' or (plain_prose and settings.get('automatic') and budget.reasoning_mode!='DEEP' and model.casefold().startswith(('qwen3:', 'qwen3.5:', 'qwen3.5-', 'brainnet-qwen3')) and not model.casefold().endswith('-thinking')) else ((native_planning or budget.reasoning_mode!='FAST' or vehicle_stage=='intent_recovery') if cpu_profile else deeper) if intent_route and (model.casefold().startswith(('qwen3.5:', 'qwen3.5-', 'brainnet-qwen35:')) or model.casefold() in ('qwen3:0.6b','brainnet-qwen3:0.6b-q8')) else None,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
                 context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse','editor_project','cog01_extract','ac01_extract','research_plan','research_explain','research_audit'),json_schema=schema,
                 cancellation_event=budget.cancellation_event,
@@ -7663,7 +7682,7 @@ class BrainnetBridge:
                 return {'reply':result['reply'], 'logs':[], 'status':result['status'], 'sources':result['sources'], 'reference_id':reference_id}
             except Exception as exc:
                 return {'reply':'Não foi possível consultar o arquivo ZIM local.', 'logs':[], 'status':'SOURCE_ERROR', 'error_type':type(exc).__name__}
-        if p_norm in ("/help", "/?", "/ajuda"):
+        if p_norm in ("/help", "/?", "/ajuda", "/comandos"):
             from command_catalog import render_help
             return {"reply": render_help(self._kernel), "logs": []}
 

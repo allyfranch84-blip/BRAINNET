@@ -591,11 +591,11 @@ def native_plan_schema():
 def native_plan_prompt(text):
     import json
     return ('Planeje o pedido atual em português, pelo significado, mesmo com erro de digitação. '
-            'Ferramentas: open_start_menu = abrir/mostrar menu Iniciar; click_start_menu = clicar no botão Iniciar; '
-            'open_settings_from_start = selecionar Configurações dentro do Iniciar após abri-lo; open_application = abrir qualquer aplicativo local instalado usando busca do Iniciar, informe target literal (nome do aplicativo). Não use open_application para sites ou entidades web. '
+            'Ferramentas: open_application = abrir aplicativo local instalado; é uma habilidade completa que pesquisa e abre, não decomponha em open_start_menu. Informe evidence como nome literal do aplicativo. '
+            'open_start_menu = objetivo explícito de mostrar o menu Iniciar; click_start_menu = clique explícito no botão Iniciar; open_settings_from_start = ativar Configurações dentro do menu solicitado. Não use open_application para sites. '
             'Para pedido composto, gere cada etapa na ordem necessária. evidence: copie somente o nome literal do alvo (pode copiar a cláusula completa), sem corrigir a ortografia. '
             'Não transforme perguntas, negações, hipóteses ou pedidos fora das ferramentas em ações. Nesses casos use other ou uncertain e steps vazio. '
-            'Responda apenas JSON status e steps. Exemplo de estrutura: {"status":"execute","steps":[{"op":"open_start_menu","evidence":"menu iniciar"}]}. '
+            'Responda apenas JSON status e steps, sem copiar nomes não presentes no pedido. '
             'Pedido: '+json.dumps(text,ensure_ascii=False))
 
 

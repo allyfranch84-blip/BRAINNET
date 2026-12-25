@@ -1788,6 +1788,73 @@ def cloud_operational_command(text,budget,execute,*,opener=None):
 # reaches this adapter; no screenshots, chat context, files, or tools.
 _DECIDER_CATALOG_OK_UNTIL=0.0
 
+# Key-scoped volatile backoff. Never keep or print the API key.
+_DECIDER_THROTTLE={}
+_DECIDER_THROTTLE_LOCK=threading.Lock()
+
+def _decider_key_fingerprint(key):
+    import hashlib
+    return hashlib.sha256(key.encode('utf-8')).hexdigest()
+
+def decider_retry_info(headers,*,now=None):
+    """Sanitize the documented rate-limit headers, not provider error text."""
+    from datetime import datetime,timezone
+    from email.utils import parsedate_to_datetime
+    now=time.time() if now is None else now
+    headers=headers or {}
+    def integer(name):
+        try:
+            value=int(headers.get(name,''))
+            return value if 0<=value<=10**7 else None
+        except (TypeError,ValueError):return None
+    retry=None;reset=None
+    raw=headers.get('Retry-After')
+    try:retry=float(raw)
+    except (TypeError,ValueError):
+        try:retry=parsedate_to_datetime(raw).timestamp()-now
+        except Exception:pass
+    try:
+        reset=float(headers.get('X-RateLimit-Reset',''))
+        if reset>10**11:reset/=1000
+        if not math.isfinite(reset) or not now<reset<=now+172800:reset=None
+    except (TypeError,ValueError):reset=None
+    if retry is not None and (not math.isfinite(retry) or retry<0 or retry>172800):retry=None
+    delays=[v for v in (retry,reset-now if reset is not None else None) if v is not None]
+    out={'retry_after_seconds':max(1,math.ceil(max(delays))) if delays else 60,
+         'retry_source':'PROVIDER_HEADER' if delays else 'LOCAL_BACKOFF',
+         'rate_limit_remaining':integer('X-RateLimit-Remaining'),'rate_limit_limit':integer('X-RateLimit-Limit')}
+    if reset is not None:out['reset_utc']=datetime.fromtimestamp(reset,timezone.utc).isoformat()
+    return out
+
+def decider_quota_status(budget,*,opener=None):
+    """Read only daily free request counters. No inference or user prompt."""
+    from adaptive_resource_controller import BudgetExhausted
+    _,_,key=_api_key_material('openrouter_decider')
+    if not key:_,_,key=_api_key_material('openrouter')
+    if not key:return {'status':'UNAVAILABLE','code':'DECIDER_KEY_MISSING'}
+    try:
+        request=Request(_FREE_REMOTE_BASE+'/key',headers={'Authorization':'Bearer '+key},method='GET')
+        result=_free_remote_json(local_http_opener() if opener is None else opener,request,budget,6)
+        row=result.get('data',{}).get('free_model_daily_requests')
+        if not isinstance(row,dict) or any(type(row.get(k)) is not int or not 0<=row[k]<=10**7 for k in ('used','limit','remaining')):
+            return {'status':'UNAVAILABLE','code':'QUOTA_COUNTER_UNCONFIRMED'}
+        data={k:row[k] for k in ('used','limit','remaining')}
+        with _DECIDER_THROTTLE_LOCK:
+            fingerprint=_decider_key_fingerprint(key)
+            current=time.time()
+            until=_DECIDER_THROTTLE.get(fingerprint,0)
+            if opener is None and until>current and data['remaining']==0:
+                # A real 429 plus exhausted daily counter; preserve the free
+                # allowance until the next UTC day, not a blind polling loop.
+                until=max(until,(int(current//86400)+1)*86400)
+                _DECIDER_THROTTLE[fingerprint]=until
+            retry=max(0,math.ceil(until-current))
+        return {'status':'OBSERVED','code':'DECIDER_QUOTA_OBSERVED','free_requests':data,'local_backoff_seconds':retry}
+    except BudgetExhausted:raise
+    except HTTPError as exc:return {'status':'UNAVAILABLE','code':_cloud_http_category(exc),'http_status':exc.code}
+    except Exception:return {'status':'UNAVAILABLE','code':'QUOTA_COUNTER_UNCONFIRMED'}
+
+
 def decider_public_request(text,budget,questions,*,opener=None):
     global _DECIDER_CATALOG_OK_UNTIL
     from adaptive_resource_controller import BudgetExhausted
@@ -1808,6 +1875,11 @@ def decider_public_request(text,budget,questions,*,opener=None):
     except Exception:
         return {**result,'code':'DECIDER_VAULT_UNCONFIRMED'}
     if any(value in text for value in secrets):return {**result,'code':'DECIDER_INPUT_REJECTED'}
+    fingerprint=_decider_key_fingerprint(key)
+    if opener is None:
+        with _DECIDER_THROTTLE_LOCK:
+            until=_DECIDER_THROTTLE.get(fingerprint,0)
+        if until>time.time():return {**result,'code':'QUOTA_COOLDOWN','retry_after_seconds':math.ceil(until-time.time()),'retry_source':'LOCAL_BACKOFF'}
     transport=local_http_opener() if opener is None else opener
     operation=None;usage={};confirmed=False
     try:
@@ -1848,7 +1920,14 @@ def decider_public_request(text,budget,questions,*,opener=None):
                 'input_tokens':usage.get('input_tokens'),'output_tokens':usage.get('output_tokens'),
                 'elapsed_ms':round((time.monotonic()-started)*1000)}
     except BudgetExhausted:raise
-    except HTTPError as exc:return {**result,'code':_cloud_http_category(exc),'http_status':exc.code}
+    except HTTPError as exc:
+        info=decider_retry_info(getattr(exc,'headers',None)) if exc.code==429 else {}
+        if info and opener is None:
+            with _DECIDER_THROTTLE_LOCK:
+                _DECIDER_THROTTLE[fingerprint]=time.time()+info['retry_after_seconds']
+                if len(_DECIDER_THROTTLE)>32:
+                    for k in sorted(_DECIDER_THROTTLE,key=_DECIDER_THROTTLE.get)[:-32]:_DECIDER_THROTTLE.pop(k,None)
+        return {**result,'code':_cloud_http_category(exc),'http_status':exc.code,**info}
     except Exception:return result
     finally:
         if operation is not None:

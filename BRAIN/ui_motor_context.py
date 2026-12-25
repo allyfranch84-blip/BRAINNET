@@ -819,3 +819,64 @@ def open_application_via_start(app,eye,effector,budget,on_step=None):
     if not lock.acquire(blocking=False):return {'status':'BUSY','code':'START_BUSY','reply':'Outra busca está em curso.','dispatched':False,'goal_verified':False}
     try:return execute_start_app_skill(target,_StartAppAdapter(target,eye,effector,budget),budget.check_active,on_step)
     finally:lock.release()
+
+
+def retrieve_start_app_candidates(text,rows,limit=4):
+    """Retrieve actual installed label references; never choose an operation."""
+    from intent_grounding import canonical_app,APP_ALIASES
+    from intent_translation import literal_span
+    candidates=[]
+    for row in rows:
+        name=row.get('name');identity=row.get('id')
+        if not isinstance(name,str) or not isinstance(identity,str):continue
+        aliases=(name,*APP_ALIASES.get(canonical_app(name),()))
+        evidence=next((span for label in sorted(set(aliases),key=len,reverse=True)
+                       if len(label)>=3 and (span:=literal_span(text,label)) is not None),None)
+        if evidence is None:continue
+        bound=bind_start_app(evidence,rows)
+        if not bound or bound['id']!=identity:continue
+        candidates.append({'name':name,'evidence':evidence})
+    # Longer literal evidence is retrieval relevance, not evidence of intent.
+    candidates.sort(key=lambda r:(-len(r['evidence']),r['name'].casefold()))
+    return candidates[:limit]
+
+
+def app_choice_schema(candidates):
+    return {'type':'object','additionalProperties':False,'required':['decision','candidate'],
+            'properties':{'decision':{'type':'string','enum':['open','other','uncertain']},
+                          'candidate':{'type':'integer','enum':[-1,*range(len(candidates))]}}}
+
+
+def app_choice_prompt(text,candidates):
+    import json
+    menu=[{'id':i,'app':r['name'],'ref':r['evidence']} for i,r in enumerate(candidates)]
+    return ('Decida pelo significado se o usuário solicita abrir um aplicativo local. '
+            'Os itens abaixo foram encontrados no catálogo Iniciar do Windows. '
+            'open: escolher id do aplicativo solicitado; other/uncertain: -1. '
+            'Não confunda pergunta, negação, site, múltiplas tarefas ou outro objetivo com abrir aplicativo. '
+            'Não planeje passos internos (a habilidade de abertura já os contém). '
+            'Apenas JSON decision e candidate. '+json.dumps({'pedido':text,'apps':menu},ensure_ascii=False,separators=(',',':')))
+
+
+def validate_app_choice(raw,text,candidates):
+    import json
+    from intent_grounding import ground_plan
+    from intent_translation import literal_span,question_request
+    try:
+        value=json.loads(raw)
+    except (ValueError,TypeError):return None,'INVALID_APP_CHOICE'
+    if type(value) is not dict or set(value)!={'decision','candidate'} or type(value['candidate']) is not int:return None,'INVALID_APP_CHOICE'
+    decision,index=value['decision'],value['candidate']
+    if decision in ('other','uncertain') and index==-1:return {'status':decision.upper()},'APP_CHOICE_ABSTAINED'
+    if decision!='open' or not 0<=index<len(candidates) or question_request(text):return None,'INVALID_APP_CHOICE'
+    target=candidates[index]['evidence']
+    if not literal_span(text,target):return None,'APP_EVIDENCE_NOT_LITERAL'
+    try:
+        # A typed plan proposed by the model; this check rejects a mismatch,
+        # an omitted compound operation or an explicitly negated invocation.
+        from system_intent import validate_native_plan
+        proposal={'status':'execute','steps':[{'op':'open_application','evidence':target}]}
+        plan,code=validate_native_plan(json.dumps(proposal),text)
+    except (ValueError,TypeError):return None,'APP_TARGET_UNBOUND'
+    if not plan or plan.get('status')!='READY':return None,code
+    return plan,'APP_CHOICE_VALIDATED'

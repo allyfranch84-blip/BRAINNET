@@ -498,7 +498,7 @@ def _decider_choice(answer,labels):
 def decider_translate(text,budget,*,request=None):
     from inference_backend import decider_public_request,DECIDER_MODEL
     remote=(request or decider_public_request)(text,budget,decider_questions())
-    receipt={k:remote[k] for k in ('model','reported_model','code','cost_usd_reported','input_tokens','output_tokens','elapsed_ms','http_status') if k in remote}
+    receipt={k:remote[k] for k in ('model','reported_model','code','cost_usd_reported','input_tokens','output_tokens','elapsed_ms','http_status','retry_after_seconds','retry_source','rate_limit_remaining','rate_limit_limit','reset_utc') if k in remote}
     receipt.update(stage='DECIDER',source='CLOUD',action_authorized=False,schema=DECIDER_SCHEMA_VERSION)
     if remote.get('status')!='RESPONSE':return None,receipt
     answers=remote['answers']

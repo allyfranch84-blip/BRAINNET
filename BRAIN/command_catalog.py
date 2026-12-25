@@ -9,6 +9,19 @@ COMMANDS = (
  ('Chat','/continue <id>','Retoma seções elegíveis de um rascunho.','experimental','checkpoint e modelo','não'),
  ('Chat','/copy | /copie | /copy all | /copie all | /copy tudo | /copie tudo | /copy-all | /copietudo','Copia mensagens recentes ou histórico.','experimental','área de transferência','sim: escrita'),
  ('Modelos','/modelo listar','Consulta modelos instalados no endpoint Ollama configurado.','experimental','Ollama acessível','não'),
+ ('Modelos','/decider teste','Verifica se a API Decisions responde com uma classificação sintética, sem atuação.','experimental','chave OpenRouter/Decider; cota disponível','não: teste sem ação'),
+ ('Modelos','/decider status','Consulta a cota gratuita da chave na API, sem inferência, sem revelar a chave.','experimental','chave OpenRouter/Decider','não: leitura de cota'),
+ ('Modelos','/decider publico :: <solicitação>','Decider escolhe a rota para uma solicitação pública explícita; a execução local exige verificação.','experimental','API Decisions; cota gratuita','sim: texto público e ação solicitada'),
+ ('Modelos','/modelo operar-publico <id> <escopo> :: <solicitação>','Modelo remoto opera dentro das capacidades locais públicas explicitamente solicitadas.','experimental','OpenRouter; chave; preço zero confirmado','sim'),
+ ('Modelos','/modelo operar-publico-coleta <id> <escopo> :: <solicitação>','Variante pública com autorização explícita de coleta pelo provedor.','experimental','OpenRouter; chave; preço zero confirmado','sim: coleta e escopo público'),
+ ('Visão','/deskforge | /deskforge estado | /deskforge iniciar','Mostra comandos, consulta estado ou prepara o servidor visual local.','experimental','DeskForge e recursos disponíveis','não para estado; inicia servidor local'),
+ ('Visão','/deskforge descrever monitor <número>','Descreve o quadro atual pelo DeskForge exclusivamente.','experimental','DeskForge local; captura','não para leitura'),
+ ('Visão','/deskforge localizar monitor <número> :: <alvo>','Localiza ponto candidato visual, sem clicar.','experimental','DeskForge local; captura','não para leitura'),
+ ('Visão','/deskforge mover monitor <número> :: <alvo>','Move somente o cursor próprio para ponto candidato; não clica.','experimental','DeskForge local; cursor próprio','sim: movimento'),
+ ('Visão','/visao continua status | /visao continua cena | /visao continua mudancas | /visao continua retomar | /visao continua parar','Consulta, retoma ou interrompe observação visual contínua.','experimental','Gênese e captura local','sim para retomar'),
+ ('Visão','/visao continua iniciar <monitor> <fps> <segundos>','Inicia observação local limitada ao monitor informado.','experimental','Gênese e captura local','sim'),
+ ('Memória','/memoria individual <lembrança> | /memoria coletiva <lembrança>','Admite uma lembrança no escopo informado, sem compartilhamento externo.','experimental','chat e memória local','sim: escrita'),
+ ('Diagnóstico','/intencao <solicitação>','Diagnostica a intenção sem executar a ação.','experimental','modelo local','não: diagnóstico'),
  ('Modelos','/modelo gratuito listar','Verifica metadados públicos de preço zero; não confirma inferência.','experimental','OpenRouter acessível','somente leitura de catálogo'),
  ('Modelos','/modelo gratuito enviar-publico <id> :: <pergunta>','Envia só a pergunta pública explícita a OpenRouter/NVIDIA; não envia memória ou tela.','experimental','chave privada e preço zero','sim: autorização explícita por mensagem'),
  ('Modelos','/modelo usar <nome>','Seleciona modelo encontrado no catálogo para próximas inferências conversacionais.','experimental','Ollama e modelo instalado','não'),
@@ -25,7 +38,7 @@ COMMANDS = (
  ('Aprendizado','/certo | /correto | /perfeito','Registra reforço para tarefa anterior no P-DAG.','experimental','P-DAG e tarefa identificada','sim: escrita'),
  ('Diagnóstico','/report | /repot | /repor | /falha <motivo>','Registra relato de falha e pode alterar P-DAG.','experimental','P-DAG e caixa preta','sim: escrita'),
  ('Diagnóstico','/logs web | /log web | /historico web | /historico-web','Consulta histórico web do P-DAG.','experimental','P-DAG','não'),
- ('Diagnóstico','/help | /ajuda | /?','Mostra este catálogo de handlers.','disponível','nenhuma','não'),
+ ('Diagnóstico','/help | /ajuda | /comandos | /?','Mostra este catálogo de handlers.','disponível','nenhuma','não'),
  ('Sistema','/code | /code on | /code exit | /code off','Ativa ou desativa modo de código legado.','experimental','Coder 7B para geração','sim para escrita'),
  ('Sistema','/switch mode | /modo','Alterna modo legado Trajetória/Consenso.','experimental','Kernel','não'),
  ('Chat','/resposta limite <auto|1024|4096|8192|16384>','Limite opcional de saída conversacional nesta sessão.','experimental','modelo e memória','não'),
@@ -52,7 +65,7 @@ COMMANDS = (
 
 def render_help(kernel=None):
     lines=['Comandos registrados (disponibilidade externa não verificada):']
-    for category in ('Chat','Modelos','Visão','Controle','Memória','Aprendizado','Sistema','Diagnóstico'):
+    for category in dict.fromkeys(row[0] for row in COMMANDS):
         lines.append('\n**'+category+'**')
         for cat,syntax,desc,state,deps,auth in COMMANDS:
             if cat==category:
@@ -79,6 +92,7 @@ CATEGORY_TERMS = {
     'Modelos': 'llm inteligência modelo raciocínio esforço profundidade',
     'Diagnóstico': 'erro falha verificar estado status funcionamento',
     'Sistema': 'configuração modo sistema',
+    'Controle': 'mouse cursor aplicativo abrir agir executar',
 }
 def palette_commands(kernel=None):
     """Read-only discovery, never dispatches or probes a capability."""
