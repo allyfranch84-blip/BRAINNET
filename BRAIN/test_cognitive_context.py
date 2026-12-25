@@ -201,3 +201,38 @@ def test_context_automatic_path_calls_same_turboquant_with_bounded_slice(monkeyp
     assert calls==[.025] and out['turboquant_context']['packets']==2
     assert m.engine.wave_monitor.auxiliary.snapshot()['counts']['completed']==1
     assert not out['action_authorized']
+
+def test_upstream_first_look_prioritizes_observed_product_name_without_authority():
+    memory=CognitiveContext(FHRRHyperdimensionalEngine(dimension=256))
+    paint={**window('mspaint',3,30),'product_labels':['Microsoft Paint','Paint']}
+    others=[window('discord',1,10),window('chrome',2,20)]
+    facts,ref=memory.planner_context(snapshot(*others,paint),'Clique no botão Salvar do Paint')
+    assert facts['open_apps']==['mspaint.exe']
+    assert facts['named_app_candidate']=={'app':'mspaint.exe','source':'OBSERVED_APP_NAME','action_authorized':False}
+    assert facts['purpose_hypotheses']=={'mspaint':['graphics']} and ref is None
+    assert not any('hwnd' in str(v) for v in facts.values())
+
+def test_upstream_first_look_rejects_ambiguous_stale_and_broader_names():
+    memory=CognitiveContext(FHRRHyperdimensionalEngine(dimension=256))
+    paint={**window('mspaint',3,30),'product_labels':['Paint']}
+    other={**window('PaintDotNet',4,40),'product_labels':['Paint.NET']}
+    for state,text in [(snapshot(paint,other),'Abra o Paint e Paint.NET'),
+                       (snapshot(paint),'Abra o Paint.NET'),
+                       (snapshot(paint,status='UNAVAILABLE'),'Abra o Paint'),
+                       (snapshot(paint,status='PARTIAL'),'Abra o Paint'),
+                       (snapshot(paint,{**paint,'hwnd':5}),'Abra o Paint'),
+                       (snapshot({**paint,'owned':True}),'Abra o Paint')]:
+        facts,_=memory.planner_context(state,text)
+        assert 'named_app_candidate' not in facts and 'open_apps' not in facts
+    facts,_=memory.planner_context(snapshot(paint,other),'Abra o Paint.NET')
+    assert facts['named_app_candidate']['app']=='PaintDotNet.exe'
+
+def test_upstream_first_look_does_not_change_execution_grounding():
+    from intent_grounding import ground_plan
+    import pytest
+    memory=CognitiveContext(FHRRHyperdimensionalEngine(dimension=256))
+    paint={**window('mspaint',3,30),'product_labels':['Paint']}
+    facts,ref=memory.planner_context(snapshot(paint),'Como funciona o Paint?')
+    assert not facts['named_app_candidate']['action_authorized']
+    with pytest.raises(ValueError,match='OPEN_APP_NOT_GROUNDED'):
+        ground_plan('Como funciona o Paint?',{'status':'execute','steps':[{'action':'open_app','target':'paint'}]},reference=ref)

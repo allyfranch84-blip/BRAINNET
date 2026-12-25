@@ -99,6 +99,13 @@ def system_launch_target(text):
         return None
     if re.search(r"menu iniciar|start menu", text, re.I):
         match = re.search(r"\b(?:digite|escreva|pesquise|procure|busque)\s+(?:por\s+)?(.+)", text, re.I)
+        if not match:
+            match = re.fullmatch(
+                r"(?:abra|abre|abrir|inicie)\s+(?:(?:o|a)\s+)?"
+                r"([\w .+-]{1,120}?)\s+(?:pelo|via|usando o)\s+menu iniciar(?: do windows)?[.!]?",
+                text, re.I)
+            if match and re.search(r"\b(?:e|depois|sem|nao|n\u00e3o)\b", match.group(1), re.I):
+                return None
     else:
         match = re.match(r"^(?:(?:abra|abre|abrir|inicie|execute|feche|fechar|encerre|encerrar|mate|matar|finalize|minimize|minimizar|maximize|maximizar|restaure|restaurar)\s+(?:(?:o|a)\s+)?|(?:pesquise|procure|busque)\s+no\s+(?:pc|computador)\s+(?:por\s+)?)(.+)", text, re.I)
     if not match:

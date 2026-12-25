@@ -452,6 +452,18 @@ class CognitiveContext:
         windows=live_windows(snapshot)
         live={identity(w):w for w in windows}
         data={'purpose_hypotheses':{app_name(w):list(APP_PRIORS[app_name(w)]) for w in windows if app_name(w) in APP_PRIORS}}
+        # A locally matched full application name is an observation hint,
+        # not a selected window or permission to act. Avoid feeding unrelated
+        # running-app names to a small model when the target is unambiguous.
+        from app_identity import named_window_candidate
+        named=(named_window_candidate(text,windows)
+               if snapshot.get('channels',{}).get('windows',{}).get('status')=='OBSERVED' else None)
+        if named is not None:
+            data['open_apps']=[named['app']]
+            data['named_app_candidate']={'app':named['app'],'source':'OBSERVED_APP_NAME',
+                                         'action_authorized':False}
+            data['purpose_hypotheses']={k:v for k,v in data['purpose_hypotheses'].items()
+                                       if k==app_name(named)}
         reference=None
         if has_reference(text):
             apps=mentioned_apps(text)

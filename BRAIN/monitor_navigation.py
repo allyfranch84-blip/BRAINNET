@@ -69,7 +69,7 @@ def plan_monitor_path(monitors,position,selector):
     target=resolve_monitor(monitors,selector)
     return plan_point_path(monitors,position,center(target['rect']))
 
-def plan_point_path(monitors,position,point):
+def plan_point_path(monitors,position,point,*,examples=(),motion_receipt=None):
     targets=[m for m in monitors if contains(m['rect'],point)]
     if len(targets)!=1:raise ValueError('Ponto de destino fora dos monitores ou ambíguo.')
     target=targets[0]
@@ -97,15 +97,23 @@ def plan_point_path(monitors,position,point):
     for i,j in zip(chain,chain[1:]):waypoints.extend(portal(rects[i],rects[j]))
     waypoints.append(end)
     length=sum(math.dist(a,b) for a,b in zip(waypoints,waypoints[1:]))
+    from own_cursor import motion_profile,smooth_segment
     points=[position]
+    if motion_receipt is not None:motion_receipt['profile']='minimum_jerk'
+    # Bound travel frames while retaining all actual monitor crossing portals.
+    total_frames=max(14,min(140,round(14+length/17)))
     for a,b in zip(waypoints,waypoints[1:]):
-        # Bounded animation frames; segment stays in a single rectangle or
-        # crosses one shared edge. No teleport through empty desktop gaps.
-        n=max(1,round(140*math.dist(a,b)/max(1,length)))
-        for i in range(1,n+1):
-            u=i/n
-            p=tuple(round(a[k]+(b[k]-a[k])*u) for k in (0,1))
-            if p!=points[-1]:points.append(p)
+        n=max(1,round(total_frames*math.dist(a,b)/max(1,length)))
+        profile=None
+        if src==dst and examples:
+            try:profile=motion_profile(a,b,examples)
+            except (ValueError,TypeError,ImportError):pass
+        segment=smooth_segment(a,b,n,profile)
+        if profile:
+            if all(contains(destination,p) for p in segment):
+                if motion_receipt is not None:motion_receipt['profile']='qfhrr_observed_shape'
+            else:segment=smooth_segment(a,b,n)
+        points.extend(segment[1:])
     if len(points)>256 or not all(any(contains(r,p) for r in rects) for p in points):
         raise ValueError('Trajetória não confirmada na geometria observada.')
     return points,target

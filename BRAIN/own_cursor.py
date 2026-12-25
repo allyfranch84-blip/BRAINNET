@@ -174,3 +174,66 @@ def replay_path(rects,demo):
     if not all(contains(rect,p) for p in points) or len(set(points))<2:
         raise ValueError('Trajetória fora da tela.')
     return points
+
+
+def motion_signature(dx,dy,engine):
+    """Small QFHRR key of relative direction and travel scale, no screen identity."""
+    distance=math.hypot(dx,dy)
+    if distance<16:return None
+    direction=round(math.atan2(dy,dx)*4/math.pi)%8
+    scale=int(round(math.log2(distance/64)))
+    return engine.bundle([engine.generate_vector('cursor-direction:'+str(direction)),
+                          engine.generate_vector('cursor-scale:'+str(scale))])
+
+def motion_profile(start,end,examples):
+    """Retrieve one bounded shape from already observed, local human examples.
+
+    Examples are existing relative demonstration paths, not clicks or authority.
+    The profile transfers only lateral geometry; time is a smooth baseline,
+    since demonstration samples are not timestamped. No absolute point is stored.
+    """
+    if not examples:return None
+    dx,dy=end[0]-start[0],end[1]-start[1]
+    distance=math.hypot(dx,dy)
+    if distance<16:return None
+    from qfhrr_core import QFHRRHyperdimensionalEngine
+    engine=QFHRRHyperdimensionalEngine(dimension=512,sparsity=1.0)
+    query=motion_signature(dx,dy,engine)
+    best=None
+    for path in tuple(examples)[:8]:
+        if not isinstance(path,(tuple,list)) or not 4<=len(path)<=120 or path[-1]!=(0,0):continue
+        if any(not isinstance(p,(tuple,list)) or len(p)!=2 or any(type(v) is not int for v in p) for p in path):continue
+        sx,sy=path[0];ax,ay=-sx,-sy
+        d=math.hypot(ax,ay)
+        if not 16<=d or not .5<=distance/d<=2.0 or (dx*ax+dy*ay)/(distance*d)<.70:continue
+        score=engine.similarity(query,motion_signature(ax,ay,engine))
+        if score<.55:continue
+        samples=[(((x-sx)*ax+(y-sy)*ay)/(d*d), (-(x-sx)*ay+(y-sy)*ax)/(d*d)) for x,y in path]
+        if any(not 0<=u<=1 or abs(v)>.12 for u,v in samples):continue
+        if any(b[0]<a[0] for a,b in zip(samples,samples[1:])):continue
+        # Resample on longitudinal progress, preserving the observed shape,
+        # never the old absolute screen location.
+        profile=[]
+        for i in range(9):
+            u=i/8
+            if i in (0,8):profile.append(0.0);continue
+            a,b=next(((a,b) for a,b in zip(samples,samples[1:]) if a[0]<=u<=b[0] and b[0]>a[0]),(None,None))
+            if a is None:break
+            profile.append(a[1]+(b[1]-a[1])*(u-a[0])/(b[0]-a[0]))
+        if len(profile)==9 and (best is None or score>best[0]):best=(score,tuple(profile))
+    return best[1] if best else None
+
+def smooth_segment(start,end,frames,profile=None):
+    """Minimum-jerk progress with optional bounded, observed lateral shape."""
+    dx,dy=end[0]-start[0],end[1]-start[1]
+    points=[tuple(start)]
+    for i in range(1,frames+1):
+        t=i/frames
+        u=t*t*t*(10+t*(-15+6*t))
+        v=0.
+        if profile and i<frames:
+            j=min(7,int(u*8));f=u*8-j
+            v=profile[j]*(1-f)+profile[j+1]*f
+        p=(round(start[0]+dx*u-dy*v),round(start[1]+dy*u+dx*v))
+        if p!=points[-1]:points.append(p)
+    return points

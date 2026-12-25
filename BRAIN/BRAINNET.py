@@ -3725,15 +3725,17 @@ class BrainnetBridge:
 
     def _visual_desktop_target(self,target,monitors,plan,receipt,budget,*,baseline=None,known_functions=None):
         """Visual grounding and owned marker placement, never a physical click."""
-        from desktop_visual_grounding import locate,revalidate,bind_native_field
+        from desktop_visual_grounding import (locate,revalidate,bind_native_field,
+            deskforge_enabled,locate_deskforge,DESKFORGE_MODEL)
         from situated_desktop_intent import native_control
         def reply(status,message,**extra):
             return {'status':status,'reply':message,'logs':[],'dispatched':False,
                     'situated_goal':receipt,**extra}
         from adaptive_resource_controller import BudgetExhausted
         budget.check_active()
+        specialist=deskforge_enabled()
         vision=getattr(self._kernel,'vision',None)
-        if vision is None:
+        if not specialist and vision is None:
             # Minimal profile intentionally defers vision initialization.
             # Reuse the same lazy, locked path as explicit OCR readout.
             try:
@@ -3745,11 +3747,11 @@ class BrainnetBridge:
                 return reply('UNAVAILABLE','Não consegui inicializar o sensor visual local ('+type(exc).__name__+'). Nenhuma ação executada.',situated_stage='VISUAL_INIT')
             budget.check_active()
             vision=getattr(self._kernel,'vision',None)
-        if vision is None:
+        if not specialist and vision is None:
             receipt['visual_status']='VISUAL_INIT_UNCONFIRMED'
             return reply('UNAVAILABLE','A inicialização não disponibilizou o sensor visual local.',situated_stage='VISUAL_INIT')
         memory=None
-        if os.getenv('BRAINNET_UI_CONCEPT_SCHEMAS','1')=='1' and isinstance(getattr(budget,'task_id',None),str):
+        if not specialist and os.getenv('BRAINNET_UI_CONCEPT_SCHEMAS','1')=='1' and isinstance(getattr(budget,'task_id',None),str):
             try:
                 memory=getattr(self,'_ui_concept_schemas',None)
                 if memory is None:
@@ -3757,21 +3759,28 @@ class BrainnetBridge:
                     self._ui_concept_schemas=memory=UIConceptSchemas.local()
             except Exception as exc:logger.warning('[UI_CONCEPT] initialization: %s',type(exc).__name__)
         from perception_route import report as route_report
-        from vision_eye import observation_model,OLLAMA_CHAT_URL
-        model=observation_model('ground')
-        receipt['visual_model']=model
-        from genisis_continuity import catalog_preflight
-        preflight=catalog_preflight(getattr(self,'_genisis_continuity',None),model,OLLAMA_CHAT_URL,budget)
-        if preflight is not None:
-            receipt['genisis_catalog']=preflight
-            route_report(self,budget,'GENISIS_ADAPTATION','OBSERVED' if preflight in ('MODEL_PRESENT','MODEL_MISSING') else 'INCOMPLETE','Experiência anterior acionou verificação atual do catálogo: '+preflight+'.',model)
-            if preflight=='MODEL_MISSING':
-                receipt['visual_status']='VISUAL_UNAVAILABLE'
-                receipt['visual_diagnostic']={'stage':'PREPARE','reason':'MODEL_MISSING_CURRENT_CATALOG'}
-                return reply('TARGET_REQUIRED','O catálogo local atual não contém o modelo visual configurado '+model+'. Evitei uma inferência redundante; nenhum clique executado.',situated_stage='VISUAL')
-        route_report(self,budget,'VLM_GROUND','PROCESSING','Rota VLM candidata para localizar controle; preparando região da janela.',model)
-        observation=locate(target,monitors,plan,vision,budget,memory=memory,report=lambda status,message:route_report(self,budget,'VLM_GROUND',status,message,model))
-        route_report(self,budget,'VLM_GROUND','OBSERVED' if observation['status']=='VISUAL_CANDIDATE' else 'INCOMPLETE','Localização visual: '+observation['status']+'.',model)
+        if specialist:
+            model=DESKFORGE_MODEL
+            receipt['visual_model']=model
+            route_report(self,budget,'DESKFORGE_GROUND','PROCESSING','Especialista local: localização de um objeto por função.',model)
+            observation=locate_deskforge(target,monitors,plan,budget,report=lambda status,message:route_report(self,budget,'DESKFORGE_GROUND',status,message,model))
+            route_report(self,budget,'DESKFORGE_GROUND','OBSERVED' if observation['status']=='VISUAL_CANDIDATE' else 'INCOMPLETE','Localização visual: '+observation['status']+'.',model)
+        else:
+            from vision_eye import observation_model,OLLAMA_CHAT_URL
+            model=observation_model('ground')
+            receipt['visual_model']=model
+            from genisis_continuity import catalog_preflight
+            preflight=catalog_preflight(getattr(self,'_genisis_continuity',None),model,OLLAMA_CHAT_URL,budget)
+            if preflight is not None:
+                receipt['genisis_catalog']=preflight
+                route_report(self,budget,'GENISIS_ADAPTATION','OBSERVED' if preflight in ('MODEL_PRESENT','MODEL_MISSING') else 'INCOMPLETE','Experiência anterior acionou verificação atual do catálogo: '+preflight+'.',model)
+                if preflight=='MODEL_MISSING':
+                    receipt['visual_status']='VISUAL_UNAVAILABLE'
+                    receipt['visual_diagnostic']={'stage':'PREPARE','reason':'MODEL_MISSING_CURRENT_CATALOG'}
+                    return reply('TARGET_REQUIRED','O catálogo local atual não contém o modelo visual configurado '+model+'. Evitei uma inferência redundante; nenhum clique executado.',situated_stage='VISUAL')
+            route_report(self,budget,'VLM_GROUND','PROCESSING','Rota VLM candidata para localizar controle; preparando região da janela.',model)
+            observation=locate(target,monitors,plan,vision,budget,memory=memory,report=lambda status,message:route_report(self,budget,'VLM_GROUND',status,message,model))
+            route_report(self,budget,'VLM_GROUND','OBSERVED' if observation['status']=='VISUAL_CANDIDATE' else 'INCOMPLETE','Localização visual: '+observation['status']+'.',model)
         receipt['visual_status']=observation['status']
         logger.info('[SITUATED_VISUAL] status=%s role=%s',observation['status'],plan['target_role'])
         if observation['status']!='VISUAL_CANDIDATE':
@@ -3781,8 +3790,11 @@ class BrainnetBridge:
             detail='; '.join(str(k)+'='+str(x) for k,x in diagnostic.items())
             return reply('TARGET_REQUIRED','Investiguei a janela de '+target['app']+' pela rota visual, mas ainda não confirmei o alvo ('+observation['status']+(' — '+detail if detail else '')+'). Modelo: '+model+'. Nenhum clique executado.',situated_stage='VISUAL')
         receipt.update(semantic_grounding='VISUAL_HYPOTHESIS',visual_candidate=True,
-                       pixel_stability_verified=True,visual_box=observation['box'],
-                       goal_verified=False)
+                       pixel_stability_verified=True,goal_verified=False)
+        if observation.get('point_only'):
+            receipt.update(visual_point=observation['point'],pixel_witness=observation['box'])
+        else:
+            receipt['visual_box']=observation['box']
         budget.check_active()
         if not revalidate(target,observation):
             return reply('TARGET_CHANGED','A região visual mudou antes do movimento. Não executei entrada.',situated_stage='VISUAL_REVALIDATION')
@@ -3807,7 +3819,7 @@ class BrainnetBridge:
                     receipt['functional_reobservation']='EXACT_CONCEPT_HYPOTHESIS'
                 elif fresh_function is not None:
                     receipt['functional_reobservation']='COMPATIBLE_HYPOTHESIS'
-            if functional_exact:
+            if functional_exact and not observation.get('point_only'):
                 # Reuse the common scene graph only for a matching current functional hypothesis.
                 from ui_scene_graph import build_scene_graph
                 from uuid import uuid4
@@ -4547,7 +4559,19 @@ class BrainnetBridge:
             except Exception:pass
         token=budget.cancellation_event if budget is not None else threading.Event()
         deadline=min(time.monotonic()+6,budget.deadline_monotonic) if budget is not None else time.monotonic()+6
-        result=controller.run(gesture,distance,getattr(self,'_own_pointer_position',None),token,deadline)
+        # Reuse the existing, explicitly taught per-chat demonstrations.
+        # Transfer geometry only, not their button, target identity or authority.
+        examples=()
+        if gesture=='point':
+            scope=getattr(self,'_active_workspace_chat',None)
+            state=getattr(self,'_mouse_sessions',{}).get(scope,{}) if scope is not None else {}
+            demos=state.get('demos',{}).copy()
+            auto=state.get('auto',{}).copy()
+            examples=tuple(demo[1][2] for index,demo in demos.items() if index not in auto)[:8]
+        if examples:
+            result=controller.run(gesture,distance,getattr(self,'_own_pointer_position',None),token,deadline,motion_examples=examples)
+        else:
+            result=controller.run(gesture,distance,getattr(self,'_own_pointer_position',None),token,deadline)
         verification_started=time.monotonic()
         observed=result.get('trajectory') or []
         if observed:
@@ -4602,7 +4626,7 @@ class BrainnetBridge:
             message,goal_verified=bool(verified and not partial),motion_plan=motion,
             own_cursor={'identity':'brainnet','adapter':'WINDOWS_VISUAL','coordinate_space':'WIN32_SCREEN',
                         'before':observed[0] if observed else None,'after':observed[-1] if observed else None,
-                        'trajectory':observed,'physical_input_dispatched':False,'window_position_verified':bool(verified),
+                        'trajectory':observed,'motion_profile':result.get('profile'),'physical_input_dispatched':False,'window_position_verified':bool(verified),
                         'pixels_verified':False})
 
     def _move_browser_cursor(self,direction,*,distance=None):
