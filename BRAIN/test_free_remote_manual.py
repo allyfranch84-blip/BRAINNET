@@ -525,3 +525,107 @@ def test_synthetic_vision_control_verifies_known_colors_without_desktop(cloud_va
     assert execute.call_args.args[1]=='observe_visual_fixture' and transport.call_count==2
     payload=json.loads(transport.call_args.args[0].data)
     assert '"left": "blue"' not in str(payload) and 'expected' not in str(payload)
+
+
+# Decider uses /decisions, not a chat completion.
+def decider_catalog(prompt='0'):
+    return body({'data':[{'id':backend.DECIDER_MODEL,'pricing':{'prompt':prompt,'completion':'0'}}]})
+
+def decider_fixture(cap='open_start_menu',strategy='direct_native',confidence=.94):
+    from intent_translation import CAPABILITIES,DECIDER_PLANS
+    def choice(selected,labels):
+        return {'type':'choice','choice':selected,'probabilities':{k:confidence if k==selected else (1-confidence)/(len(labels)-1) for k in labels}}
+    return {'status':'RESPONSE','code':'DECIDER_RESPONSE','model':backend.DECIDER_MODEL,
+            'answers':{'capability':choice(cap,CAPABILITIES),'plan':choice(strategy,DECIDER_PLANS),
+                       'target':{'type':'extract_text','value':'menu iniciar','confidence':.99}}}
+
+def decider_response(cost=0,**other):
+    return body({'model':backend.DECIDER_MODEL,'provider':'Perplexity',
+        'usage':{'cost':cost,'input_tokens':250,'output_tokens':20},'answers':decider_fixture()['answers'],**other})
+
+def test_decider_public_transport_exact_model_zero_cost_and_no_history(key,tmp_path,monkeypatch):
+    from intent_translation import decider_questions
+    monkeypatch.setenv('LOCALAPPDATA',str(tmp_path))
+    t=Mock(side_effect=[decider_catalog(),decider_response()])
+    r=backend.decider_public_request('abra o menu iniciar',budget(),decider_questions(),opener=t)
+    assert r['status']=='RESPONSE' and r['cost_usd_reported']==0
+    get,post=[c.args[0] for c in t.call_args_list]
+    assert get.full_url.endswith('/models?output_modalities=decisions') and not get.has_header('Authorization')
+    assert post.full_url.endswith('/decisions')
+    payload=json.loads(post.data)
+    assert set(payload)=={'model','state','questions','provider'}
+    assert payload['state']=='abra o menu iniciar' and 'fixture-secret' not in str(payload)
+    assert payload['provider']=={'only':['perplexity'],'allow_fallbacks':False,'data_collection':'deny',
+                                  'max_price':{'prompt':0,'completion':0,'request':0,'image':0}}
+    assert payload['questions']['capability']['type']=='choice' and payload['questions']['target']['type']=='extract_text'
+
+def test_decider_refuses_credential_paid_model_or_unknown_cost(key,tmp_path,monkeypatch):
+    from intent_translation import decider_questions
+    monkeypatch.setenv('LOCALAPPDATA',str(tmp_path))
+    t=Mock()
+    assert backend.decider_public_request('fixture-secret',budget(),decider_questions(),opener=t)['code']=='DECIDER_INPUT_REJECTED'
+    t.assert_not_called()
+    t=Mock(return_value=decider_catalog('0.001'))
+    assert backend.decider_public_request(QUESTION,budget(),decider_questions(),opener=t)['code']=='DECIDER_PRICE_UNCONFIRMED'
+    assert t.call_count==1
+    t=Mock(side_effect=[decider_catalog(),decider_response(cost=.01)])
+    assert backend.decider_public_request(QUESTION,budget(),decider_questions(),opener=t)['code']=='DECIDER_COST_UNCONFIRMED'
+    assert t.call_count==2
+
+def test_decider_distribution_and_guard_are_independent():
+    from intent_translation import decider_translate
+    question='clique no botão para abrir o menu iniciar'
+    decision,receipt=decider_translate(question,budget(),request=lambda *_:decider_fixture())
+    assert decision['effect']=='open_start_menu' and receipt['strategy']=='direct_native'
+    assert receipt['confidence']==.94 and receipt['plan_steps']
+    assert not receipt['action_authorized']
+    for fixture in (decider_fixture(confidence=.45),decider_fixture(strategy='respond')):
+        assert decider_translate(question,budget(),request=lambda *_:fixture)[0] is None
+    assert decider_translate('não clique no menu iniciar',budget(),request=lambda *_:decider_fixture())[0] is None
+
+def test_decider_uses_existing_consumer_and_reloads_verified_structure(tmp_path):
+    from experience_journal import ExperienceJournal
+    from browser_task_plan import decider_public_turn
+    from types import SimpleNamespace
+    from uuid import uuid4
+    b=SimpleNamespace(_active_workspace_chat='fixture',_push_event=Mock())
+    b._open_native_start_menu=Mock(return_value={'status':'EFFECT_VERIFIED','reply':'fixture',
+        'operational_route':'NATIVE_START_MENU','activation_method':'hotkey','dispatched':True,'goal_verified':True})
+    request=Mock(side_effect=lambda *_:decider_fixture())
+    specialist=Mock();answer=Mock()
+    def run():
+        task=SharedTaskBudget(uuid4().hex,'FAST',time.monotonic()+60,threading.Event(),ExecutionLimits(8,8,3,1600))
+        return decider_public_turn(b,'abra o menu iniciar',task,None,answer=answer,specialist=specialist,
+            request=request,journal_factory=lambda:ExperienceJournal(tmp_path))
+    for _ in range(3):
+        r=run()
+        assert r['decider_memory']=='VERIFIED_EXPERIENCE_SAVED' and r['decider_decision']['source']=='CLOUD'
+    r=run()
+    assert r['decider_decision']['source']=='LOCAL_MEMORY' and request.call_count==3
+    assert b._open_native_start_menu.call_count==4 and not r['decider_decision']['action_authorized']
+    specialist.assert_not_called();answer.assert_not_called()
+    # A new failure retires the candidate and cannot be silently replayed.
+    b._open_native_start_menu.return_value={'status':'GOAL_UNVERIFIED','reply':'fixture','dispatched':True,'goal_verified':False}
+    r=run()
+    assert r['decider_memory']=='DECISION_LOGGED_NOT_LEARNED'
+    old=request.call_count
+    r=run()
+    assert request.call_count==old+1 and r['decider_decision']['source']=='CLOUD'
+
+def test_decider_abstention_or_scope_change_no_dispatch(tmp_path):
+    from browser_task_plan import decider_public_turn
+    from experience_journal import ExperienceJournal
+    from types import SimpleNamespace
+    b=SimpleNamespace(_active_workspace_chat='fixture',_open_native_start_menu=Mock(),_push_event=Mock())
+    specialist=Mock();answer=Mock()
+    r=decider_public_turn(b,'abra o menu iniciar',budget(),None,answer=answer,specialist=specialist,
+        request=lambda *_:decider_fixture(confidence=.40),journal_factory=lambda:ExperienceJournal(tmp_path))
+    assert not r['dispatched'] and r['status']=='DECIDER_UNCONFIRMED'
+    b._open_native_start_menu.assert_not_called()
+    def changed(*args):
+        b._active_workspace_chat='other'
+        return decider_fixture()
+    r=decider_public_turn(b,'abra o menu iniciar',budget(),None,answer=answer,specialist=specialist,
+        request=changed,journal_factory=lambda:ExperienceJournal(tmp_path))
+    assert r['status']=='DELIBERATION_SCOPE_CHANGED'
+    b._open_native_start_menu.assert_not_called();specialist.assert_not_called()

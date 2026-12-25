@@ -3,11 +3,11 @@ import {GLASS_OPTIONS} from "./useShellSettings";
 import ThemePicker from "./ThemePicker";
 import RemoteChatLauncher from "./RemoteChatLauncher";
 export default function SettingsPage({theme,onToggleTheme,browserPreference,onBrowserPreference,browserPreferenceError,autoMemory,onAutoMemory,lite,onLite,glass,onGlass,showPointers,onShowPointers,onHotbar,kernel,homeLayout,onBack}){
- const apiSlots=[["openrouter","OpenRouter · padrão opcional"],["openrouter_super","Nemotron 3.5 Super VL · chave individual"],["openrouter_ultra","Nemotron 3 Ultra · chave individual"]];
+ const apiSlots=[["openrouter","OpenRouter · padrão opcional"],["openrouter_super","Nemotron 3.5 Super VL · chave individual"],["openrouter_ultra","Nemotron 3 Ultra · chave individual"],["openrouter_decider","Perplexity Decider V1.3 · chave individual"]];
  const [apiKeyState,setApiKeyState]=useState({});
  const [apiKeyBusy,setApiKeyBusy]=useState(false);
  const [apiKeyNotice,setApiKeyNotice]=useState("");
- useEffect(()=>{let live=true;Promise.all(["openrouter","openrouter_super","openrouter_ultra"].map(async id=>[id,await kernel.call("api_key_settings","status",id)])).then(rows=>{
+ useEffect(()=>{let live=true;Promise.all(["openrouter","openrouter_super","openrouter_ultra","openrouter_decider"].map(async id=>[id,await kernel.call("api_key_settings","status",id)])).then(rows=>{
   if(live)setApiKeyState(Object.fromEntries(rows.filter(([,r])=>r?.ok)));
  }).catch(()=>{});return()=>{live=false;};},[kernel.call]);
  async function apiKeyAction(action,id){

@@ -889,6 +889,7 @@ FREE_REMOTE_MODELS = (
 )
 _FREE_REMOTE_BASE = "https://openrouter.ai/api/v1"
 _FREE_REMOTE_MAX_BYTES = 128 * 1024
+DECIDER_MODEL='perplexity/pplx-decider-v1.3:free'
 
 
 def _free_zero(value):
@@ -939,6 +940,7 @@ API_KEY_PROVIDERS={
     'openrouter':('BRAINNET/OpenRouter/API-key/v1','OPENROUTER_API_KEY','OpenRouter · padrão opcional'),
     'openrouter_super':('BRAINNET/OpenRouter/Nemotron-Super-VL/API-key/v1','OPENROUTER_NEMOTRON_SUPER_API_KEY','OpenRouter · Nemotron 3.5 Super VL'),
     'openrouter_ultra':('BRAINNET/OpenRouter/Nemotron-Ultra/API-key/v1','OPENROUTER_NEMOTRON_ULTRA_API_KEY','OpenRouter · Nemotron 3 Ultra'),
+    'openrouter_decider':('BRAINNET/OpenRouter/Decider-V1.3/API-key/v1','OPENROUTER_DECIDER_API_KEY','OpenRouter · Decider V1.3'),
 }
 FREE_REMOTE_KEY_SLOTS={FREE_REMOTE_MODELS[0]:'openrouter_super',FREE_REMOTE_MODELS[1]:'openrouter_ultra'}
 
@@ -1771,3 +1773,71 @@ def cloud_operational_command(text,budget,execute,*,opener=None):
     except Exception:
         return done('EFFECT_VERIFIED' if local_verified else 'CLOUD_UNAVAILABLE','Retorno remoto não confirmado; nenhuma nova tentativa.')
     finally:_CLOUD_BATCH_LOCK.release()
+
+
+# Decisions API is not chat completions. Only the explicit public turn
+# reaches this adapter; no screenshots, chat context, files, or tools.
+def decider_public_request(text,budget,questions,*,opener=None):
+    from adaptive_resource_controller import BudgetExhausted
+    from decimal import Decimal
+    started=time.monotonic()
+    result={'status':'UNAVAILABLE','model':DECIDER_MODEL,'code':'DECIDER_UNAVAILABLE'}
+    if not _cloud_public_text(text,1800) or not text.strip():
+        return {**result,'code':'DECIDER_INPUT_REJECTED'}
+    _,_,key=_api_key_material('openrouter_decider')
+    if not key:_,_,key=_api_key_material('openrouter')
+    if not key:return {**result,'code':'DECIDER_KEY_MISSING'}
+    secrets=[key]
+    for slot in API_KEY_PROVIDERS:
+        _,_,value=_api_key_material(slot)
+        if value:secrets.append(value)
+    try:
+        secrets.extend(_cloud_known_secrets(_cloud_profiles()))
+    except Exception:
+        return {**result,'code':'DECIDER_VAULT_UNCONFIRMED'}
+    if any(value in text for value in secrets):return {**result,'code':'DECIDER_INPUT_REJECTED'}
+    transport=local_http_opener() if opener is None else opener
+    operation=None;usage={};confirmed=False
+    try:
+        # Official modality-filtered model catalog. Check exact ID and
+        # every advertised charge; no alias or alternate paid model.
+        rows=_free_remote_json(transport,Request(_FREE_REMOTE_BASE+'/models?output_modalities=decisions',method='GET'),budget,6).get('data')
+        if not isinstance(rows,list):return {**result,'code':'DECIDER_CATALOG_UNCONFIRMED'}
+        matches=[r for r in rows if isinstance(r,dict) and r.get('id')==DECIDER_MODEL]
+        if len(matches)!=1:return {**result,'code':'DECIDER_MODEL_UNCONFIRMED'}
+        pricing=matches[0].get('pricing')
+        if not isinstance(pricing,dict) or not {'prompt','completion'}<=pricing.keys() or not all(_free_zero(v) for v in pricing.values()):
+            return {**result,'code':'DECIDER_PRICE_UNCONFIRMED'}
+        operation=budget.begin_inference(estimated_tokens=512)
+        budget.record_inference('openrouter_decisions',DECIDER_MODEL,'INFERENCE_RUNNING')
+        payload={'model':DECIDER_MODEL,'state':text,'questions':questions,
+                 'provider':{'only':['perplexity'],'allow_fallbacks':False,'data_collection':'deny',
+                             'max_price':{'prompt':0,'completion':0,'request':0,'image':0}}}
+        req=Request(_FREE_REMOTE_BASE+'/decisions',data=json.dumps(payload,ensure_ascii=False).encode('utf-8'),
+                    headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'},method='POST')
+        data=_free_remote_json(transport,req,budget,35)
+        usage=data.get('usage') if isinstance(data.get('usage'),dict) else {}
+        if usage.get('is_byok') is True or not _free_zero(usage.get('cost')):
+            return {**result,'code':'DECIDER_COST_UNCONFIRMED'}
+        allowed={DECIDER_MODEL,DECIDER_MODEL.removesuffix(':free'),'perplexity/pplx-decider-v1.3-20261112',
+                 'perplexity/pplx-decider-v1.3-20261112:free'}
+        if data.get('model') not in allowed or str(data.get('provider','')).casefold()!='perplexity':
+            return {**result,'code':'DECIDER_MODEL_UNCONFIRMED'}
+        if not isinstance(data.get('answers'),dict) or data.get('truncated') is True:return {**result,'code':'DECIDER_RESPONSE_UNCONFIRMED'}
+        if any(value in json.dumps(data['answers'],ensure_ascii=False) for value in secrets):
+            return {**result,'code':'DECIDER_RESPONSE_UNCONFIRMED'}
+        if any(type(usage.get(k)) is not int or not 0<=usage[k]<=32768 for k in ('input_tokens','output_tokens')):
+            return {**result,'code':'DECIDER_TOKEN_RECEIPT_UNCONFIRMED'}
+        confirmed=True
+        return {'status':'RESPONSE','code':'DECIDER_RESPONSE','model':DECIDER_MODEL,
+                'reported_model':data['model'],'answers':data['answers'],'cost_usd_reported':0,
+                'input_tokens':usage.get('input_tokens'),'output_tokens':usage.get('output_tokens'),
+                'elapsed_ms':round((time.monotonic()-started)*1000)}
+    except BudgetExhausted:raise
+    except HTTPError as exc:return {**result,'code':_cloud_http_category(exc),'http_status':exc.code}
+    except Exception:return result
+    finally:
+        if operation is not None:
+            budget.finish_inference(operation,reported_tokens=usage.get('output_tokens') if type(usage.get('output_tokens')) is int and 0<=usage['output_tokens']<=32768 else None,
+                reported_input_tokens=usage.get('input_tokens') if type(usage.get('input_tokens')) is int and 0<=usage['input_tokens']<=32768 else None,confirmed=confirmed)
+            budget.record_inference('openrouter_decisions',DECIDER_MODEL,'INFERENCE_FINISHED' if confirmed else 'INFERENCE_FAILED')

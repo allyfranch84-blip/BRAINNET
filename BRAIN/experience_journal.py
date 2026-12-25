@@ -171,3 +171,84 @@ def describe_experience(directory, record_id, *, budget=None):
             'stages': stages, 'execution_authorized': False, 'goal_verified': False,
             'requirements': ['Revalidar aplicativo, janela e alvo no contexto atual.',
                              'Obter autorização atual antes de uma nova execução.']}
+
+
+# Same journal implementation, separate local table for decision evidence.
+# The public request is represented by a digest, not copied into the journal.
+# Only fixed labels and verified receipts are retained. No stored authority.
+_DECISION_SCHEMA="""CREATE TABLE IF NOT EXISTS decider_routes (
+    task_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, schema TEXT NOT NULL,
+    created REAL NOT NULL, capability TEXT NOT NULL, strategy TEXT NOT NULL,
+    confidence REAL NOT NULL, source TEXT NOT NULL, outcome TEXT NOT NULL,
+    verified INTEGER NOT NULL
+)"""
+
+def decision_journal():
+    import os
+    root=os.getenv('LOCALAPPDATA')
+    if not root or not Path(root).is_absolute():return None
+    directory=Path(root)/'BRAINNET'
+    directory.mkdir(parents=True,exist_ok=True)
+    return ExperienceJournal(directory)
+
+def _decision_fingerprint(text):
+    return hashlib.sha256(('decider-route-v1\0'+text).encode('utf-8')).hexdigest()
+
+def _decision_verified(text,receipt,result):
+    # First learned capability: a fully verified native Start effect.
+    # Other routes have diagnostic receipts, not independently judged goals.
+    from system_intent import start_menu_goal
+    mode=start_menu_goal(text)
+    return bool(receipt.get('capability')=='open_start_menu' and receipt.get('strategy')=='direct_native'
+        and mode and result.get('status')=='EFFECT_VERIFIED'
+        and result.get('operational_route')=='NATIVE_START_MENU' and result.get('activation_method')==mode
+        and result.get('dispatched') is True and result.get('goal_verified') is True)
+
+def record_decider(journal,text,task_id,receipt,result):
+    from intent_translation import CAPABILITIES,DECIDER_PLANS,DECIDER_SCHEMA_VERSION
+    import math,re
+    if journal is None:return 'JOURNAL_UNAVAILABLE'
+    cap=receipt.get('capability')
+    plan=receipt.get('strategy')
+    if cap not in CAPABILITIES:cap='uncertain'
+    if plan not in DECIDER_PLANS:plan='abstain'
+    source=receipt.get('source')
+    if source not in ('CLOUD','LOCAL_MEMORY','LOCAL_FALLBACK'):source='LOCAL_FALLBACK'
+    confidence=receipt.get('confidence')
+    if type(confidence) not in (int,float) or not math.isfinite(confidence) or not 0<=confidence<=1:confidence=0.
+    outcome=result.get('status')
+    if not isinstance(outcome,str) or not re.fullmatch('[A-Z_]{1,64}',outcome):outcome='UNCONFIRMED'
+    if not isinstance(task_id,str) or not re.fullmatch('[a-f0-9]{32}',task_id):return 'JOURNAL_UNAVAILABLE'
+    verified=int(source in ('CLOUD','LOCAL_MEMORY') and receipt.get('code')=='TRANSLATED' and _decision_verified(text,receipt,result))
+    with closing(sqlite3.connect(journal.path,timeout=.15)) as conn,conn:
+        conn.execute(_DECISION_SCHEMA)
+        conn.execute('INSERT OR IGNORE INTO decider_routes VALUES(?,?,?,?,?,?,?,?,?,?)',
+            (task_id,_decision_fingerprint(text),DECIDER_SCHEMA_VERSION,time.time(),cap,plan,float(confidence),source,outcome,verified))
+        conn.execute('DELETE FROM decider_routes WHERE task_id IN (SELECT task_id FROM decider_routes ORDER BY created DESC LIMIT -1 OFFSET 512)')
+    return 'VERIFIED_EXPERIENCE_SAVED' if verified else 'DECISION_LOGGED_NOT_LEARNED'
+
+def recall_decider(journal,text):
+    from intent_translation import parse,DECIDER_SCHEMA_VERSION
+    from system_intent import start_menu_goal
+    if journal is None or start_menu_goal(text) is None:return None
+    try:
+        with closing(sqlite3.connect(journal.path,timeout=.15)) as conn:
+            params=(_decision_fingerprint(text),DECIDER_SCHEMA_VERSION)
+            count=conn.execute('SELECT COUNT(*) FROM decider_routes WHERE fingerprint=? AND schema=?',params).fetchone()[0]
+            rows=conn.execute('SELECT capability,strategy,confidence,source,verified FROM decider_routes WHERE fingerprint=? AND schema=? ORDER BY created DESC LIMIT 16',params).fetchall()
+    except sqlite3.Error:return None
+    if not rows or not rows[0][4] or count%5==0:return None
+    # Consecutive verified outcomes only. At least three distinct cloud
+    # episodes; memory hits do not create teacher support.
+    consecutive=[]
+    for row in rows:
+        if row[:2]!=('open_start_menu','direct_native') or not row[4]:break
+        consecutive.append(row)
+    teachers=[r for r in consecutive if r[3]=='CLOUD']
+    if len(teachers)<3:return None
+    decision,code=parse(json.dumps({'capability':'open_start_menu','target':text},ensure_ascii=False),text)
+    if decision is None:return None
+    return decision,{'stage':'DECIDER','source':'LOCAL_MEMORY','code':'TRANSLATED','schema':DECIDER_SCHEMA_VERSION,
+        'model':'perplexity/pplx-decider-v1.3:free','capability':'open_start_menu','strategy':'direct_native',
+        'confidence':min(r[2] for r in teachers),'verified_teacher_episodes':len(teachers),
+        'remote_request':False,'action_authorized':False}

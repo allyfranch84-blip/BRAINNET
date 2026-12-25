@@ -40,3 +40,11 @@ test("send stays a disabled submit and stop is a distinct explicit control",()=>
  assert.match(shell,/if\(!executionRef.current.processing\)return;/);
  assert.equal((shell.match(/<SendStopButton processing=\{pending\} canStop=\{canStop\}/g)||[]).length,2);
 });
+
+
+test("decider routing requires a one-turn public selection",()=>{
+ const shell=readFileSync(new URL("../MasterShell_(1).jsx",import.meta.url),"utf8");
+ assert.match(shell,/\[deciderPublic,setDeciderPublic\]=useState\(false\)/);
+ assert.match(shell,/onSend\(deciderPublic\?"\/decider publico :: "\+v:v\); setDeciderPublic\(false\)/);
+ assert.match(shell,/aria-pressed=\{deciderPublic\}/);
+});

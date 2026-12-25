@@ -1163,6 +1163,7 @@ function ChatPanelBody({ paired=false, request, clearRequest, inNotes=false, mes
   const { lite, stopExecution, isStopping, canStop, voiceDraft, setVoiceDraft, voiceStatus, voiceOn, toggleVoice, voiceMode, setVoiceMode, archive, openBrowserTab, openNoteTab, queueOpen, setQueueOpen, queueRunning, queueState, runMessageQueue } = useContext(ShellFxCtx);
   const [text, setText] = useState(()=>(paired||archive.area!=="common")?archive.drafts.current.get(archive.id)||"":"");
   const [deskMonitor,setDeskMonitor]=useState("1"),[deskTarget,setDeskTarget]=useState("");
+  const [deciderPublic,setDeciderPublic]=useState(false);
   const handled=useRef(null);
   useEffect(()=>{
     if((!paired&&archive.area==="common")||!archive.id)return;
@@ -1251,7 +1252,7 @@ function ChatPanelBody({ paired=false, request, clearRequest, inNotes=false, mes
       onFrame={followEnd} {...props}/></>;
   };
   useEffect(() => { followEnd(); }, [messages, pending, liveStream?.content, liveStream?.thinking,nativeByTask?.[currentTaskId]]);
-  const submit = (e) => { e.preventDefault(); if (pending) return; const v = text.trim(); if (!v) return; onSend(v); setText(""); };
+  const submit = (e) => { e.preventDefault(); if (pending) return; const v = text.trim(); if (!v) return; onSend(deciderPublic?"/decider publico :: "+v:v); setDeciderPublic(false); setText(""); };
   const handleDrop = async (e) => {
     e.preventDefault();
     setIsDragging(false);
@@ -1345,6 +1346,7 @@ function ChatPanelBody({ paired=false, request, clearRequest, inNotes=false, mes
       <form onSubmit={submit} className="bn-main-form" style={{ background: "var(--chip)", border: "1px solid var(--edge)" }}>
         <EditableChatInput data-brainnet-composer="true" aria-label="Compositor de mensagens da BRAINNET" inputRef={inputRef} value={text} onValueChange={setText} placeholder="Digite uma mensagem ou /comando…" className="flex-1 bg-transparent text-sm outline-none placeholder:opacity-60" style={{ color: "var(--text)" }} />
         <div className="bn-chat-tools">
+          {!paired&&!compact&&archive.area==="common"&&<button type="button" disabled={pending} aria-pressed={deciderPublic} title="Somente esta mensagem pública será enviada à Perplexity; sem histórico nem tela" onClick={()=>setDeciderPublic(x=>!x)} style={{color:deciderPublic?"var(--cyan)":"var(--muted)"}}>{deciderPublic?"Decider: público":"Roteador local"}</button>}
           <details className="bn-composer-menu"><summary aria-label="Menu de ferramentas da conversa" title="Ferramentas da conversa">+</summary><div className="bn-chat-pop">{!peek&&<button type="button" onClick={()=>setVideoOpen(true)}>Vídeo local</button>}<CopyButton text={historyText} label="Copiar chat inteiro"/>
           {paired&&["individual","coletiva"].map(scope=><button key={scope} type="button"
             title={scope==="individual"?"Recuperar automaticamente só nesta conversa. Editável em Notas.":"Recuperar em todas as conversas. Editável em Notas."}

@@ -850,6 +850,12 @@ class BrainnetBridge:
         cloud_operation_words=text.strip().casefold().split(maxsplit=2)[:2]
         cloud_operational_requested = cloud_operation_words in (['/modelo','operar-publico'],['/modelo','operar-publico-coleta'])
         if cloud_operational_requested:task_deadline=max(task_deadline,150)
+        decider_requested=text.strip().casefold().split(maxsplit=1)[:1]==['/decider']
+        decider_goal=None
+        if decider_requested:
+            head,sep,tail=text.strip().partition('::')
+            if sep and ' '.join(head.casefold().split())=='/decider publico':decider_goal=tail.strip()
+            task_deadline=max(task_deadline,150)
         extended_generation = None
         if getattr(self._kernel,'minimal_mode',False):
             from conversation_router import classify_message
@@ -882,7 +888,7 @@ class BrainnetBridge:
                         and not getattr(self,'_workspace_context_ids',()))
         discourse_request=mechanism_request(text) if chat_mode=='auto' else None
         # Reserve planning + direct fallback only for eligible ordinary prose.
-        chat_extra=1536 if cloud_operational_requested else 0
+        chat_extra=1536 if cloud_operational_requested or decider_requested else 0
         if (getattr(self._kernel,'minimal_mode',False)
                 and isinstance(getattr(self,'_active_workspace_chat',None),str)
                 and not project_requested and chat_mode in ('auto','hibrido') and chat_plan_eligible(text)):
@@ -952,7 +958,7 @@ class BrainnetBridge:
         if scene_query and (not surface or isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision'):
             task_deadline=max(task_deadline,100)
             chat_extra=max(chat_extra,300)
-        if cloud_operational_requested:
+        if cloud_operational_requested or decider_requested:
             chat_extra=max(chat_extra,1536)
             task_deadline=max(task_deadline,150)
         from conversation_policy import task_token_limit
@@ -1004,7 +1010,31 @@ class BrainnetBridge:
                 from visual_attention import observation_request,observe_requested
                 from own_cursor import direct_motion
                 from system_intent import start_menu_open_request,start_menu_click_request
-                if free_remote_requested:
+                if decider_requested:
+                    if not decider_goal:
+                        result={'status':'OBSERVED','reply':'Decider V1.3 (free): use /decider publico :: sua solicitação pública. O modelo escolhe capacidade e plano; somente o texto desta solicitação vai à API Decisions. Configure a chave individual em Configurações > Chaves API ou use a chave OpenRouter padrão. Não envie informações privadas. O modo local permanece disponível.','logs':[],'dispatched':False,'semantic_learning_blocked':True}
+                    elif surface or isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision':
+                        result={'status':'DECIDER_SCOPE_REJECTED','reply':'Abra a conversa comum para o roteamento público; não enviei a solicitação.','logs':[],'dispatched':False,'semantic_learning_blocked':True}
+                    else:
+                        from browser_task_plan import decider_public_turn
+                        from situated_web_intent import situation
+                        observed_context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),
+                            getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
+                        def decider_answer(goal=None):
+                            from workspace_note_chat import note_context
+                            if getattr(kernel,'minimal_mode',False) and isinstance(command_chat_scope,str):
+                                notes=note_context(self)
+                                return self._vehicle_chat(decider_goal,notes,semantic_topic=goal['target']) if goal is not None else self._vehicle_chat(decider_goal,notes)
+                            from conversation_router import conversation_prompt
+                            answer=self._budgeted_conversation(conversation_prompt(decider_goal,getattr(self,'_chat_history',[]),effort=effective))
+                            return {'status':'CONVERSATION','reply':answer,'logs':[],'dispatched':False}
+                        def decider_specialist(goal):
+                            if (project_kind(decider_goal) or project_resume_request(decider_goal)) and not getattr(self,'_workspace_context_ids',()) and not _shell_browser_for_command.get():
+                                return self._prepare_editor_project(decider_goal,task_budget,resume=bool(project_resume_request(decider_goal)),scope=command_chat_scope)
+                            return self._send_command_impl(decider_goal,semantic_goal=goal)
+                        result=decider_public_turn(self,decider_goal,task_budget,observed_context,
+                            answer=decider_answer,specialist=decider_specialist,concept_answer=decider_answer)
+                elif free_remote_requested:
                     from inference_backend import free_remote_command
                     result=(free_remote_command(text,task_budget) if not surface and not _shell_browser_for_command.get() and not (isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision')
                         else {'status':'FREE_REMOTE_SCOPE_REJECTED','reply':'Abra o chat comum para uma pergunta pública isolada. Nenhum conteúdo foi enviado.','logs':[],'dispatched':False,'semantic_learning_blocked':True,'moac_diagnostic':True})
@@ -1209,7 +1239,7 @@ class BrainnetBridge:
                 # AC-01 acquires only original evidence, never generated replies.
                 # Reuse the current task budget; inability to learn must not
                 # replace a completed conversational/observation response.
-                if (not free_remote_requested and not cloud_operational_requested and getattr(kernel,'minimal_mode',False) and chat_mode=='auto'
+                if (not free_remote_requested and not cloud_operational_requested and not decider_requested and getattr(kernel,'minimal_mode',False) and chat_mode=='auto'
                         and isinstance(command_chat_scope,str)
                         and getattr(self,'_active_workspace_chat',None)==command_chat_scope
                         and getattr(self,'_cognitive_context',None) is command_cognitive_context):

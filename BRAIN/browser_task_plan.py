@@ -402,14 +402,14 @@ def propose(bridge,text,budget,context=None,*,recovery=False):
             'task_plan':{'steps':steps,'phase':'PROPOSED','completed':0}}
     return resume(bridge,context,budget)
 
-def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,concept_answer=None,recovery=False,diagnostic_only=False):
+def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,concept_answer=None,recovery=False,diagnostic_only=False,pretranslated=None):
     """Translate the desired effect before selecting the existing specialist.
 
     No synthetic commands, no lexical opening fallback, no model-generated
     destination. An unknown service is a confirmation, not a web action.
     """
     from intent_translation import translate,diagnostic,question_request,screen_scope,explicit_screen_target
-    decision,receipt=translate(bridge,text,budget,context,recovery=recovery)
+    decision,receipt=pretranslated if pretranslated is not None else translate(bridge,text,budget,context,recovery=recovery)
     invalid_observation = decision is None and receipt.get('code') == 'INVALID_OBSERVATION_GOAL' and callable(answer)
     situated_question = (question_request(text) and context
             and context.get('kind') in ('NATIVE_TAB','SELECTED_TAB_UNCONFIRMED')
@@ -424,11 +424,11 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,con
     # is a typed scope conflict, not an interpretation of the sentence. Ask
     # another small model for the informational objective before any web plan.
     screen_web_conflict=bool(decision and decision['effect']=='web_plan' and explicit_screen_target(text) is not None)
-    if screen_web_conflict and not diagnostic_only and not recovery and remaining<25:
+    if screen_web_conflict and not diagnostic_only and not recovery and (remaining<25 or pretranslated is not None):
         decision=None
         receipt={**receipt,'code':'SCREEN_WEB_SCOPE_CONFLICT'}
     elif (receipt.get('code')!='DELIBERATION_SCOPE_CHANGED'
-            and not diagnostic_only and not recovery and (invalid_observation or situated_question or failed_route or screen_web_conflict)):
+            and pretranslated is None and not diagnostic_only and not recovery and (invalid_observation or situated_question or failed_route or screen_web_conflict)):
         # A failed classification is not an instruction. One bounded second
         # interpretation, restricted to informational effects, can recover.
         first=receipt
@@ -1004,3 +1004,71 @@ def _resume_locked(bridge,context,budget,p,*,task_grant=None):
             if current!=context:
                 return finish('TARGET_CHANGED','Documento original não confirmado após o envio; restante não executado.',submission_receipt=submission)
     return finish('PLAN_COMPLETED','Etapas solicitadas executadas; consulte os recibos. Entrega não é presumida.')
+
+
+def decider_public_turn(bridge,text,budget,context,*,answer,specialist,concept_answer=None,request=None,journal_factory=None):
+    """One explicitly public turn. Decisions select existing local consumers.
+    No raw provider response becomes an executable plan or permission.
+    """
+    from intent_translation import decider_translate
+    from experience_journal import decision_journal,recall_decider,record_decider
+    from inference_backend import DECIDER_MODEL,_cloud_public_text
+    if not _cloud_public_text(text,1800) or not text.strip() or text.lstrip().startswith('/'):
+        return {'status':'DECIDER_INPUT_REJECTED','reply':'Informe uma solicitação pública simples, sem credenciais ou comandos de barra.','logs':[],'dispatched':False,'semantic_learning_blocked':True}
+    budget.check_active()
+    try:journal=(journal_factory or decision_journal)()
+    except Exception:journal=None
+    # Check active scope before and after the remote decision; do not
+    # resume or act on a different chat, or reuse authority.
+    scope=getattr(bridge,'_active_workspace_chat',None)
+    def emit(summary,state='OBSERVED'):
+        push=getattr(bridge,'_push_event',None)
+        if callable(push):
+            push('aios:reasoning',{'task_id':budget.task_id,'source':'decider_router','kind':'route_decision',
+                 'state':state,'stage':'intent_route','model':DECIDER_MODEL,'backend':'openrouter_decisions',
+                 'timestamp':time.time(),'summary':summary})
+    cached=recall_decider(journal,text)
+    if cached is None:
+        emit('Decider: escolhendo capacidade e estratégia para a solicitação pública.','PROCESSING')
+        decision,receipt=decider_translate(text,budget,request=request)
+        receipt['remote_request']=True
+    else:decision,receipt=cached
+    budget.check_active()
+    if getattr(bridge,'_active_workspace_chat',None)!=scope:
+        return {'status':'DELIBERATION_SCOPE_CHANGED','reply':'A conversa mudou durante a decisão. Nenhuma ação executada.','logs':[],'dispatched':False,'semantic_learning_blocked':True}
+    if decision is None:
+        # No blind local retry after uncertain classification. The operator
+        # can select the ordinary local router without cloud egress.
+        code=receipt.get('code','DECIDER_UNAVAILABLE')
+        emit('Decider não concluiu: '+code+'. Sem autorização adicional.','INCOMPLETE')
+        result={'status':'DECIDER_UNCONFIRMED','reply':'Decider não confirmou a decisão ('+code+'). Nenhuma ação executada; use o modo local para tentar novamente.',
+                'logs':[],'dispatched':False,'goal_verified':False}
+    else:
+        source='memória local validada' if receipt['source']=='LOCAL_MEMORY' else 'Decider remoto'
+        from intent_translation import DECIDER_PLAN_STEPS
+        stages=DECIDER_PLAN_STEPS[receipt['strategy']]
+        summary=f"{source}: {receipt['capability']} · estratégia {receipt['strategy']} · confiança {receipt['confidence']:.0%}."
+        if type(receipt.get('plan_confidence')) in (int,float):summary+=f" Confiança do plano: {receipt['plan_confidence']:.0%}."
+        receipt['plan_steps']=list(stages)
+        emit(summary)
+        if decision['effect']=='web_plan' and receipt['strategy']=='sequence':
+            from situated_web_intent import internal_browser_sequence
+            # A concrete typed local sequence is consumed without another
+            # model. Other plans still require the existing constrained planner.
+            result=specialist(decision) if internal_browser_sequence(text) is not None else deliberate(
+                bridge,text,budget,context,answer=answer,specialist=specialist,concept_answer=concept_answer,
+                pretranslated=(decision,receipt))
+        else:
+            result=deliberate(bridge,text,budget,context,answer=answer,specialist=specialist,
+                              concept_answer=concept_answer,pretranslated=(decision,receipt))
+        if result is None and decision['effect'] in ('access','specialist'):result=specialist(decision)
+        if not isinstance(result,dict):result={'status':'TARGET_REQUIRED','reply':'Plano selecionado, mas consumidor local não confirmou operação.','logs':[],'dispatched':False}
+        result['reply']=str(result.get('reply',''))+'\n\n'+summary+'\nPlano proposto: '+' → '.join(stages)+'.'
+    result['semantic_learning_blocked']=True
+    result['decider_decision']=receipt
+    try:memory=record_decider(journal,text,budget.task_id,receipt,result)
+    except Exception:memory='JOURNAL_UNAVAILABLE'
+    result['decider_memory']=memory
+    result['reply']+='\nDecisão: '+memory+'.'
+    emit('Registro de decisão: '+memory+'.')
+    return result
