@@ -71,7 +71,9 @@ def _match_process(target, process, expected_path=None):
         try:
             if os.path.normcase(os.path.realpath(process.exe()))==expected_path:return True
         except Exception:pass
-    try:return key(target) in {key(label) for label in observed_labels(process)}
+    try:
+        labels=observed_labels(process)
+        return any(key(target)==key(label) or (canonical and canonical_app(label)==canonical) for label in labels)
     except Exception:return False
 
 

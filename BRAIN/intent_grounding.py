@@ -10,7 +10,7 @@ APP_ALIASES={
     'paint':('paint','mspaint'),
     'vscode':('vscode','vs code','visual studio code'),
     'notepad':('notepad','bloco de notas','bloco notas'),
-    'calculator':('calculator','calculadora','calc','calculatorapp'),
+    'calculator':('calculator','calculadora','calc','calculatorapp','win32calc'),
     'thorium':('thorium',), 'whatsapp':('whatsapp',), 'telegram':('telegram',),
     'chatgpt':('chatgpt','chat gpt'), 'chrome':('chrome',), 'firefox':('firefox',),
     'msedge':('msedge','edge'), 'krita':('krita',), 'vlc':('vlc',),

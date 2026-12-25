@@ -1033,3 +1033,39 @@ def test_r39_plan_rejects_invented_buttons_and_noncommand():
         ({'status':'execute','steps':[0],'expected':'4'},'na calculadora quanto é 2 x 2?')]:
         assert parse_scoped_button_plan(json.dumps(raw),text,snapshot) is None
     assert len(snapshot['buttons'])==2
+
+
+def test_r40_classic_calculator_actual_process_identity_and_scope(monkeypatch):
+    """The observed Windows process is win32calc.exe, not CalculatorApp.exe."""
+    from intent_grounding import canonical_app
+    from system_intent import app_process_names
+    import ui_motor_context as mc
+    import uia_chat_readonly as reader
+    assert canonical_app('win32calc.exe')=='calculator'
+    assert 'win32calc.exe' in app_process_names('calculadora')
+    assert 'CalculatorApp.exe'.lower() in app_process_names('win32calc')
+    processes={101:SimpleNamespace(name=lambda:'ApplicationFrameHost.exe',create_time=lambda:1.),
+               102:SimpleNamespace(name=lambda:'win32calc.exe',create_time=lambda:2.)}
+    monkeypatch.setitem(sys.modules,'psutil',SimpleNamespace(Process=lambda p:processes[p]))
+    def enum_windows(callback,arg):
+        for h in (201,202):callback(h,arg)
+    monkeypatch.setitem(sys.modules,'win32gui',SimpleNamespace(
+        EnumWindows=enum_windows,EnumChildWindows=lambda hwnd,callback,arg:None,
+        IsWindowVisible=lambda h:True,IsIconic=lambda h:False))
+    monkeypatch.setitem(sys.modules,'win32process',SimpleNamespace(GetWindowThreadProcessId=lambda h:(1,{201:101,202:102}[h])))
+    monkeypatch.setattr(reader,'inspect_window',lambda h:{'hwnd':h,'pid':{201:101,202:102}[h],
+        'started':{201:1.,202:2.}[h],'rect':(0,0,240,320)})
+    match=mc._app_windows('calculadora')
+    assert len(match)==1 and match[0]['hwnd']==202 and match[0]['app']=='win32calc.exe'
+    assert mc._app_windows('calculator')==match
+    assert mc.observed_app_scope('na calculadora faça 2 x 2',[{'app':'win32calc.exe','product_labels':['Calculadora']}])=='calculator'
+
+
+def test_r40_localized_executable_metadata_alias_does_not_accept_arbitrary_titles(monkeypatch):
+    import ui_motor_context as mc
+    import app_identity
+    proc=SimpleNamespace(name=lambda:'DifferentExecutable.exe')
+    monkeypatch.setattr(app_identity,'observed_labels',lambda _:['Calculator'])
+    assert mc._match_process('calculadora',proc)
+    monkeypatch.setattr(app_identity,'observed_labels',lambda _:['Browser'])
+    assert not mc._match_process('calculadora',proc)

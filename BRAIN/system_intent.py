@@ -9,8 +9,8 @@ def is_unqualified_physical_door(text):
 
 def app_process_names(target):
     name = str(target).casefold().removesuffix(".exe").strip()
-    name = {"bloco de notas": "notepad", "editor de texto": "notepad", "calculadora": "calc", "calculator": "calc", "vscode": "code", "paint": "mspaint", "krita": "krita", "lightroom": "lightroom"}.get(name, name)
-    roots = {"calc", "calculator", "calculatorapp"} if name == "calc" else {name}
+    name = {"bloco de notas": "notepad", "editor de texto": "notepad", "calculadora": "calc", "calculator": "calc", "calculatorapp": "calc", "win32calc": "calc", "vscode": "code", "paint": "mspaint", "krita": "krita", "lightroom": "lightroom"}.get(name, name)
+    roots = {"calc", "calculator", "calculatorapp", "win32calc"} if name == "calc" else {name}
     return {variant for root in roots for variant in (root, root + ".exe")}
 
 
