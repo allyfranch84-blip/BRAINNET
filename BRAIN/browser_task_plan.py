@@ -38,6 +38,9 @@ def grounded_fast_path(text):
     from operational_self import capability_query
     from cognitive_artifact_intent import artifact_intent
     from own_cursor import own_cursor_intent
+    from system_intent import start_menu_open_request
+    from visual_attention import screen_scene_request
+    if start_menu_open_request(text) or screen_scene_request(text) is not None:return True
     from monitor_navigation import monitor_move_intent
     from situated_web_intent import explicit_click_reference
     if capability_query(text) or artifact_intent(text) is not None or own_cursor_intent(text) is not None or monitor_move_intent(text) is not None or explicit_click_reference(text) is not None:return True

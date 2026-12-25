@@ -809,7 +809,14 @@ class BrainnetBridge:
 
     @command_authority
     def send_command(self, text: str, workspace_context=None) -> Dict[str, Any]:
-        return self._send_command_observed(text, workspace_context)
+        try:return self._send_command_observed(text, workspace_context)
+        except Exception as exc:
+            # PyWebView otherwise collapses an ordinary Python exception into
+            # a generic transport error. Never retry an uncertain action.
+            logger.exception('[KERNEL_COMMAND] task failed type=%s',type(exc).__name__)
+            return {'status':'KERNEL_TASK_ERROR','reply':'A tarefa falhou dentro do Kernel ('+type(exc).__name__+'). Consulte o log. Não repeti nenhuma ação; o efeito anterior não foi confirmado.',
+                    'logs':[{'level':'ERROR','core':'Kernel','msg':'Falha interna: '+type(exc).__name__}],
+                    'dispatched':None,'goal_verified':False,'semantic_learning_blocked':True}
 
     @wave_task
     @observe_command
@@ -983,6 +990,7 @@ class BrainnetBridge:
                 from genisis_self import identity_query,report_identity,report_history
                 from visual_attention import observation_request,observe_requested
                 from own_cursor import direct_motion
+                from system_intent import start_menu_open_request
                 if free_remote_requested:
                     from inference_backend import free_remote_command
                     result=(free_remote_command(text,task_budget) if not surface and not _shell_browser_for_command.get() and not (isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision')
@@ -1001,6 +1009,10 @@ class BrainnetBridge:
                     result=mouse_command(self,text,task_budget,command_chat_scope)
                 elif not surface and (motion_intent:=direct_motion(text)):
                     result=self._route_own_cursor(motion_intent)
+                    result['operational_route']='OWN_CURSOR_DIRECT'
+                    result['semantic_learning_blocked']=True
+                elif not surface and start_menu_open_request(text):
+                    result=self._open_native_start_menu(task_budget)
                 elif not surface and scene_query is not None:
                     from visual_attention import observe_screen_scene
                     from perception_route import report as scene_report
@@ -1277,6 +1289,9 @@ class BrainnetBridge:
                             result['reply']+=' Teste local disponível: /colaboracao verificar '+case_id+'.'
             except Exception as exc:logger.warning('[APPRENTICESHIP] receipt: %s',type(exc).__name__)
         result['task_budget'] = task_budget.snapshot()
+        if (result.get('operational_route') in ('OWN_CURSOR_DIRECT','NATIVE_START_MENU')
+                and result['task_budget'].get('inference_calls_used')==0):
+            result['reply']+='\n\nRota local · 0 inferências de LLM.'
         try:
             focus = self._get_moac_focus()
             # Same pressure evidence used by WAVES and contextual recovery.
@@ -2153,6 +2168,10 @@ class BrainnetBridge:
         # A motion request mentioning a monitor is not an inventory question.
         if not physical_lab and re.match(r'^(?:mova|mover|movimente|desloque|leve|posicione)\b',focus_query) and re.search(r'\b(?:monitor|tela)\s+(?:\d+|principal)\b',focus_query) and re.search(r'\b(?:mouse|cursor|ponteiro)\b',focus_query):
             return {'status':'TARGET_REQUIRED','reply':'Identifiquei um pedido de movimento entre monitores, mas o destino ou cursor não está claro. Use, por exemplo, mova seu mouse para o monitor 2.','logs':[],'dispatched':False}
+        from system_intent import start_menu_open_request
+        if not physical_lab and start_menu_open_request(prompt_raw):
+            from adaptive_resource_controller import current_task_budget
+            return self._open_native_start_menu(current_task_budget.get())
         from own_cursor import own_cursor_intent
         own=own_cursor_intent(prompt_raw)
         if own is not None and not physical_lab:
@@ -4602,13 +4621,45 @@ class BrainnetBridge:
         track(ctx['tab_id'],ctx['generation'])
         return reply(requested_message('Solicitei a navegação na aba interna ativa.'),'BROWSER_REQUESTED')
 
+    def _open_native_start_menu(self,budget):
+        from system_intent import execute_start_menu
+        from execution_authority import require_action_allowed
+        from focus_isolation import suspend_master_shell_focus
+        # Share the existing resolver lock with app searches; no new input
+        # mechanism. The context engine verifies the Start surface.
+        if budget is None:
+            return {'status':'UNAVAILABLE','reply':'Tarefa nativa indisponível.','logs':[],'dispatched':False}
+        try:
+            from causal_trajectory import WindowsAppResolver
+            context=self._kernel.context_engine
+            lock=WindowsAppResolver._start_menu_lock
+            if not lock.acquire(blocking=False):
+                return {'status':'BUSY','reply':'Outra operação do menu Iniciar está em andamento. Não repeti a tecla Windows.','logs':[],'dispatched':False}
+            try:
+                def is_open():
+                    try:return context.is_start_menu_open()
+                    except Exception:return None
+                def press_start():
+                    user32=ctypes.windll.user32
+                    try:user32.keybd_event(0x5B,0,0,0)
+                    finally:user32.keybd_event(0x5B,0,2,0)
+                return execute_start_menu(is_open=is_open,press_start=press_start,
+                    check_active=budget.check_active,authorize=require_action_allowed,
+                    suspend_focus=suspend_master_shell_focus)
+            finally:lock.release()
+        except PermissionError:
+            return {'status':'ACTION_BLOCKED','reply':'A autorização para abrir o menu Iniciar não está ativa.','logs':[],'dispatched':False}
+        except Exception as exc:
+            logger.exception('[START_MENU] %s',type(exc).__name__)
+            return {'status':'GOAL_UNVERIFIED','reply':'Não confirmei a abertura do menu Iniciar ('+type(exc).__name__+'). Não repeti a ação.','logs':[],'dispatched':None}
+
     def _route_own_cursor(self,intent):
         gesture=intent['gesture'];scope=intent.get('scope','auto');distance=intent.get('distance')
         if gesture=='invalid':
             return {'status':'TARGET_REQUIRED','reply':'Deslocamento fora do limite de 1 a 1200 pixels.','logs':[],'dispatched':False}
         shell=_shell_browser_for_command.get()
         host=getattr(self,'_embedded_browser',None)
-        browser_selected=bool((shell and not shell['local_start']) or (not shell and host is not None and getattr(host,'active',None)))
+        browser_selected=bool(shell and not shell['local_start'])
         # Generic pixel displacements belong to the global screen space.
         # Explicit browser-scoped distances are measured in CSS pixels.
         if scope=='auto' and distance is not None:browser_selected=False
@@ -6513,7 +6564,11 @@ class BrainnetBridge:
                 from model_role import catalog_roles
                 from conversation_policy import prose_model
                 model_roles=catalog_roles(catalog.get('models',[]))
-                model=choose_model(model_roles,'BALANCED' if (visual_generation or structured_intent or vehicle_stage in ('plan','chat_quality','public_study','chat_discourse','cog01_extract','cog01_synthesis','ac01_extract','research_plan','research_explain','research_audit')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
+                if structured_intent:
+                    from conversation_policy import choose_intent_model
+                    model=choose_intent_model(model_roles,model)
+                else:
+                    model=choose_model(model_roles,'BALANCED' if (visual_generation or vehicle_stage in ('plan','chat_quality','public_study','chat_discourse','cog01_extract','cog01_synthesis','ac01_extract','research_plan','research_explain','research_audit')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
                 if not visual_generation and not structured_intent and vehicle_stage in ('chat_direct','chat_quality','chat_continue'):
                     model=prose_model(model_roles,budget.reasoning_mode,model)
                 # Only read-only conversation supplies the original question. Never

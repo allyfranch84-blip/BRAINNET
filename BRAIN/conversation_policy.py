@@ -13,7 +13,7 @@ def public_question(text):
 
 def choose_model(models, effort, configured):
     order={
-        'FAST':('qwen2.5:1.5b','qwen3:4b-instruct','qwen2.5:7b'),
+        'FAST':('qwen3.5:0.8b','qwen3.5-08b-64k:latest','brainnet-qwen3:0.6b-q8','qwen3:0.6b','qwen2.5:1.5b','qwen2.5:0.5b','qwen3:4b-instruct','qwen2.5:7b'),
         'BALANCED':('brainnet-qwen35:4b-q4','brainnet-qwen3:4b-q4','qwen3:4b-instruct','qwen2.5:7b','qwen2.5:1.5b'),
         'DEEP':('brainnet-qwen35:4b-q4','brainnet-qwen3:4b-q4','qwen3:4b-instruct','qwen2.5:7b','qwen2.5:1.5b'),
     }.get(effort,('qwen3:4b-instruct','qwen2.5:1.5b'))
@@ -31,6 +31,13 @@ def choose_model(models, effort, configured):
         return configured+':latest'
     return None
 
+
+def choose_intent_model(models,configured):
+    """Compact structured translator first; validation/authority unchanged."""
+    from model_role import generation_candidates
+    available=generation_candidates(models)
+    order=('qwen3.5:0.8b','qwen3.5-08b-64k:latest','brainnet-qwen3:0.6b-q8','qwen3:0.6b','qwen2.5:1.5b','qwen2.5:0.5b')
+    return next((name for name in order if name in available),None) or choose_model(models,'BALANCED',configured)
 
 def conversation_seconds(effort):
     return {'FAST':45,'BALANCED':120,'DEEP':240}.get(effort,120)

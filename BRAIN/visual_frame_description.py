@@ -4,7 +4,7 @@ import urllib.error
 from urllib.parse import urlsplit
 from adaptive_resource_controller import BudgetExhausted
 
-def describe_frame(vision,frame,budget,*,endpoint,model,valid,report=lambda *a:None,inventory=None,question=None,focused=False,panels=(),deep=False):
+def describe_frame(vision,frame,budget,*,endpoint,model,valid,report=lambda *a:None,inventory=None,question=None,focused=False,panels=(),deep=False,small_context=None):
     def result(status,**extra):
         report(status,extra.get('reason',status))
         return {'status':status,'model':model,'semantic_verified':False,'action_authorized':False,**extra}
@@ -21,6 +21,7 @@ def describe_frame(vision,frame,budget,*,endpoint,model,valid,report=lambda *a:N
                    or not all(type(i) is int and 1<=i<=24 for i in panels)):
         return result('INVALID_PANELS')
     tokens=(76 if deep else 48)*len(panels)+24 if panels else (200 if deep else 96 if focused else 240)
+    if small_context is not None:tokens=min(tokens,96)
     before=budget.snapshot()
     if (before['visual_iterations_used']>=budget.limits.visual_iterations
             or before['inference_calls_used']>=budget.limits.inference_calls
@@ -76,7 +77,8 @@ def describe_frame(vision,frame,budget,*,endpoint,model,valid,report=lambda *a:N
             budget.record_inference('ollama',model,'INFERENCE_RUNNING')
             report('INFERENCE_RUNNING','Enviando pixels ao VLM local, não texto OCR.')
             raw=vision._consultar_visual_json(image,prompt,schema,tokens,
-                 timeout=min(40 if focused or panels or deep else 25,max(1,budget.deadline_monotonic-time.monotonic()-2)),task='describe')
+                 timeout=min(40 if focused or panels or deep else 25,max(1,budget.deadline_monotonic-time.monotonic()-2)),task='describe',
+                 **({'model_override':model,'context_override':small_context} if small_context is not None else {}))
         except Exception:
             budget.finish_inference(operation,confirmed=False)
             budget.record_inference('ollama',model,'INFERENCE_FAILED')

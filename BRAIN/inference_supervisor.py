@@ -51,6 +51,8 @@ class InferenceSupervisor:
         self.deskforge_preload_state='PENDING'
         self.deskforge_preload_ms=None
         self.deskforge_preload_lock=threading.Lock()
+        self.deskforge_ram_min_mib=7168
+        self.deskforge_last_ram_mib=None
 
     @staticmethod
     def deskforge_assets():
@@ -115,7 +117,8 @@ class InferenceSupervisor:
                 'preload_ms':self.deskforge_preload_ms,'ready_source':self.deskforge_ready_source,
                 'ownership':'owned' if self.deskforge_manager is not None else
                     'external' if self.deskforge_state=='READY' else 'none',
-                'resident_policy':'adaptive' if self.deskforge_resident_enabled() else 'idle_90s'}
+                'resident_policy':'adaptive' if self.deskforge_resident_enabled() else 'idle_90s',
+                'required_ram_mib':self.deskforge_ram_min_mib,'last_ram_mib':self.deskforge_last_ram_mib}
 
     @staticmethod
     def deskforge_resident_enabled():
@@ -177,6 +180,52 @@ class InferenceSupervisor:
             if self.deskforge_manager is None:return 'NOT_OWNED'
             return 'RELEASED_FOR_TEXT' if self.deskforge_idle(force=True,reason='TEXT_MODEL_COLD_OR_UNCONFIRMED') else 'VISUAL_BUSY'
         finally:_DESKFORGE_FLIGHT.release()
+
+    def tiny_visual_fallback(self,budget,*,allow_cold=False):
+        """Return a verified local tiny VLM and an admissible context, or None.
+        Never load a larger substitute; no image is read here. A resident
+        model is preferred; cold admission is only after measured recovery.
+        """
+        from model_role import unique_named_rows
+        budget.check_active()
+        if self.kind!='ollama' or self.stop_event.is_set() or self.deskforge_manager is not None:return None
+        if psutil.virtual_memory().available<3584*1024**2:return None
+        try:
+            def remaining():
+                budget.check_active()
+                return min(.8,max(.05,budget.deadline_monotonic-time.monotonic()))
+            installed=unique_named_rows(self._json('/api/tags',timeout=remaining()).get('models',[]))
+            resident=unique_named_rows(self._json('/api/ps',timeout=remaining()).get('models',[]))
+            candidates=[]
+            for name,row in installed.items():
+                if 'cloud' in name.casefold():continue
+                size=row.get('size');details=row.get('details')
+                param=str(details.get('parameter_size','')) if isinstance(details,dict) else ''
+                match=re.fullmatch(r'\s*(\d+(?:\.\d+)?)\s*([MB])\s*',param,re.I)
+                if not match or type(size) is not int or not 0<size<=1280*1024**2:continue
+                count=float(match[1])*(1000 if match[2].upper()=='B' else 1)
+                if not 0<count<=1000:continue
+                current=resident.get(name,{})
+                ctx=current.get('context_length')
+                warm=type(ctx) is int and 4096<=ctx<=65536 and type(current.get('size_vram')) is int and current['size_vram']>0
+                if warm or allow_cold:candidates.append((not warm,0 if name.startswith('qwen3.5') else 1,size,name,ctx if warm else 4096))
+            # At most four metadata probes. Prefer the exact previously measured
+            # tiny Qwen3.5, then smaller compatible local models.
+            for cold,_,size,name,ctx in sorted(candidates)[:4]:
+                info=self._json('/api/show',{'model':name},timeout=remaining())
+                caps=info.get('capabilities')
+                if not isinstance(caps,list) or not {'vision','completion'}.issubset(caps):continue
+                if cold:
+                    if not allow_cold or psutil.virtual_memory().available<5632*1024**2:return None
+                    if budget.deadline_monotonic-time.monotonic()<15:return None
+                    vram=self._deskforge_free_vram(self.deskforge_assets()[0])
+                    if vram is None or vram<max(2560,(size+1024**2-1)//1024**2+1536):return None
+                budget.check_active()
+                if psutil.virtual_memory().available<(5632 if cold else 3584)*1024**2:return None
+                return {'model':name,'context_tokens':ctx,'resident':not cold}
+        except Exception:
+            budget.check_active()
+        return None
 
     @staticmethod
     def _deskforge_free_vram(executable):
@@ -354,7 +403,11 @@ class InferenceSupervisor:
             # the visual request. No inferred free VRAM from nominal card size.
             if budget.deadline_monotonic-time.monotonic()<40:
                 return self._deskforge_result('VISUAL_BUDGET_INSUFFICIENT')
-            if psutil.virtual_memory().available<5632*1024**2:
+            required_ram=max(self.deskforge_ram_min_mib,8192 if self.deskforge_preloading.is_set() else 7168)
+            available=psutil.virtual_memory().available//1024**2
+            self.deskforge_last_ram_mib=available
+            if available<required_ram:
+                LOG.warning('DeskForge RAM before start available_mib=%s required_mib=%s',available,required_ram)
                 return self._deskforge_result('VISUAL_RESOURCE_PRESSURE','RAM_START_MARGIN')
             exe,model,projector=self.deskforge_assets()
             if model.stat().st_size>3*1024**3 or projector.stat().st_size>768*1024**2:
@@ -368,8 +421,11 @@ class InferenceSupervisor:
             if self.stop_event.is_set():return 'VISUAL_UNAVAILABLE'
             if budget.deadline_monotonic-time.monotonic()<35:
                 return self._deskforge_result('VISUAL_BUDGET_INSUFFICIENT')
-            if psutil.virtual_memory().available<5632*1024**2:
+            available=psutil.virtual_memory().available//1024**2
+            self.deskforge_last_ram_mib=available
+            if available<required_ram:
                 return self._deskforge_result('VISUAL_RESOURCE_PRESSURE','RAM_START_MARGIN')
+            start_ram=available
             self.deskforge_manager=LlamaProcessManager(str(exe),str(model),endpoint=self.deskforge_endpoint,
                 projector=str(projector),device='vulkan',device_name='Vulkan0',
                 context_size=2048,gpu_layers=99,concurrency=1,max_starts=1)
@@ -387,9 +443,14 @@ class InferenceSupervisor:
             deadline=min(time.monotonic()+30,budget.deadline_monotonic-28)
             while time.monotonic()<deadline and not self.stop_event.is_set():
                 budget.check_active()
-                if psutil.virtual_memory().available<3072*1024**2:
+                available=psutil.virtual_memory().available//1024**2
+                self.deskforge_last_ram_mib=available
+                if available<3584:
                     self._stop_deskforge_owned()
-                    self.deskforge_retry_at=time.monotonic()+60
+                    self.deskforge_retry_at=time.monotonic()+120
+                    self.deskforge_ram_min_mib=max(self.deskforge_ram_min_mib,min(10240,start_ram+1024))
+                    LOG.warning('DeskForge RAM fall from %s to %s MiB; next cold start requires %s MiB',
+                                start_ram,available,self.deskforge_ram_min_mib)
                     return self._deskforge_result('VISUAL_RESOURCE_PRESSURE','RAM_DURING_START')
                 self.deskforge_manager.raise_if_failed()
                 try:

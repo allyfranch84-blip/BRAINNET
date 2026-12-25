@@ -27,7 +27,7 @@ def _one_edit(a,b):
     return any(long[:i]+long[i+1:]==short for i in range(len(long)))
 
 def own_cursor_intent(text):
-    result=_strict_own_cursor_intent(text)
+    result=_strict_own_cursor_intent(text) or _transposed_cursor_noun(text)
     if result is not None:return result
     if not isinstance(text,str) or len(text)>300:return None
     words=fold(text).split()
@@ -49,9 +49,29 @@ def own_cursor_intent(text):
                     candidates.append(intent)
     return candidates[0] if candidates and all(c==candidates[0] for c in candidates) else None
 
+def _transposed_cursor_noun(text):
+    """One adjacent transposition in the owned-pointer noun only.
+    The entire resulting command still has to satisfy the strict motion
+    grammar. No repair of negations, ownership, verbs, targets, or numbers.
+    """
+    if not isinstance(text,str) or len(text)>300:return None
+    words=fold(text).split()
+    if not words or words[0] not in ('mova','mover','movimente','desloque'):return None
+    candidates=[]
+    for index,word in enumerate(words[1:],1):
+        if word in ('mouse','cursor','ponteiro'):continue
+        for noun in ('mouse','cursor','ponteiro'):
+            if len(word)!=len(noun):continue
+            diff=[i for i,(a,b) in enumerate(zip(word,noun)) if a!=b]
+            if len(diff)!=2 or diff[1]!=diff[0]+1 or word[diff[0]:diff[1]+1]!=noun[diff[0]:diff[1]+1][::-1]:continue
+            repaired=words[:];repaired[index]=noun
+            intent=_strict_own_cursor_intent(' '.join(repaired))
+            if intent and intent['gesture'] in ('any','direita','esquerda','cima','baixo'):candidates.append(intent)
+    return candidates[0] if len(candidates)==1 else None
+
 def direct_motion(text):
-    """Only complete movement imperatives, never clicks or approximate repairs."""
-    intent=_strict_own_cursor_intent(text)
+    """Complete movement imperatives only; bounded noun typo repair is safe."""
+    intent=_strict_own_cursor_intent(text) or _transposed_cursor_noun(text)
     if intent and intent['gesture'] in (*SHAPES,'any','direita','esquerda','cima','baixo'):
         return intent
 

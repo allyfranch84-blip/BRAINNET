@@ -1111,7 +1111,10 @@ class LivePreview:
             try:
                 if registry:
                     self._scene_due=now+10;self._scene_status='BUSY';return
-                try:pressure=psutil.virtual_memory().available<5632*1024**2 or psutil.cpu_percent(interval=None)>=75
+                try:
+                    required=getattr(supervisor,'deskforge_ram_min_mib',7168)
+                    margin=max(5632,required if type(required) is int and getattr(supervisor,'deskforge_manager',None) is None else 5632)
+                    pressure=psutil.virtual_memory().available<margin*1024**2 or psutil.cpu_percent(interval=None)>=75
                 except Exception:pressure=True
                 if pressure:
                     self._scene_due=now+20;self._scene_status='PRESSURE';return
@@ -2600,9 +2603,9 @@ def screen_scene_request(text):
     if not q or q.startswith('/'):return None
     # No implicit action, text extraction, browser or document scope.
     where=r'(?:na tela(?: do monitor\s*([0-9]{1,2}))?|(?:no monitor|no display|na tela)\s*([0-9]{1,2}))'
-    match=re.fullmatch(r'(?:o que|oque) (?:esta|tem|ha|aparece|estou vendo|voce esta vendo|voce ve) '+where,q)
+    match=re.fullmatch(r'(?:o que|oque|oq|o q|que) (?:esta|ta|tem|ha|aparece|estou vendo|voce esta vendo|voce ta vendo|voce ve) '+where,q)
     if not match:
-        match=re.fullmatch(r'(?:descreva|explique|me diga o que (?:esta|tem)) (?:a tela(?: do monitor\s*([0-9]{1,2}))?|(?:o monitor|o display|a tela)\s*([0-9]{1,2}))',q)
+        match=re.fullmatch(r'(?:descreva|explique|me diga o que (?:esta|ta|tem)) (?:a tela(?: do monitor\s*([0-9]{1,2}))?|(?:o monitor|o display|a tela)\s*([0-9]{1,2}))',q)
     if not match:return None
     number=next((int(v) for v in match.groups() if v is not None),None)
     return {'number':number}
@@ -2734,6 +2737,10 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
         report('UIA_SCENE','OBSERVED' if summary else 'INCOMPLETE', 'Metadados de interface disponíveis.' if summary else 'Conteúdo não confirmado.')
         reason='; '.join(str(r.get('reason') or r.get('status')) for r in routes[-2:])
         if not summary:summary='Não consegui identificar o conteúdo visual com segurança.'
+        measured=getattr(supervisor,'deskforge_last_ram_mib',None)
+        required=getattr(supervisor,'deskforge_ram_min_mib',None)
+        if type(measured) is int and type(required) is int and ('RAM_' in reason):
+            summary+=f' RAM livre na última verificação: {measured} MiB; próxima partida exige {required} MiB.'
         # An earlier opted-in preview sample is useful context, but not a
         # fresh inference. No action route or persistent memory consumes it.
         recent=None
@@ -2749,6 +2756,32 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
             label+': '+summary+(f'\n\nRota visual: {reason}.' if reason else '')+
             (' Fonte: acessibilidade atual, não descrição neural dos pixels.' if is_chat else
              ' Peça uma região específica ou consulte /visao monitor '+str(number)+' para OCR diagnóstico.'))
+    def tiny_fallback(*,allow_cold=False):
+        if not valid():return result('CONTEXT_CHANGED','A tela ou seleção mudou.')
+        if memory_check()<3584*1024**2 or budget.deadline_monotonic-time.monotonic()<12:return fallback_native()
+        getter=getattr(supervisor,'tiny_visual_fallback',None)
+        if not callable(getter):return fallback_native()
+        # No cold VLM while another foreground or background task has a budget.
+        registry=getattr(kernel,'_runtime_tasks',None)
+        lock=getattr(kernel,'_runtime_task_lock',None)
+        if registry is None or lock is None:allow_cold=False
+        else:
+            with lock:allow_cold=bool(allow_cold and set(registry)<={budget.task_id})
+        candidate=getter(budget,allow_cold=allow_cold)
+        if not isinstance(candidate,dict) or not isinstance(candidate.get('model'),str):return fallback_native()
+        from vision_eye import OLLAMA_CHAT_URL
+        if OLLAMA_CHAT_URL.rstrip('/')!=str(getattr(supervisor,'endpoint','')).rstrip('/')+'/api/chat':return fallback_native()
+        model=candidate['model']
+        report('VLM_SCENE','PROCESSING','DeskForge não disponível; usando modelo visual pequeno '+model+' com capacidade e recursos confirmados.',model=model,backend='ollama')
+        if manager is None and callable(getattr(kernel,'get_foveal_attention',None)):kernel.get_foveal_attention()
+        visual=describe_frame(kernel.vision,image(),budget,endpoint=OLLAMA_CHAT_URL,model=model,valid=valid,
+            question='Identifique a aplicação e funções visíveis, em português, duas frases curtas.',
+            small_context=candidate['context_tokens'],
+            report=lambda status,message:report('VLM_SCENE',status,message,model=model,backend='ollama'))
+        routes.append(visual)
+        if visual['status']=='VISUAL_HYPOTHESIS':return render(visual)
+        if visual['status']=='CONTEXT_CHANGED':return result('CONTEXT_CHANGED','O monitor ou seleção mudou durante a análise.')
+        return fallback_native()
     readiness_started=time.monotonic()
     if not acquire_deskforge_for_request(budget,supervisor):
         routes.append({'model':DESKFORGE_MODEL,'status':'VISUAL_BUSY','reason':'Especialista ocupado; nenhuma imagem enviada.'})
@@ -2790,7 +2823,13 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
             else:
                 routes.append({'model':DESKFORGE_MODEL,'status':ready,'reason':getattr(supervisor,'deskforge_reason',None)})
                 report('DESKFORGE_SCENE','INCOMPLETE','DeskForge não iniciou: '+str(routes[-1]['reason'] or ready)+'.',model=DESKFORGE_MODEL)
-                if ready in ('VISUAL_RESOURCE_PRESSURE','VISUAL_BUSY','VISUAL_BUDGET_INSUFFICIENT'):
+                if ready=='VISUAL_RESOURCE_PRESSURE':
+                    # A failed owned child has been cleaned up; prefer a
+                    # verified tiny visual model, not a second large load.
+                    if local_describe is None:
+                        return tiny_fallback(allow_cold=getattr(supervisor,'deskforge_reason',None) in ('RAM_DURING_START','RAM_START_MARGIN'))
+                    return fallback_native()
+                if ready in ('VISUAL_BUSY','VISUAL_BUDGET_INSUFFICIENT'):
                     return fallback_native()
                 # A conflicting external service must not trigger another load.
                 if supervisor is not None and supervisor.deskforge_reason=='PORT_OCCUPIED':return fallback_native()
@@ -2802,12 +2841,7 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
         # One existing general-purpose VLM may describe rather than ground
         # coordinates. It gets the same registered image, not OCR/history.
         if local_describe is None:
-            from vision_eye import observation_model,OLLAMA_CHAT_URL
-            if manager is None:manager=kernel.get_foveal_attention()
-            model=observation_model('describe')
-            visual=describe_frame(kernel.vision,image(),budget,endpoint=OLLAMA_CHAT_URL,model=model,valid=valid,
-                question='O que está visível nesta tela? Descreva a aplicação e os elementos principais em duas frases naturais.',
-                report=lambda status,message:report('VLM_SCENE',status,message,model=model,backend='ollama'))
+            return tiny_fallback(allow_cold=True)
         else:
             visual=local_describe(image(),budget,valid=valid,report=stage('VLM_SCENE'))
         routes.append(visual)

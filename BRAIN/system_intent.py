@@ -93,6 +93,38 @@ def is_web_navigation(text):
                 and not re.search(r"menu iniciar|start menu|no pc|no computador", text))
 
 
+def start_menu_open_request(text):
+    """One explicit OS-surface goal; never a web entity or application search."""
+    if not isinstance(text,str) or len(text)>120:return False
+    q=' '.join(text.casefold().split()).rstrip('.!').strip()
+    return bool(re.fullmatch(r'(?:abra|abre|abrir|mostre|exiba) (?:o )?(?:menu iniciar|menu início|menu inicio|start menu)(?: do windows)?',q))
+
+def execute_start_menu(*,is_open,press_start,check_active,authorize,suspend_focus,clock=None,sleep=None):
+    """Idempotent bounded native action; no typing, clicking or app launch."""
+    import time
+    clock=clock or time.monotonic;sleep=sleep or time.sleep
+    def reply(status,message,dispatched=False,verified=False):
+        return {'status':status,'reply':message,'dispatched':dispatched,'goal_verified':verified,
+                'logs':[],'semantic_learning_blocked':True,'operational_route':'NATIVE_START_MENU'}
+    check_active();authorize('HOTKEY')
+    initial=is_open()
+    if initial is True:return reply('EFFECT_VERIFIED','O menu Iniciar do Windows já está aberto.',verified=True)
+    if initial is not False:return reply('TARGET_REQUIRED','Não confirmei o estado do menu Iniciar. Não pressionei a tecla Windows.')
+    suspend_focus(3.)
+    check_active();authorize('HOTKEY')
+    # Recheck immediately before the one toggle. Opening an already-open
+    # menu would close it; never repeat the key to chase uncertain state.
+    before=is_open()
+    if before is True:return reply('EFFECT_VERIFIED','O menu Iniciar do Windows já está aberto.',verified=True)
+    if before is not False:return reply('TARGET_REQUIRED','O estado do menu Iniciar mudou. Não pressionei a tecla Windows.')
+    press_start()
+    deadline=clock()+2.5
+    while clock()<deadline:
+        check_active()
+        if is_open() is True:return reply('EFFECT_VERIFIED','Abri o menu Iniciar do Windows e confirmei que está visível.',True,True)
+        sleep(.1)
+    return reply('GOAL_UNVERIFIED','Pressionei a tecla Windows uma vez, mas não consegui confirmar o menu Iniciar aberto. Não repeti a ação.',True)
+
 def system_launch_target(text):
     text = " ".join(str(text).strip().split())
     if re.search(PHYSICAL, text, re.I) or is_unqualified_physical_door(text):

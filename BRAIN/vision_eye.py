@@ -317,10 +317,13 @@ class RealVisionEngine:
         action["original_size"] = screenshot.size
         return action
 
-    def _consultar_visual_json(self, image, prompt, schema, tokens=160, *, timeout=130, task="describe"):
+    def _consultar_visual_json(self, image, prompt, schema, tokens=160, *, timeout=130, task="describe",model_override=None,context_override=None):
         """Consulta somente visual; nunca interpreta a resposta como codigo ou acao."""
         keep_alive = os.getenv("BRAINNET_VISION_KEEP_ALIVE", "5m").strip() or "5m"
-        model = observation_model(task)
+        model = model_override or observation_model(task)
+        if model_override is not None:
+            if not isinstance(model_override,str) or not model_override or 'cloud' in model_override.casefold():raise ValueError('Local visual model required')
+            if type(context_override) is not int or not 4096<=context_override<=65536:raise ValueError('Invalid visual context')
         started=time.perf_counter()
         self.last_visual_receipt={'task':task,'model':model,'status':'REQUESTED'}
         payload = {"model": model, "stream": False, "keep_alive": 0 if keep_alive == "0" else keep_alive, "format": schema,
@@ -331,7 +334,7 @@ class RealVisionEngine:
             payload['think']=False
         # Large image embeddings plus structured answers may exceed 2048.
         # Preserve explicit timeout; only this structured visual path changes.
-        payload['options']['num_ctx']=4096
+        payload['options']['num_ctx']=context_override if model_override is not None else 4096
         from inference_backend import _local_endpoint, local_http_opener, validate_reported_ollama_model
         if not OLLAMA_CHAT_URL.endswith('/api/chat'):raise ValueError('Visual endpoint path')
         endpoint=_local_endpoint(OLLAMA_CHAT_URL.removesuffix('/api/chat'))+'/api/chat'
@@ -341,7 +344,7 @@ class RealVisionEngine:
             raw=response.read(1_000_001)
         if len(raw)>1_000_000:raise ValueError('Visual response exceeds limit')
         envelope = json.loads(raw.decode("utf-8"))
-        validate_reported_ollama_model(envelope,model)
+        validate_reported_ollama_model(envelope,model,required=model_override is not None)
         if envelope.get("done") is not True:
             raise RuntimeError("Resposta visual incompleta")
         result = json.loads(envelope.get("message", {}).get("content", ""))
