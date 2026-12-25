@@ -121,3 +121,33 @@ def test_adaptive_idle_lease(supervisor,monkeypatch,available,elapsed,expected):
     assert s.deskforge_idle() is expected
     assert manager.stop.called is expected
     assert s.deskforge_idle_limit_s==(180 if available>=5*GiB else 90)
+
+
+def test_cpu_router_preload_is_empty_and_residency_requires_ps(supervisor,monkeypatch):
+    s=supervisor
+    monkeypatch.setenv('BRAINNET_CPU_INTENT','1')
+    monkeypatch.setattr('inference_supervisor.psutil.cpu_count',lambda logical=False:16)
+    model='brainnet-qwen3:0.6b-q8'
+    row={'name':model,'size':800*1024**2,'details':{'parameter_size':'600M'}}
+    s._json=Mock(side_effect=[{'models':[row]},{'done':True,'done_reason':'load'},{'models':[{**row,'size_vram':0,'context_length':4096}]}])
+    assert s.cpu_intent_preload()=='CPU_RESIDENT'
+    path,payload=s._json.call_args_list[1].args
+    assert path=='/api/generate' and 'prompt' not in payload and 'messages' not in payload
+    assert payload=={'model':model,'keep_alive':600,'stream':False,'options':{'num_gpu':0,'num_ctx':4096,'num_thread':8}}
+    s._json=Mock(return_value={'models':[{'name':model,'size':1000,'size_vram':1000,'context_length':4096}]})
+    assert s.cpu_intent_receipt()['state']=='RESIDENCY_UNCONFIRMED'
+
+
+def test_cpu_intent_residency_coexists_without_vram_check(supervisor):
+    s=supervisor;s.deskforge_manager=Mock()
+    model='brainnet-qwen3:0.6b-q8'
+    s._json=Mock(return_value={'models':[{'name':model,'size':1024,'size_vram':0,'context_length':4096}]})
+    s._deskforge_free_vram=Mock()
+    assert s.deskforge_prepare_text(model,4096,budget(),cpu_only=True)=='CPU_TEXT_ALREADY_RESIDENT'
+    s._deskforge_free_vram.assert_not_called();s.deskforge_manager.stop.assert_not_called()
+
+
+def test_cpu_intent_preload_defers_under_ram_pressure(supervisor,monkeypatch):
+    s=supervisor;s._json=Mock()
+    monkeypatch.setattr('inference_supervisor.psutil.virtual_memory',lambda:SimpleNamespace(available=3*GiB))
+    assert s.cpu_intent_preload()=='RAM_PRESSURE';s._json.assert_not_called()

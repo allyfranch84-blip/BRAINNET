@@ -118,6 +118,8 @@ class InferenceRequest:
     cancellation_event: Optional[threading.Event] = None
     keep_alive: Optional[int] = None
     think: Optional[bool] = None
+    cpu_only: bool = False
+    cpu_threads: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -349,6 +351,12 @@ class HTTPInferenceBackend(InferenceBackend):
         if self.kind == "ollama":
             path = "/api/chat" if chat else "/api/generate"
             body = {"model": model, "stream": stream, "options": {"num_predict": request.max_tokens}}
+            if type(request.cpu_only) is not bool:raise ConfigurationError('CPU-only invalido')
+            if request.cpu_only:
+                body['options']['num_gpu']=0
+                if type(request.cpu_threads) is not int or not 1<=request.cpu_threads<=8:raise ConfigurationError('Threads CPU invalidas')
+                body['options']['num_thread']=request.cpu_threads
+            elif request.cpu_threads is not None:raise ConfigurationError('Threads CPU sem rota CPU')
             if request.keep_alive is not None:
                 if type(request.keep_alive) is not int or not 0<=request.keep_alive<=600:
                     raise ConfigurationError("Residencia Ollama invalida")
@@ -371,6 +379,7 @@ class HTTPInferenceBackend(InferenceBackend):
                 body["options"]["temperature"] = 0
             body.update({"messages": request.messages} if chat else {"prompt": request.prompt})
         else:
+            if request.cpu_only or request.cpu_threads is not None:raise UnsupportedOperation('Selecao CPU por pedido exige Ollama')
             path = "/v1/chat/completions" if chat else "/completion"
             body = {"stream": stream, "n_predict": request.max_tokens}
             if chat:

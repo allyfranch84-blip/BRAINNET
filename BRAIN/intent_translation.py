@@ -7,7 +7,7 @@ import json
 import time
 import unicodedata
 
-EFFECTS=('access','search','answer','explain','observe','observe_screen','observe_change','open_start_menu','material','specialist','web_plan','follow_visible_link','follow_visible_result','follow_named_link','no_action','uncertain')
+EFFECTS=('access','search','answer','explain','observe','observe_screen','observe_change','open_start_menu','native_system_sequence','material','specialist','web_plan','follow_visible_link','follow_visible_result','follow_named_link','no_action','uncertain')
 KINDS=('digital','physical','abstract','unknown','none')
 EMPTY_EFFECTS=('material','specialist','web_plan','no_action','uncertain')
 
@@ -18,6 +18,7 @@ INTENT_PROFILES=(
     ('observe','Inspeção do conteúdo e controles de uma página web atual, leitura do documento sem navegar.'),
     ('observe_change','Comparação temporal da imagem observada, mudança de posição ou aparência ao longo do tempo.'),
     ('open_start_menu','Abrir a superfície nativa do menu Iniciar do Windows, inclusive ativando seu botão quando solicitado.'),
+    ('native_system_sequence','Sequência nativa do Windows: abrir menu Iniciar e ativar o controle Configurações, verificando cada efeito.'),
     ('specialist','Execução de operação no computador, controle do cursor, teclado, foco, abertura de aplicações, geração de artefato.'),
     ('access','Disponibilizar uma entidade, aplicação, interface ou serviço identificado.'),
     ('search','Encontrar informação, investigar e buscar fontes de informação.'),
@@ -89,7 +90,8 @@ CAPABILITIES={
     'access_unknown':('access','unknown','Disponibilizar entidade de tipo incerto.'),
     'access_abstract':('access','abstract','Expressão figurada, sem ação.'),
     'search':('search','digital','Investigar informação por consulta.'),
-    'open_start_menu':('open_start_menu','digital','Abrir o menu Iniciar do Windows, não tratar como site nem aplicativo; target literal do menu.'),
+    'open_start_menu':('open_start_menu','digital','Apenas abrir o menu Iniciar do Windows; target literal do menu.'),
+    'native_system_sequence':('native_system_sequence','digital','Abrir o menu Iniciar e então ativar Configurações no menu; target vazio, sequência nativa dependente.'),
     'specialist':('specialist','none','Outro objetivo operacional: aplicativo, controle, código, desenho ou artefato.'),
     'answer':('answer','abstract','Conversa, explicação ampla, questão conceitual, comparação ou criação textual.'),
     'explain':('explain','abstract','Definição de um único conceito duradouro.'),
@@ -252,7 +254,11 @@ def parse(raw,text):
     if not isinstance(effect,str) or effect not in EFFECTS:return None,'INVALID_EFFECT'
     if not isinstance(kind,str) or kind not in KINDS:return None,'INVALID_KIND'
     if not isinstance(target,str):return None,'INVALID_TARGET_TYPE'
-    if effect=='open_start_menu':
+    if effect=='native_system_sequence':
+        from system_intent import system_sequence
+        plan=system_sequence(text)
+        if kind!='digital' or target or not plan or plan.get('status')!='READY':return None,'INVALID_SYSTEM_SEQUENCE'
+    elif effect=='open_start_menu':
         from system_intent import start_menu_goal
         if kind!='digital' or not start_menu_goal(text) or not literal_span(text,target):return None,'INVALID_SYSTEM_SURFACE_GOAL'
         target=literal_span(text,target)
@@ -443,7 +449,7 @@ DECIDER_PLANS={
     'abstain':'Não agir; falta informação ou há negação.'
 }
 _DECIDER_COMPAT={
-    'open_start_menu':{'direct_native'},'observe_screen':{'observe_first'},'observe':{'observe_first'},
+    'open_start_menu':{'direct_native'},'native_system_sequence':{'sequence'},'observe_screen':{'observe_first'},'observe':{'observe_first'},
     'observe_change':{'observe_first'},'follow_visible_link':{'local_action','observe_first'},
     'follow_visible_result':{'local_action','observe_first'},'follow_named_link':{'local_action','observe_first'},
     'web_plan':{'sequence'},'access_digital':{'discovery','local_action'},
@@ -499,12 +505,15 @@ def decider_translate(text,budget,*,request=None):
         return None,{**receipt,'code':'DECIDER_ABSTAINED'}
     e,k,_=CAPABILITIES[name]
     target=''
-    if e not in EMPTY_EFFECTS and e not in ('answer','observe','observe_change','follow_visible_link','follow_visible_result'):
+    if e not in EMPTY_EFFECTS and e not in ('answer','observe','observe_change','follow_visible_link','follow_visible_result','native_system_sequence'):
         a=answers.get('target')
         if isinstance(a,dict) and a.get('type') in ('text','extract_text') and isinstance(a.get('value'),str):
             target=literal_span(text,a['value']) or ''
         if e=='observe_screen' and not target:target=ground_observation(text,'digital','') or ''
         if e=='open_start_menu' and not target:target=text if len(text)<=120 else ''
+    from system_intent import start_menu_goal,system_sequence
+    if (system_sequence(text) is not None and name not in ('native_system_sequence','specialist')) or (start_menu_goal(text) is not None and name not in ('open_start_menu','specialist')):
+        return None,{**receipt,'code':'DECIDER_OS_SCOPE_CONFLICT'}
     decision,code=parse(json.dumps({'capability':name,'target':target},ensure_ascii=False),text)
     if decision is None:return None,{**receipt,'code':code}
     return decision,{**receipt,'code':'TRANSLATED','effect':decision['effect'],'kind':decision['kind']}

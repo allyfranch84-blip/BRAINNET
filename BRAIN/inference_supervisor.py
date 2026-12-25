@@ -54,6 +54,9 @@ class InferenceSupervisor:
         self.deskforge_ram_min_mib=7168
         self.deskforge_last_ram_mib=None
         self.deskforge_idle_limit_s=180
+        self.cpu_intent_state='NOT_TESTED'
+        self.cpu_intent_model=None
+        self.cpu_intent_lock=threading.Lock()
 
     @staticmethod
     def deskforge_assets():
@@ -127,7 +130,7 @@ class InferenceSupervisor:
     def deskforge_resident_enabled():
         return os.getenv('BRAINNET_DESKFORGE_RESIDENT','1')=='1'
 
-    def deskforge_prepare_text(self,model,context_tokens,budget):
+    def deskforge_prepare_text(self,model,context_tokens,budget,*,cpu_only=False):
         """Do not stack an unconfirmed cold text allocation on our specialist.
         A resident Ollama model with sufficient known context may coexist.
         No other process or external server is stopped.
@@ -150,7 +153,10 @@ class InferenceSupervisor:
                          and type(row.get('size_vram')) is int and row['size_vram']>0
                          and type(row.get('context_length')) is int and row['context_length']>=context_tokens
                          for row in rows)
-            if resident and psutil.virtual_memory().available>=3072*1024**2:return 'TEXT_ALREADY_RESIDENT'
+            if cpu_only:
+                from conversation_policy import observed_cpu_residency
+                if observed_cpu_residency(rows,model,context_tokens) and psutil.virtual_memory().available>=3072*1024**2:return 'CPU_TEXT_ALREADY_RESIDENT'
+            elif resident and psutil.virtual_memory().available>=3072*1024**2:return 'TEXT_ALREADY_RESIDENT'
         except Exception:pass
         # Only a catalog-confirmed tiny model with bounded context is allowed
         # to allocate beside DeskForge. Physical free VRAM is remeasured;
@@ -169,6 +175,10 @@ class InferenceSupervisor:
                     millions=float(count[1])*(1000 if count[2].upper()=='B' else 1)
                     if not 0<millions<=1000:break
                     if budget.deadline_monotonic-time.monotonic()<7:break
+                    if cpu_only and context_tokens<=4096 and psutil.virtual_memory().available>=5632*1024**2:
+                        from conversation_policy import CPU_INTENT_MODELS
+                        if model in CPU_INTENT_MODELS:return 'TINY_CPU_ADMITTED'
+                        break
                     vram=self._deskforge_free_vram(self.deskforge_assets()[0])
                     required=max(2560,(size+1024**2-1)//1024**2+1536)
                     budget.check_active()
@@ -183,6 +193,50 @@ class InferenceSupervisor:
             if self.deskforge_manager is None:return 'NOT_OWNED'
             return 'RELEASED_FOR_TEXT' if self.deskforge_idle(force=True,reason='TEXT_MODEL_COLD_OR_UNCONFIRMED') else 'VISUAL_BUSY'
         finally:_DESKFORGE_FLIGHT.release()
+
+    def cpu_intent_preload(self,*,idle=lambda:True):
+        """One bounded empty Ollama request, no generated tokens or input.
+        Never restart a server, pull a model, or evict another workload.
+        """
+        from conversation_policy import cpu_intent_catalog,cpu_intent_profile,observed_cpu_residency
+        if not self.cpu_intent_lock.acquire(blocking=False):return 'BUSY'
+        try:
+            if self.kind!='ollama' or os.getenv('BRAINNET_CPU_INTENT','1')!='1':
+                self.cpu_intent_state='DISABLED';return self.cpu_intent_state
+            if self.stop_event.is_set() or not idle():return 'DEFERRED'
+            if psutil.virtual_memory().available<5632*1024**2:
+                self.cpu_intent_state='RAM_PRESSURE';return self.cpu_intent_state
+            rows=self._json('/api/tags',timeout=2).get('models',[])
+            model=cpu_intent_catalog(rows)
+            profile=cpu_intent_profile(model,psutil.virtual_memory().available,psutil.cpu_count(logical=False))
+            if not profile:
+                self.cpu_intent_state='MODEL_UNAVAILABLE';return self.cpu_intent_state
+            self.cpu_intent_model=model
+            if self.stop_event.is_set() or not idle():return 'DEFERRED'
+            # Don't skip the empty request if already resident: refresh the
+            # same model/context/thread lease without an extra generation.
+            self.cpu_intent_state='LOADING'
+            response=self._json('/api/generate',{'model':model,'keep_alive':profile['keep_alive'],'stream':False,
+                'options':{'num_gpu':0,'num_ctx':profile['context'],'num_thread':profile['num_thread']}},timeout=15)
+            if response.get('done') is not True:
+                self.cpu_intent_state='LOAD_UNCONFIRMED';return self.cpu_intent_state
+            rows=self._json('/api/ps',timeout=2).get('models',[])
+            self.cpu_intent_state='CPU_RESIDENT' if observed_cpu_residency(rows,model) else 'RESIDENCY_UNCONFIRMED'
+            return self.cpu_intent_state
+        except Exception:
+            self.cpu_intent_state='UNAVAILABLE';return self.cpu_intent_state
+        finally:self.cpu_intent_lock.release()
+
+    def cpu_intent_receipt(self,model=None):
+        from conversation_policy import observed_cpu_residency
+        target=model or self.cpu_intent_model
+        if not target or self.kind!='ollama':return {'state':self.cpu_intent_state,'model':target}
+        try:
+            rows=self._json('/api/ps',timeout=.5).get('models',[])
+            state='CPU_RESIDENT' if observed_cpu_residency(rows,target) else 'RESIDENCY_UNCONFIRMED'
+        except Exception:state='RESIDENCY_UNCONFIRMED'
+        self.cpu_intent_state=state;self.cpu_intent_model=target
+        return {'state':state,'model':target}
 
     def tiny_visual_fallback(self,budget,*,allow_cold=False):
         """Return a verified local tiny VLM and an admissible context, or None.
@@ -633,7 +687,11 @@ class InferenceSupervisor:
             if not executable:
                 raise RuntimeError('ollama.exe not found')
             env=os.environ.copy()
-            env.update(OLLAMA_HOST='127.0.0.1:11435',OLLAMA_NUM_PARALLEL='1',OLLAMA_MAX_LOADED_MODELS='1')
+            env.update(OLLAMA_HOST='127.0.0.1:11435',OLLAMA_NUM_PARALLEL='1')
+            # Only configure a server we are starting; do not restart or
+            # reconfigure an already running external Ollama.
+            slots='2' if os.getenv('BRAINNET_CPU_INTENT','1')=='1' and getattr(psutil.virtual_memory(),'total',0)>=12*1024**3 else '1'
+            env.setdefault('OLLAMA_MAX_LOADED_MODELS',slots)
             env.setdefault('OLLAMA_VULKAN','1')
             # Preserve configured model directory; never substitute an invented path.
             log=Path(__file__).resolve().parent/'development_logs'/'ollama_supervisor.log'

@@ -32,11 +32,12 @@ def choose_model(models, effort, configured):
     return None
 
 
-def choose_intent_model(models,configured):
+def choose_intent_model(models,configured,*,prefer_cpu=False):
     """Compact structured translator first; validation/authority unchanged."""
     from model_role import generation_candidates
     available=generation_candidates(models)
     order=('qwen3.5:0.8b','qwen3.5-08b-64k:latest','brainnet-qwen3:0.6b-q8','qwen3:0.6b','qwen2.5:1.5b','qwen2.5:0.5b')
+    if prefer_cpu:order=(*CPU_INTENT_MODELS,*order)
     return next((name for name in order if name in available),None) or choose_model(models,'BALANCED',configured)
 
 def choose_intent_recovery_model(models,failed,configured):
@@ -286,3 +287,36 @@ def inference_residency_policy(resources, *, automatic, minimal, clock=None):
             'reason':('SHARED_CRITICAL_PRESSURE' if pressure else 'LOW_RAM_HEADROOM') if shorten else 'EXISTING_DEFAULT',
             'resource_state':r.get('state','UNKNOWN') if fresh else 'UNKNOWN',
             'weights_evicted_verified':False,'kv_replaced':False,'action_authorized':False}
+
+
+CPU_INTENT_MODELS=('brainnet-qwen3:0.6b-q8','qwen3:0.6b')
+CPU_INTENT_CONTEXT=4096
+CPU_INTENT_KEEP_ALIVE=600
+
+def cpu_intent_profile(model,available_bytes,physical_cores,*,enabled=True):
+    """Small CPU router, fixed load-time options; not a GPU speed claim."""
+    if (not enabled or model not in CPU_INTENT_MODELS or type(available_bytes) is not int
+            or available_bytes<4096*1024**2):return None
+    threads=min(8,max(1,physical_cores)) if type(physical_cores) is int and physical_cores>0 else 4
+    return {'model':model,'context':CPU_INTENT_CONTEXT,'num_gpu':0,'num_thread':threads,
+            'keep_alive':CPU_INTENT_KEEP_ALIVE}
+
+def cpu_intent_catalog(rows):
+    from model_role import generation_candidates,catalog_roles,unique_named_rows
+    catalog=unique_named_rows(rows)
+    eligible=generation_candidates(catalog_roles(rows))
+    for name in CPU_INTENT_MODELS:
+        row=catalog.get(name)
+        if (name in eligible and isinstance(row,dict) and type(row.get('size')) is int
+                and 0<row['size']<=1280*1024**2 and not row.get('remote_host') and not row.get('remote_model')):
+            return name
+    return None
+
+def observed_cpu_residency(rows,model,context=CPU_INTENT_CONTEXT):
+    def canonical(name):return name if ':' in name.rsplit('/',1)[-1] else name+':latest'
+    if not isinstance(rows,list):return False
+    matches=[r for r in rows if isinstance(r,dict) and isinstance(r.get('name'),str)
+             and canonical(r['name'])==canonical(model)]
+    return bool(len(matches)==1 and type(matches[0].get('size_vram')) is int and matches[0]['size_vram']==0
+                and type(matches[0].get('size')) is int and matches[0]['size']>0
+                and type(matches[0].get('context_length')) is int and matches[0]['context_length']>=context)

@@ -662,3 +662,13 @@ def test_router_encoder_cpu_only_option_preserves_local_embed_transport():
     body=json.loads(opener.call_args.args[0].data)
     assert body['options']=={'num_gpu':0} and body['truncate'] is False
     assert r.vectors==((1.,0.),(0.,1.))
+
+
+def test_text_cpu_only_options_and_lease():
+    from inference_backend import HTTPInferenceBackend,InferenceRequest,ConfigurationError
+    import pytest
+    backend=HTTPInferenceBackend('http://127.0.0.1:11435','brainnet-qwen3:0.6b-q8','ollama')
+    _,body,_=backend._payload(InferenceRequest(messages=[{'role':'user','content':'teste'}],cpu_only=True,cpu_threads=8,context_tokens=4096,keep_alive=600,think=False),True,False)
+    assert body['options']['num_gpu']==0 and body['options']['num_thread']==8 and body['options']['num_ctx']==4096
+    assert body['keep_alive']==600 and body['think'] is False
+    with pytest.raises(ConfigurationError):backend._payload(InferenceRequest(prompt='x',cpu_only=True,cpu_threads=99),False,False)

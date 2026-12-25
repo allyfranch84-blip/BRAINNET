@@ -280,3 +280,126 @@ def application_matches(target, process_name, title):
         return True
     titles = [target, "bloco de notas"] if target == "notepad" else [target]
     return any(re.search(r"(?:^|[-—–|]\s*)" + re.escape(name) + r"(?:\s*[-—–|]|$)", str(title).casefold()) for name in titles)
+
+
+def system_sequence(text):
+    """Compile a bounded native sequence using already known effects.
+    Unrecognized dependent steps must never be silently dropped.
+    """
+    if not isinstance(text,str) or not 1<=len(text)<=200 or '?' in text or any(c in text for c in ('\r','\n','"',"'")):return None
+    from conversation_router import normalize
+    source=normalize(text).strip().rstrip('.!')
+    clauses=re.split(r'\s*(?:;|\be depois\b|\be em seguida\b|\bdepois\b|\be\b)\s*',source)
+    if len(clauses)<2:return None
+    first=start_menu_goal(clauses[0])
+    if first is None:return None
+    if len(clauses)!=2:return None
+    words=clauses[1].split()
+    if not words or words[0] not in ('clique','clicar','clica','selecione','selecionar'):return None
+    target=words[1:]
+    if target[:1] in (['em'],['nas'],['na'],['no'],['as']):target=target[1:]
+    if target[:2]==['botao','de']:target=target[2:]
+    if target not in (['configuracoes'],['settings']):return None
+    return {'status':'READY','steps':[{'capability':'open_start_menu','activation':first},
+                                      {'capability':'open_settings_from_start','activation':'invoke'}]}
+
+def execute_system_sequence(plan,run,check_active):
+    receipts=[]
+    steps=plan.get('steps') or ()
+    if plan.get('status')!='READY' or len(steps)!=2:
+        return {'status':'CLARIFICATION_REQUIRED','reply':plan.get('reason','Plano nativo não confirmado.')+' Nenhuma etapa executada.',
+                'logs':[],'dispatched':False,'goal_verified':False,'semantic_learning_blocked':True}
+    for step in steps:
+        check_active()
+        result=run(step)
+        verified=result.get('status')=='EFFECT_VERIFIED' and result.get('goal_verified') is True
+        receipts.append({'step':step,'status':result.get('status','UNCONFIRMED'),'goal_verified':verified,
+                         'dispatched':result.get('dispatched'),'reply':result.get('reply','')})
+        if not verified:break
+    done=sum(r['goal_verified'] for r in receipts)
+    dispatched=None if any(r['dispatched'] is None for r in receipts) else any(r['dispatched'] is True for r in receipts)
+    return {'status':'EFFECT_VERIFIED' if done==len(steps) else 'PARTIAL' if done else receipts[-1]['status'],
+            'reply':f'Sequência nativa: {done}/{len(steps)} etapas verificadas.\n'+'\n'.join(r['reply'] for r in receipts)+
+                    ('\nEtapas restantes não executadas.' if done<len(steps) else ''),
+            'logs':[],'dispatched':dispatched,'goal_verified':done==len(steps),
+            'sequence_results':receipts,'semantic_learning_blocked':True,'operational_route':'NATIVE_SYSTEM_SEQUENCE'}
+
+
+def invoke_settings_from_start(bridge,budget):
+    """Select Settings only inside an independently confirmed Start window."""
+    import time
+    import win32gui,win32process,psutil
+    import uiautomation as auto
+    from execution_authority import require_action_allowed
+    from focus_isolation import suspend_master_shell_focus
+    context=bridge._kernel.context_engine
+    def reply(status,message,dispatched=False,verified=False):
+        return {'status':status,'reply':message,'dispatched':dispatched,'goal_verified':verified,'logs':[]}
+    budget.check_active();require_action_allowed('UIA_BUTTON_INVOKE')
+    hwnd=context.start_menu_window()
+    if not hwnd:return reply('TARGET_REQUIRED','Menu Iniciar atual não confirmado; não procurei Configurações fora dele.')
+    sent=False
+    try:
+        pid=win32process.GetWindowThreadProcessId(hwnd)[1]
+        proc=psutil.Process(pid)
+        if proc.name().casefold()!='startmenuexperiencehost.exe':return reply('TARGET_CHANGED','Identidade do menu não confirmada.')
+        started=proc.create_time()
+        rows=bridge._kernel.eye.scan_uia_properties(hwnd,max_controls=500,max_depth=24,include_sensitive=True)
+        import unicodedata
+        def label(v):return ' '.join(unicodedata.normalize('NFKD',str(v or '')).encode('ascii','ignore').decode().casefold().split())
+        rect=tuple(win32gui.GetWindowRect(hwnd))
+        l,t,r,b=rect
+        found=[]
+        for row in rows:
+            box=row.get('rect')
+            if (row.get('process_id')!=pid or row.get('control_type') not in ('ButtonControl','ListItemControl')
+                    or row.get('is_enabled') is not True or row.get('is_offscreen') is not False
+                    or row.get('is_password') is not False or not row.get('runtime_id')
+                    or label(row.get('name')) not in ('configuracoes','settings')
+                    or not isinstance(box,(tuple,list)) or len(box)!=4):continue
+            if not all(type(x) is int for x in box) or not(l<=box[0]<box[2]<=r and t<=box[1]<box[3]<=b):continue
+            found.append((tuple(row['runtime_id']),row.get('control_type'),label(row.get('name')),tuple(box)))
+        if len(found)!=1:return reply('TARGET_REQUIRED','Não encontrei um controle Configurações único e visível no menu Iniciar. Nenhum clique enviado.')
+        rid,typ,name,box=found[0]
+        point=((box[0]+box[2])//2,(box[1]+box[3])//2)
+        with auto.UIAutomationInitializerInThread():
+            suspend_master_shell_focus(5.)
+            budget.check_active();require_action_allowed('UIA_BUTTON_INVOKE')
+            if (context.start_menu_window()!=hwnd or psutil.Process(pid).create_time()!=started
+                    or tuple(win32gui.GetWindowRect(hwnd))!=rect
+                    or win32gui.GetAncestor(win32gui.WindowFromPoint(point),2)!=hwnd):
+                return reply('TARGET_CHANGED','O menu mudou antes da ação. Não ativei outro controle.')
+            node=auto.ControlFromPoint(*point)
+            for _ in range(6):
+                if not node or node.ProcessId!=pid or node.IsPassword:return reply('TARGET_CHANGED','Alvo nativo mudou.')
+                if tuple(node.GetRuntimeId())==rid:break
+                node=node.GetParentControl()
+            else:return reply('TARGET_CHANGED','Identidade do botão não reobservada.')
+            bb=node.BoundingRectangle
+            if (node.ControlTypeName!=typ or label(node.Name)!=name or not node.IsEnabled or node.IsOffscreen
+                    or tuple(map(int,(bb.left,bb.top,bb.right,bb.bottom)))!=box):
+                return reply('TARGET_CHANGED','Controle Configurações não revalidado.')
+            pattern=node.GetInvokePattern()
+            if not pattern or not getattr(pattern,'pattern',None):return reply('TARGET_REQUIRED','O controle Configurações não oferece ativação UIA.')
+            budget.check_active();require_action_allowed('UIA_BUTTON_INVOKE')
+            if context.start_menu_window()!=hwnd:return reply('TARGET_CHANGED','Menu Iniciar não está mais disponível.')
+            sent=True
+            try:pattern.Invoke(waitTime=0)
+            except Exception:pass
+    except PermissionError:raise
+    except Exception as exc:
+        from adaptive_resource_controller import BudgetExhausted
+        if isinstance(exc,BudgetExhausted):raise
+        return reply('GOAL_UNVERIFIED' if sent else 'TARGET_REQUIRED','Não confirmei o controle Configurações ('+type(exc).__name__+'). Não repeti.',sent)
+    deadline=time.monotonic()+4
+    while time.monotonic()<deadline:
+        budget.check_active()
+        try:
+            fg=win32gui.GetForegroundWindow()
+            if fg and win32gui.IsWindowVisible(fg):
+                pid=win32process.GetWindowThreadProcessId(fg)[1]
+                if psutil.Process(pid).name().casefold()=='systemsettings.exe' or hosted_app_window('systemsettings',fg):
+                    return reply('EFFECT_VERIFIED','Ativei Configurações no menu Iniciar e confirmei a janela do Windows em primeiro plano.',True,True)
+        except Exception:pass
+        time.sleep(.12)
+    return reply('GOAL_UNVERIFIED','Solicitei Configurações uma vez, mas a janela não foi confirmada. Não repeti.',True)

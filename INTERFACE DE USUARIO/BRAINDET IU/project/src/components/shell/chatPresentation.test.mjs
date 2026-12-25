@@ -42,9 +42,10 @@ test("send stays a disabled submit and stop is a distinct explicit control",()=>
 });
 
 
-test("decider routing requires a one-turn public selection",()=>{
+test("decider principal is visibly enabled only in the public conversation",()=>{
  const shell=readFileSync(new URL("../MasterShell_(1).jsx",import.meta.url),"utf8");
  assert.match(shell,/\[deciderPublic,setDeciderPublic\]=useState\(false\)/);
- assert.match(shell,/onSend\(deciderPublic\?"\/decider publico :: "\+v:v\); setDeciderPublic\(false\)/);
+ assert.match(shell,/onSend\(deciderPublic&&!v.startsWith\('\/'\)\?"\/decider publico :: "\+v:v\)/);
  assert.match(shell,/aria-pressed=\{deciderPublic\}/);
+ assert.match(shell,/Decider principal ativo nesta conversa pública/);
 });

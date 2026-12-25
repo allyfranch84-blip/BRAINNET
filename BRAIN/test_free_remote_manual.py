@@ -597,11 +597,10 @@ def test_decider_uses_existing_consumer_and_reloads_verified_structure(tmp_path)
         task=SharedTaskBudget(uuid4().hex,'FAST',time.monotonic()+60,threading.Event(),ExecutionLimits(8,8,3,1600))
         return decider_public_turn(b,'abra o menu iniciar',task,None,answer=answer,specialist=specialist,
             request=request,journal_factory=lambda:ExperienceJournal(tmp_path))
-    for _ in range(3):
-        r=run()
-        assert r['decider_memory']=='VERIFIED_EXPERIENCE_SAVED' and r['decider_decision']['source']=='CLOUD'
     r=run()
-    assert r['decider_decision']['source']=='LOCAL_MEMORY' and request.call_count==3
+    assert r['decider_memory']=='VERIFIED_EXPERIENCE_SAVED' and r['decider_decision']['source']=='CLOUD'
+    for _ in range(3):r=run()
+    assert r['decider_decision']['source']=='LOCAL_MEMORY' and request.call_count==1
     assert b._open_native_start_menu.call_count==4 and not r['decider_decision']['action_authorized']
     specialist.assert_not_called();answer.assert_not_called()
     # A new failure retires the candidate and cannot be silently replayed.
@@ -629,3 +628,20 @@ def test_decider_abstention_or_scope_change_no_dispatch(tmp_path):
         request=changed,journal_factory=lambda:ExperienceJournal(tmp_path))
     assert r['status']=='DELIBERATION_SCOPE_CHANGED'
     b._open_native_start_menu.assert_not_called();specialist.assert_not_called()
+
+
+def test_decider_verified_native_sequence_reused_with_all_steps_revalidated(tmp_path):
+    from experience_journal import ExperienceJournal,record_decider,recall_decider
+    from system_intent import system_sequence
+    text='abra o menu iniciar e clique em configurações'
+    plan=system_sequence(text)
+    receipt={'source':'CLOUD','capability':'native_system_sequence','strategy':'sequence','code':'TRANSLATED','confidence':.95}
+    result={'status':'EFFECT_VERIFIED','goal_verified':True,'dispatched':True,'operational_route':'NATIVE_SYSTEM_SEQUENCE',
+        'sequence_results':[{'step':s,'status':'EFFECT_VERIFIED','goal_verified':True,'dispatched':True} for s in plan['steps']]}
+    assert record_decider(ExperienceJournal(tmp_path),text,'1'*32,receipt,result)=='VERIFIED_EXPERIENCE_SAVED'
+    decision,cached=recall_decider(ExperienceJournal(tmp_path),text)
+    assert cached['source']=='LOCAL_MEMORY' and decision['effect']=='native_system_sequence'
+    result['sequence_results'][1]['goal_verified']=False
+    result['goal_verified']=False
+    assert record_decider(ExperienceJournal(tmp_path),text,'2'*32,receipt,result)=='DECISION_LOGGED_NOT_LEARNED'
+    assert recall_decider(ExperienceJournal(tmp_path),text) is None

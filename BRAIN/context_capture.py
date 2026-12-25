@@ -74,11 +74,11 @@ class ContextCapture:
         self._path_buf = ctypes.create_unicode_buffer(1024)
         self._path_size = wintypes.DWORD(1024)
 
-    def is_start_menu_open(self) -> bool:
-        menu_aberto = False
+    def start_menu_window(self):
+        menu_hwnd = None
 
         def enum_janelas(hwnd: int, _: int) -> bool:
-            nonlocal menu_aberto
+            nonlocal menu_hwnd
             if not user32.IsWindowVisible(hwnd):
                 return True
 
@@ -109,7 +109,7 @@ class ContextCapture:
                                     cloaked = ctypes.c_int(0)
                                     hr=dwmapi.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
                                     if hr == 0 and cloaked.value == 0:
-                                        menu_aberto = True
+                                        menu_hwnd = hwnd
                                         return False
             finally:
                 kernel32.CloseHandle(h_proc)
@@ -117,7 +117,10 @@ class ContextCapture:
 
         WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         user32.EnumWindows(WNDENUMPROC(enum_janelas), 0)
-        return menu_aberto
+        return menu_hwnd
+
+    def is_start_menu_open(self) -> bool:
+        return self.start_menu_window() is not None
 
     def capture_foreground_context(self) -> Dict[str, Any]:
         t0 = time.perf_counter_ns()

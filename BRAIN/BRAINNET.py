@@ -439,6 +439,8 @@ class BrainnetKernel:
         watchdog = None
         genesis_task = None
         specialist_preload_task=None
+        cpu_preload_task=None
+        cpu_preload_attempted=False
         preload_attempted=False
         preload_after=time.monotonic()
         self._genesis_cancel.clear()
@@ -470,7 +472,19 @@ class BrainnetKernel:
                 tick=getattr(self,'_genisis_idle_tick',None)
                 now=time.monotonic()
                 specialist_owner=getattr(self,'deskforge_supervisor',None)
-                if specialist_owner is not None and now>=preload_after and not preload_attempted:
+                cpu_preload=getattr(specialist_owner,'cpu_intent_preload',None)
+                if not cpu_preload_attempted and callable(cpu_preload):
+                    with self._runtime_task_lock:cpu_idle=not self._runtime_tasks
+                    if cpu_idle:
+                        cpu_preload_attempted=True
+                        def cpu_idle_check():
+                            with self._runtime_task_lock:return self.is_running and not self._runtime_tasks
+                        cpu_preload_task=asyncio.create_task(asyncio.to_thread(cpu_preload,idle=cpu_idle_check))
+                if cpu_preload_task is not None and cpu_preload_task.done():
+                    try:logger.info('[CPU_INTENT] pré-carga: %s',cpu_preload_task.result())
+                    except Exception as exc:logger.warning('[CPU_INTENT] pré-carga: %s',type(exc).__name__)
+                    cpu_preload_task=None
+                if specialist_owner is not None and cpu_preload_task is None and now>=preload_after and not preload_attempted:
                     with self._runtime_task_lock:idle=not self._runtime_tasks
                     if idle:
                         preload_attempted=True
@@ -498,6 +512,9 @@ class BrainnetKernel:
             self.is_running = False
             specialist_owner=getattr(self,'deskforge_supervisor',None)
             if specialist_owner is not None:specialist_owner.deskforge_preload_cancel.set()
+            if cpu_preload_task is not None:
+                cpu_preload_task.cancel()
+                await asyncio.gather(cpu_preload_task,return_exceptions=True)
             if specialist_preload_task is not None:
                 specialist_preload_task.cancel()
                 await asyncio.gather(specialist_preload_task,return_exceptions=True)
@@ -852,9 +869,11 @@ class BrainnetBridge:
         if cloud_operational_requested:task_deadline=max(task_deadline,150)
         decider_requested=text.strip().casefold().split(maxsplit=1)[:1]==['/decider']
         decider_goal=None
+        decider_probe=False
         if decider_requested:
             head,sep,tail=text.strip().partition('::')
             if sep and ' '.join(head.casefold().split())=='/decider publico':decider_goal=tail.strip()
+            decider_probe=' '.join(text.strip().casefold().split())=='/decider teste'
             task_deadline=max(task_deadline,150)
         extended_generation = None
         if getattr(self._kernel,'minimal_mode',False):
@@ -929,6 +948,8 @@ class BrainnetBridge:
             task_deadline=max(task_deadline,6*len(owned_sequence['steps'])+5)
         if resuming or candidate_request(text) or text.strip().casefold().startswith('/intencao '):
             task_deadline=max(task_deadline,45)
+            if os.getenv('BRAINNET_CPU_INTENT','1')=='1' and (classify_message(text)=='MOTOR' or effective=='DEEP'):
+                task_deadline=max(task_deadline,180)
             specialist_owner=getattr(self._kernel,'deskforge_supervisor',None)
             if (specialist_owner is not None and os.getenv('BRAINNET_DESKFORGE','auto').strip().casefold() in ('auto','1')
                     and specialist_owner.deskforge_configured()):
@@ -1009,9 +1030,16 @@ class BrainnetBridge:
                 from genisis_self import identity_query,report_identity,report_history
                 from visual_attention import observation_request,observe_requested
                 from own_cursor import direct_motion
-                from system_intent import start_menu_open_request,start_menu_click_request
+                from system_intent import start_menu_open_request,start_menu_click_request,system_sequence
                 if decider_requested:
-                    if not decider_goal:
+                    if decider_probe:
+                        from intent_translation import decider_translate
+                        proposal,receipt=decider_translate('abra o menu iniciar',task_budget)
+                        if proposal is None:
+                            result={'status':'DECIDER_UNCONFIRMED','reply':'Decider teste: '+str(receipt.get('code'))+' · HTTP '+str(receipt.get('http_status','não informado'))+'. Nenhuma atuação.','logs':[],'dispatched':False,'semantic_learning_blocked':True,'decider_decision':receipt}
+                        else:
+                            result={'status':'OBSERVED','reply':'Decider respondeu pela API Decisions: '+str(receipt.get('capability'))+' · '+str(receipt.get('strategy'))+' · confiança '+str(receipt.get('confidence'))+' · custo USD 0 reportado. Nenhuma atuação ou aprendizagem.','logs':[],'dispatched':False,'semantic_learning_blocked':True,'decider_decision':receipt}
+                    elif not decider_goal:
                         result={'status':'OBSERVED','reply':'Decider V1.3 (free): use /decider publico :: sua solicitação pública. O modelo escolhe capacidade e plano; somente o texto desta solicitação vai à API Decisions. Configure a chave individual em Configurações > Chaves API ou use a chave OpenRouter padrão. Não envie informações privadas. O modo local permanece disponível.','logs':[],'dispatched':False,'semantic_learning_blocked':True}
                     elif surface or isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision':
                         result={'status':'DECIDER_SCOPE_REJECTED','reply':'Abra a conversa comum para o roteamento público; não enviei a solicitação.','logs':[],'dispatched':False,'semantic_learning_blocked':True}
@@ -1069,6 +1097,8 @@ class BrainnetBridge:
                     result=self._route_own_cursor(motion_intent)
                     result['operational_route']='OWN_CURSOR_DIRECT'
                     result['semantic_learning_blocked']=True
+                elif not surface and (native_plan:=system_sequence(text)) is not None:
+                    result=self._run_system_sequence(native_plan,task_budget)
                 elif not surface and start_menu_click_request(text):
                     result=self._open_native_start_menu(task_budget,activation='invoke')
                 elif not surface and start_menu_open_request(text):
@@ -2223,7 +2253,10 @@ class BrainnetBridge:
         # A motion request mentioning a monitor is not an inventory question.
         if not physical_lab and re.match(r'^(?:mova|mover|movimente|desloque|leve|posicione)\b',focus_query) and re.search(r'\b(?:monitor|tela)\s+(?:\d+|principal)\b',focus_query) and re.search(r'\b(?:mouse|cursor|ponteiro)\b',focus_query):
             return {'status':'TARGET_REQUIRED','reply':'Identifiquei um pedido de movimento entre monitores, mas o destino ou cursor não está claro. Use, por exemplo, mova seu mouse para o monitor 2.','logs':[],'dispatched':False}
-        from system_intent import start_menu_open_request,start_menu_click_request
+        from system_intent import start_menu_open_request,start_menu_click_request,system_sequence
+        if not physical_lab and (native_plan:=system_sequence(prompt_raw)) is not None:
+            from adaptive_resource_controller import current_task_budget
+            return self._run_system_sequence(native_plan,current_task_budget.get())
         if not physical_lab and start_menu_click_request(prompt_raw):
             from adaptive_resource_controller import current_task_budget
             return self._open_native_start_menu(current_task_budget.get(),activation='invoke')
@@ -2609,6 +2642,9 @@ class BrainnetBridge:
             lines.append('DeskForge manual: disponível nesta revisão. Último estado do servidor: '+str(desk_state.get('state','NOT_INITIALIZED'))+
                          ' · '+str(desk_state.get('endpoint') or 'endpoint não confirmado')+
                          ' · '+str(desk_state.get('reason') or 'sem erro registrado')+' (estado, não prova de inferência).')
+            if desk is not None and callable(getattr(desk,'cpu_intent_receipt',None)):
+                cpu_state=desk.cpu_intent_receipt()
+                lines.append('Roteador CPU: '+str(cpu_state.get('state'))+' · '+str(cpu_state.get('model') or 'modelo não confirmado')+'.')
             lines.append('Catálogo de pacotes WAVES: '+integration['wave_catalog']+' (configuração, não integridade).')
             lines.append('Manutenção pública: '+integration['maintenance']['status']+
                          '; P-DAG: '+integration['legacy']['pdag']+
@@ -4812,6 +4848,22 @@ class BrainnetBridge:
             return {'status':'OBSERVED','code':'MONITOR_FRAME_CAPTURED','image':value,'frame_metadata':metadata,'dispatched':False}
         return {'status':'ACTION_BLOCKED','code':'TOOL_REJECTED','dispatched':False}
 
+    def _run_system_sequence(self,plan,budget):
+        from system_intent import execute_system_sequence,invoke_settings_from_start
+        from causal_trajectory import WindowsAppResolver
+        if budget is None:return {'status':'UNAVAILABLE','reply':'Tarefa nativa indisponível.','logs':[],'dispatched':False}
+        lock=WindowsAppResolver._start_menu_lock
+        if not lock.acquire(blocking=False):return {'status':'BUSY','reply':'Outra operação do menu está em andamento.','logs':[],'dispatched':False}
+        try:
+            def run(step):
+                if step['capability']=='open_start_menu':
+                    return self._open_native_start_menu(budget,activation=step['activation'])
+                if step['capability']=='open_settings_from_start':
+                    return invoke_settings_from_start(self,budget)
+                return {'status':'TARGET_REQUIRED','reply':'Etapa não vinculada.','dispatched':False}
+            return execute_system_sequence(plan,run,budget.check_active)
+        finally:lock.release()
+
     def _open_native_start_menu(self,budget,*,activation='hotkey'):
         from system_intent import execute_start_menu,invoke_start_button
         from execution_authority import require_action_allowed
@@ -6852,6 +6904,8 @@ class BrainnetBridge:
         specialist_role='GENERAL'
         model_roles={}
         residency_before=None
+        preferred_cpu_model=None
+        cpu_profile=None
         if getattr(self._kernel,'minimal_mode',False) and settings.get('automatic') and not vehicle_model:
             from conversation_policy import choose_model
             try:
@@ -6866,8 +6920,15 @@ class BrainnetBridge:
                 from conversation_policy import prose_model
                 model_roles=catalog_roles(catalog.get('models',[]))
                 if structured_intent:
-                    from conversation_policy import choose_intent_model
-                    model=choose_intent_model(model_roles,model)
+                    from conversation_policy import choose_intent_model,cpu_intent_catalog,cpu_intent_profile
+                    if intent_route and os.getenv('BRAINNET_CPU_INTENT','1')=='1':
+                        try:
+                            import psutil
+                            eligible_cpu=cpu_intent_catalog(catalog.get('models',[]))
+                            candidate=cpu_intent_profile(eligible_cpu,psutil.virtual_memory().available,psutil.cpu_count(logical=False))
+                            if candidate:preferred_cpu_model=eligible_cpu
+                        except Exception:pass
+                    model=choose_intent_model(model_roles,model,prefer_cpu=preferred_cpu_model is not None)
                     if vehicle_stage=='intent_recovery' and intent_retry_from:
                         from conversation_policy import choose_intent_recovery_model
                         model=choose_intent_recovery_model(model_roles,intent_retry_from,model)
@@ -6917,6 +6978,19 @@ class BrainnetBridge:
         residency_policy=inference_residency_policy(resource_receipt(self._kernel),
             automatic=bool(settings.get('automatic') and not vehicle_model),
             minimal=bool(getattr(self._kernel,'minimal_mode',False)))
+        if intent_route and model==preferred_cpu_model:
+            import psutil
+            from conversation_policy import cpu_intent_profile
+            available=psutil.virtual_memory().available
+            cpu_profile=cpu_intent_profile(model,available,psutil.cpu_count(logical=False))
+            if cpu_profile is not None:
+                limits['num_ctx']=cpu_profile['context']
+                # Allow an unfamiliar structured goal to finish. Known local
+                # procedures skip inference entirely; FAST stays compact.
+                limits['num_predict']=192 if budget.reasoning_mode=='FAST' and vehicle_stage!='intent_recovery' else (768 if budget.reasoning_mode=='DEEP' else 512)
+                limits['timeout']=120 if budget.reasoning_mode=='DEEP' else 90
+                if residency_policy['keep_alive']!=0 and available>=5632*1024**2:
+                    residency_policy={**residency_policy,'keep_alive':cpu_profile['keep_alive'],'reason':'CPU_INTENT_WARM_LEASE'}
         budget.check_active()
         if not structured_intent and not visual_generation and vehicle_stage in (None,'chat_direct','chat_quality'):
             from conversation_policy import independent_question
@@ -6936,7 +7010,7 @@ class BrainnetBridge:
         prepare_text=getattr(desktop_specialist,'deskforge_prepare_text',None)
         admission=None
         if callable(prepare_text):
-            admission=prepare_text(model,limits['num_ctx'],budget)
+            admission=prepare_text(model,limits['num_ctx'],budget,cpu_only=True) if cpu_profile else prepare_text(model,limits['num_ctx'],budget)
             if admission=='VISUAL_BUSY':
                 raise ConfigurationError('DeskForge está ocupado; não carreguei outro modelo sem margem confirmada. Tente novamente após a consulta visual.',budget.task_id)
             if admission in ('RELEASED_FOR_TEXT','TEXT_ALREADY_RESIDENT','TINY_TEXT_ADMITTED'):
@@ -6958,10 +7032,12 @@ class BrainnetBridge:
                              'model': model, 'backend': 'ollama', 'native_thinking': 'UNKNOWN',
                              'specialist_role':specialist_role,'residency_before':residency_before,
                              'residency_policy':residency_policy,'deskforge_admission':admission,
-                             'stage':cognitive_stage,'summary':cognitive_purpose+' Modelo selecionado: '+model+'. Ollama carrega sob demanda.'+
+                             'stage':cognitive_stage,'summary':cognitive_purpose+' Modelo selecionado: '+model+('. CPU solicitada; contexto fixo, residência '+str(residency_policy['keep_alive'])+' s.' if cpu_profile else '. Ollama carrega sob demanda.')+
                              {'RELEASED_FOR_TEXT':' DeskForge próprio liberado para texto.',
                               'TEXT_ALREADY_RESIDENT':' DeskForge e modelo textual residente podem coexistir.',
-                              'TINY_TEXT_ADMITTED':' Modelo pequeno admitido com margem medida de VRAM/RAM.'}.get(admission,'')})
+                              'TINY_TEXT_ADMITTED':' Modelo pequeno admitido com margem medida de VRAM/RAM.',
+                              'CPU_TEXT_ALREADY_RESIDENT':' Modelo CPU residente confirmado.',
+                              'TINY_CPU_ADMITTED':' Modelo CPU admitido pela margem de RAM.'}.get(admission,'')})
             from conversation_policy import conversation_seconds
             timeout=limits['timeout'] if plain_prose else (extended['timeout'] if extended else (conversation_seconds(budget.reasoning_mode) if getattr(self._kernel,'minimal_mode',False) else limits['timeout']))
             remaining=budget.deadline_monotonic-time.monotonic()
@@ -7003,11 +7079,12 @@ class BrainnetBridge:
             if intent_route:timeout=min(limits['timeout'],max(.001,remaining-(10 if vehicle_stage=='intent_recovery' else 0)))
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
                 messages=[{'role':'user','content':prompt}] if intent_route else None,
-                think=deeper if intent_route and (model.casefold().startswith(('qwen3.5:', 'qwen3.5-', 'brainnet-qwen35:')) or model.casefold() in ('qwen3:0.6b','brainnet-qwen3:0.6b-q8')) else None,
+                think=((budget.reasoning_mode!='FAST' or vehicle_stage=='intent_recovery') if cpu_profile else deeper) if intent_route and (model.casefold().startswith(('qwen3.5:', 'qwen3.5-', 'brainnet-qwen35:')) or model.casefold() in ('qwen3:0.6b','brainnet-qwen3:0.6b-q8')) else None,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
                 context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse','editor_project','cog01_extract','ac01_extract','research_plan','research_explain','research_audit'),json_schema=schema,
                 cancellation_event=budget.cancellation_event,
-                keep_alive=residency_policy['keep_alive'])
+                keep_alive=residency_policy['keep_alive'],cpu_only=cpu_profile is not None,
+                cpu_threads=cpu_profile['num_thread'] if cpu_profile else None)
             if intent_route:
                 # Short schema proposals need one complete response, not a
                 # token stream. Ollama's chat renderer is used for Qwen.
@@ -7249,6 +7326,9 @@ class BrainnetBridge:
             budget.record_inference('ollama', model, 'CANCEL_REQUESTED')
             raise BudgetExhausted('Prazo ou cancelamento após inferência; resultado não utilizado')
         budget.record_inference(result.backend, result.model, 'INFERENCE_FINISHED')
+        if cpu_profile and callable(getattr(desktop_specialist,'cpu_intent_receipt',None)):
+            cpu_receipt=desktop_specialist.cpu_intent_receipt(model)
+            self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'inference_supervisor','kind':'route_decision','state':'OBSERVED' if cpu_receipt.get('state')=='CPU_RESIDENT' else 'INCOMPLETE','stage':cognitive_stage,'model':model,'backend':'ollama','timestamp':time.time(),'summary':'Residência após inferência: '+cpu_receipt.get('state','UNKNOWN')+'.'})
         self._push_event('aios:reasoning', {'task_id': budget.task_id, 'source': 'BrainnetBridge._budgeted_conversation',
                          'timestamp': time.time(), 'state': 'INFERENCE_FINISHED', 'kind': 'inference_completed',
                          'model': result.model, 'backend': result.backend,

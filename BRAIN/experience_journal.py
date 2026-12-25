@@ -197,8 +197,17 @@ def _decision_fingerprint(text):
 def _decision_verified(text,receipt,result):
     # First learned capability: a fully verified native Start effect.
     # Other routes have diagnostic receipts, not independently judged goals.
-    from system_intent import start_menu_goal
+    from system_intent import start_menu_goal,system_sequence
     mode=start_menu_goal(text)
+    native=system_sequence(text)
+    if receipt.get('capability')=='native_system_sequence' and receipt.get('strategy')=='sequence' and native:
+        rows=result.get('sequence_results')
+        return bool(result.get('status')=='EFFECT_VERIFIED' and result.get('goal_verified') is True
+                    and result.get('operational_route')=='NATIVE_SYSTEM_SEQUENCE'
+                    and isinstance(rows,list) and len(rows)==len(native['steps'])
+                    and all(r.get('step')==step and r.get('status')=='EFFECT_VERIFIED'
+                            and r.get('goal_verified') is True and r.get('dispatched') is True
+                            for r,step in zip(rows,native['steps'])))
     return bool(receipt.get('capability')=='open_start_menu' and receipt.get('strategy')=='direct_native'
         and mode and result.get('status')=='EFFECT_VERIFIED'
         and result.get('operational_route')=='NATIVE_START_MENU' and result.get('activation_method')==mode
@@ -219,36 +228,53 @@ def record_decider(journal,text,task_id,receipt,result):
     outcome=result.get('status')
     if not isinstance(outcome,str) or not re.fullmatch('[A-Z_]{1,64}',outcome):outcome='UNCONFIRMED'
     if not isinstance(task_id,str) or not re.fullmatch('[a-f0-9]{32}',task_id):return 'JOURNAL_UNAVAILABLE'
-    verified=int(source in ('CLOUD','LOCAL_MEMORY') and receipt.get('code')=='TRANSLATED' and _decision_verified(text,receipt,result))
+    eligible=source in ('CLOUD','LOCAL_MEMORY') and receipt.get('code')=='TRANSLATED'
+    verified=int(eligible and _decision_verified(text,receipt,result))
+    if eligible and not verified and result.get('status')=='EFFECT_VERIFIED' and result.get('goal_verified') is True:
+        from system_intent import start_menu_goal,system_sequence
+        mode=start_menu_goal(text);native=system_sequence(text)
+        if (cap=='open_start_menu' and plan=='direct_native' and mode and result.get('operational_route')=='NATIVE_START_MENU'
+                and result.get('activation_method')==mode and result.get('dispatched') is False):
+            verified=2  # independently observed satisfied state, not a new demonstration
+        elif cap=='native_system_sequence' and plan=='sequence' and native and result.get('operational_route')=='NATIVE_SYSTEM_SEQUENCE':
+            rows=result.get('sequence_results')
+            if isinstance(rows,list) and len(rows)==len(native['steps']) and all(r.get('step')==step and r.get('goal_verified') is True for r,step in zip(rows,native['steps'])):
+                verified=2
     with closing(sqlite3.connect(journal.path,timeout=.15)) as conn,conn:
         conn.execute(_DECISION_SCHEMA)
         conn.execute('INSERT OR IGNORE INTO decider_routes VALUES(?,?,?,?,?,?,?,?,?,?)',
             (task_id,_decision_fingerprint(text),DECIDER_SCHEMA_VERSION,time.time(),cap,plan,float(confidence),source,outcome,verified))
         conn.execute('DELETE FROM decider_routes WHERE task_id IN (SELECT task_id FROM decider_routes ORDER BY created DESC LIMIT -1 OFFSET 512)')
-    return 'VERIFIED_EXPERIENCE_SAVED' if verified else 'DECISION_LOGGED_NOT_LEARNED'
+    return 'VERIFIED_EXPERIENCE_SAVED' if verified==1 else 'STATE_VERIFIED_NOT_NEW_EXPERIENCE' if verified==2 else 'DECISION_LOGGED_NOT_LEARNED'
 
 def recall_decider(journal,text):
     from intent_translation import parse,DECIDER_SCHEMA_VERSION
-    from system_intent import start_menu_goal
-    if journal is None or start_menu_goal(text) is None:return None
+    from system_intent import start_menu_goal,system_sequence
+    if journal is None:return None
+    if start_menu_goal(text) is not None:capability,strategy,target='open_start_menu','direct_native',text
+    elif system_sequence(text) is not None:capability,strategy,target='native_system_sequence','sequence',''
+    else:return None
     try:
         with closing(sqlite3.connect(journal.path,timeout=.15)) as conn:
             params=(_decision_fingerprint(text),DECIDER_SCHEMA_VERSION)
-            count=conn.execute('SELECT COUNT(*) FROM decider_routes WHERE fingerprint=? AND schema=?',params).fetchone()[0]
-            rows=conn.execute('SELECT capability,strategy,confidence,source,verified FROM decider_routes WHERE fingerprint=? AND schema=? ORDER BY created DESC LIMIT 16',params).fetchall()
+            rows=conn.execute('SELECT capability,strategy,confidence,source,verified FROM decider_routes WHERE fingerprint=? AND schema=? ORDER BY created DESC LIMIT 512',params).fetchall()
     except sqlite3.Error:return None
-    if not rows or not rows[0][4] or count%5==0:return None
-    # Consecutive verified outcomes only. At least three distinct cloud
-    # episodes; memory hits do not create teacher support.
+    if not rows or not rows[0][4]:return None
+    # A verified candidate may be reused only for a known native goal.
+    # Three independently verified effect episodes consolidate it; cache
+    # hits do not count as new teacher evidence. Failed effect invalidates reuse.
     consecutive=[]
     for row in rows:
-        if row[:2]!=('open_start_menu','direct_native') or not row[4]:break
+        if row[:2]!=(capability,strategy) or not row[4]:break
         consecutive.append(row)
-    teachers=[r for r in consecutive if r[3]=='CLOUD']
-    if len(teachers)<3:return None
-    decision,code=parse(json.dumps({'capability':'open_start_menu','target':text},ensure_ascii=False),text)
+    teachers=[r for r in consecutive if r[3]=='CLOUD' and r[4]==1]
+    verified_effects=sum(r[4]==1 for r in consecutive)
+    if len(teachers)<1:return None
+    decision,code=parse(json.dumps({'capability':capability,'target':target},ensure_ascii=False),text)
     if decision is None:return None
     return decision,{'stage':'DECIDER','source':'LOCAL_MEMORY','code':'TRANSLATED','schema':DECIDER_SCHEMA_VERSION,
-        'model':'perplexity/pplx-decider-v1.3:free','capability':'open_start_menu','strategy':'direct_native',
+        'model':'perplexity/pplx-decider-v1.3:free','capability':capability,'strategy':strategy,
         'confidence':min(r[2] for r in teachers),'verified_teacher_episodes':len(teachers),
+        'consolidation':'CONSOLIDATED' if verified_effects>=3 else 'VERIFIED_CANDIDATE',
+        'verified_effect_episodes':verified_effects,
         'remote_request':False,'action_authorized':False}

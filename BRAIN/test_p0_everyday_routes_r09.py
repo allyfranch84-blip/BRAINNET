@@ -218,3 +218,29 @@ def test_native_start_adapter_uses_current_taskbar_button_only(monkeypatch):
     hit.side_effect=[(expected,node),(None,None)]
     assert system_intent.invoke_start_button(bridge,task(),lambda:False,Mock()) is None
     pattern.Invoke.assert_not_called()
+
+
+def test_cpu_intent_priority_is_explicit_and_bounded():
+    from conversation_policy import cpu_intent_catalog,cpu_intent_profile,choose_intent_model
+    models={'qwen3.5:0.8b':'VISION_TEXT','brainnet-qwen3:0.6b-q8':'TEXT_GENERATION'}
+    assert choose_intent_model(models,None)=='qwen3.5:0.8b'
+    assert choose_intent_model(models,None,prefer_cpu=True)=='brainnet-qwen3:0.6b-q8'
+    row={'name':'brainnet-qwen3:0.6b-q8','size':800*1024**2}
+    assert cpu_intent_catalog([row])==row['name']
+    assert cpu_intent_catalog([{**row,'remote_host':'remote'}]) is None
+    assert cpu_intent_profile(row['name'],3*1024**3,16) is None
+    assert cpu_intent_profile(row['name'],6*1024**3,16)['num_thread']==8
+
+
+def test_compound_native_system_plan_requires_each_effect():
+    from system_intent import system_sequence,execute_system_sequence
+    plan=system_sequence('abra o menu iniciar e clique em configurações')
+    assert plan['steps']==[{'capability':'open_start_menu','activation':'hotkey'}, {'capability':'open_settings_from_start','activation':'invoke'}]
+    run=Mock(return_value={'status':'GOAL_UNVERIFIED','goal_verified':False,'dispatched':True,'reply':'incerto'})
+    r=execute_system_sequence(plan,run,lambda:None)
+    assert r['status']=='GOAL_UNVERIFIED' and not r['goal_verified'] and run.call_count==1
+    run=Mock(return_value={'status':'EFFECT_VERIFIED','goal_verified':True,'dispatched':True,'reply':'confirmado'})
+    r=execute_system_sequence(plan,run,lambda:None)
+    assert r['goal_verified'] and run.call_count==2
+    for text in ('não abra o menu iniciar e clique em configurações','abra o menu iniciar e clique em configurações e apague arquivos','abra o menu iniciar e digite Paint'):
+        assert system_sequence(text) is None

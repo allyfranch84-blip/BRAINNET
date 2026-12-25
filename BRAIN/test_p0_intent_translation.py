@@ -696,3 +696,22 @@ def test_system_surface_semantic_capability_consumes_native_method_not_web():
 def test_system_surface_semantic_proposal_never_grants_extra_authority(text):
     decision,reason=intent.parse(json.dumps({'capability':'open_start_menu','target':'menu iniciar'}),text)
     assert decision is None and reason=='INVALID_SYSTEM_SURFACE_GOAL'
+
+
+def test_failed_operational_translation_does_not_escalate_to_chat_quality():
+    import time
+    b=Bridge('');calls=[]
+    def infer(prompt,**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(text='not json' if len(calls)==1 else encoded('answer','abstract','menu iniciar e clique em configurações'),model='local-fixture',finish_reason='stop',output_tokens=10)
+    b._budgeted_conversation=infer
+    budget=Budget();budget.deadline_monotonic=time.monotonic()+180
+    r=planner.deliberate(b,'abra o menu iniciar e clique em configurações',budget,answer=lambda:pytest.fail('must not escalate to prose'))
+    assert r['code']=='OPERATIONAL_RECONSIDERATION_UNRESOLVED' and not r['dispatched'] and len(calls)==2
+
+def test_native_system_sequence_is_typed_and_consumed_once():
+    from unittest.mock import Mock
+    b=Bridge(json.dumps({'capability':'native_system_sequence','target':''}))
+    b._run_system_sequence=Mock(return_value={'status':'PARTIAL','dispatched':True,'reply':'fixture'})
+    r=planner.deliberate(b,'abra o menu iniciar e clique em configurações',Budget())
+    assert r['status']=='PARTIAL' and b._run_system_sequence.call_count==1

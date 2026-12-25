@@ -38,11 +38,11 @@ def grounded_fast_path(text):
     from operational_self import capability_query
     from cognitive_artifact_intent import artifact_intent
     from own_cursor import own_cursor_intent
-    from system_intent import start_menu_goal
+    from system_intent import start_menu_goal,system_sequence
     from visual_attention import screen_scene_request
     from owned_command_sequence import compile_sequence
     from editor_agent import project_kind,project_resume_request
-    if start_menu_goal(text) or screen_scene_request(text) is not None or compile_sequence(text) is not None or project_kind(text) is not None or project_resume_request(text):return True
+    if start_menu_goal(text) or system_sequence(text) is not None or screen_scene_request(text) is not None or compile_sequence(text) is not None or project_kind(text) is not None or project_resume_request(text):return True
     from monitor_navigation import monitor_move_intent
     from situated_web_intent import explicit_click_reference
     if capability_query(text) or artifact_intent(text) is not None or own_cursor_intent(text) is not None or monitor_move_intent(text) is not None or explicit_click_reference(text) is not None:return True
@@ -449,11 +449,22 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,con
                      semantic_proposal=decision)
     if decision is None:
         return reply('CLARIFICATION_REQUIRED','A tradução da intenção não foi concluída. Nenhuma ação executada.\n'+diagnostic(receipt),code=receipt['code'])
+    if receipt.get('read_only_reconsideration') and receipt.get('first_pass',{}).get('code')!='TRANSLATED' and decision['effect'] in ('answer','explain','material','no_action','uncertain'):
+        from conversation_router import classify_message
+        if classify_message(text)=='MOTOR':
+            return reply('CLARIFICATION_REQUIRED','A interpretação operacional falhou; a revisão exclusivamente informativa não confirma a ação. Nenhuma inferência de conversa adicional foi solicitada. Use o Decider público ou reformule o objetivo.',code='OPERATIONAL_RECONSIDERATION_UNRESOLVED')
     effect,kind,target=(decision[k] for k in ('effect','kind','target'))
     if recovery and not (effect=='access' and kind=='digital'):
         return None
     if effect=='no_action':
         return reply('CONVERSATION','Entendido. Não executarei essa ação.')
+    if effect=='native_system_sequence':
+        from system_intent import system_sequence
+        native=system_sequence(text)
+        reader=getattr(bridge,'_run_system_sequence',None)
+        if not native or native.get('status')!='READY' or not callable(reader):return reply('TARGET_REQUIRED','Sequência nativa não confirmada.')
+        budget.check_active()
+        return attach(reader(native,budget))
     if effect=='open_start_menu':
         from system_intent import start_menu_goal
         mode=start_menu_goal(text)
@@ -1064,6 +1075,16 @@ def decider_public_turn(bridge,text,budget,context,*,answer,specialist,concept_a
         if result is None and decision['effect'] in ('access','specialist'):result=specialist(decision)
         if not isinstance(result,dict):result={'status':'TARGET_REQUIRED','reply':'Plano selecionado, mas consumidor local não confirmou operação.','logs':[],'dispatched':False}
         result['reply']=str(result.get('reply',''))+'\n\n'+summary+'\nPlano proposto: '+' → '.join(stages)+'.'
+        # A learned route is provisional in the present. If it was rejected
+        # before any effect, ask for a fresh decision once, but never replay
+        # an identical or uncertain act automatically.
+        if (receipt['source']=='LOCAL_MEMORY' and result.get('goal_verified') is not True
+                and result.get('dispatched') is False and budget.deadline_monotonic-time.monotonic()>25):
+            alternative,reconsidered=decider_translate(text,budget,request=request)
+            result['decider_replan']=reconsidered
+            emit('Memória invalidada; revisão: '+str(reconsidered.get('code'))+'. Nenhuma etapa incerta foi repetida.')
+            result['reply']+='\nReavaliei a decisão com Decider; não repeti o gesto não confirmado.'
+
     result['semantic_learning_blocked']=True
     result['decider_decision']=receipt
     try:memory=record_decider(journal,text,budget.task_id,receipt,result)
