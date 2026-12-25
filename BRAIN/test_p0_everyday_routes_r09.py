@@ -676,3 +676,44 @@ def test_decider_quota_header_and_status_counter_are_not_inference(monkeypatch):
     assert result['free_requests']=={'used':50,'limit':50,'remaining':0}
     assert 'fixture-secret' not in str(result)
     assert fetch.call_args.args[1].get_method()=='GET' and fetch.call_args.args[1].full_url.endswith('/key')
+
+
+def test_catalog_fallback_reads_shell_apps_folder_without_input(monkeypatch):
+    import ui_motor_context as mc
+    monkeypatch.setattr(mc,'_START_APPS_CACHE',(0.,()))
+    run=Mock(side_effect=[SimpleNamespace(returncode=1,stdout=b''),
+        SimpleNamespace(returncode=0,stdout=b'{"Name":"Calculadora","AppID":"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"}')])
+    monkeypatch.setattr(mc.subprocess,'run',run)
+    assert mc.start_app_catalog()==({'name':'Calculadora','id':'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App'},)
+    assert run.call_count==2
+    assert 'shell:AppsFolder' in run.call_args.args[0][-1]
+    assert mc.start_app_catalog()
+    assert run.call_count==2
+
+
+def test_missing_catalog_does_not_hand_small_model_unrelated_start_tools(monkeypatch):
+    import ui_motor_context as mc
+    monkeypatch.setattr(mc,'start_app_catalog',lambda:())
+    tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8'))
+    method=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=='_run_native_semantic_plan')
+    ns={'time':time}
+    exec(compile(ast.Module(body=[method],type_ignores=[]),'native_plan_bridge','exec'),ns)
+    model=Mock(return_value=SimpleNamespace(model='fixture',text='{"decision":"open","candidate":0}',output_tokens=12,finish_reason='stop'))
+    bridge=SimpleNamespace(_budgeted_conversation=model,_push_event=Mock(),
+        _open_semantic_application=Mock(return_value={'status':'TARGET_REQUIRED','goal_verified':False,'dispatched':False,'reply':'START_CATALOG_UNAVAILABLE'}),
+        _open_native_start_menu=Mock())
+    result=ns['_run_native_semantic_plan'](bridge,'abra a calculadora',task())
+    assert result['native_plan']['retrieval']=='APP_LITERAL_REFERENCES'
+    assert result['native_plan']['catalog_count']==0
+    assert result['native_plan']['candidate_count']==1
+    assert '"installed":false' in model.call_args.args[0]
+    assert 'open_start_menu' not in model.call_args.args[0]
+    assert model.call_args.kwargs['vehicle_stage']=='app_choice'
+    bridge._open_semantic_application.assert_called_once()
+    bridge._open_native_start_menu.assert_not_called()
+    assert result['goal_verified'] is False
+    bridge._open_semantic_application.reset_mock()
+    model.return_value=SimpleNamespace(model='fixture',text='{"decision":"open","candidate":0}',output_tokens=12,finish_reason='stop')
+    result=ns['_run_native_semantic_plan'](bridge,'não abra a calculadora',task())
+    assert result['dispatched'] is False
+    bridge._open_semantic_application.assert_not_called()

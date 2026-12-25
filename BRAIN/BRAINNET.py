@@ -4898,16 +4898,26 @@ class BrainnetBridge:
         """An LLM selects the operations first; source binding only validates."""
         import json
         from system_intent import native_plan_prompt,native_plan_schema,validate_native_plan,native_surface_candidate,native_app_candidate
-        from ui_motor_context import start_app_catalog,retrieve_start_app_candidates,app_choice_prompt,app_choice_schema,validate_app_choice
+        from ui_motor_context import start_app_catalog,retrieve_start_app_candidates,retrieve_app_references,app_choice_prompt,app_choice_schema,validate_app_choice
         from adaptive_resource_controller import BudgetExhausted
         from intent_translation import question_request
         scope=getattr(self,'_active_workspace_chat',None)
         memory=getattr(self,'_cognitive_context',None)
         candidates=[]
+        retrieval='NATIVE_CAPABILITIES'
+        catalog_count=None
         if native_app_candidate(text) and not native_surface_candidate(text):
             budget.check_active()
-            try:candidates=retrieve_start_app_candidates(text,start_app_catalog())
-            except Exception:pass
+            try:
+                rows=start_app_catalog()
+                catalog_count=len(rows)
+                candidates=retrieve_start_app_candidates(text,rows)
+            except Exception:
+                candidates=[]
+            if candidates:retrieval='START_APP_CATALOG'
+            else:
+                candidates=retrieve_app_references(text)
+                retrieval='APP_LITERAL_REFERENCES' if candidates else 'NATIVE_CAPABILITIES'
             budget.check_active()
         attempts=[]
         plan=None
@@ -4942,7 +4952,7 @@ class BrainnetBridge:
             if getattr(self,'_active_workspace_chat',None)!=scope or getattr(self,'_cognitive_context',None) is not memory:
                 return {'status':'DELIBERATION_SCOPE_CHANGED','reply':'A conversa mudou. Nenhuma entrada enviada.','logs':[],'dispatched':False}
             if plan is not None:break
-        proposal={'source':'LLM_NATIVE_PLAN','retrieval':'START_APP_CATALOG' if candidates else 'NATIVE_CAPABILITIES','attempts':attempts,
+        proposal={'source':'LLM_NATIVE_PLAN','retrieval':retrieval,'catalog_count':catalog_count,'candidate_count':len(candidates),'attempts':attempts,
                   'status':plan.get('status') if plan else 'UNCONFIRMED',
                   'steps':plan.get('steps',[]) if plan else [],
                   'bindings':plan.get('bindings',[]) if plan else []}
@@ -4953,7 +4963,7 @@ class BrainnetBridge:
         if not plan or plan.get('status')!='READY':
             if plan and plan.get('status')=='OTHER':
                 return None  # permit the existing separate conversational/web route
-            diagnostic='; '.join((a.get('model') or 'modelo não confirmado')+' / '+a['code']+(' / '+','.join(a['proposal_ops']) if a.get('proposal_ops') else '') for a in attempts)
+            diagnostic=(f'Catálogo: {catalog_count if catalog_count is not None else "não verificado"} entradas · rota {retrieval}. ' if native_app_candidate(text) else '')+'; '.join((a.get('model') or 'modelo não confirmado')+' / '+a['code']+(' / '+','.join(a['proposal_ops']) if a.get('proposal_ops') else '') for a in attempts)
             return {'status':'CLARIFICATION_REQUIRED','reply':'O LLM não confirmou um plano nativo completo. Nenhuma entrada enviada. '+diagnostic,
                     'logs':[],'dispatched':False,'goal_verified':False,'native_plan':proposal,'semantic_learning_blocked':True}
         budget.check_active()

@@ -502,20 +502,29 @@ def start_app_catalog():
     now=time.monotonic()
     if now-_START_APPS_CACHE[0]<120 and _START_APPS_CACHE[1]:return _START_APPS_CACHE[1]
     import json
-    try:
-        proc=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',
-            '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress'],
-            capture_output=True,timeout=6,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-        if proc.returncode or len(proc.stdout)>1024*1024:return ()
-        rows=json.loads(proc.stdout.decode('utf-8-sig'))
-        if isinstance(rows,dict):rows=[rows]
-        if not isinstance(rows,list):return ()
-        out=tuple({'name':r['Name'],'id':r['AppID']} for r in rows if isinstance(r,dict)
-                  and isinstance(r.get('Name'),str) and 0<len(r['Name'])<=160
-                  and isinstance(r.get('AppID'),str) and 0<len(r['AppID'])<=512)
-        _START_APPS_CACHE=(now,out)
-        return out
-    except (OSError,ValueError,subprocess.SubprocessError):return ()
+    prefix='[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); '
+    # AppsFolder is the Windows Shell's read-only application inventory.
+    # Some installations expose it even when Get-StartApps is missing or fails.
+    scripts=(
+        'Get-StartApps -ErrorAction Stop | Select-Object Name,AppID | ConvertTo-Json -Compress',
+        "$folder=(New-Object -ComObject Shell.Application).NameSpace('shell:AppsFolder'); if($null -eq $folder){exit 1}; @($folder.Items() | ForEach-Object { [PSCustomObject]@{Name=$_.Name;AppID=$_.Path} }) | ConvertTo-Json -Compress",
+    )
+    for script in scripts:
+        try:
+            proc=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',prefix+script],
+                capture_output=True,timeout=6,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            if proc.returncode or len(proc.stdout)>1024*1024:continue
+            rows=json.loads(proc.stdout.decode('utf-8-sig'))
+            if isinstance(rows,dict):rows=[rows]
+            if not isinstance(rows,list):continue
+            out=tuple({'name':r['Name'],'id':r['AppID']} for r in rows if isinstance(r,dict)
+                      and isinstance(r.get('Name'),str) and 0<len(r['Name'])<=160
+                      and isinstance(r.get('AppID'),str) and 0<len(r['AppID'])<=512)
+            if out:
+                _START_APPS_CACHE=(now,out)
+                return out
+        except (OSError,ValueError,subprocess.SubprocessError):continue
+    return ()
 
 
 def bind_start_app(target,rows):
@@ -813,8 +822,10 @@ def open_application_via_start(app,eye,effector,budget,on_step=None):
     from causal_trajectory import WindowsAppResolver
     from execution_authority import require_action_allowed
     require_action_allowed('OPEN_APP');budget.check_active()
-    target=bind_start_app(app,start_app_catalog())
-    if target is None:return {'status':'TARGET_REQUIRED','code':'START_APP_NOT_UNIQUE','reply':'Aplicativo não identificado unicamente no catálogo Iniciar.','dispatched':False,'goal_verified':False}
+    rows=start_app_catalog()
+    if not rows:return {'status':'TARGET_REQUIRED','code':'START_CATALOG_UNAVAILABLE','reply':'Catálogo de aplicativos do Windows indisponível (Get-StartApps e AppsFolder). Nenhuma entrada enviada.','dispatched':False,'goal_verified':False}
+    target=bind_start_app(app,rows)
+    if target is None:return {'status':'TARGET_REQUIRED','code':'START_APP_NOT_UNIQUE','reply':f'Aplicativo não identificado unicamente entre {len(rows)} entradas do catálogo Iniciar.','dispatched':False,'goal_verified':False}
     lock=WindowsAppResolver._start_menu_lock
     if not lock.acquire(blocking=False):return {'status':'BUSY','code':'START_BUSY','reply':'Outra busca está em curso.','dispatched':False,'goal_verified':False}
     try:return execute_start_app_skill(target,_StartAppAdapter(target,eye,effector,budget),budget.check_active,on_step)
@@ -841,6 +852,19 @@ def retrieve_start_app_candidates(text,rows,limit=4):
     return candidates[:limit]
 
 
+def retrieve_app_references(text,limit=4):
+    """Literal language references, not evidence of installation or intent."""
+    from intent_grounding import APP_ALIASES
+    from intent_translation import literal_span
+    candidates=[]
+    for aliases in APP_ALIASES.values():
+        evidence=next((span for label in sorted(aliases,key=len,reverse=True)
+                       if len(label)>=3 and (span:=literal_span(text,label)) is not None),None)
+        if evidence is not None:candidates.append({'name':evidence,'evidence':evidence,'unverified':True})
+    candidates.sort(key=lambda r:(-len(r['evidence']),r['name'].casefold()))
+    return candidates[:limit]
+
+
 def app_choice_schema(candidates):
     return {'type':'object','additionalProperties':False,'required':['decision','candidate'],
             'properties':{'decision':{'type':'string','enum':['open','other','uncertain']},
@@ -849,9 +873,9 @@ def app_choice_schema(candidates):
 
 def app_choice_prompt(text,candidates):
     import json
-    menu=[{'id':i,'app':r['name'],'ref':r['evidence']} for i,r in enumerate(candidates)]
+    menu=[{'id':i,'app':r['name'],'ref':r['evidence'],'installed':not r.get('unverified',False)} for i,r in enumerate(candidates)]
     return ('Decida pelo significado se o usuário solicita abrir um aplicativo local. '
-            'Os itens abaixo foram encontrados no catálogo Iniciar do Windows. '
+            'Os itens abaixo são referências de aplicativos; installed=false significa instalação não confirmada, que será verificada antes da ação. '
             'open: escolher id do aplicativo solicitado; other/uncertain: -1. '
             'Não confunda pergunta, negação, site, múltiplas tarefas ou outro objetivo com abrir aplicativo. '
             'Não planeje passos internos (a habilidade de abertura já os contém). '
