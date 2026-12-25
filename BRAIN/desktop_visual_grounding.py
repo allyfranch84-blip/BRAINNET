@@ -8,6 +8,7 @@ import io
 import math
 import os
 import re
+import threading
 import json
 import time
 from situated_desktop_intent import rect,intersection,same_geometry
@@ -24,6 +25,7 @@ SCHEMA={'type':'object','additionalProperties':False,
 # Optional specialist. The endpoint is fixed to the local, manually launched
 # llama.cpp server. Never forward a screenshot to another host or evaluate code.
 DESKFORGE_MODEL='DeskForge-Qwen3.5-4B'
+_DESKFORGE_FLIGHT=threading.Lock()
 DESKFORGE_SYSTEM=(
     "You predict one GUI action from an image and a task. "
     "Output only pyautogui.click(x=0.1234, y=0.5678) using actual normalized "
@@ -114,6 +116,14 @@ def deskforge_query(image,plan,timeout,*,transport=None):
         return left
     catalog=transport('GET','/v1/models',None,min(3,remaining()))
     model=_deskforge_model_id(catalog)
+    # A native llama.cpp slot is a measured admission signal. Never pile
+    # screenshots on a busy external UI session or a previous timed-out call.
+    slots=transport('GET','/slots',None,min(2,remaining()))
+    if isinstance(slots,dict):slots=slots.get('value')
+    if not isinstance(slots,list) or len(slots)!=1 or not isinstance(slots[0],dict):
+        raise ValueError('DESKFORGE_SLOT_UNCONFIRMED')
+    if slots[0].get('is_processing') is not False:
+        raise ValueError('DESKFORGE_SLOT_BUSY')
     # An independent request per action: one current image and compact task.
     # No conversation, screenshots from earlier actions or image persistence.
     reduced=image.copy()
@@ -136,6 +146,17 @@ def deskforge_query(image,plan,timeout,*,transport=None):
     return choice['message']['content'],value.get('usage',{})
 
 def locate_deskforge(window,monitors,plan,budget,*,capture=None,owner=None,valid=None,
+                     query=None,memory_check=None,report=lambda *a:None):
+    """One visual inference at a time; no queued captures or authority."""
+    budget.check_active()
+    if not _DESKFORGE_FLIGHT.acquire(blocking=False):
+        return {'status':'VISUAL_BUSY','source':'LOCAL_DESKFORGE_POINT'}
+    try:
+        return _locate_deskforge(window,monitors,plan,budget,capture=capture,owner=owner,
+            valid=valid,query=query,memory_check=memory_check,report=report)
+    finally:_DESKFORGE_FLIGHT.release()
+
+def _locate_deskforge(window,monitors,plan,budget,*,capture=None,owner=None,valid=None,
                      query=None,memory_check=None,report=lambda *a:None):
     """Ground only a current, single-window region; point is not authority."""
     from adaptive_resource_controller import BudgetExhausted
@@ -199,6 +220,8 @@ def locate_deskforge(window,monitors,plan,budget,*,capture=None,owner=None,valid
             semantic_verified=False)
     except BudgetExhausted:raise
     except Exception as exc:
+        if isinstance(exc,ValueError) and str(exc)=='DESKFORGE_SLOT_BUSY':
+            return result('VISUAL_BUSY',stage=stage,error='DESKFORGE_SLOT_BUSY')
         return result('VISUAL_UNAVAILABLE',stage=stage,error=type(exc).__name__)
 
 

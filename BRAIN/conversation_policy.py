@@ -258,8 +258,12 @@ def inference_residency_policy(resources, *, automatic, minimal, clock=None):
     stamp=r.get('timestamp')
     fresh=type(stamp) in (int,float) and math.isfinite(stamp) and 0<=now-stamp<=ControllerConfig().max_sample_age_seconds
     pressure=fresh and r.get('state')=='CRITICAL'
-    shorten=automatic is True and minimal is True and pressure
+    metrics=r.get('metrics') if isinstance(r.get('metrics'),dict) else {}
+    ram=metrics.get('ram_available_mb')
+    low_headroom=(fresh and type(ram) in (int,float) and math.isfinite(ram)
+                  and 0<=ram<3072)
+    shorten=automatic is True and minimal is True and (pressure or low_headroom)
     return {'keep_alive':0 if shorten else 120,
-            'reason':'SHARED_CRITICAL_PRESSURE' if shorten else 'EXISTING_DEFAULT',
+            'reason':('SHARED_CRITICAL_PRESSURE' if pressure else 'LOW_RAM_HEADROOM') if shorten else 'EXISTING_DEFAULT',
             'resource_state':r.get('state','UNKNOWN') if fresh else 'UNKNOWN',
             'weights_evicted_verified':False,'kv_replaced':False,'action_authorized':False}

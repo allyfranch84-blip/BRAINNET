@@ -6,6 +6,7 @@ on:
       - review/vision-text-stream-4e55dd1
       - review/moac-integracao-cotidiana
       - review/efficiency-lab-r00-r01
+      - review/stream-routing-r02
   workflow_dispatch:
 
 permissions:
@@ -37,7 +38,7 @@ jobs:
         run: python -m pytest -q BRAIN/test_p59_situated_desktop_intent.py -k control_resolution
       - name: DeskForge primary visual routing and owned pointer
         if: always()
-        run: python -m pytest -q BRAIN/test_deskforge_integration.py BRAIN/test_adaptive_cursor_motion.py
+        run: python -m pytest -q BRAIN/test_deskforge_integration.py BRAIN/test_adaptive_cursor_motion.py BRAIN/test_efficient_stream_routing.py
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'

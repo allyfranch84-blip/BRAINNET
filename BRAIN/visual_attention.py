@@ -901,6 +901,57 @@ def _capture_backend():
     return mode
 
 
+
+class PreviewStreamGate:
+    """Change-driven publication, not a source of fresh semantic evidence.
+
+    Fingerprints only suppress redundant preview work for a short interval.
+    After a heartbeat a fresh captured frame is processed, even if identical.
+    Actual frame receipts keep their original timestamps and sequences.
+    """
+    def __init__(self,heartbeat=.25):
+        self.heartbeat=heartbeat
+        self.last_signature=None
+        self.last_key=None
+        self.last_publish=None
+        self.captured=self.published=self.skipped=0
+        self.stable=0
+        self.changed=True
+
+    @staticmethod
+    def signature(raw):
+        import zlib
+        try:
+            # No frame-sized allocation: CRC is a cheap preview hint only,
+            # never used for target identity, action or semantic verification.
+            return (raw.shape,zlib.crc32(memoryview(raw).cast('B')))
+        except (AttributeError,BufferError,ValueError,TypeError):
+            return None
+
+    def admit(self,signature,key,now,*,force=False):
+        self.captured+=1
+        changed=(signature is None or signature!=self.last_signature or key!=self.last_key)
+        self.changed=changed
+        self.stable=0 if changed else self.stable+1
+        self.last_signature,self.last_key=signature,key
+        if (force or changed or self.last_publish is None
+                or now-self.last_publish>=self.heartbeat):
+            self.published+=1;self.last_publish=now
+            return True
+        self.skipped+=1
+        return False
+
+    def interval(self,*,economy=False,special=False,focal=False):
+        if economy or special:return .2
+        if focal:return .04
+        return .1 if self.stable>=4 else .04
+
+    def summary(self):
+        return {'captured':self.captured,'admitted':self.published,
+                'duplicate_skipped':self.skipped,'changed':self.changed,
+                'factual_action_authorized':False}
+
+
 class LivePreview:
     """One volatile frame per active tab. No persistence, actions, or implicit startup."""
     def __init__(self, manager):
@@ -1065,6 +1116,9 @@ class LivePreview:
         history=[]
         motion_revision=reading=tracker=None
         tracks=[]
+        gate=PreviewStreamGate()
+        detector_signature=None
+        last_detection=0.
         def publish(row):
             with self.condition:
                 if self._active(key):
@@ -1132,11 +1186,25 @@ class LivePreview:
                     if (not use_deskdive and raw.shape[:2]!=(display['height'],display['width'])) or display not in preview_displays():
                         publish(dict(status='TARGET_CHANGED',seq=seq+1))
                         return
-                    seq+=1
                     gaze=self.manager._last_foveal_sample
                     search=gaze[1] if gaze and 0<=self.manager.clock()-gaze[0]<.45 else None
                     with self.condition:
                         hint,revision,started=self.hint,self.revision,self.hinted_at
+                        show_edges=self.show_edges
+                    economy=getattr(getattr(self.manager,'_continuous_vision',None),'mode',None)=='economy'
+                    signature=gate.signature(raw)
+                    # Selection changes and focal tracking always receive the
+                    # requested cadence; idle identical frames skip encoding,
+                    # CV and publication, with a real-frame heartbeat.
+                    key_state=(revision,show_edges,gaze[0] if search is not None else None,
+                               economy,(sample.get('result') or {}).get('seq'))
+                    admitted=gate.admit(signature,key_state,captured_at,force=hint is not None)
+                    if not admitted:
+                        next_tick=max(next_tick+gate.interval(economy=economy,special=use_deskdive,focal=hint is not None),time.monotonic())
+                        with self.condition:
+                            self.condition.wait_for(lambda:not self._active(key),max(0,next_tick-time.monotonic()))
+                        continue
+                    seq+=1
                     age=time.monotonic()-started
                     remaining=max(0.,12-age) if hint else 0.
                     weight=min(1.,remaining/5) if age%2<1.6 else 0.
@@ -1153,10 +1221,14 @@ class LivePreview:
                             logger.debug('Motion unavailable: %s',type(exc).__name__)
                             history.clear()
                             reading=None
-                    economy=getattr(getattr(self.manager,'_continuous_vision',None),'mode',None)=='economy'
                     if economy:sample.clear()
-                    if not economy and time.monotonic()>=next_detection and (detector is None or not detector.is_alive()):
+                    if (not economy and time.monotonic()>=next_detection
+                            and (signature is None or signature!=detector_signature
+                                 or captured_at-last_detection>=8)
+                            and (detector is None or not detector.is_alive())):
                         next_detection=time.monotonic()+2
+                        detector_signature=signature
+                        last_detection=captured_at
                         ratio=min(1,480/raw.shape[1],480/raw.shape[0])
                         image=cv2.cvtColor(cv2.resize(raw,None,fx=ratio,fy=ratio),cv2.COLOR_BGRA2RGB)
                         detector=threading.Thread(target=classify,args=(image,seq),daemon=True)
@@ -1173,10 +1245,10 @@ class LivePreview:
                             logger.debug('Track unavailable: %s',type(exc).__name__)
                     scaled=cv2.resize(raw,(width,height)) if raw.shape[:2]!=(height,width) else raw
                     jpeg=encode('.jpg',cv2.cvtColor(scaled,cv2.COLOR_BGRA2BGR),[cv2.IMWRITE_JPEG_QUALITY,76])
-                    publish(dict(status='FRAME',backend=backend,seq=seq,image=jpeg,edges=encode('.png',edges) if self.show_edges else None,
+                    publish(dict(status='FRAME',backend=backend,seq=seq,image=jpeg,edges=encode('.png',edges) if show_edges else None,
                                  revision=revision,region=region,
-                                 shapes=shapes,focus=focus,objects=sample.get('result'),action_authorized=False))
-                    next_tick=max(next_tick+(.2 if economy or use_deskdive else .04),time.monotonic())
+                                 shapes=shapes,focus=focus,objects=sample.get('result'),stream=gate.summary(),action_authorized=False))
+                    next_tick=max(next_tick+gate.interval(economy=economy,special=use_deskdive,focal=hint is not None),time.monotonic())
                     with self.condition:
                         self.condition.wait_for(lambda:not self._active(key),max(0,next_tick-time.monotonic()))
         except Exception as exc:

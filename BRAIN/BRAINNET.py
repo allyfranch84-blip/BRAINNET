@@ -6627,6 +6627,8 @@ class BrainnetBridge:
                 from conversation_policy import split_visual_stream
                 marker=chr(96)*3+'brainnet-viz'
                 published_chars=0
+                from native_thinking import ContentBatcher
+                content_batcher=ContentBatcher()
                 thinking_chars=0
                 thinking_sent=0
                 thought_pending=''
@@ -6643,12 +6645,13 @@ class BrainnetBridge:
                     sequence+=1
                     thinking_sent+=len(delta)
                     thought_last=time.monotonic()
-                def publish(delta):
+                def publish(delta='',force=False):
                     nonlocal sequence,published_chars
                     if vehicle_stage=='chat_benchmark_direct':
                         delta=delta[:max(0,benchmark_limit-published_chars)]
-                    if not delta:return
                     published_chars+=len(delta)
+                    delta=content_batcher.feed(delta,force=force)
+                    if not delta:return
                     budget.check_active()
                     self._push_event('aios:stream',{'task_id':budget.task_id,
                         'message_id':message_id,'sequence':sequence,'channel':'CONTENT',
@@ -6667,6 +6670,7 @@ class BrainnetBridge:
                             visible,pending,hidden=split_visual_stream(pending,marker)
                             publish(visible)
                         elif fragment['channel']=='THINKING':
+                            publish(force=True)
                             if not thinking_chars:
                                 self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'HTTPInferenceBackend',
                                     'kind':'native_deliberation','state':'INFERENCE_RUNNING','timestamp':time.time(),
@@ -6683,6 +6687,7 @@ class BrainnetBridge:
                             reported_input_tokens = value if type(value) is int and value >= 0 else None
                     publish_thinking(True)
                     if not hidden:publish(pending)
+                    publish(force=True)
                 finally:
                     events.close()
                 if not ''.join(chunks).strip():

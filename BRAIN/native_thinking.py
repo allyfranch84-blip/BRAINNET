@@ -94,3 +94,27 @@ class NativeThinking:
             finally:
                 close=getattr(events,'close',None)
                 if callable(close):close()
+
+class ContentBatcher:
+    """Coalesce only already-validated visible text, not model generation.
+
+    First text is immediate; after that the GUI gets bounded small batches.
+    The caller flushes before a channel change and the terminal event.
+    Time bounds are evaluated on arriving fragments (no timer/thread).
+    """
+    def __init__(self,*,clock=time.monotonic,interval=.12,max_chars=96):
+        self.clock=clock
+        self.interval=interval
+        self.max_chars=max_chars
+        self.pending=''
+        self.last=None
+
+    def feed(self,text='',*,force=False):
+        self.pending+=text
+        now=self.clock()
+        if not self.pending:return ''
+        if not force and self.last is not None and len(self.pending)<self.max_chars and now-self.last<self.interval:
+            return ''
+        result,self.pending=self.pending,''
+        self.last=now
+        return result

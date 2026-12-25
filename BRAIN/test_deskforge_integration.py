@@ -32,6 +32,7 @@ def test_reject_malformed_or_other_action(raw):
 
 def test_native_model_request_is_one_current_image_and_abstract_target():
     transport=Mock(side_effect=[{'data':[{'id':'A:/Modelos/DeskForge/DeskForge-Q4_K_M.gguf'}]},
+        [{'id':0,'is_processing':False}],
         {'choices':[{'finish_reason':'stop','message':{'content':'pyautogui.click(0.5000, 0.5000)'}}],
          'usage':{'prompt_tokens':1040,'completion_tokens':24}}])
     text,usage=deskforge_query(capture(WINDOW['rect']),PLAN,10,transport=transport)
@@ -145,3 +146,30 @@ def test_primary_explicit_override_does_not_probe(monkeypatch):
     monkeypatch.setenv('BRAINNET_DESKFORGE','1')
     assert deskforge_enabled(transport=transport)
     transport.assert_not_called()
+
+def test_busy_remote_slot_does_not_send_another_image():
+    transport=Mock(side_effect=[{'data':[{'id':'deskforge'}]},
+                                [{'id':0,'is_processing':True}]])
+    with pytest.raises(ValueError,match='DESKFORGE_SLOT_BUSY'):
+        deskforge_query(capture(WINDOW['rect']),PLAN,10,transport=transport)
+    assert [c.args[0] for c in transport.call_args_list]==['GET','GET']
+
+def test_busy_local_flight_does_not_capture_or_reserve(monkeypatch):
+    import desktop_visual_grounding as visual
+    b=budget();cap=Mock();query=Mock()
+    assert visual._DESKFORGE_FLIGHT.acquire(blocking=False)
+    try:
+        r=locate_deskforge(WINDOW,MONITORS,PLAN,b,capture=cap,owner=lambda *_:True,
+                           valid=lambda _:True,query=query,memory_check=lambda:4*1024**3)
+    finally:visual._DESKFORGE_FLIGHT.release()
+    assert r['status']=='VISUAL_BUSY'
+    cap.assert_not_called();query.assert_not_called();b.reserve.assert_not_called()
+
+def test_flight_released_after_failed_inference():
+    import desktop_visual_grounding as visual
+    r=locate_deskforge(WINDOW,MONITORS,PLAN,budget(),capture=capture,owner=lambda *_:True,
+                       valid=lambda _:True,query=Mock(side_effect=TimeoutError()),
+                       memory_check=lambda:4*1024**3)
+    assert r['status']=='VISUAL_UNAVAILABLE'
+    assert visual._DESKFORGE_FLIGHT.acquire(blocking=False)
+    visual._DESKFORGE_FLIGHT.release()
