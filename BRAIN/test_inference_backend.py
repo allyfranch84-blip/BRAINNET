@@ -19,7 +19,7 @@ class Response:
         self.data, self.lines, self.status = data, iter(lines), status
     def __enter__(self): return self
     def __exit__(self, *args): pass
-    def read(self): return self.data
+    def read(self, size=-1): return self.data if size < 0 else self.data[:size]
     def readline(self): return next(self.lines, b'')
 
 
