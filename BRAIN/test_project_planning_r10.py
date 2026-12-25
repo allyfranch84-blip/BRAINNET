@@ -52,7 +52,7 @@ def test_web_generation_plan_before_code_and_real_write_only_after_approval(tmp_
     assert [x['path'] for x in d['files']]==['index.html','styles.css','app.js']
     assert len(calls)==3 and calls[0][1] is None and calls[1][1]=='coder'
     assert HTML in calls[1][0] and HTML in calls[2][0]
-    assert d['plan']['stages'][-1]['status']=='COMPLETE'
+    assert d['plan']['stages'][-1]['status'] in ('STATIC_VERIFIED','PARTIAL')
     assert not d['runtime_verified'] and not d['tests_executed']
     assert not list(tmp_path.iterdir())
     out=create_files(d,d['id'],tmp_path)
@@ -78,7 +78,7 @@ def test_python_legacy_still_has_plan_when_requested():
     calls=iter([result('def f(): return 1'),result('from solution import f\ndef test_f(): assert f()==1')])
     d=generate_project('faz uma calculadora',lambda *a:next(calls),lambda:None,kind='PYTHON',plan_infer=lambda _:result('invalid'))
     assert d['syntax']=='AST_VALID' and d['plan']['kind']=='PYTHON'
-    assert all(x['status']=='COMPLETE' for x in d['plan']['stages'])
+    assert all(x['status']=='COMPLETE' for x in d['plan']['stages'][:-1]) and d['plan']['stages'][-1]['status']=='STATIC_VERIFIED'
 
 def test_compound_cursor_plans_verify_before_advancing():
     p=compile_sequence('mova o mouse para a direita e depois para cima')
@@ -91,5 +91,5 @@ def test_actual_entrypoint_prioritizes_project_and_compound_cursor():
     tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8'))
     fn=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=='_send_command_observed')
     src=ast.unparse(fn)
-    assert src.index('result = self._prepare_editor_project(text, task_budget)')<src.index('result = deliberate(self, text,')
+    assert src.index('result = self._prepare_editor_project(text, task_budget, resume=project_resume, scope=command_chat_scope)')<src.index('result = deliberate(self, text,')
     assert src.index('result = self._run_owned_sequence_direct(owned_sequence, task_budget)')<src.index('result = deliberate(self, text,')

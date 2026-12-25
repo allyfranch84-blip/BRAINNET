@@ -3,6 +3,8 @@ import ast
 import hashlib
 import json
 import re
+import copy
+import threading
 import unicodedata
 import uuid
 from pathlib import Path
@@ -34,6 +36,51 @@ def project_kind(text):
 def implementation_request(text):
     return project_kind(text) is not None
 
+def project_resume_request(text):
+    if not isinstance(text,str):return False
+    q=' '.join(text.casefold().strip().rstrip('.!').split())
+    return q in ('continue o projeto','continuar o projeto','retome o projeto','retomar o projeto','continue projeto','continue a criação do projeto','continue a criacao do projeto')
+
+class ProjectDraftStore:
+    """One bounded, isolated draft and generation lease per user chat."""
+    def __init__(self,limit=12):
+        self.lock=threading.RLock()
+        self.limit=limit
+        self.drafts={}
+        self.running=set()
+
+    def begin(self,scope,question,*,resume=False):
+        with self.lock:
+            if scope in self.running:return 'BUSY',None
+            prior=self.drafts.get(scope)
+            if resume:
+                if prior is None:return 'MISSING',None
+                if prior.get('ready',False):return 'READY',copy.deepcopy(prior)
+            elif prior is not None:
+                if prior.get('ready',False) or prior.get('plan',{}).get('objective')!=question:
+                    return 'PENDING',copy.deepcopy(prior)
+            if prior is None and len(set(self.drafts)|self.running)>=self.limit:return 'FULL',None
+            self.running.add(scope)
+            return 'RUN',copy.deepcopy(prior)
+
+    def save(self,scope,draft):
+        with self.lock:
+            if scope not in self.running:raise ValueError('PROJECT_LEASE_LOST')
+            self.drafts[scope]=copy.deepcopy(draft)
+
+    def end(self,scope):
+        with self.lock:self.running.discard(scope)
+
+    def peek(self,scope):
+        with self.lock:return copy.deepcopy(self.drafts.get(scope))
+
+    def discard(self,scope,ident):
+        with self.lock:
+            if scope in self.running:raise ValueError('KERNEL_BUSY')
+            current=self.drafts.get(scope)
+            if current is None or current.get('id')!=ident:raise ValueError('DRAFT_NOT_FOUND')
+            self.drafts.pop(scope)
+
 def plan_schema():
     return {'type':'object','additionalProperties':False,'required':['goal','requirements','acceptance','assumptions'],
             'properties':{'goal':{'type':'string','maxLength':180},
@@ -58,7 +105,13 @@ def normalize_plan(question,kind,raw=None):
              ['Projeto Python independente no editor, sem executar código'])
     source='CAPABILITY_PROFILE'
     try:
-        value=json.loads(raw) if isinstance(raw,str) else None
+        def unique(pairs):
+            value={}
+            for key,item in pairs:
+                if key in value:raise ValueError('DUPLICATE_PLAN_FIELD')
+                value[key]=item
+            return value
+        value=json.loads(raw,object_pairs_hook=unique) if isinstance(raw,str) and len(raw)<=4096 else None
         if (isinstance(value,dict) and set(value)=={'goal','requirements','acceptance','assumptions'}
                 and isinstance(value['goal'],str) and 3<=len(value['goal'].strip())<=180
                 and all(isinstance(value[k],list) and (0 if k=='assumptions' else 2)<=len(value[k])<=5
@@ -128,6 +181,7 @@ def create_files(draft, ident, root):
     from native_editor_bridge import checked_path
     if not isinstance(draft, dict) or ident != draft.get('id') or not isinstance(ident, str) or len(ident) != 32 or any(c not in '0123456789abcdef' for c in ident):
         raise ValueError('DRAFT_NOT_FOUND')
+    if draft.get('ready',True) is not True:raise ValueError('PROJECT_INCOMPLETE')
     names=('index.html','styles.css','app.js') if draft.get('kind')=='WEB_STATIC' else ('solution.py','test_solution.py')
     files=draft.get('files')
     if not isinstance(files,list) or len(files)!=len(names):raise ValueError('DRAFT_CHANGED')

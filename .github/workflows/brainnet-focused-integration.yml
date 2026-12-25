@@ -38,7 +38,7 @@ jobs:
         run: python -m pytest -q BRAIN/test_p59_situated_desktop_intent.py -k control_resolution
       - name: DeskForge primary visual routing and owned pointer
         if: always()
-        run: python -m pytest -q BRAIN/test_deskforge_integration.py BRAIN/test_adaptive_cursor_motion.py BRAIN/test_efficient_stream_routing.py BRAIN/test_deskforge_lifecycle.py BRAIN/test_deskforge_focal_hotspots.py BRAIN/test_p59_ui_concept_schemas.py BRAIN/test_offline_startup.py BRAIN/test_supervisor_startup.py BRAIN/test_deskforge_compact_context.py BRAIN/test_deskforge_scene_r05.py BRAIN/test_deskforge_ports_r06.py BRAIN/test_deskforge_gaze_r06.py BRAIN/test_deskforge_scene_r07.py BRAIN/test_deskforge_residency_r08.py BRAIN/test_p0_everyday_routes_r09.py BRAIN/test_project_planning_r10.py BRAIN/test_editor_agent.py BRAIN/test_editor_generation.py
+        run: python -m pytest -q BRAIN/test_deskforge_integration.py BRAIN/test_adaptive_cursor_motion.py BRAIN/test_efficient_stream_routing.py BRAIN/test_deskforge_lifecycle.py BRAIN/test_deskforge_focal_hotspots.py BRAIN/test_p59_ui_concept_schemas.py BRAIN/test_offline_startup.py BRAIN/test_supervisor_startup.py BRAIN/test_deskforge_compact_context.py BRAIN/test_deskforge_scene_r05.py BRAIN/test_deskforge_ports_r06.py BRAIN/test_deskforge_gaze_r06.py BRAIN/test_deskforge_scene_r07.py BRAIN/test_deskforge_residency_r08.py BRAIN/test_p0_everyday_routes_r09.py BRAIN/test_project_planning_r10.py BRAIN/test_editor_agent.py BRAIN/test_editor_generation.py BRAIN/test_project_audit_r11.py
       - name: Free remote manual route (synthetic only)
         if: always()
         run: python -m pytest -q BRAIN/test_free_remote_manual.py

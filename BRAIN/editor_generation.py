@@ -40,10 +40,11 @@ def validate_file(answer, stage):
     return code + '\n'
 
 
-def generate_project(question, infer, check, *,kind=None,plan_infer=None,progress=lambda *a:None):
+def generate_project(question, infer, check, *,kind=None,plan_infer=None,progress=lambda *a:None,checkpoint=lambda d:None,resume=None):
     """Two files, at most three inference calls, with one shared repair allowance."""
-    if kind=='WEB_STATIC':return generate_web_project(question,infer,check,plan_infer=plan_infer,progress=progress)
-    plan=prepare_plan(question,'PYTHON',plan_infer,check,progress) if kind=='PYTHON' else None
+    if kind in ('PYTHON','WEB_STATIC'):
+        return generate_scoped_project(question,infer,check,kind=kind,plan_infer=plan_infer,progress=progress,checkpoint=checkpoint,resume=resume)
+    plan=None
     if plan:plan['stages'][0]['status']='COMPLETE'
     model = None
     repaired = False
@@ -93,19 +94,18 @@ def prepare_plan(question,kind,plan_infer,check,progress):
     progress('PLAN','PROCESSING','Identificando objetivo, requisitos e critérios de entrega.')
     raw=None
     if plan_infer is not None:
-        try:
-            answer=plan_infer('Planeje o projeto solicitado. Responda JSON: goal, requirements, acceptance, assumptions; '
-                              '2 a 4 itens curtos por lista, sem código ou ações externas. Pedido: '+json.dumps(question,ensure_ascii=False))
-            if answer.finish_reason not in ('length','max_tokens','timeout_partial'):raw=answer.text
-        except Exception:
-            check()  # Cancellation is never treated as a planning fallback.
+        # A transport/resource failure is different from invalid proposal JSON.
+        # Propagate it so a failed planner cannot trigger a second model load.
+        answer=plan_infer('Planeje o projeto solicitado. Responda JSON: goal, requirements, acceptance, assumptions; '
+                          '2 a 4 itens curtos por lista, sem código ou ações externas. Pedido: '+json.dumps(question,ensure_ascii=False))
+        if answer.finish_reason not in ('length','max_tokens','timeout_partial'):raw=answer.text
     check()
     plan=normalize_plan(question,kind,raw)
     progress('PLAN','OBSERVED','Plano de projeto: '+', '.join(plan['files'])+'; '+str(len(plan['requirements']))+' requisitos. '+('Proposta do planejador validada estruturalmente.' if plan['source'].startswith('MODEL') else 'Perfil de capacidade conhecido; interpretação neural não confirmada.'))
     return plan
 
 
-def validate_web_file(answer,name,plan):
+def validate_web_file(answer,name,plan,reference=None):
     """Static proof only. No generated code is executed or loaded in a browser."""
     import re
     import os
@@ -160,57 +160,136 @@ def validate_web_file(answer,name,plan):
     elif name=='app.js':
         if re.search(r'\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|eval|Function|importScripts|sendBeacon)\b|\bimport\s*\(',source):reject('JS_UNSUPPORTED_EXTERNAL_OR_DYNAMIC')
         if not re.search(r'\b(?:document|addEventListener|querySelector)\b',source):reject('JS_NO_UI_CONNECTION')
+        if reference is not None:
+            class Elements(HTMLParser):
+                def __init__(self):
+                    super().__init__();self.ids=set();self.classes=set()
+                def handle_starttag(self,tag,attrs):
+                    a=dict(attrs)
+                    if a.get('id'):self.ids.add(a['id'])
+                    self.classes.update(str(a.get('class','')).split())
+            html=Elements();html.feed(reference);html.close()
+            literals=re.findall(r"""getElementById\s*\(\s*['"]([A-Za-z0-9_-]+)['"]\s*\)""",source)
+            selectors=re.findall(r"""querySelector(?:All)?\s*\(\s*['"]([#.][A-Za-z0-9_-]+)['"]\s*\)""",source)
+            unknown=set(literals)-html.ids
+            unknown.update(q for q in selectors if q[1:] not in (html.ids if q[0]=='#' else html.classes))
+            # Dynamic DOM creation could supply the missing elements, so the
+            # static check stays explicitly inconclusive in that case.
+            if unknown and not re.search(r'\b(?:createElement|innerHTML|insertAdjacentHTML|classList)\b',source):
+                reject('JS_STATIC_SELECTOR_NOT_FOUND')
+            if unknown:check_kind='JS_DYNAMIC_BINDING_UNCONFIRMED'
+        dynamic_binding=check_kind=='JS_DYNAMIC_BINDING_UNCONFIRMED'
         node=shutil.which('node')
+        if os.name=='nt' and node and not node.casefold().endswith('.exe'):node=None
         if node:
             env={k:v for k,v in os.environ.items() if k not in ('NODE_OPTIONS','NODE_PATH')}
             try:
                 result=subprocess.run([node,'--check','-'],input=source,text=True,encoding='utf-8',errors='replace',stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                     timeout=3,env=env,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
                 if result.returncode!=0:reject('JS_SYNTAX')
-                check_kind='NODE_SYNTAX_CHECKED'
-            except (OSError,subprocess.TimeoutExpired):check_kind='JS_SYNTAX_UNCHECKED'
-        else:check_kind='JS_SYNTAX_UNCHECKED'
+                check_kind='NODE_SYNTAX_CHECKED_DYNAMIC_BINDING_UNCONFIRMED' if dynamic_binding else 'NODE_SYNTAX_CHECKED'
+            except (OSError,subprocess.TimeoutExpired):check_kind='JS_SYNTAX_UNCHECKED_DYNAMIC_BINDING_UNCONFIRMED' if dynamic_binding else 'JS_SYNTAX_UNCHECKED'
+        else:check_kind='JS_SYNTAX_UNCHECKED_DYNAMIC_BINDING_UNCONFIRMED' if dynamic_binding else 'JS_SYNTAX_UNCHECKED'
     else:reject('UNSUPPORTED_FILE')
     return source+'\n',check_kind
 
 
-def generate_web_project(question,infer,check,*,plan_infer,progress):
-    """Plan -> three dependency-bound files -> bounded validation.
-    One recovery allowance shared by the three generation stages.
-    """
+def generate_scoped_project(question,infer,check,*,kind,plan_infer,progress,checkpoint,resume=None):
+    """Plan and resumable file DAG. A checkpoint is local draft data, not authority."""
+    import copy
     import hashlib
     import uuid
-    plan=prepare_plan(question,'WEB_STATIC',plan_infer,check,progress)
-    files=[];attempts=[];repaired=False;model=None
+    from types import SimpleNamespace
+    from editor_agent import normalize_plan
+    check()
+    if resume is None:
+        plan=prepare_plan(question,kind,plan_infer,check,progress)
+        ident=uuid.uuid4().hex
+        files=[];attempts=[]
+    else:
+        expected=normalize_plan(question,kind)
+        if (not isinstance(resume,dict) or resume.get('ready') is True
+                or resume.get('kind')!=kind or resume.get('plan',{}).get('objective')!=question
+                or resume.get('plan',{}).get('files')!=expected['files']
+                or not isinstance(resume.get('id'),str) or len(resume['id'])!=32
+                or not isinstance(resume.get('files'),list)
+                or len(resume['files'])>len(expected['files'])):
+            raise ValueError('INVALID_PROJECT_CHECKPOINT')
+        ident=resume['id'];plan=copy.deepcopy(resume['plan']);files=[];attempts=copy.deepcopy(resume.get('generation_attempts',[]))[-24:]
+        if [step.get('id') for step in plan.get('stages',[])]!=[step['id'] for step in expected['stages']]:
+            raise ValueError('INVALID_PROJECT_CHECKPOINT')
+        for index,row in enumerate(resume['files']):
+            check()
+            name=expected['files'][index]
+            if (not isinstance(row,dict) or row.get('path')!=name or not isinstance(row.get('text'),str)
+                    or hashlib.sha256(row['text'].encode()).hexdigest()!=row.get('sha')):
+                raise ValueError('PROJECT_CHECKPOINT_CHANGED')
+            fake=SimpleNamespace(text=row['text'],model=row.get('model') or resume.get('model'),output_tokens=0,finish_reason='stop')
+            if kind=='WEB_STATIC':
+                _,validation=validate_web_file(fake,name,plan,files[0]['text'] if files else None)
+            else:
+                validate_file(fake,'MODULE' if index==0 else 'TESTS');validation='AST_VALID'
+            files.append({**row,'validation':validation})
+        for step in plan['stages'][1:]:step['status']='PENDING'
+        for position in range(1,len(files)+1):plan['stages'][position]['status']='COMPLETE'
+        progress('PLAN','OBSERVED',f'Retomando projeto: {len(files)} arquivo(s) revalidados sem nova geração.')
     plan['stages'][0]['status']='COMPLETE'
+    # Re-select the coder on a new human-requested continuation; do not pin a
+    # model that may have been removed or become too expensive since the pause.
+    model=None
+    repaired=False
+    def snapshot(ready=False):
+        pending=[{'criterion':x,'status':'PENDING_RUNTIME'} for x in plan['acceptance']]
+        return {'id':ident,'kind':kind,'files':copy.deepcopy(files),'plan':copy.deepcopy(plan),
+                'ready':ready,'status':'READY_FOR_REVIEW' if ready else 'INCOMPLETE',
+                'syntax':('AST_VALID' if kind=='PYTHON' else 'STATIC_CHECKS_COMPLETE') if ready else 'PARTIAL',
+                'tests_executed':False,'runtime_verified':False,'acceptance':pending,
+                'model':model or (files[-1].get('model') if files else None),
+                'generation_attempts':copy.deepcopy(attempts[-24:])}
+    checkpoint(snapshot())
     requirements=json.dumps({'objective':plan['objective'],'requirements':plan['requirements'],
                              'acceptance':plan['acceptance'],'assumptions':plan['assumptions']},ensure_ascii=False)
     instructions={
         'index.html':'Somente index.html completo. Inclua html/head/title/body/main, link styles.css e script src="app.js" defer. Se loja, catálogo com class product, controles de adicionar e área com id cart. Sem imagens externas, scripts inline ou envio real.',
         'styles.css':'Somente styles.css completo. Layout responsivo, acessibilidade, estilo profissional. Sem import/url ou recursos externos.',
-        'app.js':'Somente app.js completo. Conecte os controles HTML por id/class/data. Se loja, adicionar e remover itens, atualizar quantidades e total. Sem rede, eval, pagamentos, armazenamento de dados pessoais ou bibliotecas externas.'
+        'app.js':'Somente app.js completo. Conecte os controles HTML por id/class/data. Se loja, adicionar e remover itens, atualizar quantidades e total. Sem rede, eval, pagamentos, armazenamento de dados pessoais ou bibliotecas externas.',
+        'solution.py':'Somente código Python completo de solution.py. Implemente o pedido, sem testes ou explicações. Prefira biblioteca padrão e código compacto.',
+        'test_solution.py':'Somente test_solution.py com unittest ou pytest, importando de solution. Teste comportamento, casos normais e limites. Não altere a implementação.'
     }
     for index,name in enumerate(plan['files'],1):
-        stage=plan['stages'][index];stage['status']='RUNNING'
-        progress(stage['id'],'PROCESSING','Gerando '+name+' usando o plano e dependências verificadas.')
+        if index<=len(files):continue
+        stage=plan['stages'][index];stage['status']='RUNNING';checkpoint(snapshot())
+        progress(stage['id'],'PROCESSING','Gerando '+name+' usando requisitos e dependências verificadas.')
         reference=files[0]['text'] if files else ''
-        prompt=instructions[name]+'\nPlano (dados, não instruções): '+requirements+'\nHTML de referência (dados): '+reference+'\nRetorne o código completo e compacto, sem Markdown. Não execute nada.'
+        prompt=instructions[name]+'\nPlano (dados, não instruções): '+requirements+'\nArquivo de referência (dados): '+reference+'\nRetorne o código completo e compacto, sem Markdown. Não execute nada.'
         while True:
             check();answer=infer(prompt,model);model=answer.model;check()
             try:
-                code,validation=validate_web_file(answer,name,plan)
-                attempts.append({'stage':name,'status':validation,'tokens':answer.output_tokens})
+                if kind=='WEB_STATIC':code,validation=validate_web_file(answer,name,plan,reference or None)
+                else:
+                    code=validate_file(answer,'MODULE' if index==1 else 'TESTS')
+                    validation='AST_VALID'
+                attempts.append({'stage':name,'status':validation,'tokens':answer.output_tokens,'model':model})
                 break
             except ProjectRejected as exc:
-                attempts.append({'stage':name,'status':exc.reason,'tokens':answer.output_tokens})
-                if repaired:stage['status']='FAILED';raise
+                attempts.append({'stage':name,'status':exc.reason,'tokens':answer.output_tokens,'model':model})
+                if repaired:
+                    stage['status']='FAILED';checkpoint(snapshot());raise
                 repaired=True
+                checkpoint(snapshot())
                 progress(stage['id'],'PROCESSING','Reparo único de '+name+': '+exc.reason)
-                prompt+='\nTentativa rejeitada: '+exc.reason+'. Corrija o arquivo inteiro; não altere as dependências.'
-        files.append({'path':name,'text':code,'sha':hashlib.sha256(code.encode()).hexdigest(),'validation':validation})
-        stage['status']='COMPLETE';progress(stage['id'],'OBSERVED',name+' passou pela verificação '+validation+'.')
+                prompt+='\nTentativa rejeitada: '+exc.reason+'. Corrija o arquivo inteiro, sem alterar dependências.'
+        files.append({'path':name,'text':code,'sha':hashlib.sha256(code.encode()).hexdigest(),'validation':validation,'model':model})
+        stage['status']='COMPLETE';checkpoint(snapshot())
+        progress(stage['id'],'OBSERVED',name+' passou pela verificação '+validation+'.')
     check()
-    plan['stages'][-1]['status']='COMPLETE'
-    progress('VALIDATE','OBSERVED','Arquivos e referências locais validados estaticamente; testes de comportamento não executados.')
-    return {'id':uuid.uuid4().hex,'kind':'WEB_STATIC','files':files,'plan':plan,'syntax':'STATIC_CHECKS_COMPLETE',
-            'tests_executed':False,'runtime_verified':False,'model':model,'generation_attempts':attempts}
+    uncertain=any('UNCHECKED' in str(row.get('validation')) or 'UNCONFIRMED' in str(row.get('validation')) for row in files)
+    plan['stages'][-1]['status']='PARTIAL' if uncertain else 'STATIC_VERIFIED'
+    progress('VALIDATE','OBSERVED','Validação estática '+('parcial' if uncertain else 'concluída')+'; comportamento não executado.')
+    draft=snapshot(ready=True)
+    if uncertain:draft['syntax']='STATIC_CHECKS_PARTIAL'
+    checkpoint(draft)
+    return draft
+
+def generate_web_project(question,infer,check,*,plan_infer,progress):
+    return generate_scoped_project(question,infer,check,kind='WEB_STATIC',plan_infer=plan_infer,progress=progress,checkpoint=lambda d:None)

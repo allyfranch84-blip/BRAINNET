@@ -41,8 +41,8 @@ def grounded_fast_path(text):
     from system_intent import start_menu_open_request
     from visual_attention import screen_scene_request
     from owned_command_sequence import compile_sequence
-    from editor_agent import project_kind
-    if start_menu_open_request(text) or screen_scene_request(text) is not None or compile_sequence(text) is not None or project_kind(text) is not None:return True
+    from editor_agent import project_kind,project_resume_request
+    if start_menu_open_request(text) or screen_scene_request(text) is not None or compile_sequence(text) is not None or project_kind(text) is not None or project_resume_request(text):return True
     from monitor_navigation import monitor_move_intent
     from situated_web_intent import explicit_click_reference
     if capability_query(text) or artifact_intent(text) is not None or own_cursor_intent(text) is not None or monitor_move_intent(text) is not None or explicit_click_reference(text) is not None:return True

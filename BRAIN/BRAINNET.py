@@ -864,27 +864,28 @@ class BrainnetBridge:
         from moac_discourse import mechanism_request, PLAN_TOKENS as DISCOURSE_TOKENS, PLAN_TIMEOUT as DISCOURSE_TIMEOUT
         trial=topic_command(text)
         chat_mode=getattr(self,'_vehicle_chat_mode','auto')
-        from editor_agent import implementation_request,project_kind
+        from editor_agent import project_kind,project_resume_request
         from workspace_note_chat import selected_surface,surface_turn
         surface=selected_surface(workspace_context)
         from cognitive_long_reading import eligible as long_reading_eligible, MAX_CHUNKS, EXTRACT_TOKENS, SYNTHESIS_TOKENS
         from situated_web_intent import scoped_composition, explicit_composition
-        long_reading_request=(getattr(self._kernel,'minimal_mode',False) and chat_mode=='auto'
+        project_profile=project_kind(text)
+        project_resume=project_resume_request(text)
+        project_requested=bool(project_profile or project_resume)
+        long_reading_request=(not project_requested and getattr(self._kernel,'minimal_mode',False) and chat_mode=='auto'
                               and surface is None and long_reading_eligible(text) and scoped_composition(text) is None
                               and explicit_composition(text) is None)
-        project_profile=project_kind(text)
-        editor_request=(not long_reading_request and getattr(self._kernel,'minimal_mode',False) and chat_mode=='auto'
-                        and (surface is None or surface["surface"]=="editor")
-                        and not getattr(self,'_workspace_context_ids',()) and implementation_request(text))
+        editor_request=(project_requested and (surface is None or surface["surface"]=="editor")
+                        and not getattr(self,'_workspace_context_ids',()))
         discourse_request=mechanism_request(text) if chat_mode=='auto' else None
         # Reserve planning + direct fallback only for eligible ordinary prose.
         chat_extra=0
         if (getattr(self._kernel,'minimal_mode',False)
                 and isinstance(getattr(self,'_active_workspace_chat',None),str)
-                and chat_mode in ('auto','hibrido') and chat_plan_eligible(text)):
+                and not project_requested and chat_mode in ('auto','hibrido') and chat_plan_eligible(text)):
             chat_extra=PLAN_LIMIT
             task_deadline+=PLAN_TIMEOUT
-        if discourse_request:
+        if discourse_request and not project_requested:
             from conversation_policy import conversation_generation
             # Prefer a substantive explanation even when AUTO chose FAST;
             # explicit operator output overrides remain authoritative.
@@ -898,14 +899,14 @@ class BrainnetBridge:
             # Separate planning and baseline budgets; no motor limit changes.
             task_deadline={'antes':TIMEOUT,'plano':PLAN_TIMEOUT,'comparar':BASE_TIMEOUT}[trial[0]]
         if editor_request:
-            chat_extra=max(chat_extra,5000 if project_profile=='WEB_STATIC' else 4300)
-            task_deadline=max(task_deadline,360 if project_profile=='WEB_STATIC' else 300)
+            chat_extra=max(chat_extra,5000 if project_profile=='WEB_STATIC' or project_resume else 4300)
+            task_deadline=max(task_deadline,360 if project_profile=='WEB_STATIC' or project_resume else 300)
         from cognitive_artifact_intent import artifact_intent
         artifact=artifact_intent(text)
-        if artifact and artifact.kind=='observed_visual':
+        if not project_requested and artifact and artifact.kind=='observed_visual':
             task_deadline=max(task_deadline,80)
             chat_extra=max(chat_extra,1400)
-        if artifact and artifact.kind=='conceptual_visual':
+        if not project_requested and artifact and artifact.kind=='conceptual_visual':
             from conversation_policy import visual_generation_limits
             extended_generation=visual_generation_limits(effective)
             task_deadline=extended_generation['task_timeout']
@@ -931,7 +932,7 @@ class BrainnetBridge:
         from cognitive_research import relation_question
         relation_research=relation_question(text) if chat_mode=='auto' else ()
         if (getattr(self._kernel,'minimal_mode',False) and chat_mode=='auto'
-                and (public_question(text) or relation_research) and _load_app_config().get('research_auto',True) is True):
+                and not project_requested and (public_question(text) or relation_research) and _load_app_config().get('research_auto',True) is True):
             from cognitive_research import PLAN_TOKENS as RP, EXPLAIN_TOKENS as RE, AUDIT_TOKENS as RA
             chat_extra=max(chat_extra,RP+RE+RA+(RP if relation_research else 0))
             task_deadline=max(task_deadline,300)
@@ -997,7 +998,9 @@ class BrainnetBridge:
                     result=(free_remote_command(text,task_budget) if not surface and not _shell_browser_for_command.get() and not (isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision')
                         else {'status':'FREE_REMOTE_SCOPE_REJECTED','reply':'Abra o chat comum para uma pergunta pública isolada. Nenhum conteúdo foi enviado.','logs':[],'dispatched':False,'semantic_learning_blocked':True,'moac_diagnostic':True})
                 elif isinstance(workspace_context,dict) and workspace_context.get('surface')=='vision':
-                    result=self._vision_chat(text,workspace_context)
+                    if project_requested:
+                        result={'status':'PROJECT_SCOPE_REQUIRED','reply':'A visão é somente leitura. Abra o chat comum ou o editor sem arquivo vinculado para criar ou retomar o projeto.','logs':[],'dispatched':False,'semantic_learning_blocked':True}
+                    else:result=self._vision_chat(text,workspace_context)
                 elif not surface and re.match(r'^/mem[oó]ria\s+(individual|coletiva)\b',text.strip(),re.I):
                     from workspace_note_chat import selective_memory_turn,reply as memory_reply
                     result=selective_memory_turn(self,text) or memory_reply('CLARIFICATION_REQUIRED','Abra uma conversa e informe a lembrança.')
@@ -1037,14 +1040,17 @@ class BrainnetBridge:
                         ' '.join(text.casefold().split()))):
                     result=self._read_visible_content(number=int(display_query[1]),
                         describe_pixels=text.strip().casefold().startswith('descreva'))
+                elif project_requested:
+                    if editor_request:
+                        result=self._prepare_editor_project(text,task_budget,resume=project_resume,scope=command_chat_scope)
+                    else:
+                        result={'status':'PROJECT_SCOPE_REQUIRED','reply':'Identifiquei um pedido de projeto. Abra o chat comum ou um editor sem arquivo vinculado para criar ou retomar um projeto independente; não alterei a nota ou os arquivos atuais.','logs':[],'dispatched':False,'semantic_learning_blocked':True}
                 elif surface and surface["surface"]=="notes" and artifact and artifact.kind in ("conceptual_visual","factual_chart"):
                     result=self._natural_chart(text) if artifact.kind=="factual_chart" else self._generate_explanatory_visual(text)
                     result["semantic_learning_blocked"]=True
                 elif surface and surface["surface"]=="notes" and not text.strip().startswith("/"):
                     result=surface_turn(self,text,surface)
                     if result is not None:result["semantic_learning_blocked"]=True
-                elif editor_request:
-                    result=self._prepare_editor_project(text,task_budget)
                 elif artifact and artifact.kind=='observed_visual':
                     from cognitive_artifact_intent import observed_visual_source
                     result=self._draw_situated_browser(observed_visual_source(text))
@@ -6482,45 +6488,67 @@ class BrainnetBridge:
                             moac_diagnostic=True)
         return response('VEHICLE_STATUS',summary_metrics(record,record.get('after')),moac_diagnostic=True)
 
-    def _prepare_editor_project(self, question, budget):
+    def _editor_project_store(self):
+        from editor_agent import ProjectDraftStore
+        return self.__dict__.setdefault('_editor_project_drafts',ProjectDraftStore())
+
+    def _prepare_editor_project(self, question, budget,*,resume=False,scope=None):
         from editor_generation import generate_project, ProjectRejected
         from editor_agent import project_kind,plan_schema
         from inference_backend import InferenceError
+        from adaptive_resource_controller import BudgetExhausted
         def reply(status, text, **extra):
             return {'status':status,'reply':text,'logs':[],'dispatched':False,
                     'goal_verified':False,'semantic_learning_blocked':True,**extra}
-        pending=getattr(self,'_editor_agent_draft',None)
-        if pending:
-            return reply('EDITOR_PROJECT_DRAFT','Há um projeto aguardando revisão no editor. Crie os arquivos ou descarte o rascunho antes de solicitar outro.',editor_draft_id=pending['id'])
-        kind=project_kind(question)
-        if kind is None:return reply('TARGET_REQUIRED','O tipo de artefato não foi confirmado.')
-        def progress(stage,status,message):
-            self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'editor_project',
-                'kind':'route_decision','stage':stage,'state':status,'timestamp':time.time(),'summary':message})
-        def plan_infer(prompt):
-            return self._budgeted_conversation(prompt,return_result=True,structured_intent=True,
-                intent_schema=plan_schema(),specialist_question=question)
-        def infer(prompt, model):
-            return self._budgeted_conversation(prompt,return_result=True,
-                vehicle_stage='editor_file',specialist_question=question,vehicle_model=model)
+        if scope is None:scope=getattr(self,'_active_workspace_chat',None)
+        store=self._editor_project_store()
+        state,pending=store.begin(scope,question,resume=resume)
+        if state=='BUSY':return reply('BUSY','Já existe uma geração de projeto em andamento nesta conversa.')
+        if state=='FULL':return reply('TARGET_REQUIRED','A memória de projetos está cheia. Revise ou descarte um rascunho antes de iniciar outro.')
+        if state=='MISSING':return reply('TARGET_REQUIRED','Não encontrei projeto incompleto nesta conversa.')
+        if state in ('READY','PENDING'):
+            instruction='Revise e crie os arquivos ou descarte o rascunho.' if pending.get('ready') else 'Para retomar as etapas verificadas, diga “continue o projeto”; ou descarte o rascunho.'
+            return reply('EDITOR_PROJECT_DRAFT','Já existe um projeto nesta conversa. '+instruction,editor_draft_id=pending['id'])
         try:
-            draft=generate_project(question,infer,budget.check_active,kind=kind,plan_infer=plan_infer,progress=progress)
-        except ProjectRejected as exc:
-            return reply('INCOMPLETE',f'Projeto rejeitado na etapa {exc.stage}: {exc.reason}. Modelo: {exc.model}; tokens: {exc.tokens}. A tentativa de reparo não foi suficiente. Nenhum arquivo criado ou teste executado.',editor_failure={'stage':exc.stage,'reason':exc.reason,'model':exc.model,'tokens':exc.tokens})
-        except (ValueError,SyntaxError,TypeError,InferenceError,RecursionError) as exc:
-            return reply('INCOMPLETE','Falha na geração do projeto: '+type(exc).__name__+'. Nenhum arquivo criado ou teste executado.',editor_failure={'reason':type(exc).__name__})
-        budget.check_active()
-        self._editor_agent_draft=draft
-        attempts=draft['generation_attempts']
-        plan=draft.get('plan') or {}
-        filenames=', '.join(row['path'] for row in draft['files'])
-        requirement_lines='\n'.join('- '+r for r in plan.get('requirements',[]))
-        description=('Verificações estáticas dos arquivos e referências locais concluídas; comportamento no navegador ainda não testado.' if kind=='WEB_STATIC'
-                     else 'Sintaxe e estrutura dos testes verificadas; testes não executados.')
-        summary=f'Preparei {filenames} no editor local com {draft["model"]}, em {len(attempts)} tentativas de geração de arquivos. {description}'
-        if requirement_lines:summary+='\n\n**Requisitos do plano:**\n'+requirement_lines
-        summary+='\n\nRevise os arquivos e confirme a criação local. Nenhum pagamento, publicação ou execução foi realizado.' if kind=='WEB_STATIC' else '\n\nRevise os arquivos e confirme a criação.'
-        return reply('EDITOR_PROJECT_DRAFT',summary,editor_draft_id=draft['id'],editor_model=draft['model'],editor_generation=attempts,project_plan=plan)
+            if pending is not None:question=pending['plan']['objective']
+            kind=project_kind(question)
+            if kind is None:return reply('TARGET_REQUIRED','O tipo de artefato não foi confirmado.')
+            def progress(stage,status,message):
+                self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'editor_project',
+                    'kind':'route_decision','stage':stage,'state':status,'timestamp':time.time(),'summary':message})
+            def plan_infer(prompt):
+                return self._budgeted_conversation(prompt,return_result=True,structured_intent=True,
+                    intent_schema=plan_schema(),specialist_question=question)
+            def infer(prompt, model):
+                return self._budgeted_conversation(prompt,return_result=True,
+                    vehicle_stage='editor_file',specialist_question=question,vehicle_model=model)
+            try:
+                draft=generate_project(question,infer,budget.check_active,kind=kind,plan_infer=plan_infer,
+                    progress=progress,checkpoint=lambda value:store.save(scope,value),resume=pending)
+            except (ProjectRejected,BudgetExhausted,ValueError,SyntaxError,TypeError,InferenceError,RecursionError) as exc:
+                reason=getattr(exc,'reason',type(exc).__name__)
+                stage=getattr(exc,'stage','PLAN_OR_GENERATION')
+                logger.warning('[EDITOR_PROJECT] checkpoint stage=%s reason=%s',stage,reason)
+                partial=store.peek(scope)
+                if partial is not None and not partial.get('ready'):
+                    for step in partial['plan']['stages']:
+                        if step['status']=='RUNNING':step['status']='PAUSED' if isinstance(exc,BudgetExhausted) else 'FAILED'
+                    partial['failure']={'stage':stage,'reason':reason}
+                    store.save(scope,partial)
+                    return reply('EDITOR_PROJECT_DRAFT',f'Projeto interrompido em {stage}: {reason}. Preservei {len(partial["files"])} arquivo(s) validados e o plano nesta conversa. Nenhum arquivo foi criado no disco. Diga “continue o projeto” para retomar.',
+                        editor_draft_id=partial['id'],project_plan=partial['plan'],editor_failure=partial['failure'])
+                return reply('INCOMPLETE','O projeto não avançou: '+reason+'. Nenhum arquivo criado nem teste executado.',editor_failure={'stage':stage,'reason':reason})
+            attempts=draft['generation_attempts']
+            plan=draft.get('plan') or {}
+            filenames=', '.join(row['path'] for row in draft['files'])
+            requirement_lines='\n'.join('- '+r for r in plan.get('requirements',[]))
+            description=('Verificação estática '+('parcial' if draft.get('syntax')=='STATIC_CHECKS_PARTIAL' else 'concluída')+'; comportamento no navegador ainda não testado.' if kind=='WEB_STATIC'
+                         else 'Sintaxe e estrutura verificadas; testes não executados.')
+            summary=f'Preparei {filenames} no editor local com {draft["model"]}, em {len(attempts)} tentativas de geração de arquivos. {description}'
+            if requirement_lines:summary+='\n\n**Requisitos do plano:**\n'+requirement_lines
+            summary+='\n\nRevise os arquivos e confirme a criação local. Nenhum pagamento, publicação ou execução foi realizado.' if kind=='WEB_STATIC' else '\n\nRevise os arquivos e confirme a criação.'
+            return reply('EDITOR_PROJECT_DRAFT',summary,editor_draft_id=draft['id'],editor_model=draft['model'],editor_generation=attempts,project_plan=plan)
+        finally:store.end(scope)
 
     def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False, structured_intent=False, visual_kind=None, vehicle_stage=None, vehicle_model=None, vehicle_progress=None, benchmark_limit=None, specialist_question=None, intent_schema=None):
         """Main conversational inference; no retry or implicit backend fallback."""
@@ -6557,7 +6585,7 @@ class BrainnetBridge:
         if vehicle_stage=='editor_project':
             limits={**limits,'num_predict':2400,'num_ctx':4096,'timeout':170}
         if vehicle_stage=='editor_file':
-            limits={**limits,'num_predict':1200,'num_ctx':4096,'timeout':95}
+            limits={**limits,'num_predict':1200,'num_ctx':8192 if len(prompt)>5000 else 4096,'timeout':95}
         if vehicle_stage=='public_study':
             limits={**limits,'num_predict':1024,'num_ctx':4096,'timeout':120}
         if vehicle_stage in ('research_plan','research_explain','research_audit'):
@@ -8606,21 +8634,23 @@ class BrainnetBridge:
             operations['terminal']=terminal
         try:
             if operation in ('agent_draft','agent_create','agent_discard'):
+                scope=getattr(self,'_active_workspace_chat',None)
+                store=self._editor_project_store()
                 if operation=='agent_draft' and not args:
-                    return {'ok':True,'draft':getattr(self,'_editor_agent_draft',None)}
+                    return {'ok':True,'draft':store.peek(scope)}
                 if operation=='agent_draft' or set(args)!={'id'}:
                     return {'ok':False,'error':'INVALID_EDITOR_OPERATION'}
                 lock=getattr(self._kernel,'_runtime_task_lock',None)
                 if lock is None:return {'ok':False,'error':'KERNEL_UNAVAILABLE'}
                 with lock:
                     if self._kernel._runtime_tasks:return {'ok':False,'error':'KERNEL_BUSY'}
-                    draft=getattr(self,'_editor_agent_draft',None)
+                    draft=store.peek(scope)
                     if not draft or args['id']!=draft['id']:return {'ok':False,'error':'DRAFT_NOT_FOUND'}
                     if operation=='agent_create':
                         from editor_agent import create_files
                         result=create_files(draft,args['id'],editor.ROOT)
                     else:result={'ok':True,'status':'DRAFT_DISCARDED'}
-                    self._editor_agent_draft=None
+                    store.discard(scope,args['id'])
                     return result
             # Public GUI methods never accept a caller-supplied workspace root or executable.
             if operation not in operations or 'root' in args:return {'ok':False,'error':'INVALID_EDITOR_OPERATION'}
