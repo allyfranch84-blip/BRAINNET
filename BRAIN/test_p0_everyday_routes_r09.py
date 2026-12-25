@@ -772,3 +772,59 @@ def test_live_search_never_treats_reference_or_empty_aumid_as_process_identity()
     source=Path(__file__).with_name('ui_motor_context.py').read_text(encoding='utf-8')
     assert "if not same and self.app.get('identity_kind')!='LIVE_SEARCH_REFERENCE':" in source
     assert "same=bool(self.app.get('id'))" in source
+
+
+def test_search_result_with_nested_label_and_category_and_detail_open_button():
+    from ui_motor_context import select_search_targets
+    def row(parent,name,kind,**kw):
+        return {'parent':parent,'name':name,'type':kind,'eligible':True,**kw}
+    rows=[row(None,'Search','WindowControl'),row(0,'Melhor correspondência','GroupControl'),
+          row(1,'','ListItemControl',selected=True),row(2,'Calculadora','TextControl'),
+          row(2,'Aplicativo','TextControl'),row(0,'','PaneControl'),
+          row(5,'Calculadora','TextControl'),row(5,'Aplicativo','TextControl'),
+          row(5,'Abrir','ButtonControl',focusable=True)]
+    assert select_search_targets('calculadora',rows)==([(8,'OPEN_BUTTON')],'LOCAL_APP_OPEN_BUTTON')
+    assert select_search_targets('calculadora',rows[:5])==([(2,'APP_ROW')],'LOCAL_APP_ROW')
+    rows[4]['name']='Resultado da Web'
+    assert select_search_targets('calculadora',rows[:5])[0]==[]
+    assert select_search_targets('paint',rows)[0]==[]
+
+
+def test_search_ambiguity_does_not_activate_open_button_or_enter():
+    from ui_motor_context import select_search_targets
+    def row(parent,name,kind):return {'parent':parent,'name':name,'type':kind,'eligible':True}
+    rows=[row(None,'Search','WindowControl'),row(0,'Aplicativos','GroupControl'),
+          row(1,'Calculadora','ListItemControl'),row(1,'Calculadora','ListItemControl'),
+          row(0,'','PaneControl'),row(4,'Calculadora','TextControl'),
+          row(4,'Aplicativo','TextControl'),row(4,'Abrir','ButtonControl')]
+    assert select_search_targets('calculadora',rows)==([], 'LOCAL_APP_RESULT_AMBIGUOUS')
+    # A generic Open button without the actual app label/category is not bound.
+    assert select_search_targets('calculadora',[row(None,'Search','WindowControl'),row(0,'Abrir','ButtonControl')])[0]==[]
+
+
+@pytest.mark.parametrize('route,focus,selected,query,invoke,expected',[
+    ('OPEN_BUTTON',False,False,False,True,'OPEN_BUTTON_INVOKED'),
+    ('APP_ROW',True,False,False,False,'LOCAL_APP_RESULT_ENTER_ONCE'),
+    ('APP_ROW',False,True,True,False,'LOCAL_APP_RESULT_ENTER_ONCE'),
+    ('APP_ROW',False,True,False,False,'APP_RESULT_NOT_ACTUATABLE'),
+])
+def test_search_activation_uses_only_bound_button_or_verified_enter(monkeypatch,route,focus,selected,query,invoke,expected):
+    import ui_motor_context as mc
+    from contextlib import nullcontext
+    monkeypatch.setitem(sys.modules,'uiautomation',SimpleNamespace(UIAutomationInitializerInThread=lambda:nullcontext()))
+    monkeypatch.setitem(sys.modules,'win32gui',SimpleNamespace(WindowFromPoint=lambda p:55))
+    monkeypatch.setitem(sys.modules,'win32process',SimpleNamespace(GetWindowThreadProcessId=lambda hwnd:(1,5)))
+    monkeypatch.setitem(sys.modules,'psutil',SimpleNamespace(Process=lambda pid:SimpleNamespace(name=lambda:'SearchHost.exe')))
+    adapter=object.__new__(mc._StartAppAdapter)
+    adapter.app={'name':'Calculadora'};adapter.budget=task();adapter._shell_focus=Mock(return_value=55)
+    adapter._check=Mock();adapter.effector=SimpleNamespace(send_hotkey=Mock(return_value=True))
+    invoke_method=Mock()
+    node=SimpleNamespace(HasKeyboardFocus=focus,IsKeyboardFocusable=False,
+        GetInvokePattern=lambda:SimpleNamespace(pattern=True,Invoke=invoke_method) if invoke else None)
+    adapter._selected=Mock(return_value=selected);adapter._query_has_focus=Mock(return_value=query)
+    adapter._result_nodes=Mock(return_value=[((5,(1,2),(10,10,100,50),route),node)])
+    result=adapter.select_app()
+    assert result['code']==expected
+    if invoke:invoke_method.assert_called_once();adapter.effector.send_hotkey.assert_not_called()
+    elif expected=='LOCAL_APP_RESULT_ENTER_ONCE':adapter.effector.send_hotkey.assert_called_once_with(['enter'])
+    else:adapter.effector.send_hotkey.assert_not_called();assert not result['dispatched']

@@ -599,22 +599,93 @@ def live_search_reference(target):
     return None
 
 
+_APP_CATEGORY=frozenset(('app','aplicativo','aplicacao','application','apps','aplicativos','aplicacoes','applications',
+    'desktop app','aplicativo de area de trabalho','aplicativo da microsoft store','microsoft store app'))
+_WEB_CATEGORY=frozenset(('web','site','website','pesquisar na web','search the web','resultado da web','web result','resultados da web'))
+_SEARCH_ROW_TYPES=frozenset(('ButtonControl','ListItemControl','MenuItemControl','DataItemControl','CustomControl','GroupControl','PaneControl'))
+
+
+def _search_parts(name):
+    return [normalize(p) for line in str(name or '').splitlines() for p in line.split(',') if p.strip()]
+
+
 def search_result_match(label,name,app_marker):
     """Require category evidence to distinguish the local app from web results."""
     from intent_grounding import canonical_app
-    parts=[p.strip() for p in normalize(name).split(',') if p.strip()]
-    if not parts:return False
-    markers=('app','aplicativo','aplicacao','application')
-    category=app_marker or any(p in markers for p in parts[1:])
+    parts=_search_parts(name)
+    if not parts or any(p in _WEB_CATEGORY for p in parts):return False
+    category=app_marker or any(p in _APP_CATEGORY for p in parts[1:])
     native_name=normalize(label)
     candidate=parts[0]
-    for marker in markers:
+    for marker in sorted(_APP_CATEGORY,key=len,reverse=True):
         if candidate.endswith(' '+marker):
             candidate=candidate[:-(len(marker)+1)];category=True;break
     if candidate!=native_name:
         a,b=canonical_app(candidate),canonical_app(native_name)
         if not a or a!=b:return False
     return bool(category)
+
+
+def select_search_targets(label,rows):
+    """Ground a local search result from its UIA hierarchy, not app-specific coordinates.
+
+    Rows are shell-owned snapshots. Identical labels in unrelated web results
+    never confer authority; a detail button needs a bounded matching app pane.
+    """
+    children={}
+    for i,row in enumerate(rows):children.setdefault(row.get('parent'),[]).append(i)
+    def subtree(i,depth):
+        found=[i];front=[i]
+        for _ in range(depth):
+            front=[ch for p in front for ch in children.get(p,())]
+            found+=front
+        return found
+    def parents(i,depth):
+        result=[]
+        for _ in range(depth):
+            i=rows[i].get('parent')
+            if i is None:break
+            result.append(i)
+        return result
+    def visible(i):return bool(rows[i].get('eligible'))
+    def label_at(i):return visible(i) and search_result_match(label,rows[i].get('name'),True)
+    def category_at(i):return visible(i) and normalize(rows[i].get('name')) in _APP_CATEGORY
+    def web_at(i):return visible(i) and any(p in _WEB_CATEGORY for p in _search_parts(rows[i].get('name')))
+    def has_app(i,region):
+        return (any(label_at(j) for j in region) and not any(web_at(j) for j in region)
+                and (any(search_result_match(label,rows[j].get('name'),False) for j in region if visible(j))
+                     or any(category_at(j) for j in region)
+                     or any(category_at(j) for j in parents(i,3))))
+    def other_row(i,region):
+        return any(j!=i and visible(j) and rows[j].get('type') in ('ListItemControl','MenuItemControl','DataItemControl')
+                   and rows[j].get('name') and not any(label_at(k) for k in subtree(j,2))
+                   for j in region)
+    row_candidates=[]
+    for i,row in enumerate(rows):
+        if not visible(i) or row.get('type') not in _SEARCH_ROW_TYPES:continue
+        # Do not confuse a generic page/pane with a single actionable result.
+        if row.get('type') in ('CustomControl','GroupControl','PaneControl') and not (row.get('focusable') or row.get('focused') or row.get('selected')):continue
+        region=subtree(i,3)
+        if len(region)>32 or other_row(i,region):continue
+        if not (label_at(i) or any(label_at(j) for j in region[1:])):continue
+        if has_app(i,region):row_candidates.append(i)
+    # A nested button and its matching list item are one logical row; use the most specific control.
+    row_candidates=[i for i in row_candidates if not any(i in parents(j,8) for j in row_candidates if j!=i)]
+    if len(row_candidates)>1:return [],'LOCAL_APP_RESULT_AMBIGUOUS'
+    detail=[]
+    for i,row in enumerate(rows):
+        if not visible(i) or row.get('type')!='ButtonControl' or normalize(row.get('name')) not in ('abrir','open'):continue
+        for p in parents(i,4):
+            if rows[p].get('parent') is None:break  # never bind a button to the entire search window
+            region=subtree(p,4)
+            if len(region)>32 or other_row(p,region):continue
+            if has_app(p,region):
+                detail.append(i);break
+    if len(detail)==1:return [(detail[0],'OPEN_BUTTON')],'LOCAL_APP_OPEN_BUTTON'
+    if len(detail)>1:return [],'LOCAL_APP_RESULT_AMBIGUOUS'
+    if len(row_candidates)==1:return [(row_candidates[0],'APP_ROW')],'LOCAL_APP_ROW'
+    if not any(label_at(i) for i in range(len(rows))):return [],'LOCAL_APP_LABEL_NOT_OBSERVED'
+    return [],'LOCAL_APP_CATEGORY_OR_ACTION_UNCONFIRMED'
 
 
 def execute_start_app_skill(app,adapter,check_active,on_step=None):
@@ -626,12 +697,15 @@ def execute_start_app_skill(app,adapter,check_active,on_step=None):
              'app_search_steps':steps,'operational_route':'START_APP_SEARCH',
              'reply':f"{app['name']}: "+('janela verificada.' if status=='EFFECT_VERIFIED' else code+'.')}
         if window:out['window']=window;out['context_window']=window
+        if steps and steps[-1].get('search_observation'):
+            obs=steps[-1]['search_observation'];out['reply']+=f" UIA: {obs['nodes']} controles; {obs['matches']} alvos; {obs['code']}."
         return out
     def record(step,result):
         nonlocal dispatched
         dispatched=dispatched or bool(result.get('dispatched'))
         steps.append({'step':step,'status':result.get('status','UNAVAILABLE'),'code':result.get('code','UNKNOWN'),
                       'verified':result.get('status')=='VERIFIED','dispatched':bool(result.get('dispatched'))})
+        if isinstance(result.get('search_observation'),dict):steps[-1]['search_observation']=result['search_observation']
         if callable(on_step):on_step(app,len(steps),dict(steps[-1]))
     check_active()
     already=adapter.observe_app()
@@ -775,71 +849,129 @@ class _StartAppAdapter:
         # Dispatch is not proof of search; the next read locates the app result.
         return {'status':'DISPATCHED','code':'QUERY_SENT_TO_SHELL','dispatched':sent}
 
+    @staticmethod
+    def _selected(node):
+        try:
+            pattern=node.GetSelectionItemPattern()
+            if pattern and getattr(pattern,'pattern',None) and pattern.IsSelected:return True
+        except Exception:pass
+        try:
+            legacy=node.GetLegacyIAccessiblePattern()
+            return bool(legacy and getattr(legacy,'pattern',None) and int(legacy.State)&2)
+        except Exception:return False
+
+    def _query_has_focus(self,auto):
+        import psutil
+        try:
+            node=auto.GetFocusedControl()
+            if not node or not node.HasKeyboardFocus or node.ControlTypeName!='EditControl' or node.IsPassword:return False
+            if psutil.Process(node.ProcessId).name().casefold() not in _START_SHELLS:return False
+            value=node.GetValuePattern()
+            return bool(value and normalize(value.Value)==normalize(self.app['name']))
+        except Exception:return False
+
     def _result_nodes(self,auto):
         import psutil
+        from collections import deque
         hwnd=self._shell_focus()
-        if not hwnd:return []
+        if not hwnd:
+            self._search_diagnostics={'code':'SEARCH_FOCUS_CHANGED','nodes':0,'matches':0}
+            return []
         root=auto.ControlFromHandle(hwnd)
-        out={}
-        for index,entry in enumerate(auto.WalkTree(root,getChildren=lambda c:c.GetChildren())):
-            node,depth=entry[:2]
-            if index>=450:return []  # incomplete scan cannot prove uniqueness
-            if depth>24:continue
+        rows=[];nodes=[];queue=deque([(root,None,0)])
+        owners={}
+        while queue:
+            self.budget.check_active()
+            node,parent,depth=queue.popleft()
+            if len(rows)>=700 or depth>30:
+                self._search_diagnostics={'code':'SEARCH_TREE_LIMIT','nodes':len(rows),'matches':0}
+                return []
             try:
-                if (node.ControlTypeName not in ('ButtonControl','ListItemControl','MenuItemControl','DataItemControl')
-                        or not node.IsEnabled or node.IsOffscreen or node.IsPassword
-                        or psutil.Process(node.ProcessId).name().casefold() not in _START_SHELLS):continue
-                if not search_result_match(self.app['name'],node.Name,True):continue
-                marker=False
-                for c in (node,*node.GetChildren()[:12]):
-                    if normalize(c.Name) in ('app','aplicativo','aplicacao','application','apps','aplicativos'):marker=True
-                parent=node.GetParentControl()
-                for _ in range(3):
-                    if not parent:break
-                    if normalize(parent.Name) in ('apps','aplicativos','aplicacoes','applications'):marker=True
-                    parent=parent.GetParentControl()
-                if not search_result_match(self.app['name'],node.Name,marker):continue
+                pid=node.ProcessId
+                if pid not in owners:owners[pid]=psutil.Process(pid).name().casefold() in _START_SHELLS
+                if not owners[pid] and parent is not None:continue
+                name=node.Name;kind=node.ControlTypeName
                 rect=node.BoundingRectangle
                 box=tuple(map(int,(rect.left,rect.top,rect.right,rect.bottom)))
-                if box[0]>=box[2] or box[1]>=box[3]:continue
-                rid=tuple(node.GetRuntimeId())
-                if rid:out[(node.ProcessId,rid,box)]=node
+                shown=not node.IsOffscreen and not node.IsPassword
+                eligible=bool(owners[pid] and shown and node.IsEnabled and box[0]<box[2] and box[1]<box[3])
+                row={'parent':parent,'name':name,'type':kind,'eligible':eligible,'pid':pid,'box':box,
+                     'focused':False,'focusable':False,'selected':False}
+                if eligible and kind in _SEARCH_ROW_TYPES:
+                    row.update(focused=bool(node.HasKeyboardFocus),focusable=bool(node.IsKeyboardFocusable),selected=self._selected(node))
+                index=len(rows);rows.append(row);nodes.append(node)
+                # Keep the top-level root even when its geometry is empty.
+                if shown or parent is None:
+                    queue.extend((child,index,depth+1) for child in node.GetChildren())
+            except Exception:
+                self._search_diagnostics={'code':'SEARCH_TREE_READ_ERROR','nodes':len(rows),'matches':0}
+                return []
+        matches,code=select_search_targets(self.app['name'],rows)
+        self._search_diagnostics={'code':code,'nodes':len(rows),'matches':len(matches)}
+        candidates=[]
+        for index,route in matches:
+            node=nodes[index];row=rows[index]
+            try:rid=tuple(node.GetRuntimeId())
             except Exception:continue
-        return list(out.items())
+            if rid:candidates.append(((row['pid'],rid,row['box'],route),node))
+        if matches and not candidates:self._search_diagnostics['code']='APP_RESULT_IDENTITY_MISSING'
+        return candidates
 
     def select_app(self):
         import uiautomation as auto
         import win32gui,win32process,psutil
-        end=min(self.budget.deadline_monotonic,time.monotonic()+4.0)
+        end=min(self.budget.deadline_monotonic,time.monotonic()+7.0)
+        self._search_diagnostics={'code':'LOCAL_APP_RESULT_NOT_UNIQUE','nodes':0,'matches':0}
+        def finish(status,code,dispatched=False):
+            return {'status':status,'code':code,'dispatched':dispatched,'search_observation':dict(self._search_diagnostics)}
         with auto.UIAutomationInitializerInThread():
             while time.monotonic()<end:
-                self._check('UIA_BUTTON_INVOKE')
-                if not self._shell_focus():return {'status':'UNCONFIRMED','code':'SEARCH_FOCUS_CHANGED'}
+                self._check('READ')
+                if not self._shell_focus():return finish('UNCONFIRMED','SEARCH_FOCUS_CHANGED')
                 candidates=self._result_nodes(auto)
                 if len(candidates)!=1:
-                    time.sleep(.18);continue
+                    time.sleep(.15);continue
                 expected,node=candidates[0]
                 fresh=self._result_nodes(auto)
                 if len(fresh)!=1 or fresh[0][0]!=expected:continue
                 node=fresh[0][1]
-                pid,_,box=expected
+                pid,_,box,route=expected
                 point=((box[0]+box[2])//2,(box[1]+box[3])//2)
                 try:
                     hit=win32gui.WindowFromPoint(point)
                     if not hit or psutil.Process(win32process.GetWindowThreadProcessId(hit)[1]).name().casefold() not in _START_SHELLS:
-                        return {'status':'UNCONFIRMED','code':'APP_RESULT_OCCLUDED'}
-                except Exception:return {'status':'UNCONFIRMED','code':'APP_RESULT_CHANGED'}
+                        return finish('UNCONFIRMED','APP_RESULT_OCCLUDED')
+                except Exception:return finish('UNCONFIRMED','APP_RESULT_CHANGED')
                 self._check('UIA_BUTTON_INVOKE')
-                if not self._shell_focus():return {'status':'UNCONFIRMED','code':'SEARCH_FOCUS_CHANGED'}
-                pattern=node.GetInvokePattern()
-                try:
-                    if pattern and getattr(pattern,'pattern',None):pattern.Invoke(waitTime=0)
-                    elif node.HasKeyboardFocus:
-                        self._check('HOTKEY');self.effector.send_hotkey(['enter'])
-                    else:return {'status':'UNCONFIRMED','code':'APP_RESULT_NOT_ACTUATABLE'}
-                except Exception:pass  # input may have been dispatched; never repeat it
-                return {'status':'DISPATCHED','code':'LOCAL_APP_RESULT_ACTIVATED_ONCE','dispatched':True}
-        return {'status':'UNCONFIRMED','code':'LOCAL_APP_RESULT_NOT_UNIQUE'}
+                if not self._shell_focus():return finish('UNCONFIRMED','SEARCH_FOCUS_CHANGED')
+                try:pattern=node.GetInvokePattern()
+                except Exception:pattern=None
+                if pattern and getattr(pattern,'pattern',None):
+                    try:pattern.Invoke(waitTime=0)
+                    except Exception:pass  # dispatch may have occurred; never repeat
+                    return finish('DISPATCHED','OPEN_BUTTON_INVOKED' if route=='OPEN_BUTTON' else 'LOCAL_APP_RESULT_ACTIVATED_ONCE',True)
+                # Enter is valid on a focused result, or the selected result
+                # when the matching search edit actually has keyboard focus.
+                focused=bool(node.HasKeyboardFocus)
+                enter_ok=focused or (route=='APP_ROW' and self._selected(node) and self._query_has_focus(auto))
+                if not enter_ok and node.IsKeyboardFocusable:
+                    self._check('UIA_FOCUS')
+                    try:node.SetFocus()
+                    except Exception:return finish('UNCONFIRMED','APP_RESULT_FOCUS_UNCONFIRMED')
+                    fresh=self._result_nodes(auto)
+                    if len(fresh)!=1 or fresh[0][0]!=expected or not self._shell_focus():
+                        return finish('UNCONFIRMED','APP_RESULT_CHANGED')
+                    enter_ok=bool(fresh[0][1].HasKeyboardFocus)
+                if not enter_ok:return finish('UNCONFIRMED','APP_RESULT_NOT_ACTUATABLE')
+                self._check('HOTKEY')
+                if not self._shell_focus():return finish('UNCONFIRMED','SEARCH_FOCUS_CHANGED')
+                active=fresh[0][1] if fresh and fresh[0][0]==expected else node
+                if not (active.HasKeyboardFocus or (route=='APP_ROW' and self._selected(active) and self._query_has_focus(auto))):
+                    return finish('UNCONFIRMED','APP_RESULT_FOCUS_UNCONFIRMED')
+                try:self.effector.send_hotkey(['enter'])
+                except Exception:pass  # uncertain dispatch, no repeat
+                return finish('DISPATCHED','LOCAL_APP_RESULT_ENTER_ONCE',True)
+        return finish('UNCONFIRMED',self._search_diagnostics['code'])
 
     def wait_app(self):
         end=min(self.budget.deadline_monotonic,time.monotonic()+12.)
