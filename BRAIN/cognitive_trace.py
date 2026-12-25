@@ -6,6 +6,8 @@ _active=ContextVar('brainnet_cognitive_trace',default=None)
 MAX_EVENTS=96
 PURPOSES={
     'intent':'Interpretar efeito e alvo da solicitação, sem executar.',
+    'intent_route':'Selecionar capacidade pelo objetivo semântico; validar o alvo antes de observar ou agir.',
+    'intent_recovery':'Reinterpretar uma resposta inválida uma única vez, somente para objetivo informativo.',
     'research_plan':'Identificar assunto e planejar investigação.',
     'research_explain':'Organizar proposições com evidências das fontes.',
     'research_audit':'Revisar suporte semântico das proposições.',

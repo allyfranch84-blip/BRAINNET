@@ -924,7 +924,7 @@ class BrainnetBridge:
             if (specialist_owner is not None and os.getenv('BRAINNET_DESKFORGE','auto').strip().casefold() in ('auto','1')
                     and specialist_owner.deskforge_configured()):
                 # Reserve cold-start time only for desktop candidates, never a fixed delay.
-                task_deadline=max(task_deadline,90)
+                task_deadline=max(task_deadline,120)
         if long_reading_request:
             task_deadline=max(task_deadline,600)
             chat_extra=max(chat_extra,MAX_CHUNKS*EXTRACT_TOKENS+SYNTHESIS_TOKENS)
@@ -6550,7 +6550,15 @@ class BrainnetBridge:
             return reply('EDITOR_PROJECT_DRAFT',summary,editor_draft_id=draft['id'],editor_model=draft['model'],editor_generation=attempts,project_plan=plan)
         finally:store.end(scope)
 
-    def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False, structured_intent=False, visual_kind=None, vehicle_stage=None, vehicle_model=None, vehicle_progress=None, benchmark_limit=None, specialist_question=None, intent_schema=None):
+    def _read_semantic_screen_scene(self,scope,budget):
+        # Typed observation goal, not a synthetic textual command. Reuse the
+        # same memory/monitor checks and DeskForge-first consumer as fast paths.
+        from visual_attention import observe_screen_scene
+        from perception_route import report as scene_report
+        return observe_screen_scene(self._kernel,scope,
+            report=lambda stage,status,message,**fields:scene_report(self,budget,stage,status,message,**fields))
+
+    def _budgeted_conversation(self, prompt, *, return_result=False, visual_generation=False, structured_intent=False, visual_kind=None, vehicle_stage=None, vehicle_model=None, vehicle_progress=None, benchmark_limit=None, specialist_question=None, intent_schema=None, intent_retry_from=None):
         """Main conversational inference; no retry or implicit backend fallback."""
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from inference_backend import HTTPInferenceBackend, InferenceRequest, InferenceResult, InvalidResponse, ConfigurationError
@@ -6567,6 +6575,9 @@ class BrainnetBridge:
         limits = {**_EFFORT_LIMITS[budget.reasoning_mode], **(extended or {})}
         if structured_intent:
             limits={**limits,'num_predict':min(256,limits['num_predict']),'num_ctx':max(4096,limits['num_ctx'])}
+        intent_route=vehicle_stage in ('intent_route','intent_recovery')
+        if intent_route:
+            limits={**limits,'num_predict':128,'num_ctx':4096,'timeout':30}
         if vehicle_stage in ('plan','baseline','chat_plan'):
             from moac_vehicle import PLAN_LIMIT, BASE_LIMIT, PLAN_CTX, BASE_CTX, PLAN_TIMEOUT, BASE_TIMEOUT
             limits={**limits,'num_predict':PLAN_LIMIT if vehicle_stage in ('plan','chat_plan') else BASE_LIMIT,
@@ -6625,6 +6636,9 @@ class BrainnetBridge:
                 if structured_intent:
                     from conversation_policy import choose_intent_model
                     model=choose_intent_model(model_roles,model)
+                    if vehicle_stage=='intent_recovery' and intent_retry_from:
+                        from conversation_policy import choose_intent_recovery_model
+                        model=choose_intent_recovery_model(model_roles,intent_retry_from,model)
                 else:
                     model=choose_model(model_roles,'BALANCED' if (visual_generation or vehicle_stage in ('plan','chat_quality','public_study','chat_discourse','cog01_extract','cog01_synthesis','ac01_extract','research_plan','research_explain','research_audit','editor_file')) and budget.reasoning_mode=='FAST' else budget.reasoning_mode,model)
                 if not visual_generation and not structured_intent and vehicle_stage in ('chat_direct','chat_quality','chat_continue'):
@@ -6754,12 +6768,19 @@ class BrainnetBridge:
                 timeout=min(timeout,visual_limits['timeout'])
             budget.check_active()
             remaining=budget.deadline_monotonic-time.monotonic()
+            if intent_route:timeout=min(timeout,limits['timeout'])
             request = InferenceRequest(prompt=prompt, model=model, request_id=budget.task_id,
+                messages=[{'role':'user','content':prompt}] if intent_route else None,
+                think=False if intent_route and (model.casefold().startswith(('qwen3.5:', 'qwen3.5-', 'brainnet-qwen35:')) or model.casefold() in ('qwen3:0.6b','brainnet-qwen3:0.6b-q8')) else None,
                 timeout=min(remaining, timeout), max_tokens=limits['num_predict'],
                 context_tokens=limits['num_ctx'],json_output=structured_intent or visual_generation or vehicle_stage in ('plan','chat_plan','chat_benchmark_plan','public_study','chat_discourse','editor_project','cog01_extract','ac01_extract','research_plan','research_explain','research_audit'),json_schema=schema,
                 cancellation_event=budget.cancellation_event,
                 keep_alive=residency_policy['keep_alive'])
-            if visual_generation:
+            if intent_route:
+                # Short schema proposals need one complete response, not a
+                # token stream. Ollama's chat renderer is used for Qwen.
+                result=backend.chat(request)
+            elif visual_generation:
                 # Structured content remains private until the whole proposal
                 # passes the compiler. Report operational progress, not JSON.
                 finish_reason=None
@@ -6956,8 +6977,9 @@ class BrainnetBridge:
                 result=InferenceResult(budget.task_id,model,''.join(chunks),'ollama',
                     terminal.get('output_tokens'),terminal.get('input_tokens'),terminal.get('finish_reason'))
             from dataclasses import replace
-            result=replace(result,native_thinking_status='RECEIVED' if native.received else 'NOT_CAPTURED',
-                           native_thinking_chars=native.received)
+            if not intent_route:
+                result=replace(result,native_thinking_status='RECEIVED' if native.received else 'NOT_CAPTURED',
+                               native_thinking_chars=native.received)
             if not isinstance(result.text, str) or not result.text.strip():
                 raise InvalidResponse('Modelo retornou resposta textual vazia', budget.task_id)
         except Exception as exc:

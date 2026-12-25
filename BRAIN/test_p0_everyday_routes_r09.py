@@ -128,3 +128,12 @@ def test_tiny_transport_uses_explicit_context_model(monkeypatch):
     assert out['status']=='VISUAL_HYPOTHESIS'
     assert v._consultar_visual_json.call_args.kwargs['model_override']=='qwen3.5:0.8b'
     assert v._consultar_visual_json.call_args.kwargs['context_override']==65536
+
+
+def test_intent_recovery_prefers_distinct_small_model_not_4b_or_same_alias():
+    from conversation_policy import choose_intent_recovery_model
+    models={'qwen3.5:0.8b':'VISION_TEXT','qwen3.5-08b-64k:latest':'VISION_TEXT',
+            'qwen3:0.6b':'TEXT_GENERATION','brainnet-qwen35:4b-q4':'VISION_TEXT'}
+    assert choose_intent_recovery_model(models,'qwen3.5:0.8b','qwen3.5:0.8b')=='qwen3:0.6b'
+    del models['qwen3:0.6b']
+    assert choose_intent_recovery_model(models,'qwen3.5:0.8b','qwen3.5:0.8b')=='qwen3.5:0.8b'

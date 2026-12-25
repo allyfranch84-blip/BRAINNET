@@ -117,6 +117,7 @@ class InferenceRequest:
     json_schema: Optional[dict] = None
     cancellation_event: Optional[threading.Event] = None
     keep_alive: Optional[int] = None
+    think: Optional[bool] = None
 
 
 @dataclass(frozen=True)
@@ -354,7 +355,11 @@ class HTTPInferenceBackend(InferenceBackend):
             # This imported Qwen3.5 text alias was observed looping on prompt checks.
             # Ask Ollama for the answer channel, not an unbounded thinking pass.
             # Explicit task plans remain separate, structured vehicle calls.
-            if model.casefold() == "brainnet-qwen35:4b-q4":
+            if request.think is not None:
+                if type(request.think) is not bool:
+                    raise ConfigurationError("Modo de raciocinio invalido")
+                body["think"] = request.think
+            elif model.casefold() == "brainnet-qwen35:4b-q4":
                 body["think"] = False
             if request.context_tokens is not None:
                 if isinstance(request.context_tokens, bool) or not isinstance(request.context_tokens, int) or request.context_tokens <= 0:

@@ -408,19 +408,26 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,con
     No synthetic commands, no lexical opening fallback, no model-generated
     destination. An unknown service is a confirmation, not a web action.
     """
-    from intent_translation import translate,diagnostic,question_request
+    from intent_translation import translate,diagnostic,question_request,screen_scope
     decision,receipt=translate(bridge,text,budget,context,recovery=recovery)
     invalid_observation = decision is None and receipt.get('code') == 'INVALID_OBSERVATION_GOAL' and callable(answer)
     situated_question = (question_request(text) and context
             and context.get('kind') in ('NATIVE_TAB','SELECTED_TAB_UNCONFIRMED')
             and (decision is None or decision['effect'] in ('access','search','web_plan','specialist','uncertain')))
+    # Failed transport/JSON does not establish an intent. Allow one small,
+    # read-only semantic recovery when there is real remaining task budget.
+    remaining=getattr(budget,'deadline_monotonic',0)-time.monotonic()
+    failed_route=(decision is None and receipt.get('code') in (
+        'INFERENCE_INVALIDRESPONSE','INFERENCE_REASONINGLOOP','EMPTY_OUTPUT',
+        'INVALID_JSON','INVALID_FIELDS','TRUNCATED_OUTPUT','INVALID_SCREEN_SCOPE') and remaining>=25)
     if (receipt.get('code')!='DELIBERATION_SCOPE_CHANGED'
-            and not diagnostic_only and not recovery and (invalid_observation or situated_question)):
+            and not diagnostic_only and not recovery and (invalid_observation or situated_question or failed_route)):
         # A failed classification is not an instruction. One bounded second
         # interpretation, restricted to informational effects, can recover.
         first=receipt
         budget.check_active()
-        decision,receipt=translate(bridge,text,budget,context,read_only=True)
+        decision,receipt=translate(bridge,text,budget,context,read_only=True,
+            compact=failed_route,previous_model=first.get('model') if failed_route else None)
         receipt={**receipt,'first_pass':first,'read_only_reconsideration':True}
     def reply(status,message,**extra):
         return {'status':status,'reply':message,'logs':[],'dispatched':False,
@@ -445,6 +452,13 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,con
         if context and context.get('kind') in ('NATIVE_TAB','SELECTED_TAB_UNCONFIRMED'):
             return reply('PERCEPTION_INCOMPLETE','A comparação temporal da página não está disponível pela GÊNESE. Indique o monitor com /visao continua mudancas.')
         return attach(reader()) if callable(reader) else reply('PERCEPTION_INCOMPLETE','Observação temporal indisponível.')
+    if effect=='observe_screen':
+        scope=screen_scope(text,target)
+        reader=getattr(bridge,'_read_semantic_screen_scene',None)
+        if scope is None or not callable(reader):
+            return reply('PERCEPTION_INCOMPLETE','Reconheci uma consulta visual, mas o monitor ou a capacidade de observação não foi confirmado.')
+        budget.check_active()
+        return attach(reader(scope,budget))
     if effect=='observe':
         from browser_context_read import read_surface_request
         situated_reader=getattr(bridge,'_read_situated_interface',None)

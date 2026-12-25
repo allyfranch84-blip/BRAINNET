@@ -39,6 +39,18 @@ def choose_intent_model(models,configured):
     order=('qwen3.5:0.8b','qwen3.5-08b-64k:latest','brainnet-qwen3:0.6b-q8','qwen3:0.6b','qwen2.5:1.5b','qwen2.5:0.5b')
     return next((name for name in order if name in available),None) or choose_model(models,'BALANCED',configured)
 
+def choose_intent_recovery_model(models,failed,configured):
+    """At most one alternative known small text generator; no cold large fallback."""
+    from model_role import generation_candidates
+    available=generation_candidates(models)
+    order=('brainnet-qwen3:0.6b-q8','qwen3:0.6b','qwen3.5:0.8b','qwen3.5-08b-64k:latest','qwen2.5:1.5b','qwen2.5:0.5b')
+    def family(name):
+        if name in ('qwen3.5:0.8b','qwen3.5-08b-64k:latest'):return 'qwen35-08'
+        if name in ('brainnet-qwen3:0.6b-q8','qwen3:0.6b'):return 'qwen3-06'
+        return name
+    return next((name for name in order if name in available and family(name)!=family(failed)),configured)
+
+
 def conversation_seconds(effort):
     return {'FAST':45,'BALANCED':120,'DEEP':240}.get(effort,120)
 

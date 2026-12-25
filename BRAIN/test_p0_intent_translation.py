@@ -282,3 +282,94 @@ def test_intent_consumes_shared_capability_inventory_once(monkeypatch):
     b._budgeted_conversation=infer
     goal,receipt=intent.translate(b,'o que falta?',Budget())
     assert goal['effect']=='answer' and receipt['context']=='AVAILABLE'
+
+
+@pytest.mark.parametrize('utterance,target,number',[
+    ('descreva o que está no monitor 1?','monitor 1',1),
+    ('Me relate a cena que aparece no segundo monitor','segundo monitor',2),
+    ('Que conteúdo você consegue distinguir visualmente na tela?','tela',None),
+    ('Conte o que está exposto no display número 2','display número 2',2),
+])
+def test_semantic_sensor_consumer_does_not_require_sentence_pattern(utterance,target,number):
+    from visual_attention import screen_scene_request
+    assert screen_scene_request(utterance) is None
+    b=Bridge(encoded('observe_screen','digital',target))
+    calls=[]
+    b._read_semantic_screen_scene=lambda scope,budget:(
+        calls.append(scope) or {'status':'VISUAL_HYPOTHESIS','reply':'fixture','dispatched':False})
+    result=planner.deliberate(b,utterance,Budget(),{'kind':'NATIVE_TAB'},
+        answer=lambda:pytest.fail('no generic answer'),specialist=lambda _:pytest.fail('no action'))
+    assert result['status']=='VISUAL_HYPOTHESIS' and not result['dispatched']
+    assert calls==[{'number':number}] and len(b.calls)==1
+    assert b.calls[0]['vehicle_stage']=='intent_route'
+    assert result['intent_translation']['effect']=='observe_screen'
+
+@pytest.mark.parametrize('utterance,target',[
+    ('descreva o monitor 1','monitor 2'),
+    ('descreva o monitor 1','monitor'),
+    ('descreva o primeiro monitor','monitor'),
+    ('descreva o monitor 1 e monitor 2','monitor 1'),
+    ('descreva o monitor 1 e 2','monitor 1'),
+    ('não descreva o monitor 1','monitor 1'),
+    ('descreva o monitor 0','monitor 0'),
+    ('descreva o monitor principal','monitor'),
+    ('descreva o monitor 123','monitor 123'),
+    ('descreva a janela ativa','janela ativa'),
+])
+def test_semantic_sensor_rejects_invented_or_ambiguous_scope(utterance,target):
+    result,code=intent.parse(encoded('observe_screen','digital',target),utterance)
+    assert result is None and code=='INVALID_SCREEN_SCOPE'
+
+def test_invalid_provider_recovers_read_only_once():
+    import time
+    from inference_backend import InvalidResponse
+    b=Bridge('')
+    calls=[]
+    def infer(prompt,**kwargs):
+        calls.append(kwargs)
+        if len(calls)==1:raise InvalidResponse('fixture')
+        return SimpleNamespace(text=encoded('observe_screen','digital','monitor 1'),
+            finish_reason='stop',model='local-fixture',output_tokens=10)
+    b._budgeted_conversation=infer
+    b._read_semantic_screen_scene=lambda scope,budget:{'status':'VISUAL_HYPOTHESIS','dispatched':False,'scope':scope}
+    budget=Budget();budget.deadline_monotonic=time.monotonic()+90
+    r=planner.deliberate(b,'descreva o que está no monitor 1?',budget)
+    assert r['status']=='VISUAL_HYPOTHESIS' and r['scope']=={'number':1}
+    assert len(calls)==2 and calls[1]['vehicle_stage']=='intent_recovery'
+    assert r['intent_translation']['first_pass']['code']=='INFERENCE_INVALIDRESPONSE'
+
+def test_failed_translation_recovery_cannot_dispatch_action():
+    import time
+    b=Bridge('')
+    calls=[]
+    def infer(prompt,**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(text='not json' if len(calls)==1 else encoded('specialist','none'),
+            model='local-fixture',finish_reason='stop',output_tokens=10)
+    b._budgeted_conversation=infer
+    budget=Budget();budget.deadline_monotonic=time.monotonic()+90
+    r=planner.deliberate(b,'uma tarefa nova',budget,
+        specialist=lambda _:pytest.fail('no action after invalid proposal'))
+    assert r['status']=='CLARIFICATION_REQUIRED' and not r['dispatched']
+    assert r['intent_translation']['code']=='READ_ONLY_EFFECT_REJECTED' and len(calls)==2
+
+def test_diagnostic_does_not_capture_semantically_selected_screen():
+    b=Bridge(encoded('observe_screen','digital','monitor 1'))
+    b._read_semantic_screen_scene=lambda *_:pytest.fail('diagnostic cannot capture')
+    assert planner.deliberate(b,'descreva o que está no monitor 1?',Budget(),
+        diagnostic_only=True)['semantic_proposal']['effect']=='observe_screen'
+
+def test_bridge_semantic_consumer_calls_existing_visual_observer(monkeypatch):
+    import ast
+    from pathlib import Path
+    import visual_attention
+    import perception_route
+    tree=ast.parse(Path(__file__).with_name('BRAINNET.py').read_text(encoding='utf-8'))
+    fn=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=='_read_semantic_screen_scene')
+    ns={};exec(compile(ast.Module(body=[fn],type_ignores=[]),'BRAINNET.py','exec'),ns)
+    observed=[]
+    monkeypatch.setattr(visual_attention,'observe_screen_scene',lambda kernel,scope,report:(
+        observed.append((kernel,scope)) or {'status':'VISUAL_HYPOTHESIS','dispatched':False}))
+    kernel=object();b=SimpleNamespace(_kernel=kernel)
+    r=ns['_read_semantic_screen_scene'](b,{'number':1},Budget())
+    assert r['status']=='VISUAL_HYPOTHESIS' and observed==[(kernel,{'number':1})]

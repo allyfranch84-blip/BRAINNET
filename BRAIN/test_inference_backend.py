@@ -634,3 +634,19 @@ def test_c3_closure_http_dispatch_preserves_deadline_and_cancellation():
                         run()
                     opener.assert_not_called()
             assert not backend.cancel("closure")
+
+
+def test_compact_intent_uses_complete_chat_response_without_native_thinking():
+    from intent_translation import schema
+    model='qwen3.5:0.8b'
+    data={'model':model,'message':{'content':'{"effect":"observe_screen","kind":"digital","target":"monitor 1"}'},
+          'done':True,'done_reason':'stop','eval_count':20}
+    opener=Mock(return_value=Response(json.dumps(data).encode()))
+    backend=HTTPInferenceBackend('http://127.0.0.1:11435',model,'ollama',opener=opener)
+    result=backend.chat(InferenceRequest(messages=[{'role':'user','content':'fixture'}],
+        json_schema=schema(),json_output=True,think=False,max_tokens=128,context_tokens=4096))
+    payload=json.loads(opener.call_args.args[0].data)
+    assert opener.call_args.args[0].full_url.endswith('/api/chat')
+    assert payload['stream'] is False and payload['think'] is False
+    assert payload['format']==schema() and payload['options']['num_predict']==128
+    assert json.loads(result.text)['effect']=='observe_screen'
