@@ -4889,6 +4889,7 @@ class BrainnetBridge:
 
     def _run_native_semantic_plan(self,text,budget):
         """An LLM selects the operations first; source binding only validates."""
+        import json
         from system_intent import native_plan_prompt,native_plan_schema,validate_native_plan
         from adaptive_resource_controller import BudgetExhausted
         from intent_translation import question_request
