@@ -494,7 +494,7 @@ def open_application(app, *, deadline):
 # Search the actual Start menu catalogue; this is not a command line or
 # a table of app-specific gestures. The catalogue is shared and read-only.
 _START_APPS_CACHE=(0.,())
-_START_SHELLS=frozenset(('startmenuexperiencehost.exe','searchhost.exe','searchapp.exe','shellexperiencehost.exe'))
+_START_SHELLS=frozenset(('startmenuexperiencehost.exe','searchhost.exe','searchapp.exe','searchui.exe','shellexperiencehost.exe'))
 
 
 _START_FOLDER_CACHE=(0.,())
@@ -688,6 +688,32 @@ def select_search_targets(label,rows):
     return [],'LOCAL_APP_CATEGORY_OR_ACTION_UNCONFIRMED'
 
 
+def visual_best_match(label,rows,width,height):
+    """Bind OCR to the first local application under a Best match heading."""
+    accepted=[]
+    for row in rows:
+        try:
+            x,y,w,h=(int(row[k]) for k in ('x','y','w','h'))
+            if not (0<=x<x+w<=width and 0<=y<y+h<=height and float(row['confianca'])>=.85):continue
+            accepted.append((normalize(row['texto']),(x,y,x+w,y+h)))
+        except (TypeError,ValueError,KeyError):continue
+    heads=[box for name,box in accepted if name in ('melhor correspondencia','best match','melhor resultado')]
+    matches=[]
+    for head in heads:
+        for name,box in accepted:
+            if not search_result_match(label,name,True):continue
+            if not (head[3]<=box[1]<=head[3]+max(85,int(height*.15))
+                    and head[0]-30<=box[0]<=head[0]+max(160,int(width*.32))):continue
+            nearby=[(n,r) for n,r in accepted if box[1]-8<=r[1]<=box[3]+50 and abs(r[0]-box[0])<=max(80,int(width*.12))]
+            if any(n in _WEB_CATEGORY for n,_ in nearby):continue
+            categories=[r for n,r in nearby if n in _APP_CATEGORY]
+            if not search_result_match(label,name,False) and not categories:continue
+            cat=categories[0] if categories else box
+            queries=[r for n,r in accepted if r[3]<=head[1] and search_result_match(label,n,True)]
+            matches.append({'boxes':(head,box,cat),'query_visible':len(queries)==1})
+    return matches[0] if len(matches)==1 else None
+
+
 def execute_start_app_skill(app,adapter,check_active,on_step=None):
     """Reusable open-app primitive; each step emits a receipt before the next."""
     steps=[]
@@ -698,7 +724,7 @@ def execute_start_app_skill(app,adapter,check_active,on_step=None):
              'reply':f"{app['name']}: "+('janela verificada.' if status=='EFFECT_VERIFIED' else code+'.')}
         if window:out['window']=window;out['context_window']=window
         if steps and steps[-1].get('search_observation'):
-            obs=steps[-1]['search_observation'];out['reply']+=f" UIA: {obs['nodes']} controles; {obs['matches']} alvos; {obs['code']}."
+            obs=steps[-1]['search_observation'];out['reply']+=f" UIA: {obs['nodes']} controles; {obs['matches']} alvos; {obs.get('surfaces',0)} superfícies; {obs['code']}."+(' Visão: '+obs['visual_code']+'.' if obs.get('visual_code') else '')
         return out
     def record(step,result):
         nonlocal dispatched
@@ -832,13 +858,14 @@ class _StartAppAdapter:
         import uiautomation as auto
         import psutil
         self._check('TYPE')
-        suspend_master_shell_focus(12.)
+        suspend_master_shell_focus(35.)
         if not self._shell_focus():return {'status':'UNCONFIRMED','code':'SEARCH_FOCUS_CHANGED'}
         with auto.UIAutomationInitializerInThread():
             node=auto.GetFocusedControl()
             if node and node.HasKeyboardFocus and node.ControlTypeName=='EditControl' and psutil.Process(node.ProcessId).name().casefold() in _START_SHELLS:
                 self._check('HOTKEY')
                 self.effector.send_hotkey(['ctrl','a'])
+        self._pace(.15)
         sent=False
         for i in range(0,len(self.app['name']),8):
             self._check('TYPE')
@@ -846,8 +873,35 @@ class _StartAppAdapter:
             sent=True
             if self.effector.send_text(self.app['name'][i:i+8]) is not True:
                 return {'status':'UNCONFIRMED','code':'SEARCH_INPUT_UNCONFIRMED','dispatched':True}
+            self._pace(.12)
+        self._query_sent_at=time.monotonic()
+        self._query_keyboard_state=self._keyboard_state()
         # Dispatch is not proof of search; the next read locates the app result.
         return {'status':'DISPATCHED','code':'QUERY_SENT_TO_SHELL','dispatched':sent}
+
+    def _pace(self,seconds):
+        end=min(self.budget.deadline_monotonic,time.monotonic()+seconds)
+        while time.monotonic()<end:
+            self.budget.check_active()
+            time.sleep(min(.05,max(0,end-time.monotonic())))
+        self.budget.check_active()
+
+    def _keyboard_state(self):
+        """Actual foreground/root focus after typing, no guessed input target."""
+        import ctypes
+        from ctypes import wintypes
+        class GUI(ctypes.Structure):
+            _fields_=[('cbSize',wintypes.DWORD),('flags',wintypes.DWORD),
+                *[(n,wintypes.HWND) for n in ('hwndActive','hwndFocus','hwndCapture','hwndMenuOwner','hwndMoveSize','hwndCaret')],
+                ('rcCaret',wintypes.RECT)]
+        try:
+            data=GUI();data.cbSize=ctypes.sizeof(data)
+            func=ctypes.WinDLL('user32').GetGUIThreadInfo
+            func.argtypes=[wintypes.DWORD,ctypes.POINTER(GUI)];func.restype=wintypes.BOOL
+            if func(0,ctypes.byref(data)) and data.hwndFocus and self._shell_focus():
+                return (int(data.hwndActive or 0),int(data.hwndFocus))
+        except Exception:pass
+        return None
 
     @staticmethod
     def _selected(node):
@@ -870,57 +924,174 @@ class _StartAppAdapter:
             return bool(value and normalize(value.Value)==normalize(self.app['name']))
         except Exception:return False
 
+    def _search_surfaces(self):
+        """Find currently exposed shell surfaces, not only one foreground wrapper."""
+        import win32gui,win32process,psutil
+        focus=self._shell_focus()
+        if not focus:return []
+        roots=[];seen=set()
+        def add(hwnd):
+            try:
+                hwnd=win32gui.GetAncestor(hwnd,2) or hwnd
+                if hwnd in seen:return
+                seen.add(hwnd)
+                if not win32gui.IsWindowVisible(hwnd) or win32gui.IsIconic(hwnd):return
+                pid=win32process.GetWindowThreadProcessId(hwnd)[1]
+                name=psutil.Process(pid).name().casefold()
+                if name not in _START_SHELLS:return
+                l,t,r,b=win32gui.GetWindowRect(hwnd)
+                if r-l<160 or b-t<120:return
+                hits=0
+                for x,y in ((.5,.5),(.25,.25),(.75,.25),(.25,.75),(.75,.75)):
+                    hit=win32gui.WindowFromPoint((l+int((r-l)*x),t+int((b-t)*y)))
+                    if hit and (win32gui.GetAncestor(hit,2) or hit)==hwnd:hits+=1
+                if hits:roots.append((hwnd,name,hits))
+            except Exception:pass
+        add(focus)
+        try:win32gui.EnumWindows(lambda h,_:(add(h),True)[1],None)
+        except Exception:pass
+        roots.sort(key=lambda row:(row[1] not in ('searchhost.exe','searchapp.exe','searchui.exe'),-row[2]))
+        return [hwnd for hwnd,_,_ in roots[:5]]
+
+    @staticmethod
+    def _point_on_surface(point,hwnd):
+        import win32gui
+        try:
+            hit=win32gui.WindowFromPoint(point)
+            return bool(hit and (win32gui.GetAncestor(hit,2) or hit)==hwnd)
+        except Exception:return False
+
     def _result_nodes(self,auto):
         import psutil
         from collections import deque
-        hwnd=self._shell_focus()
-        if not hwnd:
-            self._search_diagnostics={'code':'SEARCH_FOCUS_CHANGED','nodes':0,'matches':0}
+        surfaces=self._search_surfaces()
+        if not surfaces:
+            self._search_diagnostics={'code':'SEARCH_SURFACE_UNCONFIRMED','nodes':0,'matches':0,'surfaces':0}
             return []
-        root=auto.ControlFromHandle(hwnd)
-        rows=[];nodes=[];queue=deque([(root,None,0)])
-        owners={}
-        while queue:
-            self.budget.check_active()
-            node,parent,depth=queue.popleft()
-            if len(rows)>=700 or depth>30:
-                self._search_diagnostics={'code':'SEARCH_TREE_LIMIT','nodes':len(rows),'matches':0}
+        out={};total=0;codes=[];owners={}
+        for hwnd in surfaces:
+            root=auto.ControlFromHandle(hwnd)
+            rows=[];nodes=[];queue=deque([(root,None,0)]);complete=True
+            while queue:
+                self.budget.check_active()
+                node,parent,depth=queue.popleft()
+                if len(rows)>=700 or depth>30 or total>=1000:
+                    complete=False;codes.append('SEARCH_TREE_LIMIT');break
+                try:
+                    pid=node.ProcessId
+                    if pid not in owners:owners[pid]=psutil.Process(pid).name().casefold()
+                    name=node.Name;kind=node.ControlTypeName
+                    rect=node.BoundingRectangle
+                    box=tuple(map(int,(rect.left,rect.top,rect.right,rect.bottom)))
+                    shown=not node.IsOffscreen and not node.IsPassword
+                    shell=owners[pid] in _START_SHELLS
+                    # Search may be rendered in an embedded WebView. Its
+                    # visible controls are eligible only inside this actual
+                    # shell-owned exposed native surface.
+                    embedded=(owners[pid]=='msedgewebview2.exe' and box[0]<box[2] and box[1]<box[3]
+                              and self._point_on_surface(((box[0]+box[2])//2,(box[1]+box[3])//2),hwnd))
+                    eligible=bool((shell or embedded) and shown and node.IsEnabled and box[0]<box[2] and box[1]<box[3])
+                    row={'parent':parent,'name':name,'type':kind,'eligible':eligible,'pid':pid,'box':box,
+                         'focused':False,'focusable':False,'selected':False}
+                    if eligible and kind in _SEARCH_ROW_TYPES:
+                        row.update(focused=bool(node.HasKeyboardFocus),focusable=bool(node.IsKeyboardFocusable),selected=self._selected(node))
+                    index=len(rows);rows.append(row);nodes.append(node);total+=1
+                    # IsOffscreen and foreign ownership on a wrapper are not
+                    # inherited by all descendants. Traverse them read-only.
+                    if not node.IsPassword:
+                        queue.extend((child,index,depth+1) for child in node.GetChildren())
+                except Exception:
+                    complete=False;codes.append('SEARCH_TREE_READ_ERROR');break
+            if not complete:continue
+            matches,code=select_search_targets(self.app['name'],rows);codes.append(code)
+            if code=='LOCAL_APP_RESULT_AMBIGUOUS':
+                self._search_diagnostics={'code':code,'nodes':total,'matches':2,'surfaces':len(surfaces)}
                 return []
-            try:
-                pid=node.ProcessId
-                if pid not in owners:owners[pid]=psutil.Process(pid).name().casefold() in _START_SHELLS
-                if not owners[pid] and parent is not None:continue
-                name=node.Name;kind=node.ControlTypeName
-                rect=node.BoundingRectangle
-                box=tuple(map(int,(rect.left,rect.top,rect.right,rect.bottom)))
-                shown=not node.IsOffscreen and not node.IsPassword
-                eligible=bool(owners[pid] and shown and node.IsEnabled and box[0]<box[2] and box[1]<box[3])
-                row={'parent':parent,'name':name,'type':kind,'eligible':eligible,'pid':pid,'box':box,
-                     'focused':False,'focusable':False,'selected':False}
-                if eligible and kind in _SEARCH_ROW_TYPES:
-                    row.update(focused=bool(node.HasKeyboardFocus),focusable=bool(node.IsKeyboardFocusable),selected=self._selected(node))
-                index=len(rows);rows.append(row);nodes.append(node)
-                # Keep the top-level root even when its geometry is empty.
-                if shown or parent is None:
-                    queue.extend((child,index,depth+1) for child in node.GetChildren())
-            except Exception:
-                self._search_diagnostics={'code':'SEARCH_TREE_READ_ERROR','nodes':len(rows),'matches':0}
-                return []
-        matches,code=select_search_targets(self.app['name'],rows)
-        self._search_diagnostics={'code':code,'nodes':len(rows),'matches':len(matches)}
-        candidates=[]
-        for index,route in matches:
-            node=nodes[index];row=rows[index]
-            try:rid=tuple(node.GetRuntimeId())
-            except Exception:continue
-            if rid:candidates.append(((row['pid'],rid,row['box'],route),node))
-        if matches and not candidates:self._search_diagnostics['code']='APP_RESULT_IDENTITY_MISSING'
-        return candidates
+            for index,route in matches:
+                node=nodes[index];row=rows[index]
+                try:rid=tuple(node.GetRuntimeId())
+                except Exception:continue
+                if rid:out[(row['pid'],rid,row['box'],route,hwnd)]=node
+        code='LOCAL_APP_RESULT_AMBIGUOUS' if len(out)>1 else ('LOCAL_APP_TARGET_OBSERVED' if out else
+             next((v for v in codes if v!='LOCAL_APP_LABEL_NOT_OBSERVED'),'LOCAL_APP_LABEL_NOT_OBSERVED'))
+        # An incomplete surface must not hide a conflicting second result.
+        if any(c in ('SEARCH_TREE_LIMIT','SEARCH_TREE_READ_ERROR') for c in codes):
+            out={};code='SEARCH_TREE_INCOMPLETE'
+        self._search_diagnostics={'code':code,'nodes':total,'matches':len(out),'surfaces':len(surfaces)}
+        return list(out.items()) if len(out)==1 else []
+
+    def _search_roi(self,hwnd):
+        import ctypes
+        from ctypes import wintypes
+        from perceptual_present import read_spatial
+        rect=wintypes.RECT()
+        get=ctypes.WinDLL('dwmapi').DwmGetWindowAttribute
+        get.argtypes=[wintypes.HWND,wintypes.DWORD,ctypes.c_void_p,wintypes.DWORD];get.restype=ctypes.c_long
+        if get(hwnd,9,ctypes.byref(rect),ctypes.sizeof(rect))!=0:return None
+        spatial=read_spatial()
+        if spatial.get('monitor_status')!='OBSERVED':return None
+        bounds=(rect.left,rect.top,rect.right,rect.bottom)
+        regions=[]
+        for m in spatial['monitors']:
+            l,t,r,b=m['rect'];box=(max(l,bounds[0]),max(t,bounds[1]),min(r,bounds[2]),min(b,bounds[3]))
+            if box[2]>box[0] and box[3]>box[1]:regions.append(box)
+        if len(regions)!=1:return None
+        l,t,r,b=regions[0]
+        return regions[0] if (r-l)*(b-t)<=2_500_000 else None
+
+    def _visual_search_enter(self,auto):
+        """Local OCR fallback, after query settling; no unobserved Enter."""
+        from ui_ocr_grounding import _capture,_eye,_owner
+        from PIL import ImageChops
+        proofs=[]
+        try:
+            for hwnd in self._search_surfaces()[:2]:
+                self.budget.check_active()
+                rect=self._search_roi(hwnd)
+                if not rect:continue
+                image=_capture(rect)
+                evidence=visual_best_match(self.app['name'],_eye().extrair_texto_e_coordenadas(image),*image.size)
+                if not evidence:continue
+                query_ok=self._query_has_focus(auto)
+                if not query_ok and not (evidence['query_visible'] and self._query_keyboard_state
+                        and self._keyboard_state()==self._query_keyboard_state):continue
+                def owned(box):
+                    x,y,r,b=box
+                    return _owner((rect[0]+(x+r)//2,rect[1]+(y+b)//2),{'hwnd':hwnd})
+                if not all(owned(box) for box in evidence['boxes']):continue
+                proofs.append((hwnd,rect,image,evidence))
+            if len(proofs)!=1:
+                self._search_diagnostics['visual_code']='OCR_BEST_MATCH_AMBIGUOUS' if proofs else 'OCR_BEST_MATCH_UNCONFIRMED'
+                return None
+            hwnd,rect,image,evidence=proofs[0]
+            self._pace(.45)
+            if hwnd not in self._search_surfaces() or self._search_roi(hwnd)!=rect:return None
+            fresh=_capture(rect)
+            if any(ImageChops.difference(image.crop(box),fresh.crop(box)).getbbox() is not None for box in evidence['boxes']):
+                self._search_diagnostics['visual_code']='OCR_RESULT_CHANGED';return None
+            if not self._query_has_focus(auto) and not (evidence['query_visible'] and self._query_keyboard_state
+                    and self._keyboard_state()==self._query_keyboard_state):return None
+            if not self._shell_focus():return None
+            if not all(_owner((rect[0]+(x+r)//2,rect[1]+(y+b)//2),{'hwnd':hwnd}) for x,y,r,b in evidence['boxes']):return None
+        except Exception as exc:
+            from adaptive_resource_controller import BudgetExhausted
+            if isinstance(exc,BudgetExhausted):raise
+            self._search_diagnostics['visual_code']='OCR_UNAVAILABLE';return None
+        self._check('HOTKEY')
+        try:self.effector.send_hotkey(['enter'])
+        except Exception:pass  # never repeat an uncertain dispatch
+        self._search_diagnostics['visual_code']='OCR_BEST_MATCH_VERIFIED'
+        return {'status':'DISPATCHED','code':'VISUAL_BEST_MATCH_ENTER_ONCE','dispatched':True,
+                'search_observation':dict(self._search_diagnostics)}
 
     def select_app(self):
         import uiautomation as auto
         import win32gui,win32process,psutil
-        end=min(self.budget.deadline_monotonic,time.monotonic()+7.0)
+        if getattr(self,'_query_sent_at',None) is not None:
+            # Search and its accessibility tree update asynchronously.
+            self._pace(max(0,1.1-(time.monotonic()-self._query_sent_at)))
+        end=min(self.budget.deadline_monotonic,time.monotonic()+8.0)
+        visual_tried=False
         self._search_diagnostics={'code':'LOCAL_APP_RESULT_NOT_UNIQUE','nodes':0,'matches':0}
         def finish(status,code,dispatched=False):
             return {'status':status,'code':code,'dispatched':dispatched,'search_observation':dict(self._search_diagnostics)}
@@ -930,16 +1101,24 @@ class _StartAppAdapter:
                 if not self._shell_focus():return finish('UNCONFIRMED','SEARCH_FOCUS_CHANGED')
                 candidates=self._result_nodes(auto)
                 if len(candidates)!=1:
-                    time.sleep(.15);continue
+                    if (not visual_tried and getattr(self,'_query_sent_at',None) is not None
+                            and time.monotonic()-self._query_sent_at>=1.5
+                            and self._search_diagnostics.get('code')!='LOCAL_APP_RESULT_AMBIGUOUS'):
+                        visual_tried=True
+                        result=self._visual_search_enter(auto)
+                        if result:return result
+                        visual_code=self._search_diagnostics.get('visual_code')
+                        # OCR is a bounded alternate sensor, not a repeated polling loop.
+                        return finish('UNCONFIRMED',visual_code or self._search_diagnostics['code'])
+                    self._pace(.25);continue
                 expected,node=candidates[0]
                 fresh=self._result_nodes(auto)
                 if len(fresh)!=1 or fresh[0][0]!=expected:continue
                 node=fresh[0][1]
-                pid,_,box,route=expected
+                pid,_,box,route,surface=expected
                 point=((box[0]+box[2])//2,(box[1]+box[3])//2)
                 try:
-                    hit=win32gui.WindowFromPoint(point)
-                    if not hit or psutil.Process(win32process.GetWindowThreadProcessId(hit)[1]).name().casefold() not in _START_SHELLS:
+                    if not self._point_on_surface(point,surface):
                         return finish('UNCONFIRMED','APP_RESULT_OCCLUDED')
                 except Exception:return finish('UNCONFIRMED','APP_RESULT_CHANGED')
                 self._check('UIA_BUTTON_INVOKE')
@@ -974,6 +1153,7 @@ class _StartAppAdapter:
         return finish('UNCONFIRMED',self._search_diagnostics['code'])
 
     def wait_app(self):
+        self._pace(.35)
         end=min(self.budget.deadline_monotonic,time.monotonic()+12.)
         while time.monotonic()<end:
             self.budget.check_active()

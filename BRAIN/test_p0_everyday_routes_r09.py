@@ -822,9 +822,75 @@ def test_search_activation_uses_only_bound_button_or_verified_enter(monkeypatch,
     node=SimpleNamespace(HasKeyboardFocus=focus,IsKeyboardFocusable=False,
         GetInvokePattern=lambda:SimpleNamespace(pattern=True,Invoke=invoke_method) if invoke else None)
     adapter._selected=Mock(return_value=selected);adapter._query_has_focus=Mock(return_value=query)
-    adapter._result_nodes=Mock(return_value=[((5,(1,2),(10,10,100,50),route),node)])
+    adapter._point_on_surface=Mock(return_value=True)
+    adapter._result_nodes=Mock(return_value=[((5,(1,2),(10,10,100,50),route,55),node)])
     result=adapter.select_app()
     assert result['code']==expected
     if invoke:invoke_method.assert_called_once();adapter.effector.send_hotkey.assert_not_called()
     elif expected=='LOCAL_APP_RESULT_ENTER_ONCE':adapter.effector.send_hotkey.assert_called_once_with(['enter'])
     else:adapter.effector.send_hotkey.assert_not_called();assert not result['dispatched']
+
+
+def test_shell_scan_traverses_hidden_wrapper_and_distinct_search_surface(monkeypatch):
+    import ui_motor_context as mc
+    monkeypatch.setitem(sys.modules,'psutil',SimpleNamespace(Process=lambda pid:SimpleNamespace(name=lambda:'SearchHost.exe')))
+    def ctrl(name,kind,rid,children=(),hidden=False):
+        return SimpleNamespace(Name=name,ControlTypeName=kind,ProcessId=5,
+            BoundingRectangle=SimpleNamespace(left=10,top=10,right=150,bottom=80),
+            IsOffscreen=hidden,IsPassword=False,IsEnabled=True,HasKeyboardFocus=False,IsKeyboardFocusable=False,
+            GetRuntimeId=lambda:(rid,),GetChildren=lambda:list(children))
+    label=ctrl('Calculadora','TextControl',4)
+    category=ctrl('Aplicativo','TextControl',5)
+    row=ctrl('','ListItemControl',3,(label,category))
+    wrapper=ctrl('','PaneControl',2,(row,),hidden=True)
+    roots={10:ctrl('Iniciar','WindowControl',1),20:ctrl('Pesquisar','WindowControl',6,(wrapper,))}
+    adapter=object.__new__(mc._StartAppAdapter);adapter.app={'name':'calculadora'};adapter.budget=task()
+    adapter._search_surfaces=Mock(return_value=[10,20])
+    adapter._selected=Mock(return_value=False)
+    auto=SimpleNamespace(ControlFromHandle=lambda hwnd:roots[hwnd])
+    result=adapter._result_nodes(auto)
+    assert len(result)==1 and result[0][0][-1]==20
+    assert adapter._search_diagnostics['surfaces']==2
+
+
+def _ocr_fixture():
+    def row(text,x,y,w=125,h=18):
+        return {'texto':text,'x':x,'y':y,'w':w,'h':h,'confianca':.96}
+    return [row('calculadora',45,16),row('Melhor correspondência',25,81,180),
+            row('Calculadora',70,125),row('Aplicativo',70,149),row('Calculadora',420,125)]
+
+
+def test_visual_best_match_requires_actual_local_app_category():
+    from ui_motor_context import visual_best_match
+    rows=_ocr_fixture()
+    result=visual_best_match('calculadora',rows,750,540)
+    assert result and result['query_visible'] and len(result['boxes'])==3
+    rows[3]['texto']='Resultado da Web'
+    assert visual_best_match('calculadora',rows,750,540) is None
+    rows=_ocr_fixture();rows.pop(1)
+    assert visual_best_match('calculadora',rows,750,540) is None
+
+
+@pytest.mark.parametrize('stable,keyboard,expected',[(True,True,True),(False,True,False),(True,False,False)])
+def test_visual_fallback_checks_ownership_fresh_pixels_and_keyboard(monkeypatch,stable,keyboard,expected):
+    import ui_motor_context as mc
+    from PIL import Image
+    original=Image.new('RGB',(750,540),'white');latest=original.copy()
+    if not stable:latest.putpixel((35,85),(0,0,0))
+    capture=Mock(side_effect=[original,latest])
+    monkeypatch.setitem(sys.modules,'ui_ocr_grounding',SimpleNamespace(_capture=capture,
+        _eye=lambda:SimpleNamespace(extrair_texto_e_coordenadas=lambda image:_ocr_fixture()),_owner=lambda p,w:True))
+    adapter=object.__new__(mc._StartAppAdapter);adapter.app={'name':'calculadora'};adapter.budget=task()
+    adapter._search_surfaces=Mock(return_value=[20]);adapter._search_roi=Mock(return_value=(0,0,750,540))
+    adapter._query_has_focus=Mock(return_value=False);adapter._query_keyboard_state=(20,21)
+    adapter._keyboard_state=Mock(return_value=(20,21) if keyboard else (20,22))
+    adapter._shell_focus=Mock(return_value=20);adapter._pace=Mock();adapter._check=Mock()
+    adapter._search_diagnostics={'code':'LOCAL_APP_LABEL_NOT_OBSERVED','nodes':6,'matches':0}
+    adapter.effector=SimpleNamespace(send_hotkey=Mock())
+    result=adapter._visual_search_enter(None)
+    if expected:
+        assert result['code']=='VISUAL_BEST_MATCH_ENTER_ONCE'
+        adapter.effector.send_hotkey.assert_called_once_with(['enter'])
+    else:
+        assert result is None
+        adapter.effector.send_hotkey.assert_not_called()
