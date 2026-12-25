@@ -847,7 +847,8 @@ class BrainnetBridge:
         task_deadline = 60 if semantic_motor else (180 if p4_requested else limits['timeout'])
         free_remote_requested = bool(re.match(r'^/modelo gratuito(?:\s|$)', text.strip(), re.I))
         if free_remote_requested:task_deadline=max(task_deadline,45)
-        cloud_operational_requested = text.strip().casefold().split(maxsplit=2)[:2]==['/modelo','operar-publico']
+        cloud_operation_words=text.strip().casefold().split(maxsplit=2)[:2]
+        cloud_operational_requested = cloud_operation_words in (['/modelo','operar-publico'],['/modelo','operar-publico-coleta'])
         if cloud_operational_requested:task_deadline=max(task_deadline,150)
         extended_generation = None
         if getattr(self._kernel,'minimal_mode',False):
@@ -9169,14 +9170,14 @@ class BrainnetBridge:
             return cloud_specialist_catalog(action,profile)
         except Exception:return {'ok':False,'status':'CATALOG_UNAVAILABLE'}
 
-    def cloud_specialist_run(self,objective,jobs,public_confirmed=False,paid_confirmed=False):
+    def cloud_specialist_run(self,objective,jobs,public_confirmed=False,paid_confirmed=False,collection_confirmed=False):
         """Isolated concurrent public batch. Never routed to local action dispatch."""
         try:
             origin=getattr(self,'_preview_origin',None)
             if not origin or self._window.get_current_url().split('?',1)[0].split('#',1)[0].rstrip('/')!=origin:
                 return {'ok':False,'status':'DENIED'}
             from inference_backend import cloud_specialist_batch
-            return cloud_specialist_batch(objective,jobs,public_confirmed,paid_confirmed)
+            return cloud_specialist_batch(objective,jobs,public_confirmed,paid_confirmed,collection_confirmed)
         except Exception:return {'ok':False,'status':'BATCH_UNAVAILABLE'}
 
     def api_key_settings(self,action='status',provider='openrouter'):

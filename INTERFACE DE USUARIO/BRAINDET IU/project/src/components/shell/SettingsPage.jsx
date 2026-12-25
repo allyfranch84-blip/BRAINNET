@@ -125,6 +125,7 @@ function CloudSpecialistPanel({kernel,card,line}){
  const [jobs,setJobs]=useState([newCloudJob()]);
  const [isPublic,setIsPublic]=useState(false);
  const [paidOK,setPaidOK]=useState(false);
+ const [collectionOK,setCollectionOK]=useState(false);
  const [result,setResult]=useState(null);
  const supported=kernel.bridge==="pywebview";
  const validModels=models.filter(m=>m.key_configured);
@@ -145,7 +146,7 @@ function CloudSpecialistPanel({kernel,card,line}){
     const r=await kernel.call("cloud_specialist_settings","save",form);
     if(!r?.ok)throw Error(r?.status||"Não salvo");
     setModels(r.models); const row=r.models.find(m=>m.model===form.model);
-    setForm(null);setIsPublic(false);setPaidOK(false);
+    setForm(null);setIsPublic(false);setPaidOK(false);setCollectionOK(false);
     // The secret is never an HTML input or a bridge argument.
     if(row&&!row.key_configured){
       const k=await kernel.call("api_key_settings","edit",row.slot);
@@ -162,7 +163,7 @@ function CloudSpecialistPanel({kernel,card,line}){
   }catch(e){setNotice("Cofre não confirmado ("+e.message+").");}finally{setBusy(false);}
  }
  function updateJob(i,patch){
-  setJobs(prev=>prev.map((j,n)=>n===i?{...j,...patch}:j));setIsPublic(false);setPaidOK(false);
+  setJobs(prev=>prev.map((j,n)=>n===i?{...j,...patch}:j));setIsPublic(false);setPaidOK(false);setCollectionOK(false);
  }
  async function chooseImage(i,file){
   if(!file){updateJob(i,{image:null});return;}
@@ -184,11 +185,11 @@ function CloudSpecialistPanel({kernel,card,line}){
  async function run(){
   setBusy(true);setResult(null);setNotice("");
   try{
-   const r=await kernel.call("cloud_specialist_run",objective,jobs,isPublic,paidOK);
+   const r=await kernel.call("cloud_specialist_run",objective,jobs,isPublic,paidOK,collectionOK);
    if(!r?.ok){setNotice("Lote não iniciado: "+(r?.status||"indisponível")+(r?.model?" · "+r.model:""));return;}
    setResult(r.results);setNotice("Lote retornado. Resultados são propostas não verificadas.");
   }catch{setNotice("Resultado do lote não confirmado. Não repetimos chamadas.");}
-  finally{setBusy(false);setIsPublic(false);setPaidOK(false);}
+  finally{setBusy(false);setIsPublic(false);setPaidOK(false);setCollectionOK(false);}
  }
  const canRun=supported&&!busy&&isPublic&&(!paid||paidOK)&&objective.trim()&&jobs.every(j=>j.model&&j.task.trim())&&new Set(jobs.map(j=>j.model)).size===jobs.length;
  return <section className="bn-settings-card" style={card}>
@@ -213,17 +214,18 @@ function CloudSpecialistPanel({kernel,card,line}){
   </div>)}
   <h3>Equipe de especialistas</h3>
   <p>Até três modelos diferentes trabalham em paralelo, cada qual com sua subtarefa. Nenhum acesso à tela, histórico ou memória é enviado automaticamente.</p>
-  <label>Objetivo público comum <textarea className="bn-field" rows={3} maxLength={2000} disabled={busy} value={objective} onChange={e=>{setObjective(e.target.value);setIsPublic(false);setPaidOK(false);}}/></label>
+  <label>Objetivo público comum <textarea className="bn-field" rows={3} maxLength={2000} disabled={busy} value={objective} onChange={e=>{setObjective(e.target.value);setIsPublic(false);setPaidOK(false);setCollectionOK(false);}}/></label>
   {jobs.map((j,i)=>{const m=models.find(x=>x.model===j.model);return <div key={i} style={{border:"1px solid var(--edge)",borderRadius:12,padding:12,display:"grid",gap:8}}>
-   <div style={line}><strong>Subtarefa {i+1}</strong>{jobs.length>1&&<button className="bn-field" disabled={busy} onClick={()=>{setJobs(prev=>prev.filter((_,n)=>n!==i));setIsPublic(false);setPaidOK(false);}}>Remover</button>}</div>
+   <div style={line}><strong>Subtarefa {i+1}</strong>{jobs.length>1&&<button className="bn-field" disabled={busy} onClick={()=>{setJobs(prev=>prev.filter((_,n)=>n!==i));setIsPublic(false);setPaidOK(false);setCollectionOK(false);}}>Remover</button>}</div>
    <select className="bn-field" aria-label={"Modelo da subtarefa "+(i+1)} disabled={busy} value={j.model} onChange={e=>updateJob(i,{model:e.target.value,image:null})}><option value="">Selecione um modelo com chave</option>{validModels.map(x=><option key={x.model} value={x.model}>{CLOUD_ROLE_LABEL[x.role]} · {x.model}</option>)}</select>
    <textarea className="bn-field" aria-label={"Descrição da subtarefa "+(i+1)} rows={3} disabled={busy} maxLength={2000} value={j.task} onChange={e=>updateJob(i,{task:e.target.value})} placeholder="O que este especialista deve resolver?"/>
    {m?.role==="vision"&&<label>Imagem pública opcional (PNG/JPEG) <input type="file" accept="image/png,image/jpeg" disabled={busy} onChange={e=>chooseImage(i,e.target.files?.[0])}/>{j.image&&<img src={j.image} alt="Imagem que será enviada" style={{maxWidth:180,maxHeight:100,display:"block"}}/>}</label>}
    {m?.instructions&&<details><summary>Instruções que serão enviadas</summary><p style={{whiteSpace:"pre-wrap"}}>{m.instructions}</p></details>}
    {m?.paid&&<small>Tarifas máximas: entrada USD {m.prompt_cap}/M, saída USD {m.completion_cap}/M.</small>}
   </div>})}
-  <button className="bn-field" disabled={busy||jobs.length>=3} onClick={()=>{setJobs(prev=>[...prev,newCloudJob()]);setIsPublic(false);setPaidOK(false);}}>+ Subtarefa paralela</button>
+  <button className="bn-field" disabled={busy||jobs.length>=3} onClick={()=>{setJobs(prev=>[...prev,newCloudJob()]);setIsPublic(false);setPaidOK(false);setCollectionOK(false);}}>+ Subtarefa paralela</button>
   <label><input type="checkbox" checked={isPublic} disabled={busy} onChange={e=>setIsPublic(e.target.checked)}/> Confirmo que o objetivo, subtarefas, instruções e imagens selecionadas são públicos e podem ser enviados ao OpenRouter e aos provedores.</label>
+  <label><input type="checkbox" checked={collectionOK} disabled={busy} onChange={e=>setCollectionOK(e.target.checked)}/> Aceito que provedores coletem e usem os dados públicos deste lote (necessário em alguns modelos gratuitos NVIDIA). Nunca envie conteúdo privado, pessoal ou confidencial. Se desmarcado, proibimos provedores que coletam dados.</label>
   {paid&&<label><input type="checkbox" checked={paidOK} disabled={busy} onChange={e=>setPaidOK(e.target.checked)}/> Autorizo cobrança pelos modelos pagos selecionados neste lote, dentro das tarifas configuradas.</label>}
   <button className="bn-field" disabled={!canRun} onClick={run}>{busy?"Processando…":"Executar equipe em paralelo"}</button>
   {notice&&<small role="status">{notice}</small>}

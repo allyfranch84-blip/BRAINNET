@@ -440,3 +440,37 @@ def test_cloud_tool_bridge_has_explicit_authority_and_no_arbitrary_command_dispa
     assert 'current_authorization()' in src and 'current_task_budget.get()' in src
     assert '_open_native_start_menu(budget)' in src and 'open_application(scope' in src
     assert 'self.send_command(' not in src and 'eval(' not in src and 'exec(' not in src
+
+
+def test_cloud_404_privacy_diagnosis_no_automatic_relaxation(cloud_vault):
+    assert backend._store_api_key('openrouter_super','fixture-super-key')['ok']
+    error=HTTPError('https://openrouter.ai/api/v1/chat/completions',404,'not found',None,
+                    body({'error':{'message':'No endpoints matching your data policy. private fixture-secret'}}))
+    t=Mock(side_effect=[op_catalog(),error]);execute=Mock()
+    r=backend.cloud_operational_command(op_command(),budget(),execute,opener=t)
+    assert r['status']=='HTTP_404_DATA_POLICY' and r['cloud_phase']=='INFERENCE_BEFORE_TOOL'
+    assert 'operar-publico-coleta' in r['reply'] and 'private fixture-secret' not in str(r)
+    assert t.call_count==2 and json.loads(t.call_args.args[0].data)['provider']['data_collection']=='deny'
+    execute.assert_not_called()
+
+def test_explicit_collection_uses_json_compatible_public_trial(cloud_vault):
+    assert backend._store_api_key('openrouter_super','fixture-super-key')['ok']
+    t=Mock(side_effect=[op_catalog(native=True),
+        op_response({'content':'{"tool":"open_start_menu","arguments":{}}'}),
+        op_response({'content':'{"tool":"final","arguments":{"text":"Aberto."}}'})])
+    execute=Mock(return_value={'status':'EFFECT_VERIFIED','goal_verified':True,'dispatched':True})
+    r=backend.cloud_operational_command(op_command().replace('operar-publico','operar-publico-coleta'),budget(),execute,opener=t)
+    assert r['goal_verified'] and r['cloud_protocol']=='STRICT_JSON' and r['cloud_collection_allowed']
+    assert [json.loads(c.args[0].data)['provider']['data_collection'] for c in t.call_args_list[1:]]==['allow','allow']
+    first=json.loads(t.call_args_list[1].args[0].data)
+    assert 'tools' not in first and 'open_start_menu' in first['messages'][0]['content']
+    assert 'Windows' in first['messages'][0]['content']
+    execute.assert_called_once()
+
+def test_cloud_collection_team_requires_explicit_true(cloud_vault):
+    model='example/alpha:free';register_cloud(model,'thinking')
+    jobs=[{'model':model,'task':'Analise dados publicos','image':None}]
+    for consent,expected in ((False,'deny'),('true','deny'),(True,'allow')):
+        t=Mock(side_effect=[price(model),response(model)])
+        assert backend.cloud_specialist_batch('Objetivo',jobs,True,False,consent,opener=t)['ok']
+        assert json.loads(t.call_args.args[0].data)['provider']['data_collection']==expected

@@ -1363,7 +1363,7 @@ def _cloud_model_matches(model,reported):
     if model==FREE_REMOTE_MODELS[1]:allowed.update(('nvidia/nemotron-3-ultra-550b-a55b-20260604:free','nvidia/nemotron-3-ultra-550b-a55b-20260604'))
     return reported in allowed
 
-def _cloud_job(profile, objective, task, image, key, budget, transport, secrets):
+def _cloud_job(profile, objective, task, image, key, budget, transport, secrets, collection_confirmed=False):
     from adaptive_resource_controller import BudgetExhausted
     from decimal import Decimal
     model=profile['model'];role=profile['role'];started=time.monotonic()
@@ -1378,7 +1378,7 @@ def _cloud_job(profile, objective, task, image, key, budget, transport, secrets)
         if image:content=[{'type':'text','text':content},{'type':'image_url','image_url':{'url':image}}]
         system='Responda em português. Você é um especialista remoto, sem acesso a ferramentas locais. '+_CLOUD_ROLE_PROMPTS[role]
         if profile['instructions']:system+='\nInstruções adicionais do operador:\n'+profile['instructions']
-        provider={'allow_fallbacks':False,'data_collection':'deny',
+        provider={'allow_fallbacks':False,'data_collection':'allow' if collection_confirmed is True else 'deny',
                   'max_price':{'prompt':profile['prompt_cap'],'completion':profile['completion_cap'],'request':0,'image':0}}
         if model in FREE_REMOTE_MODELS:provider['only']=['nvidia']
         payload={'model':model,'messages':[{'role':'system','content':system},{'role':'user','content':content}],
@@ -1409,14 +1409,14 @@ def _cloud_job(profile, objective, task, image, key, budget, transport, secrets)
                 'reported_model':data['model'],'prompt_tokens':usage.get('prompt_tokens'),
                 'completion_tokens':reported,'elapsed_s':round(time.monotonic()-started,2)}
     except BudgetExhausted:return {**result,'status':'TIMEOUT_UNCONFIRMED'}
-    except HTTPError as exc:return {**result,'status':{401:'KEY_REJECTED',402:'CREDIT_OR_ROUTE_UNAVAILABLE',403:'ACCESS_DENIED',429:'QUOTA'}.get(exc.code,'UNAVAILABLE')}
+    except HTTPError as exc:return {**result,'status':{401:'KEY_REJECTED',402:'CREDIT_OR_ROUTE_UNAVAILABLE',403:'ACCESS_DENIED',404:_cloud_404_category(exc),429:'QUOTA'}.get(exc.code,'UNAVAILABLE')}
     except Exception:return result
     finally:
         if operation is not None:
             budget.finish_inference(operation,reported_tokens=usage.get('completion_tokens'),
                 reported_input_tokens=usage.get('prompt_tokens'),confirmed=confirmed)
 
-def cloud_specialist_batch(objective, jobs, public_confirmed=False, paid_confirmed=False, *, opener=None):
+def cloud_specialist_batch(objective, jobs, public_confirmed=False, paid_confirmed=False, collection_confirmed=False, *, opener=None):
     """One bounded parallel group. All jobs are selected by the operator.
     Explicit public text/image only. No implicit context, actions, retries or learning.
     """
@@ -1451,7 +1451,7 @@ def cloud_specialist_batch(objective, jobs, public_confirmed=False, paid_confirm
         def run(row):
             profile,task,image,key=row
             return _cloud_job(profile,objective,task,image,key,budget,
-                opener if opener is not None else local_http_opener(),secrets)
+                opener if opener is not None else local_http_opener(),secrets,collection_confirmed)
         with ThreadPoolExecutor(max_workers=len(selected),thread_name_prefix='cloud-specialist') as executor:
             rows=list(executor.map(run,selected))
         return {'ok':True,'status':'COMPLETED','results':rows,'goal_verified':False,
@@ -1524,6 +1524,20 @@ def _cloud_decode_call(choice,allowed,native):
     elif args:raise ValueError('unexpected arguments')
     return name,args,cid
 
+def _cloud_404_category(exc):
+    if getattr(exc,'code',None)!=404:return 'UNAVAILABLE'
+    try:
+        raw=exc.read(8192)
+        data=json.loads(raw)
+        message=str((data.get('error') or {}).get('message') or '').lower()
+    except Exception:message=''
+    if any(x in message for x in ('data policy','data collection','privacy','retention','zdr','training')):
+        return 'HTTP_404_DATA_POLICY'
+    if any(x in message for x in ('tool use','tool calling','tools','function calling','supported parameters')):
+        return 'HTTP_404_TOOL_ROUTE'
+    if 'max price' in message or 'price limit' in message:return 'HTTP_404_PRICE_ROUTE'
+    return 'HTTP_404_NO_ENDPOINT'
+
 def cloud_operational_command(text,budget,execute,*,opener=None):
     """Bounded public closed loop, one effectful operation max.
     execute is a local trusted bridge callback, never provider-controlled code.
@@ -1532,18 +1546,22 @@ def cloud_operational_command(text,budget,execute,*,opener=None):
     base={'logs':[],'semantic_learning_blocked':True,'moac_diagnostic':True,
           'dispatched':False,'goal_verified':False,'operational_route':'CLOUD_TOOL_LOOP'}
     receipts=[];costs=[];local_verified=False;attempted=False;used=set();visual_observed=False
+    phase='VALIDATION';protocol='NOT_SELECTED';model=None;collection=False
     def done(status,detail,conclusion=None):
         dispatched=True if any(r['dispatched'] is True for r in receipts) else None if any(r['dispatched'] is None for r in receipts) else False
         lines=[r['tool']+' → '+r['status']+(' · '+r['code'] if r.get('code') else '') for r in receipts]
         reply=detail+('\nRecibos locais: '+'; '.join(lines) if lines else '')
+        if model and _cloud_model_id(model):reply+='\nRota: '+model+' · '+protocol+' · '+phase+' · respostas de custo zero: '+str(len(costs))
         if conclusion:reply+='\nConclusão do modelo (não é evidência): '+conclusion
         return {**base,'status':'EFFECT_VERIFIED' if local_verified else status,'reply':reply,'cloud_tool_receipts':receipts,
-                'cloud_cost_receipts':costs,'dispatched':dispatched,'goal_verified':local_verified}
+                'cloud_cost_receipts':costs,'cloud_phase':phase,'cloud_protocol':protocol,'cloud_model':model,
+                'cloud_collection_allowed':collection,'dispatched':dispatched,'goal_verified':local_verified}
     head,sep,goal=text.strip().partition('::')
     words=head.split()
-    if not sep or len(words)!=4 or [x.casefold() for x in words[:2]]!=['/modelo','operar-publico']:
+    if not sep or len(words)!=4 or words[0].casefold()!='/modelo' or words[1].casefold() not in ('operar-publico','operar-publico-coleta'):
         return done('CLOUD_SCOPE_REQUIRED','Use /modelo operar-publico <id> <iniciar|paint|notepad|calculator|cursor|monitor1|monitor2> :: <objetivo público>. A escolha do escopo autoriza somente essa capacidade; monitor envia uma captura pública à nuvem.')
-    _,_,model,scope=words;goal=goal.strip()
+    _,mode,model,scope=words;goal=goal.strip()
+    collection=mode.casefold()=='operar-publico-coleta'
     if scope not in _CLOUD_OPERATION_SCOPES or not _cloud_public_text(goal,4000) or not goal:
         return done('CLOUD_SCOPE_REQUIRED','Escopo ou objetivo público inválido.')
     if not _CLOUD_BATCH_LOCK.acquire(False):return done('CLOUD_BUSY','Especialistas de nuvem ocupados.')
@@ -1559,6 +1577,7 @@ def cloud_operational_command(text,budget,execute,*,opener=None):
         if not key:return done('CLOUD_KEY_MISSING','Configure a chave local do modelo.')
         transport=opener if opener is not None else local_http_opener()
         from urllib.parse import quote
+        phase='CATALOG'
         data=_free_remote_json(transport,Request(_FREE_REMOTE_BASE+'/model/'+quote(model,safe='/:'),
             method='GET'),budget,6).get('data')
         if not isinstance(data,dict) or data.get('id')!=model:
@@ -1568,26 +1587,33 @@ def cloud_operational_command(text,budget,execute,*,opener=None):
             return done('CLOUD_PRICE_UNCONFIRMED','Preço zero não confirmado; nenhuma inferência enviada.')
         if scope.startswith('monitor') and 'image' not in ((data.get('architecture') or {}).get('input_modalities') or []):
             return done('CLOUD_MODALITY_REJECTED','Modelo não anuncia entrada de imagem.')
-        native='tools' in (data.get('supported_parameters') or [])
+        # This public trial uses the known working chat transport without the
+        # native tool-routing requirement; strict JSON is decoded locally.
+        native='tools' in (data.get('supported_parameters') or []) and not (collection and model in FREE_REMOTE_MODELS)
+        protocol='NATIVE_TOOLS' if native else 'STRICT_JSON'
         tools=_cloud_tool_specs(scope)
         all_tools=tools
         allowed=set(_CLOUD_OPERATION_SCOPES[scope])
-        system=('Voce opera a BrainNet por meio de ferramentas locais autorizadas, nao por acesso direto ao PC. '
+        system=('Voce e o controlador remoto de uma BrainNet executando no Windows. A ponte BrainNet recebe sua chamada de ferramenta, valida, executa no computador local e devolve o recibo do sensor/atuador. Isso e acesso operacional real delimitado, nao uma conversa de ajuda. '
                 'Escolha a ferramenta efetiva, nao explique ao usuario como agir. Escopo autorizado: '+scope+
                 '. O resultado do atuador/sensor e a unica evidencia de efeito. Nunca invente sucesso. '
                 'Use no maximo uma acao e uma observacao. Depois do recibo, conclua em portugues.')
+        example_tool='open_start_menu' if scope=='iniciar' else tools[0]['function']['name']
+        example_args={'direction':'right','distance':50} if scope=='cursor' else {}
         if not native:system+=(' Responda APENAS JSON valido sem markdown, com exatamente {"tool":"nome","arguments":{}}. '
             'Ferramentas: '+json.dumps(tools,ensure_ascii=False)+
-            '. Para concluir: {"tool":"final","arguments":{"text":"conclusao baseada em recibo"}}.')
+            '. Antes da primeira conclusao, escolha uma ferramenta permitida se for necessaria para cumprir o objetivo. Exemplo de chamada: '+json.dumps({'tool':example_tool,'arguments':example_args})+'. Para concluir: {"tool":"final","arguments":{"text":"conclusao baseada em recibo"}}.')
         if profile['instructions']:system+='\nInstrucoes individuais do operador:\n'+profile['instructions']
+        if not native and scope=='cursor':system+=' Para move_own_cursor, arguments deve conter direction (left/right/up/down/any) e distance inteiro de 1 a 200; argumentos vazios sao invalidos.'
         messages=[{'role':'system','content':system},{'role':'user','content':goal}]
         for turn in range(3):
+            phase='INFERENCE_AFTER_RECEIPT' if receipts else 'INFERENCE_BEFORE_TOOL'
             budget.check_active()
             op=budget.begin_inference(estimated_tokens=512);usage={};confirmed=False
             budget.record_inference('openrouter_tool_loop',model,'INFERENCE_RUNNING')
             try:
                 payload={'model':model,'messages':messages,'max_tokens':512,'stream':False,'usage':{'include':True},
-                         'provider':{'allow_fallbacks':False,'data_collection':'deny',
+                         'provider':{'allow_fallbacks':False,'data_collection':'allow' if collection else 'deny',
                                      'max_price':{'prompt':0,'completion':0,'request':0,'image':0}}}
                 if model in FREE_REMOTE_MODELS:payload['provider']['only']=['nvidia']
                 if native:payload.update(tools=all_tools,tool_choice='auto' if tools else 'none',parallel_tool_calls=False)
@@ -1661,7 +1687,11 @@ def cloud_operational_command(text,budget,execute,*,opener=None):
     except BudgetExhausted:
         return done('EFFECT_VERIFIED' if local_verified else 'CLOUD_TIMEOUT','Prazo encerrado; recibos existentes preservados. Não repeti ação.')
     except HTTPError as exc:
-        return done('EFFECT_VERIFIED' if local_verified else 'CLOUD_UNAVAILABLE','Retorno remoto interrompido (HTTP '+str(exc.code)+'); nenhuma nova tentativa.')
+        category=_cloud_404_category(exc) if exc.code==404 else 'CLOUD_UNAVAILABLE'
+        detail='Retorno remoto interrompido (HTTP '+str(exc.code)+', '+category+'); nenhuma nova tentativa.'
+        if exc.code==404 and not collection and model in FREE_REMOTE_MODELS and phase.startswith('INFERENCE'):
+            detail+=' O endpoint NVIDIA gratuito informa coleta de dados. Se aceitar somente dados públicos sujeitos a coleta, use /modelo operar-publico-coleta com o mesmo escopo; a privacidade não será relaxada automaticamente.'
+        return done('EFFECT_VERIFIED' if local_verified else category,detail)
     except Exception:
         return done('EFFECT_VERIFIED' if local_verified else 'CLOUD_UNAVAILABLE','Retorno remoto não confirmado; nenhuma nova tentativa.')
     finally:_CLOUD_BATCH_LOCK.release()
