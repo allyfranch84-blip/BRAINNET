@@ -122,6 +122,14 @@ class InferenceRequest:
     cpu_threads: Optional[int] = None
 
 
+def stream_metadata(fragment):
+    """Use only reported non-negative integer counts. Unknown is distinct from zero."""
+    def count(key):
+        value = fragment.get(key)
+        return value if type(value) is int and value >= 0 else None
+    return fragment.get("finish_reason"), count("output_tokens"), count("input_tokens")
+
+
 @dataclass(frozen=True)
 class InferenceResult:
     request_id: str

@@ -6,7 +6,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import Mock
 import pytest
 
-from inference_backend import InferenceResult
+from inference_backend import InferenceResult, stream_metadata
 
 
 def source():
@@ -22,24 +22,30 @@ def stream_fragments():
                isinstance(x.ctx,ast.Store) for x in ast.walk(n))]
     constructors=[n for n in ast.walk(node) if isinstance(n,ast.Call)
                   and isinstance(n.func,ast.Name) and n.func.id=='InferenceResult']
-    assert len(reads)==len(constructors)==4
+    # Four original consumers plus structured generation. The sixth return is
+    # explicitly partial and may not claim a terminal's token counts.
+    partial=[n for n in constructors if ast.unparse(n.args[6])=="'timeout_partial'"]
+    assert len(partial)==1
+    assert all(isinstance(x,ast.Constant) and x.value is None for x in partial[0].args[4:6])
+    constructors=[n for n in constructors if n not in partial]
+    assert len(reads)==len(constructors)==5
     assert all(isinstance(n.args[5],ast.Name) and n.args[5].id=='reported_input_tokens'
                for n in constructors)
     return reads,constructors
 
 
 @pytest.mark.parametrize('count,expected',[(0,0),(128,128),(None,None),(True,None),(-1,None),('3',None)])
-def test_all_four_stream_consumers_preserve_input_independently(count,expected):
+def test_all_stream_consumers_preserve_input_independently(count,expected):
     reads,constructors=stream_fragments()
     for read in reads:
-        ns={'fragment':{'channel':'OPERATIONAL','finish_reason':'stop','input_tokens':count,'output_tokens':7},
+        ns={'stream_metadata':stream_metadata,'fragment':{'channel':'OPERATIONAL','finish_reason':'stop','input_tokens':count,'output_tokens':7},
             'reported_tokens':None,'reported_input_tokens':None}
         exec(compile(ast.fix_missing_locations(ast.Module(body=read.body,type_ignores=[])),
                      'terminal_contract','exec'),ns)
         assert ns['reported_tokens']==7 and ns['reported_input_tokens']==expected
         assert ns['finish_reason']=='stop'
     for ctor in constructors:
-        ns={'InferenceResult':InferenceResult,'budget':NS(task_id='fixture'),'model':'fixture',
+        ns={'InferenceResult':InferenceResult,'budget':NS(task_id='fixture'),'model':'fixture','thinking_chars':0,
             'chunks':['test'],'reported_tokens':7,'reported_input_tokens':expected,'finish_reason':'stop'}
         r=eval(compile(ast.fix_missing_locations(ast.Expression(body=ctor)),'result_contract','eval'),ns)
         assert r.input_tokens==expected and r.output_tokens==7
@@ -508,14 +514,19 @@ def test_c1_inference_preparation_does_not_leave_running_reservation(monkeypatch
                and ast.unparse(n.test)=="not structured_intent and (not visual_generation) and (vehicle_stage in (None, 'chat_direct', 'chat_quality'))")
     stop=next(i for i in range(start,len(method.body)) if isinstance(method.body[i],ast.Try))
     guarded=method.body[stop]
-    guarded.body=guarded.body[:2]
+    emit=next(i for i,n in enumerate(guarded.body) if isinstance(n,ast.Expr)
+              and isinstance(n.value,ast.Call) and ast.unparse(n.value.func)=='self._push_event')
+    guarded.body=guarded.body[:emit+1]
     budget=SharedTaskBudget('prepare-fixture','BALANCED',time.monotonic()+60,threading.Event(),ExecutionLimits(1,1,0,100))
     def failure(*args,**kwargs):raise RuntimeError('fixture failure')
     monkeypatch.setattr(operational_self,'model_context',failure if boundary=='context' else lambda *_:'fixture')
     backend=Mock(side_effect=failure if boundary=='backend' else lambda *_:NS())
+    import uuid
+    monkeypatch.setattr('inference_backend.supervised_conversation_backend',backend)
     event=Mock(side_effect=failure if boundary=='event' else lambda *_:None)
     ns=dict(budget=budget,limits={'num_predict':25},structured_intent=False,visual_generation=False,
-            vehicle_stage=None,settings={'profile':'PADRAO'},self=NS(_push_event=event),prompt='question',
+            vehicle_stage=None,settings={'profile':'PADRAO'},self=NS(_push_event=event,_kernel=NS()),prompt='question',
+            uuid=uuid,cpu_profile=None,residency_policy={},
             model='fixture',specialist_role='GENERAL',residency_before=None,HTTPInferenceBackend=backend,
             OLLAMA_GENERATE_URL='http://127.0.0.1:11435/api/generate',time=time,return_result=True,
             BudgetExhausted=BudgetExhausted,InferenceTimeout=InferenceTimeout)
@@ -600,14 +611,21 @@ def test_c1_kernel_finalizers_forward_both_reported_counts():
     nodes=[n for n in ast.walk(source()) if isinstance(n,ast.Call)
            and isinstance(n.func,ast.Attribute) and n.func.attr=='finish_inference'
            and any(k.arg=='reported_tokens' for k in n.keywords)]
-    assert len(nodes)==2
+    # Two ordinary completions, one embedding operation and one failure
+    # path with a possible partial terminal. Account for every call.
+    assert len(nodes)==4
+    assert sum('result.' in ast.unparse(n) or 'getattr(result,' in ast.unparse(n) for n in nodes)==2
+    assert sum('r.input_tokens' in ast.unparse(n) for n in nodes)==1
+    assert sum('terminal' in ast.unparse(n) for n in nodes)==1
     for n in nodes:
         b=_c1_cost_budget()
         op=b.begin_inference(estimated_tokens=25)
-        ns={'budget':b,'operation':op,'operation_id':op,'result':NS(input_tokens=18,output_tokens=4)}
+        ns={'budget':b,'operation':op,'operation_id':op,'result':NS(input_tokens=18,output_tokens=4),
+            'r':NS(input_tokens=18),'terminal':{'input_tokens':18,'output_tokens':4}}
         exec(compile(ast.fix_missing_locations(ast.Module(body=[ast.Expr(value=n)],type_ignores=[])),
                      'cost_consumer','exec'),ns)
-        assert b.snapshot()['neural_cost']['total_tokens']==22
+        expected=18 if 'r.input_tokens' in ast.unparse(n) else 22
+        assert b.snapshot()['neural_cost']['total_tokens']==expected
 
 
 @pytest.mark.parametrize('evidence,action,expected,stage,receipt_status',[

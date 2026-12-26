@@ -7359,7 +7359,7 @@ class BrainnetBridge:
             prompt = ('Responda de forma direta e completa; indique incertezas e não afirme ações ou fatos sem evidência.\n' + prompt)
         from cognitive_trace import purpose
         cognitive_stage,cognitive_purpose=purpose(vehicle_stage,structured_intent,visual_generation)
-        from inference_backend import supervised_conversation_backend
+        from inference_backend import supervised_conversation_backend, stream_metadata
         supervisor=getattr(self._kernel,'inference_supervisor',None)
         desktop_specialist=getattr(self._kernel,'deskforge_supervisor',None)
         prepare_text=getattr(desktop_specialist,'deskforge_prepare_text',None)
@@ -7378,9 +7378,10 @@ class BrainnetBridge:
         native = NativeThinking(self._push_event, budget.task_id, uuid.uuid4().hex, model, cognitive_stage)
         # Preparation failures cannot leave a reserved inference running.
         # From reservation onward, all fallible setup belongs to the same try.
-        operation_id=budget.begin_inference(estimated_tokens=limits['num_predict'])
+        operation_id=None
         try:
             backend=supervised_conversation_backend(supervisor,OLLAMA_GENERATE_URL.removesuffix('/api/generate'),model)
+            operation_id=budget.begin_inference(estimated_tokens=limits['num_predict'])
             budget.record_inference('ollama', model, 'INFERENCE_RUNNING')
             self._push_event('aios:reasoning', {'task_id': budget.task_id, 'source': 'BrainnetBridge._budgeted_conversation',
                              'timestamp': time.time(), 'state': 'INFERENCE_RUNNING', 'kind': 'model_selected',
@@ -7447,9 +7448,7 @@ class BrainnetBridge:
             elif visual_generation:
                 # Structured content remains private until the whole proposal
                 # passes the compiler. Report operational progress, not JSON.
-                finish_reason=None
-                reported_tokens = None
-                reported_input_tokens = None
+                finish_reason = reported_tokens = reported_input_tokens = None
                 fragments=0
                 last_report=time.monotonic()
                 logger.info('[VISUAL_INFERENCE] start model=%s kind=%s timeout=%.1fs tokens=%s',
@@ -7462,11 +7461,7 @@ class BrainnetBridge:
                             chunks.append(fragment['text'])
                             fragments+=1
                         elif fragment['channel']=='OPERATIONAL':
-                            finish_reason=fragment.get('finish_reason')
-                            value = fragment.get('output_tokens')
-                            reported_tokens = value if type(value) is int and value >= 0 else None
-                            value = fragment.get('input_tokens')
-                            reported_input_tokens = value if type(value) is int and value >= 0 else None
+                            finish_reason, reported_tokens, reported_input_tokens = stream_metadata(fragment)
                         if time.monotonic()-last_report>=5:
                             logger.info('[VISUAL_INFERENCE] model=%s fragments=%s elapsed=%.1fs',
                                 model,fragments,time.perf_counter()-inference_started)
@@ -7482,9 +7477,7 @@ class BrainnetBridge:
                     preview=CompactPreview(benchmark_limit)
                 else:
                     preview=IncrementalPlanPreview()
-                finish_reason=None
-                reported_tokens = None
-                reported_input_tokens = None
+                finish_reason = reported_tokens = reported_input_tokens = None
                 events=native.stream(backend.stream_events(request), budget.check_active)
                 try:
                     for fragment in events:
@@ -7506,11 +7499,7 @@ class BrainnetBridge:
                                     'timestamp':time.time()})
                                 sequence+=1
                         elif fragment['channel']=='OPERATIONAL':
-                            finish_reason=fragment.get('finish_reason')
-                            value=fragment.get('output_tokens')
-                            reported_tokens = value if type(value) is int and value >= 0 else None
-                            value = fragment.get('input_tokens')
-                            reported_input_tokens = value if type(value) is int and value >= 0 else None
+                            finish_reason, reported_tokens, reported_input_tokens = stream_metadata(fragment)
                 finally:
                     events.close()
                 if message_id:
@@ -7524,9 +7513,7 @@ class BrainnetBridge:
                 # small suffix so the optional structured visual fence is
                 # never exposed as JSON in the live conversation.
                 message_id=uuid.uuid4().hex
-                finish_reason=None
-                reported_tokens = None
-                reported_input_tokens = None
+                finish_reason = reported_tokens = reported_input_tokens = None
                 pending=''
                 hidden=False
                 from conversation_policy import split_visual_stream
@@ -7585,11 +7572,7 @@ class BrainnetBridge:
                             thought_pending+=native[:max(0,24000-thinking_sent-len(thought_pending))]
                             publish_thinking()
                         elif fragment['channel']=='OPERATIONAL':
-                            finish_reason=fragment.get('finish_reason')
-                            value=fragment.get('output_tokens')
-                            reported_tokens = value if type(value) is int and value >= 0 else None
-                            value = fragment.get('input_tokens')
-                            reported_input_tokens = value if type(value) is int and value >= 0 else None
+                            finish_reason, reported_tokens, reported_input_tokens = stream_metadata(fragment)
                     publish_thinking(True)
                     if not hidden:publish(pending)
                     publish(force=True)
@@ -7609,18 +7592,12 @@ class BrainnetBridge:
                 message_id = uuid.uuid4().hex
                 chunks = []
                 sequence = 0
-                finish_reason = None
-                reported_tokens = None
-                reported_input_tokens = None
+                finish_reason = reported_tokens = reported_input_tokens = None
                 for fragment in native.stream(backend.stream_events(request), budget.check_active):
                     budget.check_active()
                     if fragment['channel'] == 'CONTENT': chunks.append(fragment['text'])
                     if fragment['channel'] == 'OPERATIONAL':
-                        finish_reason = fragment.get('finish_reason')
-                        value = fragment.get('output_tokens')
-                        reported_tokens = value if type(value) is int and value >= 0 else None
-                        value = fragment.get('input_tokens')
-                        reported_input_tokens = value if type(value) is int and value >= 0 else None
+                        finish_reason, reported_tokens, reported_input_tokens = stream_metadata(fragment)
                     self._push_event('aios:stream', {'task_id': budget.task_id, 'message_id': message_id,
                         'sequence': sequence, 'channel': fragment['channel'], 'text': fragment.get('text', ''),
                         'state': fragment.get('state', 'STREAMING'), 'source': 'HTTPInferenceBackend', 'timestamp':time.time()})
@@ -7628,18 +7605,18 @@ class BrainnetBridge:
                 result = InferenceResult(budget.task_id, model, ''.join(chunks), 'ollama', reported_tokens, reported_input_tokens, finish_reason)
             else:
                 # Structured proposals remain private; only native thinking goes to the GUI.
-                terminal={}
+                finish_reason = reported_tokens = reported_input_tokens = None
                 events=native.stream(backend.stream_events(request),budget.check_active)
                 try:
                     for fragment in events:
                         if fragment['channel']=='CONTENT':
                             chunks.append(fragment['text'])
                         elif fragment['channel']=='OPERATIONAL':
-                            terminal=fragment
+                            finish_reason, reported_tokens, reported_input_tokens = stream_metadata(fragment)
                 finally:
                     events.close()
                 result=InferenceResult(budget.task_id,model,''.join(chunks),'ollama',
-                    terminal.get('output_tokens'),terminal.get('input_tokens'),terminal.get('finish_reason'))
+                    reported_tokens, reported_input_tokens, finish_reason)
             from dataclasses import replace
             if not intent_route:
                 result=replace(result,native_thinking_status='RECEIVED' if native.received else 'NOT_CAPTURED',
@@ -7649,9 +7626,10 @@ class BrainnetBridge:
         except Exception as exc:
             from inference_backend import ReasoningLoop
             terminal=exc.terminal if isinstance(exc,ReasoningLoop) else None
-            budget.finish_inference(operation_id, confirmed=terminal is not None,
-                reported_tokens=terminal.get('output_tokens') if terminal else None,
-                reported_input_tokens=terminal.get('input_tokens') if terminal else None)
+            if operation_id is not None:
+                budget.finish_inference(operation_id, confirmed=terminal is not None,
+                    reported_tokens=terminal.get('output_tokens') if terminal else None,
+                    reported_input_tokens=terminal.get('input_tokens') if terminal else None)
             budget.record_inference('ollama', model, 'INFERENCE_FAILED')
             # Reuse the supervisor's health-confirmed recovery path, never
             # restart on timeout/invalid output and never extend the task.
