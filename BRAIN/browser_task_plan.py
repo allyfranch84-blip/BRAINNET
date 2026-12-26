@@ -410,15 +410,6 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,con
     """
     from intent_translation import translate,diagnostic,question_request,screen_scope,explicit_screen_target
     decision,receipt=pretranslated if pretranslated is not None else translate(bridge,text,budget,context,recovery=recovery)
-    if decision is None and not diagnostic_only and not recovery and callable(answer):
-        from conversation_router import classify_message,needs_situated_context
-        if (receipt.get('code')!='DELIBERATION_SCOPE_CHANGED' and classify_message(text)=='CONVERSATION'
-                and not needs_situated_context(text)):
-            # A failed intent proposal cannot authorize action. Recover only
-            # into ordinary read-only dialogue, without another motor inference.
-            response=answer()
-            if isinstance(response,dict):
-                return {**response,'intent_translation':{**receipt,'fallback':'READ_ONLY_CONVERSATION'}}
     invalid_observation = decision is None and receipt.get('code') == 'INVALID_OBSERVATION_GOAL' and callable(answer)
     situated_question = (question_request(text) and context
             and context.get('kind') in ('NATIVE_TAB','SELECTED_TAB_UNCONFIRMED')
@@ -457,6 +448,15 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,con
                      (json.dumps(decision,ensure_ascii=False)+'\n' if decision else '')+diagnostic(receipt),
                      semantic_proposal=decision)
     if decision is None:
+        if not recovery and callable(answer):
+            from conversation_router import classify_message,needs_situated_context
+            if (receipt.get('code')!='DELIBERATION_SCOPE_CHANGED' and classify_message(text)=='CONVERSATION'
+                    and not needs_situated_context(text)):
+                # Only after semantic reconsideration remains inconclusive:
+                # ordinary dialogue is a read-only recovery, never action.
+                response=answer()
+                if isinstance(response,dict):
+                    return {**response,'intent_translation':{**receipt,'fallback':'READ_ONLY_CONVERSATION'}}
         return reply('CLARIFICATION_REQUIRED','A tradução da intenção não foi concluída. Nenhuma ação executada.\n'+diagnostic(receipt),code=receipt['code'])
     if receipt.get('read_only_reconsideration') and receipt.get('first_pass',{}).get('code')!='TRANSLATED' and decision['effect'] in ('answer','explain','material','no_action','uncertain'):
         from conversation_router import classify_message
