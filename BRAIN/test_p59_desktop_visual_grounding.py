@@ -67,7 +67,8 @@ def test_visual_fallback_moves_only_owned_marker_never_claims_click(monkeypatch,
     import desktop_visual_grounding as visual
     from test_v97r22_production import make_bridge
     b=make_bridge();b._kernel.vision=Mock()
-    b._move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED'})
+    b._move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED',
+        'own_cursor':{'window_position_verified':True,'physical_input_dispatched':False,'after':(-601,787)}})
     monkeypatch.setattr(visual,'locate',Mock(return_value={'status':'VISUAL_CANDIDATE',
         'box':(-960,720,-240,855),'point':(-601,787)}))
     monkeypatch.setattr(visual,'revalidate',Mock(return_value=True))
@@ -89,7 +90,8 @@ def test_visual_fallback_can_recover_native_focus_without_physical_input(monkeyp
     import situated_desktop_intent as native
     from test_v97r22_production import make_bridge
     b=make_bridge();b._kernel.vision=Mock()
-    b._move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED'})
+    b._move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED',
+        'own_cursor':{'window_position_verified':True,'physical_input_dispatched':False,'after':(-601,787)}})
     monkeypatch.setattr(visual,'locate',Mock(return_value={'status':'VISUAL_CANDIDATE',
         'role':'text_entry','box':(-960,720,-240,855),'point':(-601,787)}))
     monkeypatch.setattr(visual,'revalidate',Mock(return_value=True))

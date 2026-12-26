@@ -66,7 +66,8 @@ def integrated_bridge(monkeypatch,*,changed=False):
        'control_type':'EditControl','keyboard_focusable':True,'is_password':False,'value_readonly':False,'runtime_id':(1,2),'rect':(500,900,1500,990),'name':'Mensagem'}]
     b._budgeted_conversation=Mock(side_effect=[SimpleNamespace(text=goal(),finish_reason='stop'),
                                            SimpleNamespace(text='{"control":"c0"}',finish_reason='stop')])
-    b._move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED'})
+    b._move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED',
+        'own_cursor':{'window_position_verified':True,'physical_input_dispatched':False,'after':(999,944)}})
     b._execute_semantic_motor=Mock(side_effect=AssertionError('no app opening or physical motor'))
     monkeypatch.setattr(native,'same_geometry',Mock(return_value=not changed))
     focus=Mock(side_effect=[{'status':'TARGET_OBSERVED'},{'status':'EFFECT_VERIFIED','effect_verified':True,'focus_requested':True}])
@@ -243,3 +244,88 @@ def test_control_resolution_uses_current_unique_label_and_reports_gap():
     r=control_resolution(target,{'c0':a,'c1':{**a,'runtime_id':(3,)}})
     assert r['method']=='LLM_CONTROL_SELECTION' and r['frame'].missing==('control_identity',)
     assert control_resolution(target,{})['method']=='VLM'
+
+
+@pytest.mark.parametrize("requested", ["focus_field", "interact_control"])
+def test_move_only_cannot_be_upgraded_by_model(monkeypatch, requested):
+    from adaptive_resource_controller import current_task_budget
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    bridge, focus = integrated_bridge(monkeypatch)
+    bridge._budgeted_conversation.side_effect = [
+        SimpleNamespace(text=goal(action=requested),finish_reason='stop')]
+    token = current_task_budget.set(Mock(deadline_monotonic=10**12))
+    try:
+        result = bridge._translate_desktop_goal("No ChatGPT posicione o cursor na barra de chat")
+    finally:
+        current_task_budget.reset(token)
+    assert result['code'] == 'INTENT_EFFECT_UNCONFIRMED'
+    bridge._move_desktop_cursor.assert_not_called()
+    focus.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["missing", "wrong_point", "physical", "chat_changed"])
+def test_invalid_arrival_never_advances_to_focus(monkeypatch, failure):
+    from adaptive_resource_controller import current_task_budget
+    from unittest.mock import Mock
+    bridge, focus = integrated_bridge(monkeypatch)
+    movement = bridge._move_desktop_cursor.return_value
+    if failure == 'missing':
+        del movement['own_cursor']
+    elif failure == 'wrong_point':
+        movement['own_cursor']['after'] = (1000,944)
+    elif failure == 'physical':
+        movement['own_cursor']['physical_input_dispatched'] = True
+    else:
+        def switch(*args):
+            bridge._active_workspace_chat = 'other'
+            return movement
+        bridge._move_desktop_cursor.side_effect = switch
+    token = current_task_budget.set(Mock(deadline_monotonic=10**12))
+    try:
+        result = bridge._translate_desktop_goal('No ChatGPT clique na barra de chat')
+    finally:
+        current_task_budget.reset(token)
+    bridge._move_desktop_cursor.assert_called_once()
+    if failure == 'chat_changed':
+        assert result['status'] == 'TARGET_CHANGED' and result['code'] == 'DELIBERATION_SCOPE_CHANGED'
+    else:
+        assert result['status'] == 'GOAL_UNVERIFIED'
+    assert not result['dispatched']
+    assert focus.call_count == 1 and not focus.call_args.kwargs.get('focus')
+
+
+def test_exact_label_to_observed_marker_without_second_inference(monkeypatch):
+    from adaptive_resource_controller import current_task_budget
+    from execution_authority import command_authority
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from test_p59_global_proprioception import make
+    bridge, native = integrated_bridge(monkeypatch)
+    registry, _, _ = make()
+    registry.sample()
+    bridge._global_proprioception = registry
+    bridge._budgeted_conversation.side_effect = [SimpleNamespace(
+        text=goal(action='move_to_control', target='Mensagem'),finish_reason='stop')]
+    native.side_effect = [{'status':'TARGET_OBSERVED'}, {'status':'TARGET_OBSERVED'}]
+    del bridge._move_desktop_cursor
+    # Only the window host is simulated. Use the actual trajectory and receipt.
+    def run(gesture, destination, origin, cancel, deadline):
+        assert gesture == 'point'
+        path, monitor = plan_point_path(registry.snapshot()['monitors'], origin, destination)
+        return dict(status='PATH_OBSERVED',trajectory=path,
+                    expected_position=path[-1],target_monitor=monitor)
+    bridge._desktop_own_cursor = SimpleNamespace(run=run)
+    token = current_task_budget.set(Mock(deadline_monotonic=10**12))
+    try:
+        result = command_authority(bridge._translate_desktop_goal)('No ChatGPT mova o cursor para Mensagem')
+    finally:
+        current_task_budget.reset(token)
+    assert result['status'] == 'EFFECT_VERIFIED', result
+    assert result['situated_goal']['control_resolution'] == 'UIA_EXACT_LABEL'
+    assert result['situated_goal']['position_verified']
+    assert not result['situated_goal']['goal_verified']
+    assert bridge._budgeted_conversation.call_count == 1
+    assert native.call_count == 2
+    assert bridge._own_pointer_position == (999,944)
+    bridge._execute_semantic_motor.assert_not_called()

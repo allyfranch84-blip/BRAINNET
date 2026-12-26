@@ -627,7 +627,8 @@ def test_c1_visual_functional_reobservation_gate(monkeypatch,evidence,action,exp
     from test_kernel_k04d_functional_scene import fixture,bridge_method
     w,rows,c=fixture()
     control=c['c0']
-    b=NS(_kernel=NS(vision=Mock()),_move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED'}))
+    b=NS(_kernel=NS(vision=Mock()),_move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED',
+        'own_cursor':{'window_position_verified':True,'physical_input_dispatched':False,'after':control['point']}}))
     observation={'status':'VISUAL_CANDIDATE','box':control['rect'],'point':control['point'],
                  'role':'text_entry','concept':'message_composer'}
     monkeypatch.setenv('BRAINNET_UI_CONCEPT_SCHEMAS','0')

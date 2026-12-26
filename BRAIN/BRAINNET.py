@@ -3929,16 +3929,17 @@ class BrainnetBridge:
         topology=self._get_global_proprioception().snapshot()
         return answer(query,snapshot,topology)
 
-    def _visual_desktop_target(self,target,monitors,plan,receipt,budget,*,baseline=None,known_functions=None):
+    def _visual_desktop_target(self,target,monitors,plan,receipt,budget,*,baseline=None,known_functions=None,check_active=None):
         """Visual grounding and owned marker placement, never a physical click."""
         from desktop_visual_grounding import (locate,revalidate,bind_native_field,
             deskforge_enabled,locate_deskforge,DESKFORGE_MODEL)
-        from situated_desktop_intent import native_control
+        from situated_desktop_intent import native_control,verified_arrival
+        check_active = check_active or budget.check_active
         def reply(status,message,**extra):
             return {'status':status,'reply':message,'logs':[],'dispatched':False,
                     'situated_goal':receipt,**extra}
         from adaptive_resource_controller import BudgetExhausted
-        budget.check_active()
+        check_active()
         specialist_supervisor=getattr(self._kernel,'deskforge_supervisor',None)
         specialist=deskforge_enabled(supervisor=specialist_supervisor)
         vision=getattr(self._kernel,'vision',None)
@@ -3952,7 +3953,7 @@ class BrainnetBridge:
                 receipt['visual_status']='VISUAL_INIT_FAILED'
                 logger.warning('[SITUATED_VISUAL] lazy initialization failed: %s',type(exc).__name__)
                 return reply('UNAVAILABLE','Não consegui inicializar o sensor visual local ('+type(exc).__name__+'). Nenhuma ação executada.',situated_stage='VISUAL_INIT')
-            budget.check_active()
+            check_active()
             vision=getattr(self._kernel,'vision',None)
         if not specialist and vision is None:
             receipt['visual_status']='VISUAL_INIT_UNCONFIRMED'
@@ -4012,6 +4013,7 @@ class BrainnetBridge:
             route_report(self,budget,'VLM_GROUND','PROCESSING','Rota VLM candidata para localizar controle; preparando região da janela.',model)
             observation=locate(target,monitors,plan,vision,budget,memory=memory,report=lambda status,message:route_report(self,budget,'VLM_GROUND',status,message,model))
             route_report(self,budget,'VLM_GROUND','OBSERVED' if observation['status']=='VISUAL_CANDIDATE' else 'INCOMPLETE','Localização visual: '+observation['status']+'.',model)
+        check_active()
         receipt['visual_status']=observation['status']
         logger.info('[SITUATED_VISUAL] status=%s role=%s',observation['status'],plan['target_role'])
         if observation['status']!='VISUAL_CANDIDATE':
@@ -4026,7 +4028,7 @@ class BrainnetBridge:
             receipt.update(visual_point=observation['point'],pixel_witness=observation['box'])
         else:
             receipt['visual_box']=observation['box']
-        budget.check_active()
+        check_active()
         if not revalidate(target,observation):
             return reply('TARGET_CHANGED','A região visual mudou antes do movimento. Não executei entrada.',situated_stage='VISUAL_REVALIDATION')
         native=bind_native_field(target,observation)
@@ -4041,7 +4043,7 @@ class BrainnetBridge:
                 known=(known_functions or {}).get(rid)
                 from situated_scene_context import functional_conflict,reobserve_native_function
                 fresh_function=reobserve_native_function(self,target,native,requested,budget)
-                budget.check_active()
+                check_active()
                 if functional_conflict(known,requested) or functional_conflict(fresh_function,requested):
                     receipt['functional_reobservation']='CONFLICT'
                     return reply('TARGET_REQUIRED','A visão e a estrutura nativa discordam sobre a função do objeto. Não executei entrada.',situated_stage='FUNCTIONAL_CONFLICT')
@@ -4089,17 +4091,17 @@ class BrainnetBridge:
                 receipt['attention_mode']=observation.get('attention_mode')
                 receipt['visual_concept']=observation.get('concept')
             except Exception as exc:logger.warning('[UI_CONCEPT] learning: %s',type(exc).__name__)
-        budget.check_active()
+        check_active()
         movement=self._move_desktop_cursor('point',observation['point'])
-        receipt['position_verified']=movement.get('status')=='EFFECT_VERIFIED'
-        budget.check_active()
+        receipt['position_verified']=verified_arrival(movement,observation['point'])
+        check_active()
         receipt['visual_geometry_revalidated']=revalidate(target,observation,check_pixels=False)
         if not receipt['position_verified'] or not receipt['visual_geometry_revalidated']:
             return reply('GOAL_UNVERIFIED','Encontrei um candidato visual, mas não confirmei a chegada do cursor à região atual.',situated_stage='MOTOR')
         if plan['action']=='move_to_control':
             return reply('GOAL_UNVERIFIED','Posicionei meu cursor próprio na região candidata localizada visualmente em '+target['app']+'. A chegada foi verificada; a identidade semântica ainda é hipótese. Não movi seu mouse.',situated_stage='VISUAL_POSITION')
         if native is not None and plan['target_role']=='text_entry' and plan['action'] in ('interact_control','focus_field'):
-            budget.check_active()
+            check_active()
             outcome=native_control(target,native,focus=True,baseline=baseline,deadline=budget.deadline_monotonic)
             receipt['focus_requested']=bool(outcome.get('focus_requested'))
             receipt['effect_verified']=bool(outcome.get('effect_verified'))
@@ -4113,9 +4115,8 @@ class BrainnetBridge:
         from adaptive_resource_controller import current_task_budget, BudgetExhausted
         from inference_backend import InferenceError
         from situated_desktop_intent import (window_inventory,prompt_goal,parse_goal,candidates,
-            prompt_control,parse_control,same_geometry,native_control,mentioned_windows,repair_prompt,parse_repair,control_resolution)
+            same_geometry,mentioned_windows,repair_prompt,parse_repair,control_receipt,execute_native_plan)
         from uia_control_executor import last_input_snapshot
-        from control_affordance import matches_role,text_entry_supported
         budget=current_task_budget.get()
         present=getattr(self._kernel,'perceptual_present',None)
         if budget is None or present is None or getattr(self,'_window',None) is None:
@@ -4141,16 +4142,15 @@ class BrainnetBridge:
             baseline=last_input_snapshot()
             planning_scope=getattr(self,'_active_workspace_chat',None)
             planning_memory=getattr(self,'_cognitive_context',None)
+            def check_active():
+                budget.check_active()
+                if (getattr(self,'_active_workspace_chat',None)!=planning_scope
+                        or getattr(self,'_cognitive_context',None) is not planning_memory):
+                    raise ValueError('DELIBERATION_SCOPE_CHANGED')
             def infer(prompt):
-                budget.check_active()
-                if (getattr(self,'_active_workspace_chat',None)!=planning_scope
-                        or getattr(self,'_cognitive_context',None) is not planning_memory):
-                    raise ValueError('DELIBERATION_SCOPE_CHANGED')
+                check_active()
                 output=self._budgeted_conversation(prompt,return_result=True,structured_intent=True)
-                budget.check_active()
-                if (getattr(self,'_active_workspace_chat',None)!=planning_scope
-                        or getattr(self,'_cognitive_context',None) is not planning_memory):
-                    raise ValueError('DELIBERATION_SCOPE_CHANGED')
+                check_active()
                 if getattr(output,'finish_reason',None) in ('length','max_tokens','timeout_partial'):return ''
                 return output.text
             from cognitive_context import deliberation_context
@@ -4219,12 +4219,7 @@ class BrainnetBridge:
                 return reply('TARGET_REQUIRED','A tradução semântica ainda não vinculou o pedido a uma ação inspecionável ('+action+'). A capacidade do controle ainda não foi testada.',code='SITUATED_GOAL_UNSUPPORTED',situated_stage='INTENT',semantic_action=action)
             target=windows[plan['window']]
             logger.info('[SITUATED_GOAL] action=%s window=%s monitor=%s',action,plan['window'],plan['monitor'])
-            receipt={'goal':action,'window_app':target['app'],'target_reference':plan['target'],
-                     'target_role':plan['target_role'],'target_concept':plan.get('target_concept','other'),'goal_verified':False,
-                     'monitor':monitors[plan['monitor']]['id'] if plan['monitor'] else None,
-                     'expected_effect':'keyboard_focus_on_observed_edit_control' if action=='focus_field' else 'interact_with_observed_control' if action=='interact_control' else 'owned_cursor_at_observed_control',
-                     'window_verified':False,'control_verified':False,'position_verified':False,'effect_verified':False,
-                     'physical_input_dispatched':False}
+            receipt=control_receipt(plan,target,monitors)
             def incomplete(status,message,code=None):
                 return reply(status,message,situated_goal=receipt,
                     code=code or 'SITUATED_TARGET_UNCONFIRMED',dispatched=bool(receipt.get('focus_requested')))
@@ -4232,8 +4227,20 @@ class BrainnetBridge:
                 return incomplete('TARGET_CHANGED','A janela observada mudou antes da inspeção.')
             receipt['window_verified']=True
             stage('UIA','PROCESSING','Objetivo situado: '+action+'; identificando controles e funções observáveis em '+target['app']+'.')
-            functions={};known_functions={}
+            known_functions={}
             requested=plan.get('target_concept') or 'other'
+
+            def visual():
+                check_active()
+                return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline,
+                    known_functions=known_functions,check_active=check_active)
+
+            def vision_source():
+                check_active()
+                if getattr(self._kernel,'vision',None) is None:
+                    self._kernel.get_foveal_attention()
+                return getattr(self._kernel,'vision',None)
+
             if repaired_control is not None:
                 control=repaired_control
                 receipt['translation']='PERCEPTION_ASSISTED'
@@ -4243,117 +4250,38 @@ class BrainnetBridge:
                     known_functions={tuple(controls[k]['runtime_id']):v for k,v in functions.items()}
             else:
                 eye=getattr(self._kernel,'eye',None)
-                if eye is None:return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline)
+                if eye is None:return visual()
                 rows=eye.scan_uia_properties(target['hwnd'],max_controls=1200,max_depth=24)
-                budget.check_active()
+                check_active()
                 if not same_geometry(target):
                     return incomplete('TARGET_CHANGED','A janela mudou durante a inspeção.')
                 controls=candidates(rows,target,monitors,plan['monitor'],action,plan['target_role'])
-                resolution=control_resolution(plan,controls)
                 stage('UIA','OBSERVED' if controls else 'INCOMPLETE',str(len(controls))+' controles candidatos. Próxima lacuna: identidade do controle.')
-                if resolution['method']=='VLM':
-                    return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline)
-                from situated_scene_context import scene_context,native_functional_context,functional_prompt_context,observe_missing_button_labels
-                context=scene_context(target,rows,controls)
-                if requested!='other' and plan['target_role']=='text_entry':
-                    functions=native_functional_context(target,rows,controls)
-                    if (not any(f['concept']==requested for f in functions.values())
-                            and any(f['unlabelled_buttons'] for f in functions.values())):
-                        # Reuse the existing lazy vision engine; no persistent observer.
-                        try:
-                            budget.check_active()
-                            if getattr(self._kernel,'vision',None) is None:self._kernel.get_foveal_attention()
-                            vision=getattr(self._kernel,'vision',None)
-                            if vision is not None:
-                                labels=observe_missing_button_labels(target,rows,functions,vision,budget)
-                                functions=native_functional_context(target,rows,controls,ocr_labels=labels)
-                        except BudgetExhausted:raise
-                        except Exception:pass
-                    known_functions={tuple(controls[k]['runtime_id']):v for k,v in functions.items()}
-                    if context is not None:context['functional_objects']=functional_prompt_context(functions)
-                    supported={k:c for k,c in controls.items() if functions.get(k,{}).get('concept')==requested}
-                    receipt['functional_candidates']={'observed':len(controls),'supported':len(supported),
-                        'hypotheses':functional_prompt_context(functions),'semantic_verified':False}
-                    if not supported:
-                        return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline,known_functions=known_functions)
-                    controls=supported
-                if context is not None:
-                    receipt['scene_observation']={'id':context['observation_id'],'counts':context['counts'],
-                                                  'partial':context['partial'],'source':context['source']}
-                    logger.info('[SITUATED_SCENE] nodes=%d relations=%d partial=%s',
-                                len(context['nodes']),len(context['relations']),context['partial'])
+                if not controls:return visual()
+                from situated_scene_context import select_scene_control
                 continuity=getattr(self,'_genisis_continuity',None)
-                learned=bool(continuity is not None and requested!='other' and continuity.learned_function(requested))
-                resolution=control_resolution(plan,controls,learned_unique=learned)
-                receipt['control_resolution']=resolution['method']
-                if resolution['method']=='UIA_LEARNED_UNIQUE_FUNCTION':
-                    control=resolution['control']
-                    stage('GENISIS_ADAPTATION','OBSERVED','Experiências anteriores de foco permitem priorizar o único candidato funcional atual em leitura; revalidação independente ainda obrigatória.')
-                elif resolution['method']=='UIA_EXACT_LABEL':
-                    control=resolution['control']
-                    stage('UIA','OBSERVED','Rótulo exato e único encontrado; dispensando seleção neural, ainda requer revalidação.')
-                else:
-                    stage('CONTROL_SELECTION','PROCESSING','Lacuna de identidade: selecionando candidato a partir das evidências UIA.')
-                    control=parse_control(infer(prompt_control(plan,target,controls,scene_context=context)),controls,plan['target_role'])
+                control,known_functions=select_scene_control(plan,target,rows,controls,receipt,
+                    budget=budget,vision_source=vision_source,continuity=continuity,infer=infer,stage=stage)
             if control is None:
-                return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline,known_functions=known_functions)
+                return visual()
             if requested!='other':
                 from situated_scene_context import reobserve_native_function
                 grounded=known_functions.get(tuple(control.get('runtime_id') or ()))
                 if not grounded or grounded['concept']!=requested:
-                    return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline,known_functions=known_functions)
+                    return visual()
                 fresh_function=reobserve_native_function(self,target,control,requested,budget)
                 if not fresh_function or fresh_function['concept']!=requested:
                     return incomplete('TARGET_CHANGED','Não reconfirmei a função do campo antes do movimento. Nenhum gesto executado.','FUNCTIONAL_EVIDENCE_CHANGED')
                 receipt['functional_fusion']={'concept':requested,'sources':fresh_function['sources'],
                     'evidence':fresh_function['evidence'],'reobserved':True,'semantic_verified':False,'action_authorized':False}
-            if not matches_role(control,plan['target_role']):
-                return incomplete('TARGET_REQUIRED','O controle candidato não possui a função solicitada. Não movi o cursor.','SITUATED_AFFORDANCE_MISMATCH')
-            control={**control,'target_role':plan['target_role']}
-            receipt['observed_control_type']=control['type']
-            receipt['observed_control_roles']=control['roles']
-            receipt['semantic_grounding']=('UIA_LEARNED_FUNCTION_CANDIDATE' if receipt.get('control_resolution')=='UIA_LEARNED_UNIQUE_FUNCTION' else 'UIA_EXACT_LABEL_CANDIDATE' if control.get('exact_label') else 'MODEL_SELECTED_ROLE_COMPATIBLE')
-            # A type match is not an independent semantic verification.
-            logger.info('[SITUATED_GOAL] target_role=%s control_type=%s',plan['target_role'],control['type'])
-            if action=='interact_control' and plan['target_role']=='text_entry' and text_entry_supported(control):
-                receipt['expected_effect']='keyboard_focus_on_observed_edit_control'
-            stage('TARGET_REVALIDATION','PROCESSING','Verificando identidade, geometria e visibilidade antes de qualquer entrada.')
-            live=native_control(target,control)
-            if live.get('status')!='TARGET_OBSERVED':
-                if live.get('status')=='TARGET_CHANGED':
-                    return incomplete('TARGET_CHANGED','A janela ou controle mudou antes da ação.')
-                return self._visual_desktop_target(target,monitors,plan,receipt,budget,baseline=baseline,known_functions=known_functions)
-            receipt['control_verified']=True
-            stage('TARGET_REVALIDATION','OBSERVED','Controle nativo reobservado; identidade semântica ainda candidata.')
-            if action=='interact_control' and (plan['target_role']!='text_entry' or not text_entry_supported(control)):
-                # Vision cannot create a missing actuator. Preserve the grounded
-                # target instead of paying for a second detector or moving aimlessly.
-                receipt['observed_point']=control['point']
-                stage('ADAPTER','INCOMPLETE','Controle localizado, mas sem adaptador situado de clique com pós-condição confirmada.')
-                return incomplete('CAPABILITY_REQUIRED','Localizei um controle candidato de '+target['app']+' na posição '+str(control['point'])+', mas esta rota ainda não possui um adaptador de clique verificado para ele. Não executei entrada.','SITUATED_CLICK_ADAPTER_REQUIRED')
-            if action=='locate_control':
-                receipt['observed_point']=control['point']
-                return reply('OBSERVED','Localizei um controle candidato em '+target['app']+' ('+control['type']+') na posição '+str(control['point'])+'. Identidade funcional ainda é hipótese. Não movi o cursor nem cliquei.',situated_goal=receipt)
-            stage('MOTOR','PROCESSING','Posicionando cursor próprio no controle revalidado.')
-            movement=self._move_desktop_cursor('point',control['point'])
-            if movement.get('status')!='EFFECT_VERIFIED':
-                return incomplete('GOAL_UNVERIFIED','Localizei o controle, mas ainda não confirmei a chegada do meu cursor.')
-            receipt['position_verified']=True
-            budget.check_active()
-            if action=='move_to_control':
-                if native_control(target,control).get('status')!='TARGET_OBSERVED':
-                    return incomplete('GOAL_UNVERIFIED','O cursor chegou à posição, mas o controle mudou ou ficou encoberto.')
-                receipt['effect_verified']=True
-                return reply('EFFECT_VERIFIED','Posicionei meu cursor próprio no controle candidato de '+target['app']+' ('+control['type']+', função '+plan['target_role']+'). A posição e a função compatível foram verificadas; a correspondência semântica é uma hipótese. Não movi o seu mouse.',situated_goal=receipt)
-            stage('UIA_FOCUS','PROCESSING','Solicitando foco e verificando efeito no campo editável.')
-            outcome=native_control(target,control,focus=True,baseline=baseline,deadline=budget.deadline_monotonic)
-            receipt['effect_verified']=bool(outcome.get('effect_verified'))
-            receipt['focus_requested']=bool(outcome.get('focus_requested'))
-            if receipt['effect_verified']:
-                return reply('EFFECT_VERIFIED','Levei meu cursor ao campo editável candidato de '+target['app']+' e confirmei seu foco por UIA. A identidade semântica do campo ainda é uma hipótese. Não movi seu mouse nem digitei texto.',situated_goal=receipt,dispatched=True)
-            return incomplete('GOAL_UNVERIFIED','Posicionei meu cursor no controle de '+target['app']+', mas não confirmei o foco do campo ('+str(outcome.get('status'))+'). Não repeti nem usei o mouse físico.','SITUATED_FOCUS_UNVERIFIED')
+            result=execute_native_plan(plan,target,control,receipt,move=self._move_desktop_cursor,
+                baseline=baseline,deadline=budget.deadline_monotonic,check_active=check_active,stage=stage)
+            return visual() if result is None else result
         except BudgetExhausted:raise
         except (InferenceError,ValueError,RuntimeError,AttributeError,OSError) as exc:
+            if isinstance(exc,ValueError) and str(exc)=='DELIBERATION_SCOPE_CHANGED':
+                return reply('TARGET_CHANGED','A conversa mudou. Interrompi o plano antes da próxima etapa.',
+                             code='DELIBERATION_SCOPE_CHANGED')
             return reply('UNAVAILABLE','A tradução situada ainda não foi concluída ('+type(exc).__name__+'). Não recorri ao mouse físico.')
 
     def _resolve_response_choice(self,ident,answer):
@@ -5388,7 +5316,7 @@ class BrainnetBridge:
         if controller is None:
             self._desktop_own_cursor=controller=DesktopOwnCursor(window)
         registry=self._get_global_proprioception()
-        if gesture in ('monitor','point'):registry.sample(force=True)
+        if gesture in ('monitor','point','supervisor_test'):registry.sample(force=True)
         controller.on_observed=lambda point:registry.record_agent(point,adapter='WINDOWS_VISUAL')
         host=getattr(self,'_embedded_browser',None)
         if host is not None:
@@ -5417,58 +5345,16 @@ class BrainnetBridge:
         observed=result.get('trajectory') or []
         if observed:
             self._own_pointer_position=tuple(observed[-1])
-            if gesture in ('monitor','point'):registry.sample(force=True)
+            if gesture in ('monitor','point','supervisor_test'):registry.sample(force=True)
             registry.record_agent(self._own_pointer_position,adapter='WINDOWS_VISUAL')
-        verified=result.get('status')=='PATH_OBSERVED' and len(set(tuple(p) for p in observed))>1
-        target=result.get('target_monitor')
-        if gesture in ('monitor','point','supervisor_test'):
-            from monitor_navigation import monitor_label
-            snapshot=registry.snapshot()
-            agent=next((c for c in snapshot['cursors'] if c['id']=='agent_0'),{})
-            verified=bool(result.get('status')=='PATH_OBSERVED' and observed and target
-                and tuple(observed[-1])==tuple(result.get('expected_position') or ())
-                and agent.get('monitor_id')==target['id']
-                and any(m['id']==target['id'] and tuple(m['rect'])==tuple(target['rect']) for m in snapshot['monitors']))
-            if gesture=='supervisor_test' and target and observed:
-                from own_cursor import contains
-                from monitor_navigation import monitor_number
-                travel=sum(abs(a-b) for a,b in zip(observed[0],observed[-1]))
-                verified=(result.get('status')=='PATH_OBSERVED' and monitor_number(target['id'])==(2 if distance is None else distance)
-                          and 0<travel<=100 and tuple(observed[-1])==tuple(result.get('expected_position') or ())
-                          and all(contains(target['rect'],point) for point in observed))
-            message=(f'Meu cursor próprio está no {monitor_label(target)}, posição {observed[-1]}. Não usei seu mouse.' if verified else
-                'Ainda não confirmei o destino do cursor próprio: '+str(result.get('error') or result.get('status'))+'.')
-        else:
-            message=(f'Movi meu cursor próprio de {observed[0]} para {observed[-1]} no desktop Windows, sem movimentar seu ponteiro.' if verified else
-                'Ainda não confirmei o deslocamento completo do cursor próprio: '+str(result.get('error') or result.get('status'))+'.')
-        if verified and gesture in ('circulo','quadrado','retangulo','triangulo','oito','demonstration'):
-            shape={'circulo':'círculo','retangulo':'retângulo','triangulo':'triângulo','demonstration':'demonstração'}.get(gesture,gesture)
-            message=f'Tracei a trajetória ({shape}) com meu cursor próprio em {len(observed)} posições verificadas. Não cliquei.'
-        motion=result.get('motion_plan')
-        partial=False
-        if motion is not None:
-            achieved=sum(abs(a-b) for a,b in zip(observed[0],observed[-1])) if len(observed)>1 else 0
-            verified=bool(verified and achieved==motion['planned_px'] and achieved>0)
-            partial=verified and motion['limited_by_geometry']
-            motion={**motion,'observed_px':achieved,'remaining_px':max(0,motion['requested_px']-achieved)}
-            if partial:
-                message=(f'Movi {achieved} de {motion["requested_px"]} pixels com meu cursor próprio, até {observed[-1]}. '
-                         f'Os {motion["remaining_px"]} pixels restantes ultrapassam a área observada. Não movi seu mouse.')
-            elif result.get('status')=='GEOMETRY_LIMIT':
-                message='Meu cursor já está no limite nessa direção. Não executei movimento nem alterei a direção.'
-            elif not verified:
-                message='Ainda não confirmei o deslocamento planejado do cursor próprio.'
-        # Measure the existing position/postcondition check, not pixel
-        # verification or physical mouse movement.
+        from own_cursor import desktop_motion_receipt
+        snapshot = registry.snapshot() if gesture in ('monitor','point','supervisor_test') else None
+        outcome = desktop_motion_receipt(gesture, distance, result, snapshot)
         publish_temporal(self._kernel,'host_verification',
-            'PARTIAL' if partial else 'OBSERVED' if verified else 'UNAVAILABLE',
+            'PARTIAL' if outcome['status']=='PARTIAL_EFFECT_VERIFIED' else
+            'OBSERVED' if outcome['goal_verified'] else 'UNAVAILABLE',
             verification_started,time.monotonic())
-        return reply('PARTIAL_EFFECT_VERIFIED' if partial else 'EFFECT_VERIFIED' if verified else ('GOAL_UNVERIFIED' if result.get('status')=='PATH_OBSERVED' else result.get('status','GOAL_UNVERIFIED')),
-            message,goal_verified=bool(verified and not partial),motion_plan=motion,
-            own_cursor={'identity':'brainnet','adapter':'WINDOWS_VISUAL','coordinate_space':'WIN32_SCREEN',
-                        'before':observed[0] if observed else None,'after':observed[-1] if observed else None,
-                        'trajectory':observed,'motion_profile':result.get('profile'),'physical_input_dispatched':False,'window_position_verified':bool(verified),
-                        'pixels_verified':False})
+        return outcome
 
     def _move_browser_cursor(self,direction,*,distance=None):
         from adaptive_resource_controller import current_task_budget

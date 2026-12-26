@@ -117,7 +117,8 @@ def test_bridge_routes_specialist_without_generic_model_or_unverified_click(monk
     monkeypatch.setattr(visual,'locate_deskforge',Mock(return_value=r))
     monkeypatch.setattr(visual,'revalidate',Mock(return_value=True))
     monkeypatch.setattr(visual,'bind_native_field',Mock(return_value=None))
-    b._move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED'})
+    b._move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED',
+        'own_cursor':{'window_position_verified':True,'physical_input_dispatched':False,'after':r['point']}})
     result=b._visual_desktop_target(WINDOW,MONITORS,
                       {**PLAN,'target_role':'button','target_concept':'','action':'interact_control'},{},budget())
     assert result['status']=='GOAL_UNVERIFIED' and not result['dispatched']

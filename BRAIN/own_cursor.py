@@ -257,3 +257,72 @@ def smooth_segment(start,end,frames,profile=None):
         p=(round(start[0]+dx*u-dy*v),round(start[1]+dy*u+dx*v))
         if p!=points[-1]:points.append(p)
     return points
+
+
+def _arrival_matches(gesture, destination, result, snapshot):
+    """Check the marker against both the request and the current display registry."""
+    path = result.get('trajectory')
+    target = result.get('target_monitor')
+    if not path or not target or result.get('status') != 'PATH_OBSERVED':
+        return False
+    if not snapshot or snapshot.get('status') != 'OBSERVED':
+        return False
+    end = tuple(path[-1])
+    agent = next((c for c in snapshot['cursors'] if c['id'] == 'agent_0'), {})
+    if (end != tuple(result.get('expected_position') or ())
+            or agent.get('adapter') != 'WINDOWS_VISUAL'
+            or tuple(agent.get('position') or ()) != end
+            or agent.get('monitor_id') != target['id']
+            or not any(m['id'] == target['id'] and tuple(m['rect']) == tuple(target['rect'])
+                       for m in snapshot['monitors'])):
+        return False
+    if gesture == 'point':
+        return end == tuple(destination)
+    if gesture == 'supervisor_test':
+        from monitor_navigation import monitor_number
+        travel = sum(abs(a-b) for a, b in zip(path[0], end))
+        return (monitor_number(target['id']) == (2 if destination is None else destination)
+                and 0 < travel <= 100 and all(contains(target['rect'], p) for p in path))
+    return True
+
+
+def desktop_motion_receipt(gesture, destination, result, snapshot=None):
+    """Only the owned marker's position can be verified here, never a GUI action."""
+    observed = result.get('trajectory') or []
+    verified = result.get('status') == 'PATH_OBSERVED' and len(set(map(tuple, observed))) > 1
+    if gesture in ('monitor', 'point', 'supervisor_test'):
+        from monitor_navigation import monitor_label
+        target = result.get('target_monitor')
+        verified = _arrival_matches(gesture, destination, result, snapshot)
+        message=(f'Meu cursor próprio está no {monitor_label(target)}, posição {observed[-1]}. Não usei seu mouse.' if verified else
+            'Ainda não confirmei o destino do cursor próprio: '+str(result.get('error') or result.get('status'))+'.')
+    else:
+        message=(f'Movi meu cursor próprio de {observed[0]} para {observed[-1]} no desktop Windows, sem movimentar seu ponteiro.' if verified else
+            'Ainda não confirmei o deslocamento completo do cursor próprio: '+str(result.get('error') or result.get('status'))+'.')
+    if verified and gesture in ('circulo','quadrado','retangulo','triangulo','oito','demonstration'):
+        shape={'circulo':'círculo','retangulo':'retângulo','triangulo':'triângulo','demonstration':'demonstração'}.get(gesture,gesture)
+        message=f'Tracei a trajetória ({shape}) com meu cursor próprio em {len(observed)} posições verificadas. Não cliquei.'
+    motion=result.get('motion_plan')
+    partial=False
+    if motion is not None:
+        achieved=sum(abs(a-b) for a,b in zip(observed[0],observed[-1])) if len(observed)>1 else 0
+        verified=bool(verified and achieved==motion['planned_px'] and achieved>0)
+        partial=verified and motion['limited_by_geometry']
+        motion={**motion,'observed_px':achieved,'remaining_px':max(0,motion['requested_px']-achieved)}
+        if partial:
+            message=(f'Movi {achieved} de {motion["requested_px"]} pixels com meu cursor próprio, até {observed[-1]}. '
+                     f'Os {motion["remaining_px"]} pixels restantes ultrapassam a área observada. Não movi seu mouse.')
+        elif result.get('status')=='GEOMETRY_LIMIT':
+            message='Meu cursor já está no limite nessa direção. Não executei movimento nem alterei a direção.'
+        elif not verified:
+            message='Ainda não confirmei o deslocamento planejado do cursor próprio.'
+    status = result.get('status', 'GOAL_UNVERIFIED')
+    if verified:
+        status = 'PARTIAL_EFFECT_VERIFIED' if partial else 'EFFECT_VERIFIED'
+    elif status in ('PATH_OBSERVED','EFFECT_VERIFIED','PARTIAL_EFFECT_VERIFIED'):
+        status = 'GOAL_UNVERIFIED'
+    return dict(status=status, reply=message, logs=[], dispatched=False, goal_verified=bool(verified and not partial),motion_plan=motion,
+        own_cursor={'identity':'brainnet','adapter':'WINDOWS_VISUAL','coordinate_space':'WIN32_SCREEN',
+                    'before':observed[0] if observed else None,'after':observed[-1] if observed else None,
+                    'trajectory':observed,'motion_profile':result.get('profile'),'physical_input_dispatched':False,'window_position_verified':bool(verified),
+                    'pixels_verified':False})

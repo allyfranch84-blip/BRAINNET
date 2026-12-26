@@ -48,7 +48,8 @@ def scoped_desktop_request(bridge,text):
     if tokens[:2] in (['por','favor'],['por','gentileza']):tokens=tokens[2:]
     if not tokens or tokens[0] not in ('no','na','nos','nas','em'):return None
     locate=locate_request(text)
-    if not locate and not effect_evidence(text,'interact_control'):return None
+    if not locate and not any(effect_evidence(text, a) for a in ('move_to_control', 'interact_control')):
+        return None
     present=getattr(getattr(bridge,'_kernel',None),'perceptual_present',None)
     if present is None:return None
     try:

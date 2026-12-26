@@ -119,3 +119,38 @@ def test_snapshot_cannot_mutate_live_registry():
     assert state.snapshot()['cursors'][0]['position']==(-400,500)
 
 
+
+
+@pytest.mark.parametrize('change', ['none','display','expired','position','wrong_adapter'])
+def test_supervised_marker_requires_matching_current_registry(change):
+    from own_cursor import desktop_motion_receipt
+    from monitor_navigation import plan_owned_cursor_test
+    registry, clock, _ = make()
+    topology = registry.sample()
+    path, monitor = plan_owned_cursor_test(topology['monitors'], (-400,500), 2)
+    registry.record_agent(path[-1], adapter='WINDOWS_VISUAL')
+    result = dict(status='PATH_OBSERVED', trajectory=path, expected_position=path[-1],
+                  target_monitor=monitor)
+    if change == 'expired':
+        clock[0] += 5
+    elif change == 'display':
+        result['target_monitor'] = dict(monitor,rect=(-1280,100,0,1000))
+    elif change == 'position':
+        registry.record_agent(path[0], adapter='WINDOWS_VISUAL')
+    elif change == 'wrong_adapter':
+        registry.record_agent(path[-1], adapter='CHROMIUM_CDP')
+    out = desktop_motion_receipt('supervisor_test', 2, result, registry.snapshot())
+    assert out['goal_verified'] is (change == 'none')
+    assert out['own_cursor']['window_position_verified'] is (change == 'none')
+    assert out['status'] == ('EFFECT_VERIFIED' if change == 'none' else 'GOAL_UNVERIFIED')
+    assert not out['own_cursor']['physical_input_dispatched']
+
+
+def test_correct_arrival_at_wrongly_planned_point_is_not_success():
+    from own_cursor import desktop_motion_receipt
+    registry, _, _ = make()
+    topology = registry.sample()
+    registry.record_agent((201,100), adapter='WINDOWS_VISUAL')
+    result = dict(status='PATH_OBSERVED', trajectory=[(100,100),(201,100)],
+                  expected_position=(201,100), target_monitor=topology['monitors'][0])
+    assert not desktop_motion_receipt('point',(200,100),result,registry.snapshot())['goal_verified']

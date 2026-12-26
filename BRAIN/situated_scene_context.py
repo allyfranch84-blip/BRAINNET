@@ -253,3 +253,53 @@ def reobserve_native_function(bridge,window,control,requested,budget,*,clock=Non
         return info if live() else None
     except BudgetExhausted:raise
     except Exception:return None
+
+
+def select_scene_control(plan, target, rows, controls, receipt, *, budget, vision_source,
+                         continuity, infer, stage):
+    """Select from current observations, without importing the Kernel or moving a cursor."""
+    from adaptive_resource_controller import BudgetExhausted
+    from situated_desktop_intent import control_resolution, prompt_control, parse_control
+
+    context = scene_context(target, rows, controls)
+    requested = plan.get('target_concept') or 'other'
+    known = {}
+    if requested != 'other' and plan['target_role'] == 'text_entry':
+        functions = native_functional_context(target, rows, controls)
+        if (not any(f['concept'] == requested for f in functions.values())
+                and any(f['unlabelled_buttons'] for f in functions.values())):
+            try:
+                vision = vision_source()
+                if vision is not None:
+                    labels = observe_missing_button_labels(target, rows, functions, vision, budget)
+                    functions = native_functional_context(target, rows, controls, ocr_labels=labels)
+            except BudgetExhausted:
+                raise
+            except (ImportError, OSError, RuntimeError, AttributeError):
+                receipt['ocr_evidence'] = 'UNAVAILABLE'
+        known = {tuple(controls[k]['runtime_id']): v for k, v in functions.items()}
+        hypotheses = functional_prompt_context(functions)
+        if context is not None:
+            context['functional_objects'] = hypotheses
+        supported = {k: c for k, c in controls.items() if functions.get(k, {}).get('concept') == requested}
+        receipt['functional_candidates'] = dict(observed=len(controls), supported=len(supported),
+                                                hypotheses=hypotheses, semantic_verified=False)
+        if not supported:
+            return None, known
+        controls = supported
+
+    if context is not None:
+        receipt['scene_observation'] = dict(id=context['observation_id'], counts=context['counts'],
+                                            partial=context['partial'], source=context['source'])
+    learned = bool(continuity is not None and requested != 'other' and continuity.learned_function(requested))
+    resolution = control_resolution(plan, controls, learned_unique=learned)
+    method = receipt['control_resolution'] = resolution['method']
+    if method == 'UIA_LEARNED_UNIQUE_FUNCTION':
+        stage('GENISIS_ADAPTATION','OBSERVED','Função aprendida com candidato único atual. Revalidação necessária.')
+    elif method == 'UIA_EXACT_LABEL':
+        stage('UIA','OBSERVED','Rótulo exato e único encontrado. Revalidação necessária.')
+    elif method == 'LLM_CONTROL_SELECTION':
+        stage('CONTROL_SELECTION','PROCESSING','Selecionando candidato a partir das evidências UIA.')
+        raw = infer(prompt_control(plan, target, controls, scene_context=context))
+        return parse_control(raw, controls, plan['target_role']), known
+    return resolution['control'], known

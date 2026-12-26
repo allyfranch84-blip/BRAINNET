@@ -37,6 +37,8 @@ def test_locate_never_moves(monkeypatch,action):
     finally:current_task_budget.reset(token)
     b._move_desktop_cursor.assert_not_called()
     assert out['status']==('OBSERVED' if action=='locate_control' else 'TARGET_REQUIRED')
+    if action=='locate_control':
+        assert out['situated_goal']['expected_effect']=='observe_control_without_input'
 
 def test_monitor_historical_sample_is_not_current_target():
     v=vision();checks=iter([True,True,True,True,False])

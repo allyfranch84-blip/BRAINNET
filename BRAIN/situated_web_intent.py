@@ -86,8 +86,8 @@ _EFFECTS={
     'follow_result':CLICK_CUES | frozenset(('click',)),
     'follow_named_link':CLICK_CUES | NAVIGATION_CUES | frozenset(('click',)),
     'activate_control':CONTROL_CUES, 'compose_text':TEXT_CUES,
-    'focus_field':CONTROL_CUES, 'move_to_control':CONTROL_CUES,
-    'interact_control':CONTROL_CUES,
+    'focus_field':CONTROL_CUES - MOVE_CUES, 'move_to_control':MOVE_CUES,
+    'interact_control':CONTROL_CUES - MOVE_CUES,
 }
 def effect_evidence(request, action):
     """Independent, conservative speech-act veto for model-suggested input."""
@@ -109,6 +109,12 @@ def effect_evidence(request, action):
         # A typed ordinal is one operation, not a license to discard a
         # subsequent navigation, search, typing, or other action.
         return False
+    # Allow explicit "vá até ... e clique" without upgrading a bare move
+    # or a control label into permission to focus.
+    if action in ('focus_field','interact_control') and 'e' in tokens:
+        first = next((t for t in tokens if t in EFFECT_CUES), None)
+        if first in MOVE_CUES and tokens[0] in MOVE_CUES | {'no','na','nos','nas','em'}:
+            return any(a == 'e' and b in allowed for a,b in zip(tokens,tokens[1:]))
     if tokens[0] in allowed:return True
     # An explicit scope may precede the verb ("no Paint ... clique").
     # No ordinary utterance with an unrelated verb is authorized this way.

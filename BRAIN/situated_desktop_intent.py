@@ -344,3 +344,95 @@ def native_control(window,descriptor,*,focus=False,baseline=None,deadline=None):
             return {'status':'GOAL_UNVERIFIED','effect_verified':False,'focus_requested':True}
     except Exception as exc:
         return {'status':'GOAL_UNVERIFIED' if sent else 'UNAVAILABLE','effect_verified':False,'focus_requested':sent,'reason':type(exc).__name__}
+
+
+def control_receipt(plan, target, monitors):
+    """Keep the requested effect separate from motor and semantic evidence."""
+    effect = {
+        'locate_control': 'observe_control_without_input',
+        'focus_field': 'keyboard_focus_on_observed_edit_control',
+        'interact_control': 'interact_with_observed_control',
+        'move_to_control': 'owned_cursor_at_observed_control',
+    }[plan['action']]
+    return dict(goal=plan['action'], window_app=target['app'], target_reference=plan['target'],
+                target_role=plan['target_role'], target_concept=plan.get('target_concept', 'other'),
+                monitor=monitors[plan['monitor']]['id'] if plan['monitor'] else None,
+                expected_effect=effect, window_verified=False, control_verified=False,
+                position_verified=False, effect_verified=False, goal_verified=False,
+                physical_input_dispatched=False)
+
+
+def verified_arrival(movement, point):
+    """An observed path ending elsewhere cannot authorize the next step."""
+    if movement.get('status') != 'EFFECT_VERIFIED':
+        return False
+    cursor = movement.get('own_cursor')
+    return (isinstance(cursor, dict) and cursor.get('window_position_verified') is True
+            and cursor.get('physical_input_dispatched') is False
+            and tuple(cursor.get('after') or ()) == tuple(point))
+
+
+def execute_native_plan(plan, target, control, receipt, *, move, baseline, deadline,
+                        check_active, stage):
+    """Consume a selected UIA control. None requests visual inspection before any effect."""
+    action = plan['action']
+    if action not in ('locate_control', 'move_to_control', 'interact_control', 'focus_field'):
+        raise ValueError('UNSUPPORTED_CONTROL_ACTION')
+    if action == 'focus_field' and plan['target_role'] != 'text_entry':
+        raise ValueError('INVALID_FOCUS_ROLE')
+
+    def reply(status, message, **extra):
+        return dict(status=status, reply=message, logs=[], situated_goal=receipt,
+                    dispatched=bool(receipt.get('focus_requested')), **extra)
+
+    def incomplete(status, message, code='SITUATED_TARGET_UNCONFIRMED'):
+        return reply(status, message, code=code)
+
+    if not matches_role(control,plan['target_role']):
+        return incomplete('TARGET_REQUIRED','O controle candidato não possui a função solicitada. Não movi o cursor.','SITUATED_AFFORDANCE_MISMATCH')
+    control={**control,'target_role':plan['target_role']}
+    receipt['observed_control_type']=control['type']
+    receipt['observed_control_roles']=control['roles']
+    receipt['semantic_grounding']=('UIA_LEARNED_FUNCTION_CANDIDATE' if receipt.get('control_resolution')=='UIA_LEARNED_UNIQUE_FUNCTION' else 'UIA_EXACT_LABEL_CANDIDATE' if control.get('exact_label') else 'MODEL_SELECTED_ROLE_COMPATIBLE')
+    # A type match is not an independent semantic verification.
+    if action=='interact_control' and plan['target_role']=='text_entry' and text_entry_supported(control):
+        receipt['expected_effect']='keyboard_focus_on_observed_edit_control'
+    stage('TARGET_REVALIDATION','PROCESSING','Verificando identidade, geometria e visibilidade antes de qualquer entrada.')
+    check_active()
+    live=native_control(target,control)
+    check_active()
+    if live.get('status')!='TARGET_OBSERVED':
+        if live.get('status')=='TARGET_CHANGED':
+            return incomplete('TARGET_CHANGED','A janela ou controle mudou antes da ação.')
+        return None
+    receipt['control_verified']=True
+    stage('TARGET_REVALIDATION','OBSERVED','Controle nativo reobservado; identidade semântica ainda candidata.')
+    if action=='interact_control' and (plan['target_role']!='text_entry' or not text_entry_supported(control)):
+        # Vision cannot create a missing actuator. Preserve the grounded
+        # target instead of paying for a second detector or moving aimlessly.
+        receipt['observed_point']=control['point']
+        stage('ADAPTER','INCOMPLETE','Controle localizado, mas sem adaptador situado de clique com pós-condição confirmada.')
+        return incomplete('CAPABILITY_REQUIRED','Localizei um controle candidato de '+target['app']+' na posição '+str(control['point'])+', mas esta rota ainda não possui um adaptador de clique verificado para ele. Não executei entrada.','SITUATED_CLICK_ADAPTER_REQUIRED')
+    if action=='locate_control':
+        receipt['observed_point']=control['point']
+        return reply('OBSERVED','Localizei um controle candidato em '+target['app']+' ('+control['type']+') na posição '+str(control['point'])+'. Identidade funcional ainda é hipótese. Não movi o cursor nem cliquei.')
+    stage('MOTOR','PROCESSING','Posicionando cursor próprio no controle revalidado.')
+    check_active()
+    movement=move('point',control['point'])
+    if not verified_arrival(movement, control['point']):
+        return incomplete('GOAL_UNVERIFIED','Localizei o controle, mas ainda não confirmei a chegada do meu cursor.')
+    receipt['position_verified']=True
+    check_active()
+    if action=='move_to_control':
+        if native_control(target,control).get('status')!='TARGET_OBSERVED':
+            return incomplete('GOAL_UNVERIFIED','O cursor chegou à posição, mas o controle mudou ou ficou encoberto.')
+        receipt['effect_verified']=True
+        return reply('EFFECT_VERIFIED','Posicionei meu cursor próprio no controle candidato de '+target['app']+' ('+control['type']+', função '+plan['target_role']+'). A posição e a função compatível foram verificadas; a correspondência semântica é uma hipótese. Não movi o seu mouse.')
+    stage('UIA_FOCUS','PROCESSING','Solicitando foco e verificando efeito no campo editável.')
+    check_active()
+    outcome=native_control(target,control,focus=True,baseline=baseline,deadline=deadline)
+    receipt['focus_requested'] = outcome.get('focus_requested') is True
+    receipt['effect_verified'] = receipt['focus_requested'] and outcome.get('effect_verified') is True
+    if receipt['effect_verified']:
+        return reply('EFFECT_VERIFIED','Levei meu cursor ao campo editável candidato de '+target['app']+' e confirmei seu foco por UIA. A identidade semântica do campo ainda é uma hipótese. Não movi seu mouse nem digitei texto.')
+    return incomplete('GOAL_UNVERIFIED','Posicionei meu cursor no controle de '+target['app']+', mas não confirmei o foco do campo ('+str(outcome.get('status'))+'). Não repeti nem usei o mouse físico.','SITUATED_FOCUS_UNVERIFIED')

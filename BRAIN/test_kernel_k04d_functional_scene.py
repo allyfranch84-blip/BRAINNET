@@ -117,7 +117,8 @@ def integrated_bridge(monkeypatch,*,field='Mensagem',button='Enviar'):
              'target_role':'text_entry','target_concept':'message_composer'}),finish_reason='stop'),
         NS(text='{"control":"c0"}',finish_reason='stop')])
     b._visual_desktop_target=Mock(return_value={'status':'TARGET_REQUIRED','reply':'no confirmed target'})
-    b._move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED'})
+    b._move_desktop_cursor=Mock(return_value={'status':'EFFECT_VERIFIED',
+        'own_cursor':{'window_position_verified':True,'physical_input_dispatched':False,'after':c['c0']['point']}})
     monkeypatch.setattr(native,'same_geometry',lambda _:True)
     focus=Mock(side_effect=[{'status':'TARGET_OBSERVED'},{'status':'EFFECT_VERIFIED','effect_verified':True,'focus_requested':True}])
     monkeypatch.setattr(native,'native_control',focus)
