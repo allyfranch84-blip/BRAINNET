@@ -983,17 +983,20 @@ class BrainnetBridge:
             chat_extra=max(chat_extra,1536)
             task_deadline=max(task_deadline,150)
         from system_intent import native_surface_candidate,native_app_candidate
-        from ui_motor_context import observed_app_scope
-        app_scope=None
+        # Entity retrieval is a resource/context hint, never positive action
+        # selection. It considers names in any grammatical position.
+        from intent_grounding import mentioned_apps
+        app_hint=False
         if not surface and not project_requested:
-            app_scope=observed_app_scope(text)
-            from app_identity import words as app_words
-            if set(app_words(text)) & {'na','no','em','nesse','nessa'}:
-                try:
-                    present=getattr(self._kernel,'perceptual_present',None)
-                    app_scope=observed_app_scope(text,(present.snapshot() if present else {}).get('windows',[]))
-                except Exception:pass
-        if native_surface_candidate(text) or native_app_candidate(text) or app_scope:
+            app_hint=bool(mentioned_apps(text))
+            try:
+                from situated_desktop_intent import mentioned_windows
+                from cognitive_context import live_windows
+                present=getattr(self._kernel,'perceptual_present',None)
+                if present is not None:
+                    app_hint=app_hint or bool(mentioned_windows(text,{str(i):w for i,w in enumerate(live_windows(present.snapshot())) if not w.get('owned')}))
+            except Exception:pass
+        if native_surface_candidate(text) or native_app_candidate(text) or app_hint:
             task_deadline=max(task_deadline,210)
             chat_extra=max(chat_extra,1536)
         from conversation_policy import task_token_limit
@@ -1123,8 +1126,6 @@ class BrainnetBridge:
                     result=self._route_own_cursor(motion_intent)
                     result['operational_route']='OWN_CURSOR_DIRECT'
                     result['semantic_learning_blocked']=True
-                elif app_scope and not surface and not project_requested and not _shell_browser_for_command.get():
-                    result=self._run_scoped_button_plan(text,app_scope,task_budget)
                 elif not surface and not project_requested and (native_surface_candidate(text) or native_app_candidate(text)):
                     result=self._run_native_semantic_plan(text,task_budget)
                 elif not surface and owned_sequence is not None:
@@ -1232,8 +1233,10 @@ class BrainnetBridge:
                 if result is None and candidate_request(text):
                     result=self._select_own_shell_option(text,task_budget)
                 if result is None and candidate_request(text):
-                    from control_surface_routing import scoped_desktop_request
-                    scoped=scoped_desktop_request(self,text)
+                    from control_surface_routing import scoped_desktop_request,locate_request
+                    # Named desktop entity evidence now goes to the common
+                    # semantic interpreter, not an incantation-specific route.
+                    scoped=scoped_desktop_request(self,text) if not app_hint or locate_request(text) or _shell_browser_for_command.get() else None
                     if scoped is not None:
                         # Named observed desktop scope takes precedence over
                         # a selected internal tab or generic entity discovery.
@@ -1243,7 +1246,7 @@ class BrainnetBridge:
                                 'reply':'Identifiquei uma referência a uma interface aberta, mas não confirmei o controle solicitado. Não procurei outro serviço.',
                                 'logs':[],'dispatched':False}
                         result['control_surface_scope']=scoped
-                if result is None and candidate_request(text) and not grounded_fast_path(text):
+                if result is None and candidate_request(text) and (not grounded_fast_path(text) or (app_hint and not _shell_browser_for_command.get())):
                     from situated_web_intent import situation
                     observed_context=situation(_shell_browser_for_command.get(),getattr(self,'_embedded_browser',None),
                         getattr(self,'_browser_scope_hint',None)=='EXTERNAL_REQUESTED')
@@ -4834,11 +4837,12 @@ class BrainnetBridge:
                 except (ValueError,TypeError,OSError):pass
         return result
 
-    def _run_scoped_button_plan(self,text,app,budget):
+    def _run_scoped_button_plan(self,text,app,budget,*,intent_mode='sequence',source_control='',intent_model=None):
         """Use the same observed controls and native actuator for unfamiliar app tasks."""
         from ui_motor_context import (_app_windows,same_window,scoped_button_snapshot,
             scoped_button_plan_prompt,scoped_button_plan_schema,diagnose_scoped_button_plan,scoped_button_refs,
-            execute_scoped_button_plan,activate_selected_window,stable_foreground,hit_target)
+            execute_scoped_button_plan,activate_selected_window,stable_foreground,hit_target,
+            bind_single_semantic_control,scoped_plan_review_prompt,scoped_plan_review_schema,scoped_plan_review_accepted)
         from uia_control_executor import last_input_snapshot,reanchor_ui_input
         from execution_authority import authorization_scope
         from adaptive_resource_controller import BudgetExhausted
@@ -4888,16 +4892,27 @@ class BrainnetBridge:
             refs=scoped_button_refs(initial)
             if not refs:return fail('UI_PLAN_AMBIGUOUS_REFS')
             attempts=[];plan=None;inference=None
-            for attempt in range(2):
+            max_steps=1 if intent_mode=='single' else 8
+            direct_bound=False;plan_model=None
+            if intent_mode=='single' and source_control:
+                plan,code=bind_single_semantic_control(text,source_control,initial)
+                if code in ('UI_PLAN_UNSAFE_REQUEST','UI_PLAN_UNSAFE_BUTTON','UI_PLAN_MULTIPLE_SOURCE_CONTROLS'):
+                    return fail(code)
+                if plan is not None:
+                    direct_bound=True
+                    plan_model=intent_model or 'LLM'
+                    attempts.append({'model':plan_model,'code':'UI_SINGLE_CONTROL_BOUND','finish_reason':'semantic_binding','tokens':0})
+            for attempt in range(0 if direct_bound else 2):
                 active()
                 if attempt and budget.deadline_monotonic-time.monotonic()<45:break
                 try:
-                    inference=self._budgeted_conversation(scoped_button_plan_prompt(text,app,initial,repair=attempts[-1]['code'] if attempts else None),
+                    inference=self._budgeted_conversation(scoped_button_plan_prompt(text,app,initial,repair=attempts[-1]['code'] if attempts else None,max_steps=max_steps,source_control=source_control),
                         return_result=True,structured_intent=True,vehicle_stage='scoped_button_recovery' if attempt else 'scoped_button_plan',
-                        intent_schema=scoped_button_plan_schema(initial),intent_retry_from=attempts[-1]['model'] if attempts else None)
+                        intent_schema=scoped_button_plan_schema(initial,max_steps=max_steps),intent_retry_from=attempts[-1]['model'] if attempts else None)
                     if inference.finish_reason in ('length','max_tokens','timeout_partial'):
                         plan,code=None,'UI_PLAN_TRUNCATED'
-                    else:plan,code=diagnose_scoped_button_plan(inference.text,text,initial)
+                    else:plan,code=diagnose_scoped_button_plan(inference.text,text,initial,max_steps=max_steps)
+                    plan_model=inference.model
                     attempts.append({'model':inference.model,'code':code,'finish_reason':inference.finish_reason,'tokens':inference.output_tokens})
                 except BudgetExhausted:raise
                 except Exception as exc:
@@ -4918,8 +4933,28 @@ class BrainnetBridge:
                 return result
             if plan['status']=='other':return fail('UI_PLAN_OTHER','O pedido não foi convertido em uma sequência de botões reversível. Nenhuma entrada enviada.')
             if plan['status']!='execute':return fail('UI_PLAN_UNCERTAIN')
+            # A list of real enabled buttons is not a proof of intent. A
+            # direct single binding has an LLM-selected literal control and
+            # a unique native match; all other sequences require an independent
+            # semantic review before focus, teacher work, or input.
+            if not direct_bound:
+                if budget.deadline_monotonic-time.monotonic()<20:return fail('UI_PLAN_REVIEW_BUDGET')
+                review=None
+                try:
+                    review=self._budgeted_conversation(scoped_plan_review_prompt(text,app,plan,initial,single=max_steps==1,source_control=source_control),
+                        return_result=True,structured_intent=True,vehicle_stage='scoped_button_recovery',
+                        intent_schema=scoped_plan_review_schema(),intent_retry_from=plan_model)
+                    active()
+                    accepted=review.finish_reason not in ('length','max_tokens','timeout_partial') and scoped_plan_review_accepted(review.text,len(plan['steps']))
+                except BudgetExhausted:raise
+                except Exception:accepted=False
+                self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'scoped_button_plan','kind':'intent_decision',
+                    'state':'OBSERVED' if accepted else 'INCOMPLETE','timestamp':time.time(),'stage':'scoped_goal_review',
+                    'model':getattr(review,'model',None),'summary':'UI_GOAL_REVIEW_MATCHES' if accepted else 'UI_GOAL_REVIEW_REJECTED'})
+                if not accepted:return fail('UI_GOAL_REVIEW_REJECTED','O plano candidato não foi confirmado como compatível com o objetivo. Nenhuma entrada enviada.')
+                if scan()!=initial:return fail('UI_SCENE_CHANGED')
             self._push_event('aios:reasoning',{'task_id':budget.task_id,'source':'scoped_button_plan','kind':'intent_decision',
-                'state':'OBSERVED','timestamp':time.time(),'stage':'scoped_button_plan','model':inference.model,
+                'state':'OBSERVED','timestamp':time.time(),'stage':'scoped_button_plan','model':plan_model,
                 'summary':'Plano do LLM: '+' → '.join(initial['buttons'][j]['name'] for j in plan['steps'])})
             # Read-only deliberation can outlast the user's Send key release.
             # Establish fresh authority only after current focus/UI and idle
@@ -4963,7 +4998,9 @@ class BrainnetBridge:
                 from perception_route import report as route_report
                 supervisor=getattr(self._kernel,'deskforge_supervisor',None)
                 attention=getattr(self._kernel,'visual_attention',None)
-                if os.getenv('BRAINNET_UI_CONCEPT_SCHEMAS','1')=='1' and (attention is None or getattr(attention,'allow_capture',True)):
+                if direct_bound:
+                    visual_receipts.append({'button':initial['buttons'][plan['steps'][0]]['name'],'code':'NATIVE_CONTROL_BOUND'})
+                elif os.getenv('BRAINNET_UI_CONCEPT_SCHEMAS','1')=='1' and (attention is None or getattr(attention,'allow_capture',True)):
                     spatial=getattr(self,'_ui_concept_schemas',None)
                     if spatial is None:self._ui_concept_schemas=spatial=UIConceptSchemas.local()
                     pending=[]
@@ -5040,12 +5077,13 @@ class BrainnetBridge:
             with self._p4_lock:self._ui_motor_window=window
             steps=result['ui_receipts']
             result.update(logs=[],semantic_learning_blocked=True,context_window=window,operational_route='SCOPED_NATIVE_UIA',ui_plan_attempts=attempts,deskforge_button_receipts=visual_receipts)
-            result['reply']='Plano do LLM ('+inference.model+'): '+' → '.join(initial['buttons'][j]['name'] for j in plan['steps'])
+            result['reply']='Plano do LLM ('+str(plan_model or 'não identificado')+'): '+' → '.join(initial['buttons'][j]['name'] for j in plan['steps'])
             result['reply']+='\n'+str(len(steps))+'/'+str(len(plan['steps']))+' etapas tentadas · '+result['code']+'.'
             if steps:result['reply']+='\n'+'\n'.join(str(x['ordinal'])+'. '+x['button']+' · '+x['code'] for x in steps)
             if result.get('blocked_reason'):result['reply']+='\nBloqueio antes de entrada: '+str(result['blocked_reason'])+'.'
             if result['observed_result']:result['reply']+='\nTexto de resultado observado: '+'; '.join(result['observed_result'])
-            if visual_receipts:result['reply']+='\nDeskForge: '+'; '.join(str(x.get('button') or '')+' · '+x['code']+(' '+str(x['point']) if x.get('point') else '') for x in visual_receipts)
+            if direct_bound:result['reply']+='\nUI_SINGLE_CONTROL_BOUND · vínculo nativo único; DeskForge não consultado.'
+            elif visual_receipts:result['reply']+='\nUI_GOAL_REVIEW_MATCHES · DeskForge: '+'; '.join(str(x.get('button') or '')+' · '+x['code']+(' '+str(x['point']) if x.get('point') else '') for x in visual_receipts)
             result['reply']+='\nSem mouse físico; não repeti entradas incertas.'
             return result
         except BudgetExhausted:raise
