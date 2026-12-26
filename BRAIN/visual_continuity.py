@@ -126,6 +126,7 @@ class ContinuousVision:
         status = 'COMPLETED'
         scene=None;last_change_at=0;last_change_bbox=None;last_analysis=None;analysis_status='NOT_RUN'
         last_temporal=None
+        previous_occupied=None
         level=0.; last_tick=start
         focal_request=None;last_focal_sample=0.;focal_hash=None;focal=None
         if automatic:
@@ -169,15 +170,19 @@ class ContinuousVision:
                     level=wave_step(level,fraction,tick-last_tick,busy=occupied,economy=economy,
                                     attention=sampled_at<self.attention_until)
                     last_tick=tick
-                # Deep peripheral analysis is bounded and yields to foreground.
-                if automatic and not occupied and (last_analysis is None or
-                        sampled_at-last_analysis >= (8 if economy else 4-3.25*level)):
+                # Geometry must not go blind during prolonged foreground inference.
+                # While busy, refresh only the cheap CPU layer every four seconds;
+                # never schedule a competing neural detector.
+                interval_analysis=4 if occupied else 8 if economy else 4-3.25*level
+                if automatic and (last_analysis is None or occupied!=previous_occupied or
+                        sampled_at-last_analysis >= interval_analysis):
+                    previous_occupied=occupied
                     last_analysis=sampled_at
                     try:
                         from visual_feature_scan import scan_frame
                         from visual_object_detector import detect_configured
                         reduced=frame.copy()
-                        side=320 if economy else round(384+256*level)
+                        side=320 if economy or occupied else round(384+256*level)
                         reduced.thumbnail((side,side),Image.Resampling.BOX)
                         from visual_shape_candidates import drawing_shapes,merge_drawings
                         import numpy as np
@@ -190,8 +195,8 @@ class ContinuousVision:
                         summary['shape_candidates']=merge_drawings(summary['shape_candidates'],extra,16)
                         # Every bounded wave analysis renews semantic evidence.
                         # Skipping alternate analyses would erase valid object tracks.
-                        detector={'status':'ECONOMY','candidates':[]}
-                        if not economy:
+                        detector={'status':'FOREGROUND_DEFERRED' if occupied else 'ECONOMY','candidates':[]}
+                        if not economy and not occupied:
                             detector=detect_configured(frame,active=lambda:not self._stop.is_set() and valid() is True and not busy())
                         if not self._stop.is_set() and valid() is True:
                             scene=accumulator.update(summary,detector,sampled_at)

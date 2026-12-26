@@ -86,3 +86,23 @@ def test_planner_hint_reuses_temporal_receipts_without_observation_or_full_snaps
     assert r['temporal_receipts']['channels']['visual_peripheral']['status']=='BASELINE'
     assert not r['temporal_receipts']['semantic_verified']
     assert not r['action_authorized']
+
+
+def test_busy_foreground_retains_light_geometry_without_neural_detector(monkeypatch):
+    import visual_object_detector
+    worker=ContinuousVision(FHRRHyperdimensionalEngine(dimension=256))
+    frame=Image.new('RGB',(320,240),'white')
+    ImageDraw.Draw(frame).rectangle((60,60,140,140),outline='black',width=3)
+    def forbidden(*a,**k):
+        raise AssertionError('busy worker must never dispatch the detector')
+    monkeypatch.setattr(visual_object_detector,'detect_configured',forbidden)
+    worker.start(rect=(0,0,320,240),capture=lambda r:frame.copy(),valid=lambda:True,
+        seconds=None,fps=6,authorized=True,automatic=True,monitor=1,busy=lambda:True)
+    try:
+        end=time.monotonic()+4
+        while time.monotonic()<end and not worker.snapshot().get('scene'):time.sleep(.02)
+        snap=worker.snapshot()
+        assert snap['scene']['detector_status']=='FOREGROUND_DEFERRED'
+        assert any(r['kind']=='square' for r in snap['scene']['candidates'])
+        assert snap['target_fps']<=.5 and snap['llm_calls']==0
+    finally:assert worker.close()

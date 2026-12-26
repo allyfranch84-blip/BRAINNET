@@ -186,3 +186,55 @@ def test_manual_description_pressure_does_not_use_tiny_fallback(scene):
     r=va.observe_screen_scene(k,{'number':2},deskforge_only=True,**kw)
     assert r['status']=='VISUAL_UNAVAILABLE' and 'RAM_DURING_START' in r['reply']
     sup.tiny_visual_fallback.assert_not_called();cap.assert_not_called()
+
+
+def test_resource_pressure_fuses_one_registered_cpu_frame(scene,monkeypatch):
+    k,b,sup,cap,kw=scene
+    sup.ensure_deskforge.return_value='VISUAL_RESOURCE_PRESSURE'
+    sup.deskforge_reason='RAM_START_MARGIN'
+    # Simulate an external window without relying on a physical Windows desktop.
+    kw.pop('native_summary')
+    window=(100,200,1.0,'calculator.exe','Calculadora')
+    monkeypatch.setattr(va,'_monitor_window',lambda *a:window)
+    monkeypatch.setattr(va,'inspect_chat_region',lambda *a:[])
+    def row(name,rid,rect):
+        return dict(name=name,control_type='ButtonControl',process_id=200,runtime_id=(rid,),
+                    rect=rect,is_password=False,is_offscreen=False,is_enabled=True,
+                    keyboard_focusable=True,invoke_supported=True)
+    rows=[row('Abrir',1,(2000,70,2120,130))]
+    k.eye=SimpleNamespace(scan_uia_properties=Mock(return_value=rows))
+    k.vision=SimpleNamespace(extrair_texto_e_coordenadas=Mock(return_value=[
+        dict(texto='Abrir',x=64,y=56,w=80,h=30,confianca=.9)]))
+    # Keep local model fallback injected: this case must not dispatch it.
+    other=Mock()
+    r=va.observe_screen_scene(k,{'number':2},local_describe=other,**kw)
+    assert r['status']=='GUI_HYPOTHESIS' and not r['dispatched']
+    assert r['visual_fusion']['status']=='FUSED_UIA_OCR'
+    assert r['visual_fusion']['native_controls']==1 and r['visual_fusion']['ocr_regions']==1
+    assert r['semantic_verified'] is False and r['action_authorized'] is False
+    assert 'Mapa local' in r['reply'] and 'RAM_START_MARGIN' in r['reply']
+    cap.assert_called_once();other.assert_not_called()
+    k.vision.extrair_texto_e_coordenadas.assert_called_once()
+    assert k.eye.scan_uia_properties.call_count==2
+
+
+def test_cpu_fusion_discards_changed_controls_and_never_creates_authority(monkeypatch):
+    window=(100,200,1.0,'calculator.exe','Calculadora')
+    first=dict(name='Abrir',control_type='ButtonControl',process_id=200,runtime_id=(1,),
+               rect=(2000,70,2120,130),is_password=False,is_offscreen=False,is_enabled=True,
+               keyboard_focusable=True,invoke_supported=True)
+    scanner=Mock(side_effect=[[first],[dict(first,rect=(2002,70,2122,130))]])
+    k=SimpleNamespace(eye=SimpleNamespace(scan_uia_properties=scanner))
+    out=va._cpu_scene_fusion(k,Image.new('RGB',(1600,900)),DISPLAY,window,
+        valid=lambda:True,window_now=lambda:window,check=lambda:None,deadline=time.monotonic()+15)
+    assert out['status']=='UI_SCENE_CHANGED' and 'map' not in out
+    assert not out['action_authorized'] and not out['semantic_verified']
+
+
+def test_cpu_fusion_does_not_bind_old_or_missing_window_pixels():
+    scanner=Mock()
+    k=SimpleNamespace(eye=SimpleNamespace(scan_uia_properties=scanner))
+    out=va._cpu_scene_fusion(k,Image.new('RGB',(1600,900)),DISPLAY,None,
+        valid=lambda:True,window_now=lambda:None,check=lambda:None,deadline=time.monotonic()+15)
+    assert out['status']=='PIXEL_FEATURES_ONLY' and not out['map']
+    scanner.assert_not_called()

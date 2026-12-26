@@ -745,8 +745,10 @@ def manual_deskforge_command(bridge,text,budget,scope,*,displays=None,capture=No
     if plain=='/deskforge estado':
         state=supervisor.deskforge_snapshot()
         detail=''
+        if type(state.get('last_ram_mib')) is int and type(state.get('last_required_ram_mib')) is int:
+            detail=f" Última medição: {state['last_ram_mib']} MiB livres; mínimo daquela etapa: {state['last_required_ram_mib']} MiB."
         if state.get('ownership')=='owned' and type(state.get('idle_age_s')) is int and type(state.get('idle_limit_s')) is int:
-            detail=f" Ociosidade: {state['idle_age_s']} s; limite adaptativo na última manutenção: {state['idle_limit_s']} s."
+            detail+=f" Ociosidade: {state['idle_age_s']} s; limite adaptativo na última manutenção: {state['idle_limit_s']} s."
         return reply('OBSERVED','Último estado do DeskForge: '+str(state.get('state'))+' · '+str(state.get('endpoint'))+' · '+str(state.get('reason') or 'sem erro registrado')+'.'+detail,deskforge_state=state)
     if plain=='/deskforge iniciar':
         if not acquire_deskforge_for_request(budget,supervisor):return reply('VISUAL_BUSY','DeskForge está ocupado.')

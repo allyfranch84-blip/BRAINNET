@@ -1987,7 +1987,7 @@ def _text_bands(img):
     return out[:2]
 
 
-def _read_words(vision,frame,valid,locations=None):
+def _read_words(vision,frame,valid,locations=None,*,max_bands=None):
     from PIL import Image
     img=frame.convert('RGB')
     img.thumbnail((1280,960),Image.Resampling.LANCZOS)
@@ -2007,7 +2007,7 @@ def _read_words(vision,frame,valid,locations=None):
     words=read(img)
     locate(words)
     # A small isolated canvas caption may be absent even when menus were read.
-    for box in _text_bands(img):
+    for box in (() if max_bands==0 else _text_bands(img) if max_bands is None else _text_bands(img)[:max_bands]):
         l,t,r,b=box
         if any(l<=w['x']+w['w']/2<=r and t<=w['y']+w['h']/2<=b for w in words):continue
         tile=img.crop(box)
@@ -2726,6 +2726,76 @@ def screen_scene_request(text):
     return {'number':number}
 
 
+def _cpu_scene_fusion(kernel,frame,display,window,*,valid,window_now,check,deadline):
+    """Bounded, local perception of a single registered frame; no model actions.
+
+    The existing interface knowledge graph consumes current UIA and OCR evidence.
+    Window identity alone does not certify unchanged controls or pixel content.
+    No screenshots, OCR transcript or arbitrary UIA labels escape this receipt.
+    """
+    from collections import Counter
+    from visual_feature_scan import scan_frame
+    from visual_shape_candidates import drawing_shapes,merge_drawings
+    import numpy as np
+    def active():
+        check()
+        return valid() and time.monotonic()<deadline
+    def result(status,**extra):
+        return dict(status=status,action_authorized=False,semantic_verified=False,**extra)
+    if not active():return result('STALE_OR_BUDGET')
+    try:
+        features=scan_frame(frame,display['number'])['summary']
+        reduced=frame.convert('RGB')
+        reduced.thumbnail((560,560))
+        shapes=merge_drawings(features.get('shape_candidates',[]),drawing_shapes(np.asarray(reduced)),16)
+    except Exception:
+        return result('CPU_GEOMETRY_UNAVAILABLE')
+    if not active():return result('STALE_OR_BUDGET')
+    # Keep the single-frame geometry useful even on inaccessible desktops.
+    base={'shape_counts':dict(Counter(row['kind'] for row in shapes)),
+          'edge_regions':features.get('edge_regions',0),'ocr_calls':0,
+          'ocr_regions':0,'native_controls':0,'map':None}
+    if window is None or window_now()!=window:
+        return result('PIXEL_FEATURES_ONLY',**base)
+    eye=getattr(kernel,'eye',None)
+    scanner=getattr(eye,'scan_uia_properties',None)
+    if not callable(scanner):return result('PIXEL_FEATURES_ONLY',**base)
+    def signature(rows):
+        return Counter((tuple(row.get('runtime_id') or ()),row.get('control_type'),tuple(row.get('rect') or ()),
+                        row.get('is_enabled'),row.get('keyboard_focusable'),row.get('value_readonly'),row.get('name'))
+                       for row in rows if row.get('process_id')==window[1] and row.get('is_password') is False
+                       and row.get('is_offscreen') is False and row.get('control_type')!='TextControl')
+    try:
+        rows=scanner(window[0],max_controls=192,max_depth=24,include_sensitive=True)
+        if not active() or window_now()!=window:return result('STALE_OR_BUDGET')
+        locations=[]
+        vision=getattr(kernel,'vision',None)
+        if callable(getattr(vision,'extrair_texto_e_coordenadas',None)) and deadline-time.monotonic()>=3:
+            base['ocr_calls']=1
+            try:
+                # Exactly one OCR pass, no extra capture or band retry.
+                _read_words(vision,frame,active,locations,max_bands=0)
+                base['ocr_regions']=len(locations)
+            except Exception:locations.clear()
+        if not active() or window_now()!=window:return result('STALE_OR_BUDGET')
+        latest=scanner(window[0],max_controls=192,max_depth=24,include_sensitive=True)
+        if not active() or window_now()!=window or signature(latest)!=signature(rows):
+            return result('UI_SCENE_CHANGED')
+        x,y,w,h=(display[k] for k in ('left','top','width','height'))
+        rect=(x,y,x+w,y+h)
+        base['native_controls']=sum(1 for row in rows if row.get('process_id')==window[1]
+                                    and row.get('is_password') is False and row.get('is_offscreen') is False)
+        base['map']=describe_interface(window,rect,rows,locations,frame)
+        if not active() or window_now()!=window:return result('STALE_OR_BUDGET')
+        if len(rows)>=192 and base['map']:
+            base['map']+='\nInventário UIA limitado a 192 registros.'
+        return result('FUSED_UIA_OCR' if base['map'] and locations else
+                      'NATIVE_UI_MAP' if base['map'] else 'PIXEL_FEATURES_ONLY',**base)
+    except Exception:
+        if not active():return result('STALE_OR_BUDGET')
+        return result('PIXEL_FEATURES_ONLY',**base)
+
+
 def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,report=lambda *a,**k:None,
                          capture=None,displays=None,foreground=None,deskforge_describe=None,local_describe=None,
                          memory_check=None,native_summary=None,deskforge_only=False,scope_valid=None):
@@ -2783,8 +2853,13 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
         import psutil
         memory_check=lambda:psutil.virtual_memory().available
     frame=None
+    frame_window=None
+    frame_at=None
+    def window_now():
+        try:return _monitor_window(display,(0,0,1,1))
+        except Exception:return None
     def image():
-        nonlocal frame
+        nonlocal frame,frame_window,frame_at
         if frame is not None:return frame
         budget.check_active()
         if not valid():raise ValueError('SCREEN_SCOPE_CHANGED')
@@ -2794,6 +2869,8 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
         else:
             x,y=display['left'],display['top']
             rect=(x,y,x+display['width'],y+display['height'])
+            # Bind native hit context around the capture, not after model inference.
+            before_window=window_now() if native_summary is None and not deskforge_only else None
             if capture is not None:frame=capture(rect)
             elif _capture_backend()=='deskdive':
                 with _DeskDiveCamera(display,lambda:valid() and not budget.cancellation_event.is_set()) as camera:
@@ -2803,7 +2880,9 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
                 frame=_capture(rect)
             if frame is not None and frame.size!=(display['width'],display['height']):
                 raise ValueError('SCREEN_GEOMETRY_CHANGED')
+            if before_window is not None and before_window==window_now():frame_window=before_window
         if frame is None or not valid():raise ValueError('SCREEN_SCOPE_CHANGED')
+        frame_at=time.monotonic()
         report('CAPTURE','OBSERVED','Um quadro registrado de '+label+'.')
         return frame
     def stage(stage_name):
@@ -2857,9 +2936,9 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
         reason='; '.join(str(r.get('reason') or r.get('status')) for r in routes[-2:])
         if not summary:summary='Não consegui identificar o conteúdo visual com segurança.'
         measured=getattr(supervisor,'deskforge_last_ram_mib',None)
-        required=getattr(supervisor,'deskforge_ram_min_mib',None)
+        required=getattr(supervisor,'deskforge_last_required_ram_mib',None)
         if type(measured) is int and type(required) is int and ('RAM_' in reason):
-            summary+=f' RAM livre na última verificação: {measured} MiB; próxima partida exige {required} MiB.'
+            summary+=f' RAM livre na última verificação: {measured} MiB; mínimo daquela etapa: {required} MiB.'
         # An earlier opted-in preview sample is useful context, but not a
         # fresh inference. No action route or persistent memory consumes it.
         recent=None
@@ -2871,10 +2950,34 @@ def observe_screen_scene(kernel,request,*,preview=None,context=None,data=None,re
                 and isinstance(recent.get('description'),str)):
             summary+=f" Última amostra DeskForge, capturada há {recent['age_s']} s (não atual): "+recent['description']
             if recent.get('language_warning'):summary+=' '+recent['language_warning']
-        return result('GUI_HYPOTHESIS' if is_chat else 'PERCEPTION_INCOMPLETE',
+        fusion=None
+        # An ordinary explicit monitor question can still use the existing
+        # local CPU perception stack even when the VLM is inadmissible.
+        # Do not join historical preview pixels to current native controls.
+        if (native_summary is None and preview is None and memory_check()>=2200*1024**2
+                and budget.deadline_monotonic-time.monotonic()>=8):
+            deadline=min(budget.deadline_monotonic,time.monotonic()+12)
+            report('CPU_SCENE','PROCESSING','Integrando geometria, controles UIA e OCR de um mesmo quadro local.')
+            try:
+                pixels=image()
+                fusion=_cpu_scene_fusion(kernel,pixels,display,frame_window if frame_at is not None and time.monotonic()-frame_at<=2 else None,
+                                         valid=valid,window_now=window_now,
+                                         check=budget.check_active,deadline=deadline)
+                if not valid():return result('CONTEXT_CHANGED','O monitor ou seleção mudou durante a análise.')
+                report('CPU_SCENE','OBSERVED' if fusion.get('map') or fusion.get('shape_counts') else 'INCOMPLETE',
+                       'Percepção CPU: '+fusion['status']+'; OCR '+str(fusion.get('ocr_calls',0))+'; controles '+str(fusion.get('native_controls',0))+'.')
+                if fusion.get('map'):
+                    summary+='\n\n'+fusion['map']
+                if fusion.get('shape_counts'):
+                    shapes={'square':'quadrado','rectangle':'retângulo','triangle':'triângulo','round':'forma arredondada'}
+                    summary+='\nFormas candidatas: '+', '.join(shapes.get(k,k)+' × '+str(n) for k,n in fusion['shape_counts'].items())+'.'
+            except BudgetExhausted:raise
+            except Exception:fusion={'status':'CPU_SCENE_UNAVAILABLE','action_authorized':False}
+        return result('GUI_HYPOTHESIS' if is_chat or (fusion and fusion.get('map')) else 'PERCEPTION_INCOMPLETE',
             label+': '+summary+(f'\n\nRota visual: {reason}.' if reason else '')+
-            (' Fonte: acessibilidade atual, não descrição neural dos pixels.' if is_chat else
-             ' Peça uma região específica ou consulte /visao monitor '+str(number)+' para OCR diagnóstico.'))
+            (' Fonte: percepção local, não descrição neural dos pixels.' if is_chat or (fusion and fusion.get('map')) else
+             ' Peça uma região específica ou consulte /visao monitor '+str(number)+' para OCR diagnóstico.'),
+            **({'visual_fusion':{k:v for k,v in fusion.items() if k!='map'}} if fusion else {}))
     def tiny_fallback(*,allow_cold=False):
         if deskforge_only:return fallback_native()
         if not valid():return result('CONTEXT_CHANGED','A tela ou seleção mudou.')

@@ -62,3 +62,16 @@ def test_annotation_and_score_validation():
         evaluate_frame(receipt(),[box(cls=90)],exhaustive=True)
     with pytest.raises(ValueError,match='INVALID_CANDIDATE'):
         evaluate_frame(receipt(box(score=float('nan'))),[],exhaustive=True)
+
+
+def test_detector_explicit_environment_profile_is_validated(monkeypatch):
+    from PIL import Image
+    from visual_object_detector import detect_configured
+    monkeypatch.setenv('BRAINNET_VISUAL_YOLOX_ONNX','configured.onnx')
+    monkeypatch.setenv('BRAINNET_VISUAL_YOLOX_PROFILE','unsupported')
+    receipt=detect_configured(Image.new('RGB',(20,20)))
+    assert receipt['status']=='UNAVAILABLE' and receipt['reason']=='INVALID_PREPROCESS_PROFILE'
+    assert receipt['model_calls']==0
+    # Explicit caller retains priority over the environment.
+    receipt=detect_configured(Image.new('RGB',(20,20)),profile='rgb_imagenet_v1',active=lambda:False)
+    assert receipt['status']=='CANCELLED' and receipt['model_calls']==0

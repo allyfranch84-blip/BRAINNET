@@ -116,13 +116,15 @@ def _load(path, digest):
     return net
 
 
-def detect_configured(frame, *, active=lambda: True, profile='bgr_raw_v1'):
+def detect_configured(frame, *, active=lambda: True, profile=None):
     """Trusted path/hash opt-in. Alternate profile requires an explicit caller.
 
-    Profile selection is not inferred from a filename, tensor shape or prompt.
-    The existing Kernel caller retains its original default.
+    Profile selection is explicit via caller or BRAINNET_VISUAL_YOLOX_PROFILE.
+    The legacy raw-BGR default remains unchanged without configuration.
     """
     global _CACHE
+    if profile is None:
+        profile=os.getenv('BRAINNET_VISUAL_YOLOX_PROFILE','bgr_raw_v1')
     path = os.getenv('BRAINNET_VISUAL_YOLOX_ONNX', '')
     digest = os.getenv('BRAINNET_VISUAL_YOLOX_SHA256', '').lower()
     if not path:

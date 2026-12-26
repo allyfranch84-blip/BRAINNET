@@ -53,6 +53,7 @@ class InferenceSupervisor:
         self.deskforge_preload_lock=threading.Lock()
         self.deskforge_ram_min_mib=7168
         self.deskforge_last_ram_mib=None
+        self.deskforge_last_required_ram_mib=None
         self.deskforge_idle_limit_s=180
         self.cpu_intent_state='NOT_TESTED'
         self.cpu_intent_model=None
@@ -124,7 +125,8 @@ class InferenceSupervisor:
                 'resident_policy':'adaptive' if self.deskforge_resident_enabled() else 'idle_90s',
                 'idle_limit_s':self.deskforge_idle_limit_s,
                 'idle_age_s':max(0,round(time.monotonic()-self.deskforge_last_use)) if self.deskforge_manager is not None else None,
-                'required_ram_mib':self.deskforge_ram_min_mib,'last_ram_mib':self.deskforge_last_ram_mib}
+                'required_ram_mib':self.deskforge_ram_min_mib,'last_ram_mib':self.deskforge_last_ram_mib,
+                'last_required_ram_mib':self.deskforge_last_required_ram_mib}
 
     @staticmethod
     def deskforge_resident_enabled():
@@ -461,6 +463,7 @@ class InferenceSupervisor:
             if budget.deadline_monotonic-time.monotonic()<40:
                 return self._deskforge_result('VISUAL_BUDGET_INSUFFICIENT')
             required_ram=max(self.deskforge_ram_min_mib,8192 if self.deskforge_preloading.is_set() else 7168)
+            self.deskforge_last_required_ram_mib=required_ram
             available=psutil.virtual_memory().available//1024**2
             self.deskforge_last_ram_mib=available
             if available<required_ram:
@@ -502,6 +505,7 @@ class InferenceSupervisor:
                 budget.check_active()
                 available=psutil.virtual_memory().available//1024**2
                 self.deskforge_last_ram_mib=available
+                self.deskforge_last_required_ram_mib=3584
                 if available<3584:
                     self._stop_deskforge_owned()
                     self.deskforge_retry_at=time.monotonic()+120
