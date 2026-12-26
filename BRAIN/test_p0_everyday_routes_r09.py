@@ -1191,3 +1191,65 @@ def test_r43_replacement_failure_does_not_claim_old_different_point_as_persisted
     restored=schemas.UIConceptSchemas(path,engine=object())
     assert restored.button_hotspot(window,[button],button)['point']==(30,30)
     assert restored.button_hotspot(window,[button],button)['persistence']=='PERSISTED'
+
+
+def test_r45_same_semantic_control_in_multiple_grammatical_orders():
+    import json
+    from intent_translation import parse
+    from ui_motor_context import scoped_button_snapshot,bind_single_semantic_control
+    snapshot=scoped_button_snapshot({'pid':5},[_r39_row(1,'Limpeza de memória'),_r39_row(2,'1'),_r39_row(3,'2')])
+    for text in ('clique no botão 2 da calculadora','na calculadora clique no botão 2',
+                 'calculadora, acione 2','aperte 2 usando a calculadora'):
+        proposal={'capability':'activate_application_control','target':'calculadora','control':'2'}
+        decision,code=parse(json.dumps(proposal),text)
+        assert code=='TRANSLATED' and decision['effect']=='activate_application_control'
+        plan,code=bind_single_semantic_control(text,decision['control'],snapshot)
+        assert code=='UI_PLAN_VALIDATED' and plan['steps']==[2]
+    assert parse(json.dumps(proposal),'na calculadora clique no botão 1')[0] is None
+
+
+def test_r45_wrong_eight_step_plan_not_admitted_for_single_semantic_goal():
+    import json
+    from ui_motor_context import scoped_button_snapshot,diagnose_scoped_button_plan,scoped_button_plan_schema,bind_single_semantic_control
+    snapshot=scoped_button_snapshot({'pid':5},[_r39_row(1,'Limpeza de memória'),_r39_row(2,'1'),_r39_row(3,'2')])
+    text='clique no botão 2 da calculadora'
+    wrong={'status':'execute','steps':['Limpeza de memória']+['1']*7,'expected':'4'}
+    assert diagnose_scoped_button_plan(json.dumps(wrong),text,snapshot,max_steps=1)[1]=='UI_PLAN_INVALID_STEPS'
+    assert scoped_button_plan_schema(snapshot,max_steps=1)['properties']['steps']['maxItems']==1
+    assert bind_single_semantic_control(text,'Limpeza de memória',snapshot)[0] is None
+    assert bind_single_semantic_control('na calculadora aperte 2 e depois 1','2',snapshot)[0] is None
+    assert bind_single_semantic_control('não pressione 2 na calculadora','2',snapshot)[0] is None
+
+
+def test_r45_semantic_route_dispatches_application_contract_not_preposition():
+    from browser_task_plan import deliberate
+    from intent_translation import parse
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    import json
+    b=SimpleNamespace(_run_scoped_button_plan=Mock(return_value={'status':'OBSERVED','dispatched':False}))
+    for text in ('clique no botão 2 da calculadora','na calculadora clique no botão 2'):
+        decision,code=parse(json.dumps({'capability':'activate_application_control','target':'calculadora','control':'2'}),text)
+        r=deliberate(b,text,task(),pretranslated=(decision,{'code':code,'model':'small'}))
+        assert r['status']=='OBSERVED'
+        assert b._run_scoped_button_plan.call_args.kwargs=={'intent_mode':'single','source_control':'2','intent_model':'small'}
+    decision,code=parse(json.dumps({'capability':'operate_application','target':'calculadora'}),'faça 2 vezes 2 com a calculadora')
+    r=deliberate(b,'faça 2 vezes 2 com a calculadora',task(),pretranslated=(decision,{'code':code,'model':'small'}))
+    assert b._run_scoped_button_plan.call_args.kwargs['intent_mode']=='sequence'
+
+
+def test_r45_no_action_conversation_recovery_and_plan_review():
+    from browser_task_plan import deliberate
+    from ui_motor_context import scoped_plan_review_accepted,scoped_plan_review_prompt,scoped_button_snapshot
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    answer=Mock(return_value={'status':'CONVERSATION','dispatched':False})
+    r=deliberate(SimpleNamespace(),'oi',task(),answer=answer,pretranslated=(None,{'code':'INVALID_SCREEN_SCOPE'}))
+    assert r['status']=='CONVERSATION' and r['intent_translation']['fallback']=='READ_ONLY_CONVERSATION'
+    snap=scoped_button_snapshot({'pid':5},[_r39_row(1,'2'),_r39_row(2,'1')])
+    prompt=scoped_plan_review_prompt('clique no botão 2 da calculadora','calculator',{'steps':[1],'expected':''},snap,single=True,source_control='2')
+    assert 'clique no botão 2 da calculadora' in prompt and '"proposed_buttons":["1"]' in prompt
+    assert scoped_plan_review_accepted('{"verdict":"matches","required_steps":1}',1)
+    assert not scoped_plan_review_accepted('{"verdict":"matches","required_steps":1}',8)
+    for bad in ('{"verdict":"mismatch"}','{"verdict":"uncertain"}','{"verdict":"matches","extra":1}','yes'):
+        assert not scoped_plan_review_accepted(bad,1)

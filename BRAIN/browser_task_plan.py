@@ -410,6 +410,15 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,con
     """
     from intent_translation import translate,diagnostic,question_request,screen_scope,explicit_screen_target
     decision,receipt=pretranslated if pretranslated is not None else translate(bridge,text,budget,context,recovery=recovery)
+    if decision is None and not diagnostic_only and not recovery and callable(answer):
+        from conversation_router import classify_message,needs_situated_context
+        if (receipt.get('code')!='DELIBERATION_SCOPE_CHANGED' and classify_message(text)=='CONVERSATION'
+                and not needs_situated_context(text)):
+            # A failed intent proposal cannot authorize action. Recover only
+            # into ordinary read-only dialogue, without another motor inference.
+            response=answer()
+            if isinstance(response,dict):
+                return {**response,'intent_translation':{**receipt,'fallback':'READ_ONLY_CONVERSATION'}}
     invalid_observation = decision is None and receipt.get('code') == 'INVALID_OBSERVATION_GOAL' and callable(answer)
     situated_question = (question_request(text) and context
             and context.get('kind') in ('NATIVE_TAB','SELECTED_TAB_UNCONFIRMED')
@@ -458,6 +467,13 @@ def deliberate(bridge,text,budget,context=None,*,answer=None,specialist=None,con
         return None
     if effect=='no_action':
         return reply('CONVERSATION','Entendido. Não executarei essa ação.')
+    if effect in ('activate_application_control','operate_application'):
+        reader=getattr(bridge,'_run_scoped_button_plan',None)
+        if not callable(reader):return reply('TARGET_REQUIRED','Planejador de controles locais indisponível.')
+        budget.check_active()
+        proposal=reader(text,target,budget,intent_mode='single' if effect=='activate_application_control' else 'sequence',
+                        source_control=decision.get('control',''),intent_model=receipt.get('model'))
+        return attach(proposal) if isinstance(proposal,dict) else reply('TARGET_REQUIRED','Não confirmei uma janela nativa compatível com a operação solicitada.')
     if effect=='open_application':
         reader=getattr(bridge,'_open_semantic_application',None)
         if not callable(reader):return reply('TARGET_REQUIRED','Habilidade de abertura de aplicativos não disponível.')

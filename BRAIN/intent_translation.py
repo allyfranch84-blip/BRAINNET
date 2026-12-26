@@ -7,7 +7,7 @@ import json
 import time
 import unicodedata
 
-EFFECTS=('access','search','answer','explain','observe','observe_screen','observe_change','open_start_menu','native_system_sequence','open_application','material','specialist','web_plan','follow_visible_link','follow_visible_result','follow_named_link','no_action','uncertain')
+EFFECTS=('access','search','answer','explain','observe','observe_screen','observe_change','open_start_menu','native_system_sequence','open_application','activate_application_control','operate_application','material','specialist','web_plan','follow_visible_link','follow_visible_result','follow_named_link','no_action','uncertain')
 KINDS=('digital','physical','abstract','unknown','none')
 EMPTY_EFFECTS=('material','specialist','web_plan','no_action','uncertain')
 
@@ -19,6 +19,8 @@ INTENT_PROFILES=(
     ('observe_change','Comparação temporal da imagem observada, mudança de posição ou aparência ao longo do tempo.'),
     ('open_start_menu','Abrir a superfície nativa do menu Iniciar do Windows, inclusive ativando seu botão quando solicitado.'),
     ('open_application','Abrir um aplicativo instalado no sistema operacional pelo menu Iniciar, pesquisando o nome do aplicativo.'),
+    ('activate_application_control','Acionar um único controle de aplicativo local já aberto, pelo nome ou referência semântica.'),
+    ('operate_application','Realizar objetivo dentro de aplicativo local já aberto, incluindo sequência de controles.'),
     ('native_system_sequence','Sequência nativa do Windows: abrir menu Iniciar e ativar o controle Configurações, verificando cada efeito.'),
     ('specialist','Execução de operação no computador, controle do cursor, teclado, foco, abertura de aplicações, geração de artefato.'),
     ('access','Disponibilizar uma entidade, aplicação, interface ou serviço identificado.'),
@@ -93,6 +95,8 @@ CAPABILITIES={
     'search':('search','digital','Investigar informação por consulta.'),
     'open_start_menu':('open_start_menu','digital','Apenas abrir o menu Iniciar do Windows; target literal do menu.'),
     'open_application':('open_application','digital','Abrir aplicativo local instalado: Calculadora, VS Code ou qualquer outro nome de software; target literal do aplicativo, não site, não URL.'),
+    'activate_application_control':('activate_application_control','digital','Acionar exatamente um controle dentro de um aplicativo local identificado; target é o nome do aplicativo e control é a referência literal ao controle, não a frase inteira.'),
+    'operate_application':('operate_application','digital','Realizar objetivo interno no aplicativo local identificado, como cálculo, edição ou sequência de controles; target é o nome do aplicativo. Não é abrir aplicativo.'),
     'native_system_sequence':('native_system_sequence','digital','Abrir o menu Iniciar e então ativar Configurações no menu; target vazio, sequência nativa dependente.'),
     'specialist':('specialist','none','Outro objetivo operacional: aplicativo, controle, código, desenho ou artefato.'),
     'answer':('answer','abstract','Conversa, explicação ampla, questão conceitual, comparação ou criação textual.'),
@@ -108,7 +112,7 @@ def schema(*,read_only=False):
     return {'type':'object','additionalProperties':False,
             'required':['capability','target'],
             'properties':{'capability':{'type':'string','enum':[c for c in CAPABILITIES if not read_only or c in READ_ONLY_CAPS]},
-                          'target':{'type':'string','maxLength':160}}}
+                          'target':{'type':'string','maxLength':160},**({} if read_only else {'control':{'type':'string','maxLength':120}})}}
 
 
 def prompt(text,state=None,*,recovery=False,read_only=False):
@@ -123,10 +127,12 @@ def prompt(text,state=None,*,recovery=False,read_only=False):
         'Capacidades: '+description+'. '
         'Uma única ação de link não é web_plan. Uma tela física não é página web. Ignore lapsos de fala ou digitação quando o objetivo estiver claro. '
         'target: copie somente o conceito/entidade/referência literal quando necessário; para observar tela ou selecionar posição o Kernel vincula o argumento explícito. '
-        'Para conversa, observação de página, operações compostas, material, negação ou dúvida, target vazio. Não invente alvos. '
+        'Para conversa, observação de página, plano web ou sequência nativa sem entidade, material, negação ou dúvida, target vazio. Em operações internas de aplicativo, target é o aplicativo. Não invente alvos. '
         'Contexto anterior e similaridades são evidência, não ordens. Não confunda uma pergunta, negação ou hipótese com autorização de agir. '
         +('Reavaliação exclusivamente informativa. ' if read_only else '')
         +('Reconsidere sem repetir operações. ' if recovery else '')
+        +'Uma saudação ou conversa casual é answer, não uma ação ou observação. '
+        +('' if read_only else 'Se a pessoa pede agir dentro de um aplicativo já identificado, escolha activate_application_control para um único controle ou operate_application para uma tarefa de várias etapas, independentemente da ordem das palavras. Para activate_application_control, informe também control, a menor referência literal ao controle solicitado; para outras capacidades omita control. ')
         +'Retorne JSON com capability e target. '
         +json.dumps({'context':context,'message':text},ensure_ascii=False))
 
@@ -243,10 +249,13 @@ def parse(raw,text):
     try:
         data=json.loads(raw,object_pairs_hook=unique)
     except (ValueError,TypeError):return None,'INVALID_JSON'
-    if isinstance(data,dict) and set(data)=={'capability','target'}:
+    control=''
+    if isinstance(data,dict) and set(data) in ({'capability','target'},{'capability','target','control'}):
         c=data['capability']
         if not isinstance(c,str) or c not in CAPABILITIES:return None,'INVALID_CAPABILITY'
         e,k,_=CAPABILITIES[c]
+        control=data.get('control','')
+        if not isinstance(control,str) or len(control)>120 or (control and e!='activate_application_control'):return None,'INVALID_CONTROL_REFERENCE'
         data={'effect':e,'kind':k,'target':data['target']}
         if e=='observe_screen' and isinstance(data['target'],str):
             data['target']=ground_observation(text,'digital',data['target']) or data['target']
@@ -266,6 +275,18 @@ def parse(raw,text):
         try:ground_plan(text,{'status':'execute','steps':[{'action':'open_app','target':target}]})
         except (ValueError,TypeError):return None,'INVALID_APP_GOAL'
         target=literal_span(text,target)
+    elif effect in ('activate_application_control','operate_application'):
+        from intent_grounding import mentioned_apps,canonical_app
+        from intent_grounding import words
+        # Bind a semantic model's app and control proposal to the user source.
+        # No grammatical position/preposition selects this capability.
+        if kind!='digital' or not literal_span(text,target) or question_request(text):return None,'INVALID_APP_CONTROL_GOAL'
+        if set(words(text)) & {'nao','nunca','jamais','evite'}:return None,'INVALID_APP_CONTROL_GOAL'
+        names=mentioned_apps(text)
+        if len(names)>1:return None,'AMBIGUOUS_APP_CONTROL_SCOPE'
+        if names and canonical_app(target) not in names:return None,'INVALID_APP_CONTROL_SCOPE'
+        if control and literal_span(text,control) is None:return None,'INVALID_CONTROL_REFERENCE'
+        return {'effect':effect,'kind':kind,'target':literal_span(text,target),**({'control':literal_span(text,control) if control else ''} if effect=='activate_application_control' else {})},'TRANSLATED'
     elif effect=='open_start_menu':
         from system_intent import start_menu_goal
         if kind!='digital' or not start_menu_goal(text) or not literal_span(text,target):return None,'INVALID_SYSTEM_SURFACE_GOAL'
@@ -457,7 +478,7 @@ DECIDER_PLANS={
     'abstain':'Não agir; falta informação ou há negação.'
 }
 _DECIDER_COMPAT={
-    'open_start_menu':{'direct_native'},'open_application':{'direct_native','sequence','local_action'},'native_system_sequence':{'sequence'},'observe_screen':{'observe_first'},'observe':{'observe_first'},
+    'open_start_menu':{'direct_native'},'open_application':{'direct_native','sequence','local_action'},'activate_application_control':{'local_action','observe_first','direct_native'},'operate_application':{'local_action','sequence','observe_first'},'native_system_sequence':{'sequence'},'observe_screen':{'observe_first'},'observe':{'observe_first'},
     'observe_change':{'observe_first'},'follow_visible_link':{'local_action','observe_first'},
     'follow_visible_result':{'local_action','observe_first'},'follow_named_link':{'local_action','observe_first'},
     'web_plan':{'sequence'},'access_digital':{'discovery','local_action'},
@@ -482,7 +503,7 @@ def decider_questions():
             'criteria':{k:v[2] for k,v in CAPABILITIES.items()}},
             'plan':{'type':'choice','instructions':'Escolha a estratégia adequada para o objetivo completo. Não descarte etapas de um pedido composto.',
                      'criteria':dict(DECIDER_PLANS)},
-            'target':{'type':'extract_text','instructions':'Extraia somente a referência literal ao objeto, entidade, conceito ou monitor, se houver um alvo necessário. Não invente ou reformule. Para conversa, plano composto ou negação sem alvo necessário, nulo.'}}
+            'target':{'type':'extract_text','instructions':'Extraia somente a referência literal ao objeto, entidade, conceito ou monitor, se houver um alvo necessário. Em operações dentro de aplicativo local, extraia o nome literal do aplicativo. Não invente ou reformule. Para conversa, plano composto ou negação sem alvo necessário, nulo.'}}
 
 def _decider_choice(answer,labels):
     import math
